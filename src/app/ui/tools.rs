@@ -307,9 +307,13 @@ impl PaintApp {
         }
         // 共通スライダー(どのツールでも使う)
         ui.add(
-            egui::Slider::new(&mut self.params.brush_radius, 1.0..=64.0)
-                .text("太さ")
-                .suffix(" px"),
+            egui::Slider::new(
+                &mut self.params.brush_radius,
+                1.0..=paint_core::sim::BRUSH_RADIUS_MAX,
+            )
+            .logarithmic(true)
+            .text("太さ")
+            .suffix(" px"),
         );
         ui.add(egui::Slider::new(&mut self.params.brush_water, 0.0..=2.0).text("水量"));
         ui.add(egui::Slider::new(&mut self.params.brush_velocity, 0.0..=2.0).text("筆の勢い"))
@@ -410,7 +414,7 @@ impl PaintApp {
         ui.add(
             egui::Slider::new(
                 self.params.line_radius_mut(kind.line_mode(), eraser),
-                1.0..=64.0,
+                1.0..=paint_core::sim::LINE_RADIUS_MAX,
             )
             .text(label)
             .suffix(" px"),

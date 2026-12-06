@@ -1191,14 +1191,20 @@ impl PaintApp {
     }
 
     /// F18: Ctrl+Alt+ドラッグでのブラシ半径調整。現在のツールの半径(テクセル)へ delta を
-    /// 加算し、各スライダーと同じ 1〜64 にクランプする。active_base_radius と同じ対応で
-    /// 書き込み先を選ぶ(線画の消しゴム中は消しゴムの太さが変わる)
+    /// 加算し、各スライダーと同じ上限(水ブラシ BRUSH_RADIUS_MAX、線画 LINE_RADIUS_MAX)にクランプする。
+    /// active_base_radius と同じ対応で書き込み先を選ぶ(線画の消しゴム中は消しゴムの太さが変わる)
     fn adjust_active_radius(&mut self, delta: f32) {
-        let r = match self.tool {
-            Tool::Raster { kind, eraser } => self.params.line_radius_mut(kind.line_mode(), eraser),
-            _ => &mut self.params.brush_radius,
+        let (r, max) = match self.tool {
+            Tool::Raster { kind, eraser } => (
+                self.params.line_radius_mut(kind.line_mode(), eraser),
+                paint_core::sim::LINE_RADIUS_MAX,
+            ),
+            _ => (
+                &mut self.params.brush_radius,
+                paint_core::sim::BRUSH_RADIUS_MAX,
+            ),
         };
-        *r = (*r + delta).clamp(1.0, 64.0);
+        *r = (*r + delta).clamp(1.0, max);
     }
 
     /// ラスタ線画ツール(M4.5a/c)選択中の描画先。流体ツールのときは None。

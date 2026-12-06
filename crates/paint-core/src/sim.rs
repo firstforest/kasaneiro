@@ -210,6 +210,12 @@ pub const CROSS_RATIO: f32 = 2.0;
 /// 半径 r の筆の容量はこれに (r / BRUSH_REF_RADIUS)^brush_size_hold を掛けた長さで決まる
 pub const BRUSH_REF_RADIUS: f32 = 16.0;
 
+/// 水ブラシ(brush_radius)の太さの上限(テクセル)。スライダーと Ctrl+Alt+ドラッグが共有する
+pub const BRUSH_RADIUS_MAX: f32 = 256.0;
+
+/// ラスタ線画(鉛筆・ペン・ハイライトと各消しゴム)の太さの上限(テクセル)
+pub const LINE_RADIUS_MAX: f32 = 64.0;
+
 /// 紙が満タンに濡れた水位 = brush_water × これ。満タンの筆で乾いた紙を1回なぞり、
 /// 筆跡の幅の中で均された後の水位の計測値(docs/memo/2026-11-01-brush-exchange.md §6)
 pub const SAT_RATIO: f32 = 4.3;
