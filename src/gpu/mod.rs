@@ -48,15 +48,23 @@ pub const BASE_SLICES: usize = 2;
 /// 混色皿のキャンバス1辺(テクセル)。右パネルの幅に 1 テクセル ≒ 1 画面 px で収まる大きさ
 pub const MIX_CANVAS_SIZE: u32 = 256;
 
+/// 混色皿の格子寸法(正方形・比 1)
+pub const MIX_CANVAS: CanvasSpec = CanvasSpec::square(MIX_CANVAS_SIZE);
+
 /// 混色皿: 右パネルに置く小さな湿レイヤー。本体と同じシミュレーションを回し、筆の中身のバッファを
 /// 本体と共有する(どちらで塗っても同じ筆が減り、吸う)。egui の callback_resources に
 /// 本体の [`GpuCanvas`] と別の型で置くための包み
 pub struct MixCanvas(pub GpuCanvas);
 
-use prelude::{LIVE_PALETTE, PALETTE_SLOTS, TILE_SIZE, shader_prelude};
+/// 線画の引き直し(rasterize_line)で1回の dispatch に渡す連続 splat の数。
+/// 塊ごとに足跡の範囲だけ回すので、小さいほど範囲が狭く、大きいほど dispatch が減る
+const LINE_REDRAW_CHUNK: usize = 256;
+
+const _: () = assert!(LINE_REDRAW_CHUNK <= MAX_SPLATS);
+use prelude::{LIVE_PALETTE, PALETTE_SLOTS, shader_prelude, tile_counts};
 
 use eframe::egui_wgpu::wgpu;
-use paint_core::sim::{MAX_SPLATS, SimParams, Splat, SplatHeader};
+use paint_core::sim::{CanvasSpec, LineDispatch, MAX_SPLATS, SimParams, Splat, SplatHeader};
 use shader_error::remap_shader_error_lines;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -183,8 +191,10 @@ impl DriedLayer {
 }
 
 /// display.wgsl の ViewUniform と同レイアウト(32 バイト)。パン/ズーム/回転(M6)。
-/// 画面 uv → キャンバス uv の写像 canvas_uv = center + R(θ)·(uv − 0.5)·span を display へ渡す。
-/// center = 画面中心に来るキャンバス uv、span = 1/zoom、R(θ) = 表示中心まわりの回転。
+/// 画面 uv → キャンバス uv の写像 canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span を display へ渡す。
+/// center = 画面中心に来るキャンバス uv、span = 1/zoom、R(θ) = 表示中心まわりの回転、
+/// S = diag(aspect, 1)(uv を縦横同じ尺度の空間へ写す。長方形のキャンバス枠は縦横比が
+/// キャンバスと同じなので、この空間で回すと回転がせん断にならない)。
 /// SimParams とは分けて display 専用 uniform にしている(プリセット H3・記録 H5 を汚さない)。
 /// 回転で窓の隅がキャンバス外に出るぶんは display が背景色で塗る。
 #[repr(C)]
@@ -197,7 +207,9 @@ pub struct ViewUniform {
     /// 表示回転 θ の cos/sin(画面中心まわり。app 側で保持する角度から算出)
     pub cos_t: f32,
     pub sin_t: f32,
-    pub _pad: [f32; 3],
+    /// キャンバスの横 ÷ 縦(シミュ格子)
+    pub aspect: f32,
+    pub _pad: [f32; 2],
 }
 
 impl Default for ViewUniform {
@@ -207,7 +219,8 @@ impl Default for ViewUniform {
             span: 1.0,
             cos_t: 1.0,
             sin_t: 0.0,
-            _pad: [0.0; 3],
+            aspect: 1.0,
+            _pad: [0.0; 2],
         }
     }
 }
@@ -240,12 +253,12 @@ pub struct GpuCanvas {
     #[cfg_attr(feature = "embed-assets", allow(dead_code))]
     shader_dir: PathBuf,
     target_format: wgpu::TextureFormat,
-    /// キャンバス1辺(テクセル)。全テクスチャ・dispatch・
-    /// 読み戻しの寸法がここから決まる。サイズ変更はキャンバスの作り直し(app::recreate_canvas)
-    size: u32,
-    /// キャンバス1辺あたりのタイル数(= size / TILE_SIZE。M6 アクティブタイル)。
-    /// WGSL 側の TILES_PER_SIDE(shader_prelude が生成)と一致する
-    tiles_per_side: u32,
+    /// キャンバスの格子寸法。全テクスチャ・dispatch・読み戻しの寸法がここから決まる。
+    /// 寸法の変更はキャンバスの作り直し(app::recreate_canvas)
+    spec: CanvasSpec,
+    /// 横・縦のタイル数(prelude::tile_counts。M6 アクティブタイル)。
+    /// WGSL 側の TILES_X / TILES_Y(shader_prelude が生成)と一致する
+    tiles: [u32; 2],
     /// [水, 浮遊顔料, 沈着顔料] × ping-pong 2枚
     textures: [[wgpu::Texture; 2]; TEX_KINDS],
     /// textures と同順のビュー(bake の bind group をボタン押下時に組むため保持)
@@ -276,9 +289,9 @@ pub struct GpuCanvas {
     /// 合成キャッシュの作り直しが必要か。乾燥レイヤーの中身・並び・可視性・記録パレット・
     /// シェーダーが変わったときに立てる。sync_layers が &self なので atomic にしている
     dried_cache_dirty: AtomicBool,
-    /// 最後にキャッシュを焼いたときの (pigment_density のビット列, compose_mode)。
-    /// SimParams のうちキャッシュに効くのはこの2つ
-    dried_cache_key: Option<(u32, u32)>,
+    /// 最後にキャッシュを焼いたときの (pigment_density のビット列, compose_mode, edge_aa のビット列)。
+    /// SimParams のうちキャッシュに効くのはこの3つ
+    dried_cache_key: Option<(u32, u32, u32)>,
     /// 乾燥レイヤー(M2): スライス = レイヤースロット、rgba = 4顔料濃度。
     /// 作品保存(M7)で全スライスを読み戻し/書き戻しするため実体テクスチャを保持する
     dried_texture: wgpu::Texture,
@@ -292,12 +305,14 @@ pub struct GpuCanvas {
     layers_buffer: wgpu::Buffer,
     bake_bgl: wgpu::BindGroupLayout,
     bake_layout: wgpu::PipelineLayout,
-    /// 線画(M4.5a/c): [鉛筆, ペン, ハイライト] の r32float テクスチャ(read_write。ping-pong しない)。
-    /// clear() / clear_line() でゼロに戻すため実体を保持する
+    /// 線画(M4.5a/c): [鉛筆, ペン, ハイライト] の r32float テクスチャ(レンダ格子。read_write。
+    /// ping-pong しない)。clear() / clear_line() でゼロに戻すため実体を保持する
     line_textures: [wgpu::Texture; 3],
     /// 清書ペンの下地: ストロークを描き始めたときのペン層の複製。linesplat.wgsl は描いている1本を
     /// これに重ねるので、1本の中は均一な濃さのまま、別のストロークと重なった所だけ濃くなる
     pen_base: wgpu::Texture,
+    /// 線画パスを splat の足跡の範囲でなく全面で回す(検査・計測用。false が通常)
+    pub(crate) line_full_dispatch: bool,
     /// linesplat.wgsl 用の描画先別 bind group([鉛筆, ペン, ハイライト]。LineTarget::index の順)
     raster_bind_groups: [wgpu::BindGroup; 3],
     raster_layout: wgpu::PipelineLayout,
@@ -340,9 +355,45 @@ pub struct GpuCanvas {
 }
 
 impl GpuCanvas {
-    /// キャンバス1辺(テクセル。M8)。app 側の座標変換・保存が参照する
-    pub fn size(&self) -> u32 {
-        self.size
+    /// キャンバスの格子寸法。app 側の座標変換・保存が参照する
+    pub fn spec(&self) -> CanvasSpec {
+        self.spec
+    }
+
+    /// シミュ格子1枚分のコピー寸法
+    fn extent(&self) -> wgpu::Extent3d {
+        wgpu::Extent3d {
+            width: self.spec.width,
+            height: self.spec.height,
+            depth_or_array_layers: 1,
+        }
+    }
+
+    /// レンダ格子1枚分のコピー寸法(合成キャッシュ・下地・線画)
+    fn render_extent(&self) -> wgpu::Extent3d {
+        wgpu::Extent3d {
+            width: self.spec.render_width,
+            height: self.spec.render_height,
+            depth_or_array_layers: 1,
+        }
+    }
+
+    /// シミュ格子を 8×8 の workgroup で覆う dispatch 数(横, 縦)
+    pub(crate) fn sim_workgroups(&self) -> [u32; 2] {
+        [self.spec.width.div_ceil(8), self.spec.height.div_ceil(8)]
+    }
+
+    /// 線画パスで回すレンダ格子の範囲(`line_full_dispatch` なら全面)。回す画素が無ければ None
+    pub(crate) fn line_dispatch(
+        &self,
+        params: &SimParams,
+        splats: &[Splat],
+    ) -> Option<LineDispatch> {
+        if self.line_full_dispatch {
+            Some(LineDispatch::full(&self.spec))
+        } else {
+            LineDispatch::covering(&self.spec, params, splats)
+        }
     }
 
     /// キャンバスをリセット(水・速度・濡れマスク・顔料をゼロに = 乾いた白い紙)。
@@ -366,7 +417,8 @@ impl GpuCanvas {
 
     /// 2D テクスチャ(1 スライス・1 mip)群をゼロにする。`CLEAR_TEXTURE` が使えるデバイス
     /// (main.rs がアダプタ対応時に要求する)では GPU 上の clear_texture、使えなければ
-    /// ゼロ埋めのバイト列を write_texture する(sim は rgba32float=16B、線画は r32float=4B)
+    /// ゼロ埋めのバイト列を write_texture する(sim は rgba32float=16B、線画は r32float=4B。
+    /// 寸法はテクスチャごと: シミュ格子と線画のレンダ格子が混ざる)
     fn zero_textures(
         &self,
         device: &wgpu::Device,
@@ -383,15 +435,15 @@ impl GpuCanvas {
             queue.submit([encoder.finish()]);
             return;
         }
-        let size = self.size;
-        let max_texel = textures
+        let max_bytes = textures
             .iter()
-            .filter_map(|t| t.format().block_copy_size(None))
+            .map(|t| t.width() * t.height() * t.format().block_copy_size(None).unwrap_or(0))
             .max()
             .unwrap_or(0);
-        let zeros = vec![0u8; (size * size * max_texel) as usize];
+        let zeros = vec![0u8; max_bytes as usize];
         for texture in textures {
             let texel = texture.format().block_copy_size(None).unwrap_or(0);
+            let (width, height) = (texture.width(), texture.height());
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture,
@@ -399,17 +451,13 @@ impl GpuCanvas {
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
-                &zeros[..(size * size * texel) as usize],
+                &zeros[..(width * height * texel) as usize],
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(size * texel),
+                    bytes_per_row: Some(width * texel),
                     rows_per_image: None,
                 },
-                wgpu::Extent3d {
-                    width: size,
-                    height: size,
-                    depth_or_array_layers: 1,
-                },
+                texture.size(),
             );
         }
     }
@@ -437,11 +485,7 @@ impl GpuCanvas {
 
     /// backup(current→退避)/ restore(退避→current)の共通実装。`backup=true` で退避方向。
     fn copy_wet(&self, device: &wgpu::Device, queue: &wgpu::Queue, label: &str, backup: bool) {
-        let extent = wgpu::Extent3d {
-            width: self.size,
-            height: self.size,
-            depth_or_array_layers: 1,
-        };
+        let extent = self.extent();
         fn at(texture: &wgpu::Texture) -> wgpu::TexelCopyTextureInfo<'_> {
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -488,18 +532,17 @@ impl GpuCanvas {
         encoder.copy_texture_to_texture(
             at(&self.line_textures[LineTarget::Pen.index()]),
             at(&self.pen_base),
-            wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
-                depth_or_array_layers: 1,
-            },
+            self.pen_base.size(),
         );
         queue.submit([encoder.finish()]);
     }
 
     /// 1ストロークを対象の線画テクスチャへ引き直す(M4.5d の Undo/Redo 再ラスタライズ)。
     /// 保存済みの実効パラメータ(params)で linesplat を回すので、現在のスライダー値に依らず
-    /// 過去の線の形が保たれる。splat 数が MAX_SPLATS を超える長い線は分割して dispatch する。
+    /// 過去の線の形が保たれる。連続する splat を [`LINE_REDRAW_CHUNK`] 個ずつの塊に分け、
+    /// 塊ごとにその足跡を覆う範囲だけ dispatch する(長い線でも1塊の範囲は狭い)。
+    /// 塊ごとの splat は1本のアップロード用バッファに並べ、dispatch の直前に splat バッファへ
+    /// コピーするので、1ストロークが1回の submit で済む。
     /// フレーム外の即時実行(params_buffer は次フレームの prepare() が上書きする)
     pub fn rasterize_line(
         &self,
@@ -514,36 +557,55 @@ impl GpuCanvas {
         if target == LineTarget::Pen {
             self.snapshot_pen_base(device, queue);
         }
-        let workgroups = self.size.div_ceil(8);
-        for chunk in splats.chunks(MAX_SPLATS) {
+        // 塊ごとの [ヘッダ + splat] と dispatch 範囲。足跡がキャンバスの外の塊は回さない
+        let mut bytes = Vec::new();
+        let mut segments = Vec::new();
+        // 全面で回すときは範囲が狭まらないので、塊は splat バッファに入るだけ大きくする
+        let chunk_len = if self.line_full_dispatch {
+            MAX_SPLATS
+        } else {
+            LINE_REDRAW_CHUNK
+        };
+        for chunk in splats.chunks(chunk_len) {
+            let Some(range) = self.line_dispatch(params, chunk) else {
+                continue;
+            };
             // 線画専用の即時実行なので tilescan 向けの fluid_count は 0
             let header = SplatHeader {
                 count: chunk.len() as u32,
                 fluid_count: 0,
                 brush_dt: 0.0,
-                _pad: 0,
+                line_origin: range.packed_origin(),
             };
-            let mut bytes = Vec::with_capacity(
-                std::mem::size_of::<SplatHeader>() + std::mem::size_of_val(chunk),
-            );
+            let offset = bytes.len() as u64;
             bytes.extend_from_slice(bytemuck::bytes_of(&header));
             bytes.extend_from_slice(bytemuck::cast_slice(chunk));
-            queue.write_buffer(&self.splat_buffer, 0, &bytes);
-
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rasterize_line_encoder"),
-            });
-            {
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rasterize_line_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(pipelines.compute("linesplat.wgsl"));
-                pass.set_bind_group(0, &self.raster_bind_groups[target.index()], &[]);
-                pass.dispatch_workgroups(workgroups, workgroups, 1);
-            }
-            queue.submit([encoder.finish()]);
+            segments.push((offset, (bytes.len() as u64) - offset, range));
         }
+        if segments.is_empty() {
+            return Ok(());
+        }
+        let upload = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rasterize_line_upload"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&upload, 0, &bytes);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("rasterize_line_encoder"),
+        });
+        for (offset, size, range) in segments {
+            encoder.copy_buffer_to_buffer(&upload, offset, &self.splat_buffer, 0, size);
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rasterize_line_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipelines.compute("linesplat.wgsl"));
+            pass.set_bind_group(0, &self.raster_bind_groups[target.index()], &[]);
+            pass.dispatch_workgroups(range.groups[0], range.groups[1], 1);
+        }
+        queue.submit([encoder.finish()]);
         Ok(())
     }
 
@@ -625,7 +687,7 @@ impl GpuCanvas {
     /// 下から `count` 枚の乾燥レイヤーを下地に焼き固めて、そのスロットを空ける。
     /// 乗算・KM の両方式について「今の下地(なければ紙)+下の count 枚」の合成結果を焼くので
     /// 見た目は変わらない。代わりに焼いた層の並べ替え・表示切替・記録パレットは失われ、
-    /// 非表示だった層は合成されずに消える。焼いた時点の紙色・顔料濃度・層の濃度倍率も下地に固まる。
+    /// 非表示だった層は合成されずに消える。焼いた時点の紙色・顔料濃度・層の濃度倍率・縁のアンチエイリアスも下地に固まる。
     /// 残った層は重ね順のままスロット 0.. へ詰め直す(layer_palettes の添字 = slot を保つ)
     pub fn merge_into_base(
         &mut self,
@@ -658,11 +720,7 @@ impl GpuCanvas {
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                wgpu::Extent3d {
-                    width: self.size,
-                    height: self.size,
-                    depth_or_array_layers: 1,
-                },
+                self.render_extent(),
             );
             queue.submit([encoder.finish()]);
         }
@@ -709,27 +767,23 @@ impl GpuCanvas {
             },
             aspect: wgpu::TextureAspect::All,
         };
-        encoder.copy_texture_to_texture(
-            at(from),
-            at(to),
-            wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
-                depth_or_array_layers: 1,
-            },
-        );
+        encoder.copy_texture_to_texture(at(from), at(to), self.extent());
     }
 
-    /// 乾燥レイヤーの合成キャッシュを焼く compute パスを積む(display.wgsl の dried_cache_main)
+    /// 乾燥レイヤーの合成キャッシュを焼く compute パスを積む(display.wgsl の dried_cache_main。
+    /// レンダ格子を 8×8 の workgroup で覆う)
     fn encode_dried_cache(&self, encoder: &mut wgpu::CommandEncoder, pipelines: &Pipelines) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("dried_cache_pass"),
             timestamp_writes: None,
         });
-        let workgroups = self.size.div_ceil(8);
+        let [wx, wy] = [
+            self.spec.render_width.div_ceil(8),
+            self.spec.render_height.div_ceil(8),
+        ];
         pass.set_pipeline(&pipelines.dried_cache);
         pass.set_bind_group(0, &self.dried_cache_bind_group, &[]);
-        pass.dispatch_workgroups(workgroups, workgroups, 1);
+        pass.dispatch_workgroups(wx, wy, 1);
     }
 
     /// 現行(live)パレットを GPU へ反映する(M5b)。編集のたびに app から呼ぶ。
@@ -832,10 +886,10 @@ impl GpuCanvas {
                 label: Some("bake_pass"),
                 timestamp_writes: None,
             });
-            let workgroups = self.size.div_ceil(8);
+            let [wx, wy] = self.sim_workgroups();
             pass.set_pipeline(pipelines.compute("bake.wgsl"));
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(workgroups, workgroups, 1);
+            pass.dispatch_workgroups(wx, wy, 1);
         }
         queue.submit([encoder.finish()]);
         self.current = dst;
@@ -874,10 +928,10 @@ impl GpuCanvas {
                 label: Some(label),
                 timestamp_writes: None,
             });
-            let workgroups = self.size.div_ceil(8);
+            let [wx, wy] = self.sim_workgroups();
             pass.set_pipeline(pick(pipelines));
             pass.set_bind_group(0, &self.compute_bind_groups[self.current], &[]);
-            pass.dispatch_workgroups(workgroups, workgroups, 1);
+            pass.dispatch_workgroups(wx, wy, 1);
         }
         queue.submit([encoder.finish()]);
         self.current ^= 1;
@@ -907,9 +961,9 @@ impl GpuCanvas {
     /// 失敗したら Err(表示用メッセージ) を返し、直前の正常なパイプラインを保持する。
     pub fn rebuild_pipelines(&mut self, device: &wgpu::Device) -> Result<(), String> {
         let read = |name: &str| self.shader_source(name);
-        // キャンバスサイズ依存の定数(M8)を common.wgsl の前にさらに連結する。
+        // キャンバスの仕様に依存する定数(タイル数・RENDER_SCALE)を common.wgsl の前にさらに連結する。
         // 各シェーダー = プレリュード + common.wgsl + 本体、の3段
-        let common = format!("{}{}", shader_prelude(self.size), read("common.wgsl")?);
+        let common = format!("{}{}", shader_prelude(&self.spec), read("common.wgsl")?);
         // 連結プレフィックスの分、コンパイルエラーの行番号がずれる。
         // 補正のため連結プレフィックス(プレリュード + common + "\n")の行数を数えておく
         let prefix_lines = common.matches('\n').count() + 1;

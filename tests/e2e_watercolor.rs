@@ -9,8 +9,10 @@
 mod common;
 
 use common::*;
+use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, Image};
 use paint_core::load::BrushLoad;
+use paint_core::sim::{CanvasSpec, SimParams, Splat};
 use paint_core::tool::WetTool;
 
 const YELLOW: u32 = 0;
@@ -95,7 +97,17 @@ fn wet_on_wet_blends_into_green_gradient() {
 /// 空いた枠にまた乾かせる
 #[test]
 fn merge_into_base_keeps_look() {
-    let mut c = canvas();
+    check_merge_into_base_keeps_look(CanvasSpec::square(512), "merge_into_base");
+}
+
+/// 合成キャッシュと下地をレンダ格子 1.5 倍で持つ A6 縦でも、統合で書き出しの見た目が変わらない
+#[test]
+fn merge_into_base_keeps_look_at_render_scale() {
+    check_merge_into_base_keeps_look(A6, "merge_into_base_x1.5");
+}
+
+fn check_merge_into_base_keeps_look(spec: CanvasSpec, name: &str) {
+    let mut c = canvas_with(spec);
     // 横・縦・斜めに交差させて、重ね順が効く KM 合成の交差部も比べる
     let strokes = [
         (YELLOW, [100.0, 250.0], [400.0, 250.0]),
@@ -111,14 +123,14 @@ fn merge_into_base_keeps_look() {
         [0, 1].map(|mode| {
             c.params.compose_mode = mode;
             c.idle(1); // 合成キャッシュを焼き直すフレーム
-            c.snapshot().unwrap()
+            c.export_image().unwrap()
         })
     };
     let before = look(&mut c);
     c.merge_into_base(2).unwrap();
     assert_eq!(c.layer_count(), 1);
     let after = look(&mut c);
-    let png = save(&after[1], "merge_into_base");
+    let png = save(&after[1], name);
 
     for mode in 0..2 {
         let worst = before[mode]
@@ -148,6 +160,81 @@ fn merge_into_base_keeps_look() {
     c.idle(120);
     c.bake_dry().unwrap();
     assert_eq!(c.layer_count(), 2);
+}
+
+/// 乾かしても見た目が変わらない: 焼き込みの効果(dry_shift / 粒状感 / エッジダークニング)を切って乾かすと、
+/// 乾かす前(湿レイヤー)と後(乾いた層 → 合成キャッシュ)のスナップショットが乗算・KM の両方式で一致する。
+/// 斜めのストロークで階段の縁を作り、縁のアンチエイリアスが乾いた層にも同じに掛かることも見る
+#[test]
+fn bake_keeps_look() {
+    check_bake_keeps_look(CanvasSpec::square(512), "bake_keeps_look");
+}
+
+/// 合成キャッシュがレンダ格子 1.5 倍の A6 縦でも、乾かす前後で書き出しの見た目が変わらない
+/// (湿レイヤーも乾いた層も、レンダ画素の中心で同じ縁の再構成を通る)
+#[test]
+fn bake_keeps_look_at_render_scale() {
+    check_bake_keeps_look(A6, "bake_keeps_look_x1.5");
+}
+
+fn check_bake_keeps_look(spec: CanvasSpec, name: &str) {
+    let mut c = canvas_with(spec);
+    c.params.dry_shift = 1.0;
+    c.params.dry_gran = 0.0;
+    c.params.dry_edge = 0.0;
+    c.play(recording(vec![
+        stroke(WetTool::Paint, BLUE, [100.0, 140.0], [400.0, 330.0], 0),
+        stroke(WetTool::Paint, YELLOW, [120.0, 380.0], [380.0, 160.0], 80),
+    ]));
+    c.idle(120);
+    // 水が残っていると湿レイヤーは濡れの暗さが乗るので、水だけ抜いて顔料をその場に沈める
+    c.fast_dry().unwrap();
+    let look = |c: &mut HeadlessCanvas| {
+        [0, 1].map(|mode| {
+            c.params.compose_mode = mode;
+            c.idle(1); // 合成キャッシュを焼き直すフレーム
+            c.export_image().unwrap()
+        })
+    };
+    let worst = |a: &Image, b: &Image| {
+        a.rgba
+            .iter()
+            .zip(&b.rgba)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap()
+    };
+    let before = look(&mut c);
+    c.bake_dry().unwrap();
+    assert_eq!(c.layer_count(), 1);
+    let after = look(&mut c);
+    save(&before[1], &format!("{name}_before"));
+    let png = save(&after[1], &format!("{name}_after"));
+
+    // 乗算は湿レイヤー(紙の上で発色)と乾いた層(白地に置いた透過率 × 紙)で式が違い、
+    // 縁のアンチエイリアスがなくても 8bit で数段ずれる。KM は同じ式なので半精度の丸めだけ
+    for (mode, tolerance) in [(0, 4), (1, 2)] {
+        let d = worst(&before[mode], &after[mode]);
+        eprintln!("合成方式 {mode}: 乾かす前後の最大差 {d}");
+        assert!(
+            d <= tolerance,
+            "乾かすと見た目が変わった(合成方式 {mode}、最大差 {d})\n{}",
+            png.display()
+        );
+    }
+
+    // 乾いた層の縁にもアンチエイリアスが掛かっている(切ると縁の見た目が変わる)。
+    // 合成方式は KM のまま edge_aa だけ変え、合成キャッシュが edge_aa の変化で焼き直されることも見る
+    c.params.edge_aa = 0.0;
+    c.idle(1);
+    let stair = c.export_image().unwrap();
+    let d = worst(&after[1], &stair);
+    eprintln!("edge_aa 1 と 0 の最大差 {d}");
+    assert!(
+        d >= 8,
+        "乾いた層に縁のアンチエイリアスが掛かっていない(edge_aa 0 との最大差 {d})\n{}",
+        png.display()
+    );
 }
 
 /// 乾いた層の濃度倍率: 倍率を下げると薄く、上げると濃くなり、0 で紙に戻り、1 に戻せば元の見た目になる
@@ -379,9 +466,9 @@ fn recorded_strokes_replay() {
         c.idle(60);
         let img = c.snapshot().unwrap();
         let png = save(&img, &format!("stroke-{name}"));
-        let total = (img.size * img.size) as usize;
-        let painted = (0..img.size)
-            .flat_map(|y| (0..img.size).map(move |x| (x, y)))
+        let total = (img.width * img.height) as usize;
+        let painted = (0..img.height)
+            .flat_map(|y| (0..img.width).map(move |x| (x, y)))
             .filter(|&(x, y)| dist(img.rgb(x, y), paper) > 0.05)
             .count();
         assert!(
@@ -446,6 +533,62 @@ fn active_tiles_match_full_compute() {
     assert!(
         max_diff <= 2,
         "アクティブタイルの有無で絵が変わる(最大差 {max_diff}/255)\n{}",
+        png.display()
+    );
+}
+
+/// アクティブタイル: 縦長のキャンバス(横と縦でタイル数が違う)でも、全面計算と同じ絵になる。
+/// 横幅を超える高さ(y ≥ 256)にも描いて、タイルの添字が横・縦で取り違えられていないかを見る
+#[test]
+fn active_tiles_match_full_compute_on_portrait() {
+    let run = |active_tiles: u32| {
+        let mut c = canvas_with(PORTRAIT);
+        c.params.active_tiles = active_tiles;
+        c.play(recording(vec![hstroke(
+            WetTool::Paint,
+            YELLOW,
+            40.0,
+            200.0,
+            60.0,
+            0,
+        )]));
+        c.idle(30);
+        c.fast_dry().unwrap();
+        c.play(recording(vec![stroke(
+            WetTool::Paint,
+            BLUE,
+            [180.0, 120.0],
+            [180.0, 300.0],
+            0,
+        )]));
+        c.idle(30);
+        c.bake_dry().unwrap();
+        c.idle(3);
+        c.play(recording(vec![hstroke(
+            WetTool::Paint,
+            SIENNA,
+            30.0,
+            230.0,
+            340.0,
+            0,
+        )]));
+        c.idle(30);
+        c.snapshot().unwrap()
+    };
+    let tiled = run(1);
+    let full = run(0);
+    let png = save(&tiled, "active_tiles_portrait_tiled");
+    save(&full, "active_tiles_portrait_full");
+    let max_diff = tiled
+        .rgba
+        .iter()
+        .zip(&full.rgba)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    assert!(
+        max_diff <= 2,
+        "縦長キャンバスでアクティブタイルの有無で絵が変わる(最大差 {max_diff}/255)\n{}",
         png.display()
     );
 }
@@ -541,6 +684,87 @@ fn inactive_tiles_keep_pingpong_in_sync() {
         [0; 3],
         "乾かした後に2枚がずれている"
     );
+}
+
+/// 縦長のキャンバスでも、計算から外れたタイルの ping-pong の2枚は Fast Dry・乾かすの後に揃う
+#[test]
+fn inactive_tiles_keep_pingpong_in_sync_on_portrait() {
+    let mut c = canvas_with(PORTRAIT);
+    c.play(recording(vec![hstroke(
+        WetTool::Paint,
+        YELLOW,
+        40.0,
+        200.0,
+        330.0,
+        0,
+    )]));
+    c.idle(10);
+    assert_ne!(
+        c.pingpong_mismatch().unwrap(),
+        [0; 3],
+        "濡れている間は2枚が食い違うはず"
+    );
+    c.fast_dry().unwrap();
+    c.idle(2);
+    assert_eq!(
+        c.pingpong_mismatch().unwrap(),
+        [0; 3],
+        "Fast Dry の後に2枚がずれている"
+    );
+    c.play(recording(vec![hstroke(
+        WetTool::Paint,
+        BLUE,
+        40.0,
+        200.0,
+        80.0,
+        0,
+    )]));
+    c.idle(10);
+    c.bake_dry().unwrap();
+    c.idle(2);
+    assert_eq!(
+        c.pingpong_mismatch().unwrap(),
+        [0; 3],
+        "乾かした後に2枚がずれている"
+    );
+}
+
+/// 縦長のキャンバスでは、指した位置(シミュ格子のテクセル)にだけ色が乗る。
+/// 横幅を超える高さ(y ≥ 256)の点が描け、縦横を入れ替えた位置には色が出ない
+#[test]
+fn rectangular_canvas_paints_where_pointed() {
+    let mut c = canvas_with(PORTRAIT);
+    let paper = paper(&c);
+    c.play(recording(vec![hstroke(
+        WetTool::Paint,
+        BLUE,
+        40.0,
+        120.0,
+        320.0,
+        0,
+    )]));
+    c.idle(30);
+    let img = c.snapshot().unwrap();
+    let png = save(&img, "rectangular_canvas");
+    assert_eq!((img.width, img.height), (256, 384), "読み戻しの寸法");
+    assert_eq!(img.rgba.len(), 256 * 384 * 4);
+    let on = img.mean_rgb(70, 316, 90, 324);
+    let (h, s, _) = hsv(on);
+    assert!(
+        (170.0..260.0).contains(&h) && s > 0.15,
+        "指した位置が青くない: {on:?} {:?}\n{}",
+        hsv(on),
+        png.display()
+    );
+    // 縦横を入れ替えた位置・上半分は紙のまま
+    for (x0, y0) in [(200u32, 70u32), (70, 60)] {
+        let away = img.mean_rgb(x0, y0, x0 + 20, y0 + 8);
+        assert!(
+            dist(away, paper) < 0.03,
+            "({x0}, {y0}) まで色が付いた: {away:?}\n{}",
+            png.display()
+        );
+    }
 }
 
 /// 塗る筆の吸い込み: 濡れた黄の上を、乾きかけの透明な筆でなでて乾いた紙まで引くと、
@@ -719,7 +943,7 @@ fn dark_pool_notches_do_not_glow() {
     let img = c.snapshot().unwrap();
     let png = save(&img, "dark_pool_notches");
 
-    let n = img.size as i32;
+    let n = img.width as i32;
     let paper = lightness(img.mean_rgb(0, 0, 20, 20));
     let lum: Vec<f32> = (0..n * n)
         .map(|i| lightness(img.rgb((i % n) as u32, (i / n) as u32)))
@@ -1104,9 +1328,7 @@ fn wiped_brush_paints_without_spreading() {
 /// その後も濡れたまま同じように乾いていく(水と浮いた顔料ごと戻る)
 #[test]
 fn wet_state_roundtrip_keeps_wet_paint() {
-    let rs = render_state();
-    let size = kasaneiro::gpu::MIX_CANVAS_SIZE;
-    let mut a = HeadlessCanvas::new(rs.device.clone(), rs.queue.clone(), size).unwrap();
+    let mut a = canvas_with(kasaneiro::gpu::MIX_CANVAS);
     a.play(recording(vec![hstroke(
         WetTool::Paint,
         YELLOW,
@@ -1120,7 +1342,7 @@ fn wet_state_roundtrip_keeps_wet_paint() {
         wet[0].iter().any(|&w| w > 0.0),
         "塗った直後なのに水が読み戻せない"
     );
-    let mut b = HeadlessCanvas::new(rs.device, rs.queue, size).unwrap();
+    let mut b = canvas_with(kasaneiro::gpu::MIX_CANVAS);
     b.import_wet(&wet).unwrap();
     let diff = |a: &HeadlessCanvas, b: &HeadlessCanvas| {
         let (ia, ib) = (a.snapshot().unwrap(), b.snapshot().unwrap());
@@ -1143,4 +1365,623 @@ fn wet_state_roundtrip_keeps_wet_paint() {
     assert!(d <= 2, "戻した皿が元の皿と同じように乾かない(最大差 {d})");
     let back = b.export_wet().unwrap();
     assert!(back[0].iter().any(|&w| w > 0.0), "戻した皿の水がすぐ消えた");
+}
+
+// ---- 線画(レンダ格子) ----
+
+/// 新規キャンバスの A6 縦(シミュ 768×1088 → レンダ 1152×1632、比 1.5)
+const A6: CanvasSpec = CanvasSpec {
+    width: 768,
+    height: 1088,
+    render_width: 1152,
+    render_height: 1632,
+};
+
+/// [`PORTRAIT`] と同じシミュ格子で、レンダ格子を 1.5 倍で持つ仕様
+const PORTRAIT_X15: CanvasSpec = CanvasSpec {
+    width: 256,
+    height: 384,
+    render_width: 384,
+    render_height: 576,
+};
+
+/// 線画ツールのパラメータ(line_mode を target に合わせる)
+fn line_params(base: &SimParams, target: LineTarget) -> SimParams {
+    SimParams {
+        line_mode: match target {
+            LineTarget::Pencil => 0,
+            LineTarget::Pen => 1,
+            LineTarget::Highlight => 2,
+        },
+        ..*base
+    }
+}
+
+/// 点列 path を順に結ぶ線の splat 列(アプリと同じ間隔 = 実効半径 × 0.25)
+fn line_splats(params: &SimParams, path: &[[f32; 2]], pressure: f32) -> Vec<Splat> {
+    let step = params.splat_spacing(params.line_base_radius(), pressure);
+    let mut out = Vec::new();
+    for pair in path.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        let dir = [d[0] / len, d[1] / len];
+        let n = (len / step).ceil() as u32;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            out.push(Splat::new(
+                [a[0] + d[0] * t, a[1] + d[1] * t],
+                dir,
+                pressure,
+            ));
+        }
+    }
+    out.push(Splat::new(*path.last().unwrap(), [0.0; 2], pressure));
+    out
+}
+
+/// 同じ長さの2枚の最大の差
+fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
+}
+
+/// 線画(レンダ格子)の矩形 [x0,x1)×[y0,y1)(シミュのテクセル単位。レンダ画素の境界に乗る値で渡す)の
+/// インク量の合計を、シミュのテクセル1つの面積を 1 として数えた値
+fn ink_in(line: &[f32], spec: CanvasSpec, [x0, y0, x1, y1]: [u32; 4]) -> f32 {
+    let scale = spec.render_scale();
+    let px = |v: u32| (v as f32 * scale).round() as usize;
+    let w = spec.render_width as usize;
+    let mut sum = 0.0;
+    for y in px(y0)..px(y1) {
+        for x in px(x0)..px(x1) {
+            sum += line[y * w + x];
+        }
+    }
+    sum / (scale * scale)
+}
+
+/// 鉛筆・ペン・ハイライト・ペンの消しゴムで引く線(キャンバスの端をはみ出す線と交差を含む)
+fn line_strokes(base: &SimParams) -> Vec<(LineTarget, SimParams, Vec<Splat>)> {
+    let pencil = line_params(base, LineTarget::Pencil);
+    let pen = line_params(base, LineTarget::Pen);
+    let highlight = line_params(base, LineTarget::Highlight);
+    let eraser = SimParams {
+        line_eraser: 1,
+        ..pen
+    };
+    vec![
+        (
+            LineTarget::Pencil,
+            pencil,
+            line_splats(&pencil, &[[20.0, 40.0], [230.0, 90.0], [-10.0, 150.0]], 0.8),
+        ),
+        (
+            LineTarget::Pen,
+            pen,
+            line_splats(&pen, &[[30.0, 200.0], [240.0, 210.0], [250.0, 400.0]], 1.0),
+        ),
+        (
+            LineTarget::Pen,
+            pen,
+            line_splats(&pen, &[[128.0, 160.0], [131.0, 300.0]], 0.4),
+        ),
+        (
+            LineTarget::Pen,
+            eraser,
+            line_splats(&eraser, &[[100.0, 190.0], [150.0, 230.0]], 1.0),
+        ),
+        (
+            LineTarget::Highlight,
+            highlight,
+            line_splats(&highlight, &[[60.0, 300.0], [200.0, 330.0]], 0.7),
+        ),
+    ]
+}
+
+/// 3枚の線画をまとめて読む([鉛筆, ペン, ハイライト])
+fn read_lines(c: &HeadlessCanvas) -> [Vec<f32>; 3] {
+    [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight].map(|t| c.read_line(t).unwrap())
+}
+
+/// 線画パスを splat の足跡の範囲だけ回しても、全面を回したのと同じ線になる。
+/// ライブ描画(フレームごと)と引き直し(Undo。連続 splat の塊ごと)のどちらの経路でも、比 1 と 1.5 で
+#[test]
+fn line_bbox_dispatch_matches_full_dispatch() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        let strokes = line_strokes(&c.params);
+        let mut live = Vec::new();
+        for full in [false, true] {
+            c.set_line_full_dispatch(full);
+            for target in [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight] {
+                c.redraw_lines(target, &[]).unwrap();
+            }
+            for (target, params, splats) in &strokes {
+                c.line_stroke(*target, params, splats);
+            }
+            live.push(read_lines(&c));
+        }
+        let mut redraw = Vec::new();
+        for full in [false, true] {
+            c.set_line_full_dispatch(full);
+            for target in [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight] {
+                let mine: Vec<(SimParams, Vec<Splat>)> = strokes
+                    .iter()
+                    .filter(|(t, ..)| *t == target)
+                    .map(|(_, p, s)| (*p, s.clone()))
+                    .collect();
+                c.redraw_lines(target, &mine).unwrap();
+            }
+            redraw.push(read_lines(&c));
+        }
+        for i in 0..3 {
+            let ink: f32 = live[0][i].iter().sum();
+            assert!(ink > 100.0, "{spec:?} 線画 {i} が描けていない: {ink}");
+            assert_eq!(
+                max_diff(&live[0][i], &live[1][i]),
+                0.0,
+                "{spec:?} 線画 {i}: ライブ描画で範囲を絞ると全面と違う"
+            );
+            assert_eq!(
+                max_diff(&redraw[0][i], &redraw[1][i]),
+                0.0,
+                "{spec:?} 線画 {i}: 引き直しで範囲を絞ると全面と違う"
+            );
+        }
+    }
+}
+
+/// [`pen_line_downscales_to_same_coverage`] の1本
+struct PenCase {
+    name: &'static str,
+    radius: f32,
+    path: [[f32; 2]; 2],
+    /// 線の両端から離れた区間を、線の幅より十分広く囲む [x0, y0, x1, y1]
+    rect: [u32; 4],
+}
+
+/// 清書ペンの線をレンダ格子 1.5 倍で持っても、シミュのテクセルの面積で数えたインク量
+/// (線の断面の合計 × 長さ)は比 1 と一致する。太い線・細い線(最小半径を下回る)・斜めの線で、
+/// 表示(シミュ解像度のスナップショット)の線の濃さも揃う
+#[test]
+fn pen_line_downscales_to_same_coverage() {
+    let cases = [
+        PenCase {
+            name: "thick",
+            radius: 4.0,
+            path: [[30.0, 60.3], [226.0, 60.3]],
+            rect: [80, 40, 176, 80],
+        },
+        PenCase {
+            name: "thin",
+            radius: 0.5,
+            path: [[30.0, 150.6], [226.0, 150.6]],
+            rect: [80, 140, 176, 160],
+        },
+        PenCase {
+            name: "diagonal",
+            radius: 3.0,
+            path: [[30.0, 200.0], [226.0, 330.0]],
+            rect: [80, 210, 176, 320],
+        },
+    ];
+    let mut ink = Vec::new();
+    let mut looks = Vec::new();
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        for case in &cases {
+            let params = SimParams {
+                pen_radius: case.radius,
+                ..line_params(&c.params, LineTarget::Pen)
+            };
+            c.line_stroke(
+                LineTarget::Pen,
+                &params,
+                &line_splats(&params, &case.path, 1.0),
+            );
+        }
+        let line = c.read_line(LineTarget::Pen).unwrap();
+        ink.push(
+            cases
+                .iter()
+                .map(|case| ink_in(&line, spec, case.rect))
+                .collect::<Vec<_>>(),
+        );
+        let img = c.snapshot().unwrap();
+        save(&img, &format!("pen_downscale_x{}", spec.render_scale()));
+        looks.push(img);
+    }
+    for (i, case) in cases.iter().enumerate() {
+        let name = case.name;
+        let [x0, y0, x1, y1] = case.rect;
+        let (a, b) = (ink[0][i], ink[1][i]);
+        let (la, lb) = (
+            lightness(looks[0].mean_rgb(x0, y0, x1, y1)),
+            lightness(looks[1].mean_rgb(x0, y0, x1, y1)),
+        );
+        println!("{name}: インク量 比1 {a:.2} / 比1.5 {b:.2}、表示の明るさ {la:.4} / {lb:.4}");
+        assert!(a > 10.0, "{name}: 線が描けていない: {a}");
+        assert!(
+            (a - b).abs() / a < 0.02,
+            "{name}: 比 1.5 のインク量が比 1 と違う: {a} vs {b}"
+        );
+        assert!(
+            (la - lb).abs() < 0.01,
+            "{name}: 表示の線の濃さが比 1 と違う: {la} vs {lb}"
+        );
+    }
+}
+
+/// 透水率(line_block)の境界は、線画がレンダ格子 1.5 倍でも水を止める。
+/// 白い紙へも濡れが広がる設定(wick_bare = 1)で、ペンの縦線の左に色水を置くと、線の右は紙のまま残る。
+/// line_block = 0 なら同じ配置で線の右まで色が届く(検査が効いていることの確認)
+#[test]
+fn line_block_stops_water_at_render_scale() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut right = Vec::new();
+        for block in [1.0, 0.0] {
+            let mut c = canvas_with(spec);
+            let paper = paper(&c);
+            c.params.wick_bare = 1.0;
+            c.params.wet_expand = 1.0;
+            c.params.brush_water = 1.0;
+            c.params.line_block = block;
+            let pen = SimParams {
+                pen_radius: 2.5,
+                pen_strength: 1.0,
+                ..line_params(&c.params, LineTarget::Pen)
+            };
+            c.line_stroke(
+                LineTarget::Pen,
+                &pen,
+                &line_splats(&pen, &[[140.0, -10.0], [140.0, 394.0]], 1.0),
+            );
+            c.params.brush_radius = 12.0;
+            c.play(recording(vec![stroke(
+                WetTool::Paint,
+                BLUE,
+                [126.0, 60.0],
+                [126.0, 320.0],
+                0,
+            )]));
+            c.idle(400);
+            let img = c.snapshot().unwrap();
+            let png = save(
+                &img,
+                &format!("line_block_{block}_x{}", spec.render_scale()),
+            );
+            let left = img.mean_rgb(126, 100, 134, 280);
+            assert!(
+                dist(left, paper) > 0.05,
+                "{spec:?} line_block={block}: 線の左に色が届いていない: {left:?}\n{}",
+                png.display()
+            );
+            right.push((dist(img.mean_rgb(146, 100, 160, 280), paper), png));
+        }
+        let ((blocked, png_on), (open, png_off)) = (&right[0], &right[1]);
+        assert!(
+            *blocked < 0.02,
+            "{spec:?}: 線の右まで色が越えた: {blocked}\n{}",
+            png_on.display()
+        );
+        assert!(
+            *open > 0.05,
+            "{spec:?}: 線が無くても色が右へ届かない(検査の配置が効いていない): {open}\n{}",
+            png_off.display()
+        );
+    }
+}
+
+// ---- 合成キャッシュ・下地・書き出し(レンダ格子) ----
+
+/// レンダ格子の検査に使う絵(座標は [`PORTRAIT`] 基準 × `scale`): 交差する斜めの帯を2枚乾かし、
+/// その上に濡れた横帯を置く。`extras` なら下の1枚を下地に統合し、鉛筆とペンの線も引く
+fn layered_scene(c: &mut HeadlessCanvas, scale: f32, extras: bool) {
+    let at = |p: [f32; 2]| [p[0] * scale, p[1] * scale];
+    for (channel, a, b) in [
+        (YELLOW, [30.0, 60.0], [220.0, 300.0]),
+        (BLUE, [220.0, 80.0], [40.0, 280.0]),
+    ] {
+        c.play(recording(vec![stroke(
+            WetTool::Paint,
+            channel,
+            at(a),
+            at(b),
+            0,
+        )]));
+        c.idle(120);
+        c.bake_dry().unwrap();
+    }
+    if extras {
+        c.merge_into_base(1).unwrap();
+    }
+    c.play(recording(vec![stroke(
+        WetTool::Paint,
+        SIENNA,
+        at([30.0, 320.0]),
+        at([226.0, 340.0]),
+        0,
+    )]));
+    c.idle(30);
+    if extras {
+        let pencil = line_params(&c.params, LineTarget::Pencil);
+        c.line_stroke(
+            LineTarget::Pencil,
+            &pencil,
+            &line_splats(&pencil, &[at([20.0, 30.0]), at([236.0, 140.0])], 0.8),
+        );
+        let pen = line_params(&c.params, LineTarget::Pen);
+        c.line_stroke(
+            LineTarget::Pen,
+            &pen,
+            &line_splats(
+                &pen,
+                &[at([40.0, 360.0]), at([128.0, 190.0]), at([216.0, 360.0])],
+                1.0,
+            ),
+        );
+    }
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(l: f32) -> f32 {
+    let l = l.clamp(0.0, 1.0);
+    if l <= 0.0031308 {
+        l * 12.92
+    } else {
+        1.055 * l.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// 画像をリニア光の面積平均で `width`×`height` へ縮小する(リニアの RGB、行連続)
+fn downscale_linear(img: &Image, width: u32, height: u32) -> Vec<[f32; 3]> {
+    let sx = img.width as f32 / width as f32;
+    let sy = img.height as f32 / height as f32;
+    // 縮小先の1区間 [i·s, (i+1)·s) に重なる元の画素とその重なり幅
+    let spans = |i: u32, s: f32| {
+        let (lo, hi) = (i as f32 * s, (i + 1) as f32 * s);
+        (lo.floor() as u32..hi.ceil() as u32)
+            .map(move |j| (j, hi.min(j as f32 + 1.0) - lo.max(j as f32)))
+    };
+    let mut out = Vec::with_capacity((width * height) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0.0f32; 3];
+            let mut area = 0.0;
+            for (py, wy) in spans(y, sy) {
+                for (px, wx) in spans(x, sx) {
+                    let rgb = img.rgb(px, py);
+                    for c in 0..3 {
+                        sum[c] += wx * wy * srgb_to_linear(rgb[c]);
+                    }
+                    area += wx * wy;
+                }
+            }
+            out.push(sum.map(|v| v / area));
+        }
+    }
+    out
+}
+
+/// リニアの RGB 2つを sRGB の 8bit 段数で比べた最大の差
+fn diff_255(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3)
+        .map(|c| ((linear_to_srgb(a[c]) - linear_to_srgb(b[c])) * 255.0).abs())
+        .fold(0.0, f32::max)
+}
+
+/// シミュのテクセルごとの「色がある」(display.wgsl の edge_aa_conc と同じ判定)を、湿レイヤーと
+/// 各乾燥レイヤーについて並べたもの。[層][テクセル]
+fn presence(state: &kasaneiro::gpu::WorkTextures, density: f32) -> Vec<Vec<bool>> {
+    let mark = |conc: &dyn Fn(usize) -> f32, n: usize| -> Vec<bool> {
+        (0..n).map(|i| density * conc(i) > 0.002).collect()
+    };
+    let n = state.wet[1].len() / 4;
+    let sum4 = |v: &[f32], i: usize| v[i * 4..i * 4 + 4].iter().map(|x| x.max(0.0)).sum::<f32>();
+    let mut layers = vec![mark(
+        &|i| {
+            (0..4)
+                .map(|c| (state.wet[1][i * 4 + c] + state.wet[2][i * 4 + c]).max(0.0))
+                .sum()
+        },
+        n,
+    )];
+    for dried in &state.dried {
+        layers.push(mark(&|i| sum4(dried, i), n));
+    }
+    layers
+}
+
+/// 書き出しはレンダ格子の寸法で、比 1 ではシミュ解像度のスナップショットと同じ画像になる
+#[test]
+fn export_image_matches_snapshot_at_scale_1() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        layered_scene(&mut c, 1.0, true);
+        let export = c.export_image().unwrap();
+        save(&export, &format!("export_x{}", spec.render_scale()));
+        assert_eq!(
+            [export.width, export.height],
+            [spec.render_width, spec.render_height]
+        );
+        assert_eq!(
+            export.rgba.len(),
+            (spec.render_width * spec.render_height * 4) as usize
+        );
+        if spec.render_scale() == 1.0 {
+            assert!(
+                export.rgba == c.snapshot().unwrap().rgba,
+                "比 1 の書き出しがスナップショットと違う"
+            );
+        }
+    }
+}
+
+/// レンダ格子 1.5 倍の書き出しは、シミュ格子へ縮小すると比 1 の描画と同じ見た目になる。
+/// 同じシミュ寸法で比だけ違う2枚に同じ絵を描き(湿レイヤー・乾いた層は同じになる)、
+/// - 色の有無が一様な領域: リニア光で面積平均してシミュ解像度へ縮小した値がテクセルごとに一致する
+/// - 縁をまたぐ 8×8 テクセルの窓: 窓の平均色が一致する(縁の位置が比でずれない)
+#[test]
+fn render_scale_downscales_to_same_look() {
+    let mut a = canvas_with(PORTRAIT);
+    let mut b = canvas_with(PORTRAIT_X15);
+    for c in [&mut a, &mut b] {
+        layered_scene(c, 1.0, false);
+        // 比べる間はシミュを止める(合成方式を変えるフレームで湿レイヤーが動かないように)
+        c.steps_per_frame = 0;
+    }
+    let (sa, sb) = (a.export_state().unwrap(), b.export_state().unwrap());
+    assert!(
+        sa.wet == sb.wet && sa.dried == sb.dried,
+        "シミュの状態がレンダ格子の比で変わった"
+    );
+    let layers = presence(&sa, a.params.pigment_density);
+    let (w, h) = (PORTRAIT.width, PORTRAIT.height);
+    // 5×5 近傍で全層の「色がある」が揃っているテクセル(縁の再構成が素通しになる)
+    let uniform = |x: u32, y: u32| {
+        layers.iter().all(|l| {
+            let v = l[(y * w + x) as usize];
+            (y.saturating_sub(2)..(y + 3).min(h)).all(|yy| {
+                (x.saturating_sub(2)..(x + 3).min(w)).all(|xx| l[(yy * w + xx) as usize] == v)
+            })
+        })
+    };
+
+    for mode in [0, 1] {
+        for c in [&mut a, &mut b] {
+            c.params.compose_mode = mode;
+            c.idle(1);
+        }
+        let (ia, ib) = (a.export_image().unwrap(), b.export_image().unwrap());
+        let png = save(&ib, &format!("render_scale_mode{mode}_x1.5"));
+        save(&ia, &format!("render_scale_mode{mode}_x1"));
+        let down = downscale_linear(&ib, w, h);
+        let lin = |x: u32, y: u32| ia.rgb(x, y).map(srgb_to_linear);
+
+        let mut inner = (0.0f32, 0usize);
+        for y in 0..h {
+            for x in 0..w {
+                if uniform(x, y) {
+                    inner.0 = inner.0.max(diff_255(lin(x, y), down[(y * w + x) as usize]));
+                    inner.1 += 1;
+                }
+            }
+        }
+
+        let mut edge = (0.0f32, 0usize);
+        for wy in 0..h / 8 {
+            for wx in 0..w / 8 {
+                let texels: Vec<(u32, u32)> = (wy * 8..wy * 8 + 8)
+                    .flat_map(|y| (wx * 8..wx * 8 + 8).map(move |x| (x, y)))
+                    .collect();
+                if texels.iter().all(|&(x, y)| uniform(x, y)) {
+                    continue;
+                }
+                let mean = |f: &dyn Fn(u32, u32) -> [f32; 3]| {
+                    let mut sum = [0.0f32; 3];
+                    for &(x, y) in &texels {
+                        let v = f(x, y);
+                        for c in 0..3 {
+                            sum[c] += v[c] / texels.len() as f32;
+                        }
+                    }
+                    sum
+                };
+                let d = diff_255(mean(&lin), mean(&|x, y| down[(y * w + x) as usize]));
+                edge.0 = edge.0.max(d);
+                edge.1 += 1;
+            }
+        }
+        println!(
+            "合成方式 {mode}: 一様な領域 {} テクセルの最大差 {:.2}/255、縁をまたぐ窓 {} 個の平均色の最大差 {:.2}/255",
+            inner.1, inner.0, edge.1, edge.0
+        );
+        assert!(inner.1 > 10_000 && edge.1 > 50, "検査する領域が少なすぎる");
+        assert!(
+            inner.0 <= 2.0,
+            "合成方式 {mode}: 一様な領域で比 1.5 の縮小が比 1 と違う(最大 {:.2}/255)\n{}",
+            inner.0,
+            png.display()
+        );
+        assert!(
+            edge.0 <= 3.0,
+            "合成方式 {mode}: 縁をまたぐ窓の平均色が比 1 と違う(最大 {:.2}/255)\n{}",
+            edge.0,
+            png.display()
+        );
+    }
+}
+
+/// 作品の往復(レンダ格子 1.5 倍、下地あり): 書き出して読み直した作品は同じ書き出し画像になる
+#[test]
+fn work_roundtrip_keeps_export_at_render_scale() {
+    let mut c = canvas_with(PORTRAIT_X15);
+    layered_scene(&mut c, 1.0, true);
+    c.steps_per_frame = 0;
+    c.idle(1);
+    let bytes = c.encode_work().unwrap();
+    let before = c.export_image().unwrap();
+
+    let mut d = canvas_with(PORTRAIT_X15);
+    d.load_work(&bytes).unwrap();
+    assert_eq!(d.layer_count(), 1);
+    d.steps_per_frame = 0;
+    d.idle(1); // 読んだパラメータで合成キャッシュを焼く
+    let after = d.export_image().unwrap();
+    let png = save(&after, "work_roundtrip_x1.5");
+    assert!(
+        before.rgba == after.rgba,
+        "読み直した作品の書き出しが違う\n{}",
+        png.display()
+    );
+    // 仕様の違うキャンバスには読まない
+    let mut other = canvas_with(PORTRAIT);
+    assert!(other.load_work(&bytes).is_err());
+}
+
+/// A4 縦の書き出し: レンダ格子 2496×3528 で、PNG に約 302dpi の解像度が書かれる。
+/// 乾いた層・下地・湿レイヤー・線画を含む絵を target/tmp/e2e/a4_export.png に残す(目で縁と線を見る用)
+#[test]
+fn a4_export_has_print_size_and_resolution() {
+    let spec = paint_core::sim::CANVAS_PRESETS
+        .iter()
+        .find(|p| p.name == "A4 縦")
+        .unwrap()
+        .spec;
+    let mut c = canvas_with(spec);
+    c.params.brush_radius *= 3.0;
+    c.params.pen_radius *= 3.0;
+    c.params.pencil_radius *= 3.0;
+    layered_scene(&mut c, 6.5, true);
+    let img = c.export_image().unwrap();
+    assert_eq!([img.width, img.height], [2496, 3528]);
+    let ppm = paint_core::sim::print_pixels_per_meter(&spec);
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("e2e")
+        .join("a4_export.png");
+    img.save_png_at(&path, ppm).unwrap();
+    println!("{}", path.display());
+
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));
+    let reader = decoder.read_info().unwrap();
+    let info = reader.info();
+    assert_eq!([info.width, info.height], [2496, 3528]);
+    let dims = info.pixel_dims.expect("pHYs がない");
+    assert_eq!(dims.unit, png::Unit::Meter);
+    let dpi = dims.xppu as f32 * 0.0254;
+    assert!(
+        (301.0..303.0).contains(&dpi) && dims.xppu == dims.yppu,
+        "{dims:?}"
+    );
 }

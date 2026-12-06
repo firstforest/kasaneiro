@@ -12,8 +12,7 @@
 //! (docs/design.md §3.8 の「保存の境界を1モジュールに閉じる」)。
 
 use crate::gpu::{BASE_SLICES, MAX_LAYERS, WorkTextures};
-use paint_core::sim::CANVAS_SIZES;
-use paint_core::sim::SimParams;
+use paint_core::sim::{CanvasSpec, SimParams};
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -42,8 +41,19 @@ fn unit_density() -> f32 {
 /// ファイル先頭のメタ情報(JSON)。生 f32 ブロブの並びを解釈するための寸法も持つ
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 struct WorkMeta {
-    /// 保存時のキャンバス1辺。読込時は app がこのサイズでキャンバスを作り直して復元する(M8)
-    canvas_size: u32,
+    /// 保存時のキャンバスの格子寸法(CanvasSpec の4値)。読込時は app がこの仕様でキャンバスを
+    /// 作り直して復元する。欄がない作品は canvas_size から読む
+    #[serde(default)]
+    width: u32,
+    #[serde(default)]
+    height: u32,
+    #[serde(default)]
+    render_width: u32,
+    #[serde(default)]
+    render_height: u32,
+    /// 寸法を1辺だけで持つ作品の欄。width がないときに正方形・比 1 として読む
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    canvas_size: Option<u32>,
     /// 乾燥レイヤーのスライス数(生ブロブの個数を決める)
     layer_count: u32,
     params: SimParams,
@@ -59,12 +69,27 @@ struct WorkMeta {
     has_base: bool,
 }
 
+impl WorkMeta {
+    /// メタが記すキャンバスの仕様(検査前)
+    fn spec(&self) -> CanvasSpec {
+        match self.canvas_size {
+            Some(size) if self.width == 0 => CanvasSpec::square(size),
+            _ => CanvasSpec {
+                width: self.width,
+                height: self.height,
+                render_width: self.render_width,
+                render_height: self.render_height,
+            },
+        }
+    }
+}
+
 /// 1作品分の全状態(メタ + GPU テクスチャの生データ)。
 /// app が GpuCanvas から集めて save に渡す / load が返して app が復元する
 pub struct WorkFile {
-    /// キャンバス1辺(M8)。保存時のサイズがブロブの寸法を決め、読込時は app が
-    /// このサイズでキャンバスを作り直してから復元する
-    pub canvas_size: u32,
+    /// キャンバスの格子寸法。保存時の仕様がブロブの寸法を決め、読込時は app が
+    /// この仕様でキャンバスを作り直してから復元する
+    pub canvas: CanvasSpec,
     pub params: SimParams,
     pub palette: Palette,
     pub layers: Vec<StoredLayer>,
@@ -104,7 +129,11 @@ pub fn load(name: &str) -> Result<WorkFile, String> {
 /// WorkFile → バイト列。MAGIC + メタ長 + メタ JSON + 生 f32 ブロブ(固定順)
 pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     let meta = WorkMeta {
-        canvas_size: work.canvas_size,
+        width: work.canvas.width,
+        height: work.canvas.height,
+        render_width: work.canvas.render_width,
+        render_height: work.canvas.render_height,
+        canvas_size: None,
         layer_count: work.textures.dried.len() as u32,
         params: work.params,
         palette: work.palette.clone(),
@@ -135,8 +164,8 @@ pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// バイト列 → WorkFile。ブロブの並びはメタの canvas_size / layer_count から決まる
-fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
+/// バイト列 → WorkFile。ブロブの並びはメタのキャンバス寸法 / layer_count から決まる
+pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     let mut cur = 0usize;
     if bytes.len() < 8 || &bytes[0..4] != MAGIC {
         return Err("識別子が一致しません(作品ファイルではありません)".to_owned());
@@ -152,13 +181,10 @@ fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
         serde_json::from_slice(&bytes[cur..meta_end]).map_err(|e| e.to_string())?;
     cur = meta_end;
 
-    // 選択肢にないサイズは不正データ扱い(壊れたメタで巨大確保に走らないための検査。M8)
-    if !CANVAS_SIZES.contains(&meta.canvas_size) {
-        return Err(format!(
-            "未対応のキャンバスサイズです(保存={} / 選択肢={CANVAS_SIZES:?})",
-            meta.canvas_size
-        ));
-    }
+    // GPU 資源を作れない仕様は不正データ扱い(壊れたメタで巨大確保に走らないための検査)。
+    // 選択肢(CANVAS_PRESETS)とは照合しない
+    let canvas = meta.spec();
+    canvas.validate()?;
     // 乾燥レイヤーは GPU 側のスライス数(MAX_LAYERS)まで。レイヤー構成は層数と 1:1 で、
     // 各 slot はスライス番号として層数未満
     if meta.layer_count as usize > MAX_LAYERS {
@@ -196,7 +222,7 @@ fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
         ));
     }
 
-    let texels = (meta.canvas_size * meta.canvas_size) as usize;
+    let texels = canvas.texels();
     let rgba = texels * 4;
     let latent_len = crate::gpu::LATENT_TOTAL * 4;
 
@@ -209,14 +235,17 @@ fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     for _ in 0..meta.layer_count {
         dried.push(take_f32(bytes, &mut cur, rgba)?);
     }
+    // 線画はレンダ格子
+    let line_len = canvas.render_texels();
     let lines = [
-        take_f32(bytes, &mut cur, texels)?,
-        take_f32(bytes, &mut cur, texels)?,
-        take_f32(bytes, &mut cur, texels)?,
+        take_f32(bytes, &mut cur, line_len)?,
+        take_f32(bytes, &mut cur, line_len)?,
+        take_f32(bytes, &mut cur, line_len)?,
     ];
     let latents = take_f32(bytes, &mut cur, latent_len)?;
+    // 下地もレンダ格子
     let base = if meta.has_base {
-        Some(take_u16(bytes, &mut cur, BASE_SLICES * rgba)?)
+        Some(take_u16(bytes, &mut cur, BASE_SLICES * line_len * 4)?)
     } else {
         None
     };
@@ -228,7 +257,7 @@ fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     }
 
     Ok(WorkFile {
-        canvas_size: meta.canvas_size,
+        canvas,
         params: meta.params,
         palette: meta.palette,
         layers: meta.layers,
@@ -278,11 +307,21 @@ mod tests {
 
     /// 実寸のダミーデータで encode → decode の往復を検査(形式・ブロブ順の回帰チェック)。
     /// 値はインデックス由来の決定論値にして、並びの取り違えも検出できるようにする。
-    /// M8: サイズ可変化に伴い、既定以外のキャンバスサイズでも往復できることを検査する
+    /// 正方形・長方形・レンダ格子が比 1 でない仕様のどれでも往復できることを検査する
     #[test]
     fn roundtrip() {
-        for canvas_size in [512u32, 1024] {
-            let texels = (canvas_size * canvas_size) as usize;
+        let specs = [
+            CanvasSpec::square(512),
+            CanvasSpec::same_grid(256, 384),
+            CanvasSpec {
+                width: 256,
+                height: 384,
+                render_width: 384,
+                render_height: 576,
+            },
+        ];
+        for canvas in specs {
+            let texels = canvas.texels();
             let ramp = |base: f32, n: usize| -> Vec<f32> {
                 (0..n).map(|i| base + i as f32 * 1e-4).collect()
             };
@@ -293,15 +332,23 @@ mod tests {
                     ramp(3.0, texels * 4),
                 ],
                 dried: vec![ramp(4.0, texels * 4), ramp(5.0, texels * 4)],
-                lines: [ramp(6.0, texels), ramp(7.0, texels), ramp(8.0, texels)],
+                lines: [
+                    ramp(6.0, canvas.render_texels()),
+                    ramp(7.0, canvas.render_texels()),
+                    ramp(8.0, canvas.render_texels()),
+                ],
                 latents: ramp(9.0, crate::gpu::LATENT_TOTAL * 4),
-                base: Some((0..BASE_SLICES * texels * 4).map(|i| i as u16).collect()),
+                base: Some(
+                    (0..BASE_SLICES * canvas.render_texels() * 4)
+                        .map(|i| i as u16)
+                        .collect(),
+                ),
             };
             // M5h: レイヤーごとパレット(index = slot)。1枚目だけ色を変えて取り違えも検出する
             let mut recorded = Palette::default_palette();
             recorded.pigments[0].rgb = [1, 2, 3];
             let work = WorkFile {
-                canvas_size,
+                canvas,
                 params: SimParams {
                     brush_radius: 12.5,
                     ..Default::default()
@@ -325,7 +372,7 @@ mod tests {
 
             let bytes = encode(&work).unwrap();
             let back = decode(&bytes).unwrap();
-            assert_eq!(back.canvas_size, canvas_size);
+            assert_eq!(back.canvas, canvas);
             assert_eq!(back.params, work.params);
             assert_eq!(back.palette, work.palette);
             assert_eq!(back.layers, work.layers);
@@ -340,7 +387,11 @@ mod tests {
     #[test]
     fn rejects_layer_palette_count_mismatch() {
         let meta = serde_json::to_vec(&WorkMeta {
-            canvas_size: 512,
+            width: 512,
+            height: 512,
+            render_width: 512,
+            render_height: 512,
+            canvas_size: None,
             layer_count: 2,
             params: SimParams::default(),
             palette: Palette::default_palette(),
@@ -397,7 +448,11 @@ mod tests {
     #[test]
     fn rejects_bad_layer_layout() {
         let layered = |layer_count: u32, slots: &[u32]| WorkMeta {
-            canvas_size: 512,
+            width: 512,
+            height: 512,
+            render_width: 512,
+            render_height: 512,
+            canvas_size: None,
             layer_count,
             params: SimParams::default(),
             palette: Palette::default_palette(),
@@ -426,7 +481,7 @@ mod tests {
     fn reads_meta_without_base_field() {
         let texels = 512 * 512;
         let work = WorkFile {
-            canvas_size: 512,
+            canvas: CanvasSpec::square(512),
             params: SimParams::default(),
             palette: Palette::default_palette(),
             layers: Vec::new(),
@@ -465,7 +520,7 @@ mod tests {
     fn rejects_trailing_bytes() {
         let texels = 512 * 512;
         let work = WorkFile {
-            canvas_size: 512,
+            canvas: CanvasSpec::square(512),
             params: SimParams::default(),
             palette: Palette::default_palette(),
             layers: Vec::new(),
@@ -488,33 +543,78 @@ mod tests {
         expect_err(&bytes, "余分なデータ");
     }
 
-    /// 壊れたデータ(識別子違い・サイズ不足・未対応キャンバスサイズ)は Err になること
+    /// 壊れたデータ(識別子違い・サイズ不足)は Err になること
     #[test]
     fn rejects_garbage() {
         assert!(decode(b"not a work file").is_err());
         assert!(decode(&[]).is_err());
-        // 未対応サイズのメタは巨大確保に進まず拒否される(M8)
-        let meta = serde_json::to_vec(&WorkMeta {
-            canvas_size: 123_456,
+    }
+
+    /// GPU 資源を作れない仕様(上限超え・整列しない幅・縦横比の食い違い)のメタは
+    /// 巨大確保に進まず拒否される
+    #[test]
+    fn rejects_invalid_canvas_spec() {
+        let with = |width: u32, height: u32, render_width: u32, render_height: u32| WorkMeta {
+            width,
+            height,
+            render_width,
+            render_height,
+            canvas_size: None,
             layer_count: 0,
             params: SimParams::default(),
             palette: Palette::default_palette(),
             layers: Vec::new(),
             layer_palettes: Vec::new(),
             has_base: false,
-        })
-        .unwrap();
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&(meta.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&meta);
-        // WorkFile は巨大バッファ持ちで Debug 未実装のため unwrap_err でなく match で検査
-        match decode(&bytes) {
-            Err(e) => assert!(
-                e.contains("キャンバスサイズ"),
-                "サイズ検査で拒否されるはず: {e}"
-            ),
-            Ok(_) => panic!("未対応サイズが受理されました"),
+        };
+        expect_err(&meta_only(&with(123_456, 512, 123_456, 512)), "上限");
+        expect_err(&meta_only(&with(520, 512, 520, 512)), "倍数");
+        expect_err(&meta_only(&with(256, 384, 384, 512)), "縦横比");
+        expect_err(&meta_only(&with(0, 0, 0, 0)), "0 です");
+        let old_bad = WorkMeta {
+            canvas_size: Some(123_456),
+            ..with(0, 0, 0, 0)
+        };
+        expect_err(&meta_only(&old_bad), "上限");
+    }
+
+    /// 寸法を1辺(canvas_size)だけで持つメタは正方形・比 1 として読めること
+    #[test]
+    fn reads_square_canvas_size_meta() {
+        let texels = 512 * 512;
+        let work = WorkFile {
+            canvas: CanvasSpec::square(512),
+            params: SimParams::default(),
+            palette: Palette::default_palette(),
+            layers: Vec::new(),
+            layer_palettes: Vec::new(),
+            textures: WorkTextures {
+                wet: [
+                    vec![0.0; texels * 4],
+                    vec![0.0; texels * 4],
+                    vec![0.0; texels * 4],
+                ],
+                dried: Vec::new(),
+                lines: [vec![0.0; texels], vec![0.0; texels], vec![0.0; texels]],
+                latents: vec![0.0; crate::gpu::LATENT_TOTAL * 4],
+                base: None,
+            },
+        };
+        let bytes = encode(&work).unwrap();
+        let meta_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let mut meta: serde_json::Value = serde_json::from_slice(&bytes[8..8 + meta_len]).unwrap();
+        let obj = meta.as_object_mut().unwrap();
+        for key in ["width", "height", "render_width", "render_height"] {
+            obj.remove(key).expect("寸法の欄がある");
         }
+        obj.insert("canvas_size".to_owned(), 512.into());
+        let meta = serde_json::to_vec(&meta).unwrap();
+        let mut old = Vec::new();
+        old.extend_from_slice(MAGIC);
+        old.extend_from_slice(&(meta.len() as u32).to_le_bytes());
+        old.extend_from_slice(&meta);
+        old.extend_from_slice(&bytes[8 + meta_len..]);
+        let back = decode(&old).unwrap();
+        assert_eq!(back.canvas, CanvasSpec::square(512));
     }
 }

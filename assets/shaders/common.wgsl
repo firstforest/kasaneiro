@@ -12,8 +12,9 @@
 //   9 = 顔料個性(M3): array<vec4f, 4>、各 vec4 = (密度 ρ, ステイニング ω, 粒状感 γ, 粒の細かさ μ)。
 //       パレット編集で書き替わる uniform(crates/pigment の physics_uniform)。
 //       splat(ω/γ)/ transfer(ρ/ω/γ)/ diffuse(μ=分離色のチャンネル別拡散)が読む
-//   10 = 清書ペンの線画テクスチャ(M4.5b、r32float、read only)。ペン濃度から透水率を出して
-//        velocity(速度場・にじみ拡張)/ diffuse(拡散流束)が水の境界として使う。線画パスが書く
+//   10 = 清書ペンの線画テクスチャ(M4.5b、r32float、read only、レンダ格子)。ペン濃度から透水率を出して
+//        velocity(速度場・にじみ拡張)/ diffuse(拡散流束)が水の境界として使う。線画パスが書く。
+//        シミュのテクセルからは line_coverage(足跡の面積平均)で読む
 //   11 = アクティブタイルの状態(M6)
 //   12 = 塗る筆の中身(Brush、穂先と腹の2室、read_write)。splat が穂先を読んで受け渡しを決め、
 //        brush.wgsl がフレームの最後に更新する
@@ -100,14 +101,33 @@ struct SimParams {
 // tilescan がタイルごとに濡れ/ブラシ有無を判定し、tiledilate が1タイル分ふくらませて
 // タイルの状態(binding 11 = array<u32>。TILE_COLD / TILE_COPY / TILE_ACTIVE)を作る。
 // 各シミュパスは ACTIVE だけ計算し、COPY は素通しでコピー、COLD は何も書かない。
-// TILE_SIZE(1タイルの1辺テクセル数)・TILES_PER_SIDE(キャンバス1辺のタイル数。M8 で
-// キャンバスサイズ依存)をはじめ Rust と共有する定数(MAX_LAYERS / LATENT_TOTAL など)は、
+// TILE_SIZE(1タイルの1辺テクセル数)・TILES_X / TILES_Y(キャンバスの横・縦のタイル数。キャンバスの
+// 仕様に依存)・RENDER_SCALE(レンダ格子 ÷ シミュ格子)をはじめ Rust と共有する定数(MAX_LAYERS / LATENT_TOTAL など)は、
 // このファイルではなく Rust 側(src/gpu/prelude.rs の shader_prelude)が const として生成し、
 // 本ファイルのさらに前に連結する。
 
 // テクセル座標 → タイルの線形 index(active 配列の添字)
 fn tile_index_of(p: vec2u) -> u32 {
-    return (p.y / TILE_SIZE) * TILES_PER_SIDE + (p.x / TILE_SIZE);
+    return (p.y / TILE_SIZE) * TILES_X + (p.x / TILE_SIZE);
+}
+
+// レンダ格子の線画テクスチャ t を、シミュのテクセル ip の足跡 [ip, ip+1) × RENDER_SCALE で面積平均した値。
+// 比 1 では ip の画素そのもの。比が整数でなければ足跡の端の画素は重なった割合だけ効く
+fn line_coverage(t: texture_2d<f32>, ip: vec2i) -> f32 {
+    let lo = vec2f(ip) * RENDER_SCALE;
+    let hi = lo + vec2f(RENDER_SCALE);
+    let i0 = vec2i(floor(lo));
+    let i1 = vec2i(ceil(hi)) - 1;
+    let last = vec2i(textureDimensions(t)) - 1;
+    var sum = 0.0;
+    for (var y = i0.y; y <= i1.y; y++) {
+        let wy = min(hi.y, f32(y + 1)) - max(lo.y, f32(y));
+        for (var x = i0.x; x <= i1.x; x++) {
+            let wx = min(hi.x, f32(x + 1)) - max(lo.x, f32(x));
+            sum += wx * wy * textureLoad(t, clamp(vec2i(x, y), vec2i(0), last), 0).r;
+        }
+    }
+    return sum / (RENDER_SCALE * RENDER_SCALE);
 }
 
 // 筆圧 0..1 → 応答カーブ γ を通した補間係数(M1.5)。
@@ -130,7 +150,7 @@ struct SplatBuffer {
     count: u32,        // splat 数(splat / linesplat が読む)
     fluid_count: u32,  // 流体へ流す splat 数(tilescan が読む。線画ツールのフレームは 0)
     brush_dt: f32,     // brush.wgsl が腹から穂先へ補充する時間(秒。前回の brush パスからの経過)
-    _pad: u32,
+    line_origin: u32,  // 線画パスの dispatch 原点(レンダ格子の 8×8 workgroup 単位。下位 16bit = x / 上位 16bit = y)
     splats: array<Splat>,
 };
 

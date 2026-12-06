@@ -9,7 +9,7 @@ use crate::headless::HeadlessCanvas;
 use crate::replay::{Player, Recording};
 use eframe::egui_wgpu::wgpu;
 use paint_core::load::BrushFrame;
-use paint_core::sim::SimParams;
+use paint_core::sim::{CanvasSpec, SimParams};
 use pigment::Palette;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,10 +27,10 @@ pub const TAIL_FRAMES: u32 = 2 * VIDEO_FPS;
 /// ffmpeg の実行ファイルを上書き指定する環境変数
 pub const FFMPEG_ENV: &str = "KASANEIRO_FFMPEG";
 
-/// 書き出しの条件。キャンバスサイズ・パラメータは書き出し開始時のアプリの値を写す
+/// 書き出しの条件。キャンバスの寸法・パラメータは書き出し開始時のアプリの値を写す
 #[derive(Clone)]
 pub struct VideoSettings {
-    pub size: u32,
+    pub canvas: CanvasSpec,
     pub params: SimParams,
     pub steps_per_frame: u32,
     pub fps: u32,
@@ -90,7 +90,8 @@ pub fn encode(
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
     }
-    let mut ffmpeg = Ffmpeg::spawn(canvas.size(), settings.fps, path)?;
+    let spec = canvas.spec();
+    let mut ffmpeg = Ffmpeg::spawn(spec.width, spec.height, settings.fps, path)?;
     let mut player = Some(Player::new(recording));
     let mut tail = 0;
     let result = (|| {
@@ -134,12 +135,12 @@ struct Ffmpeg {
 }
 
 impl Ffmpeg {
-    fn spawn(size: u32, fps: u32, path: &Path) -> Result<Self, String> {
+    fn spawn(width: u32, height: u32, fps: u32, path: &Path) -> Result<Self, String> {
         let exe = ffmpeg_path();
         let mut cmd = Command::new(&exe);
         cmd.args(["-hide_banner", "-loglevel", "error", "-y"])
             .args(["-f", "rawvideo", "-pix_fmt", "rgba"])
-            .args(["-s", &format!("{size}x{size}")])
+            .args(["-s", &format!("{width}x{height}")])
             .args(["-framerate", &fps.to_string()])
             .args(["-i", "-"])
             .args(["-c:v", "libx264", "-preset", "medium", "-crf", "18"])
@@ -247,7 +248,7 @@ impl VideoJob {
         let shared = Arc::clone(&progress);
         let out = path.clone();
         let handle = std::thread::spawn(move || {
-            let mut canvas = HeadlessCanvas::new(device, queue, settings.size)?;
+            let mut canvas = HeadlessCanvas::new(device, queue, settings.canvas)?;
             canvas.params = settings.params;
             canvas.steps_per_frame = settings.steps_per_frame;
             canvas.set_palette(palette);

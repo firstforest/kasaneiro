@@ -19,14 +19,17 @@
 @group(0) @binding(8) var paper_tex: texture_2d<f32>;
 // 顔料個性: [i] = (密度 ρ, ステイニング ω, 粒状感 γ, 粒の細かさ μ)。ここでは γ と μ を読む
 @group(0) @binding(9) var<uniform> pigment: array<vec4f, 4>;
-// 清書ペンの線画(M4.5b): 隣接流束の透水率境界。ペン線を挟む2セル間は顔料が拡散しにくい
+// 清書ペンの線画(M4.5b、レンダ格子): 隣接流束の透水率境界。ペン線を挟む2セル間は顔料が拡散しにくい
 @group(0) @binding(10) var pen_line_tex: texture_2d<f32>;
 // アクティブタイル(M6): タイルの状態(TILE_COLD / TILE_COPY / TILE_ACTIVE。tiledilate.wgsl 参照)
 @group(0) @binding(11) var<storage, read> tile_active: array<u32>;
 
-// ペン線を挟んだ透水率(M4.5b): 両隣のどちらかにペン線があれば流束を絞る
+// ペン線を挟んだ透水率(M4.5b): 両隣のどちらかにペン線があれば流束を絞る。効きが 0 なら線画を読まない
 fn edge_perm(here: f32, at: vec2i) -> f32 {
-    let there = textureLoad(pen_line_tex, clamp(at, vec2i(0), vec2i(textureDimensions(pen_line_tex)) - 1), 0).r;
+    if (params.line_block <= 0.0) {
+        return 1.0;
+    }
+    let there = line_coverage(pen_line_tex, clamp(at, vec2i(0), vec2i(textureDimensions(src_water)) - 1));
     return clamp(1.0 - params.line_block * max(here, there), 0.0, 1.0);
 }
 
@@ -128,7 +131,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let n_u = load_clamped(src_water, ip + vec2i(0, -1));
     let n_d = load_clamped(src_water, ip + vec2i(0, 1));
     // 透水率(M4.5b): 自セルのペン濃度と各隣接の max で流束を絞る(線を挟むと拡散しない)
-    let pen_c = textureLoad(pen_line_tex, ip, 0).r;
+    var pen_c = 0.0;
+    if (params.line_block > 0.0) {
+        pen_c = line_coverage(pen_line_tex, ip);
+    }
     let gran = vec4f(pigment[0].z, pigment[1].z, pigment[2].z, pigment[3].z);
     let phi_c = potential(ip, gran);
     var flux = vec4f(0.0);

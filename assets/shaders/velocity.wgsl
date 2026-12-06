@@ -15,7 +15,7 @@
 @group(0) @binding(6) var<uniform> params: SimParams;
 @group(0) @binding(7) var<storage, read> splat_buf: SplatBuffer;
 @group(0) @binding(8) var paper_tex: texture_2d<f32>;
-// 清書ペンの線画(M4.5b): 透水率 perm = 1 − line_block×ペン濃度 の境界。速度場とにじみ拡張に効く
+// 清書ペンの線画(M4.5b、レンダ格子): 透水率 perm = 1 − line_block×ペン濃度 の境界。速度場とにじみ拡張に効く
 @group(0) @binding(10) var pen_line_tex: texture_2d<f32>;
 // アクティブタイル(M6): タイルの状態(TILE_COLD / TILE_COPY / TILE_ACTIVE。tiledilate.wgsl 参照)
 @group(0) @binding(11) var<storage, read> tile_active: array<u32>;
@@ -47,8 +47,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     let ip = vec2i(gid.xy);
     let cell = textureLoad(src_water, ip, 0);
-    // 透水率(M4.5b): ペン線が濃いほど 0 に近づき、水の動きを止める
-    let perm = clamp(1.0 - params.line_block * textureLoad(pen_line_tex, ip, 0).r, 0.0, 1.0);
+    // 透水率(M4.5b): ペン線が濃いほど 0 に近づき、水の動きを止める。効きが 0 なら線画を読まない
+    var perm = 1.0;
+    if (params.line_block > 0.0) {
+        perm = clamp(1.0 - params.line_block * line_coverage(pen_line_tex, ip), 0.0, 1.0);
+    }
 
     // 顔料は素通し(ping-pong のため必ず書く)
     textureStore(dst_susp, ip, textureLoad(src_susp, ip, 0));

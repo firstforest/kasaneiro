@@ -14,7 +14,7 @@
 //! 刻み番号は記録([`Recorder`])の刻みと同じなので、ログの行と `strokes.json` の点を突き合わせられる。
 
 use crate::replay::{Recorder, StoredRecording};
-use paint_core::sim::SimParams;
+use paint_core::sim::{CanvasSpec, DEFAULT_CANVAS, SimParams};
 use pigment::Palette;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -104,11 +104,34 @@ impl Write for Tee {
 }
 
 /// 記録全体の情報。再生は `strokes.json` を流した後、`frames` まで何も描かずに進めると終了時と同じ時点になる
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "SessionFile")]
 pub struct Session {
     /// 起動から終了までの刻み数(記録の刻みと同じ数え方)
     pub frames: u32,
-    pub canvas_size: u32,
+    pub canvas: CanvasSpec,
+}
+
+/// session.json の読み込み形。寸法が1辺(`canvas_size`)だけのものは正方形・比 1 として読む
+#[derive(serde::Deserialize)]
+struct SessionFile {
+    frames: u32,
+    #[serde(default)]
+    canvas: Option<CanvasSpec>,
+    #[serde(default)]
+    canvas_size: Option<u32>,
+}
+
+impl From<SessionFile> for Session {
+    fn from(f: SessionFile) -> Self {
+        Self {
+            frames: f.frames,
+            canvas: f
+                .canvas
+                .or(f.canvas_size.map(CanvasSpec::square))
+                .unwrap_or(DEFAULT_CANVAS),
+        }
+    }
 }
 
 /// 終了時の書き出しの進み具合
@@ -226,7 +249,7 @@ impl Capture {
         &mut self,
         params: &SimParams,
         palette: &Palette,
-        canvas_size: u32,
+        canvas: CanvasSpec,
         canvas_png: Result<Vec<u8>, String>,
         work: Result<Vec<u8>, String>,
     ) {
@@ -261,14 +284,14 @@ impl Capture {
             &self.dir.join("session.json"),
             &Session {
                 frames: self.frame,
-                canvas_size,
+                canvas,
             },
         );
         match canvas_png {
             Ok(data) => save_png(
                 &self.dir.join("canvas.png"),
-                canvas_size,
-                canvas_size,
+                canvas.width,
+                canvas.height,
                 &data,
             ),
             Err(e) => log::warn!("キャンバスの PNG を書き出せません: {e}"),

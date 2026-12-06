@@ -8,7 +8,7 @@
 // dirty=1 を残し、次にシミュが進むフレームで計算しなければ TILE_COPY として全パスでコピーされ揃う。
 // このパスはシミュが少なくとも1パス進むフレームにだけ走る(gpu/callback.rs)ので、
 // 「今フレーム計算するタイル = 今フレームの終わりに食い違うタイル」がそのまま次の dirty になる。
-// 先頭に common.wgsl が連結される(TILES_PER_SIDE / TILE_COLD / TILE_COPY / TILE_ACTIVE)。
+// 先頭に common.wgsl が連結される(TILES_X / TILES_Y / TILE_COLD / TILE_COPY / TILE_ACTIVE)。
 
 @group(0) @binding(0) var<storage, read> raw_active: array<u32>;
 @group(0) @binding(1) var<storage, read_write> active_out: array<u32>;
@@ -18,7 +18,7 @@
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-    if (gid.x >= TILES_PER_SIDE || gid.y >= TILES_PER_SIDE) {
+    if (gid.x >= TILES_X || gid.y >= TILES_Y) {
         return;
     }
     var a = 0u;
@@ -26,15 +26,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         for (var dx = -1; dx <= 1; dx++) {
             let nx = i32(gid.x) + dx;
             let ny = i32(gid.y) + dy;
-            if (nx < 0 || ny < 0 || nx >= i32(TILES_PER_SIDE) || ny >= i32(TILES_PER_SIDE)) {
+            if (nx < 0 || ny < 0 || nx >= i32(TILES_X) || ny >= i32(TILES_Y)) {
                 continue;
             }
-            if (raw_active[u32(ny) * TILES_PER_SIDE + u32(nx)] != 0u) {
+            if (raw_active[u32(ny) * TILES_X + u32(nx)] != 0u) {
                 a = 1u;
             }
         }
     }
-    let idx = gid.y * TILES_PER_SIDE + gid.x;
+    let idx = gid.y * TILES_X + gid.x;
     if (a != 0u) {
         active_out[idx] = TILE_ACTIVE;
     } else if (dirty[idx] != 0u) {

@@ -157,7 +157,7 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `compose_mode` | 1 | 切替ボタン | レイヤー合成: 0=multiply(乗算。重ねるほど暗い安価な近似)/ 1=KM(Kubelka-Munk の R/T 光学合成。薄い層ほど下が透けるグレーズ) |
 | `display_mode` | 0 | コンボボックス | デバッグ表示(H4): 0=通常 / 1=水量ヒートマップ / 2=速度場(色相=方向)/ 3=湿りオーバーレイ(濡れ=青)/ 4=浮遊顔料 / 5=沈着顔料 / 6=紙ハイト(白=山)/ 7=アクティブタイル(計算中=緑、§10.5) |
 | `display_gain` | 1.0 | 0.1〜10 | デバッグ表示の輝度スケール |
-| `edge_aa` | 1.0 | 0〜1 | 色の縁のアンチエイリアス: 「色がある/ない」(`pigment_density`×総濃度 > 0.002)を3×3のテント重みでならした場 B と、その Sobel 勾配 g から、縁のテクセルの覆い `cov = clamp((B−0.5)/g + 0.5, 0, 1)` を出す。色のあるテクセルは濃度×cov、色のないテクセルは隣の色のあるテクセルの濃度×cov。この値で効きを補間する(0 = 階段のまま)。湿レイヤーは表示時、乾いた層は焼き込み時に掛ける |
+| `edge_aa` | 1.0 | 0〜1 | 色の縁のアンチエイリアス: 「色がある/ない」(`pigment_density`×総濃度 > 0.002)を3×3のテント重みでならした場 B と、その Sobel 勾配 g から、縁のテクセルの覆い `cov = clamp((B−0.5)/g + 0.5, 0, 1)` を出す。色のあるテクセルは濃度×cov、色のないテクセルは隣の色のあるテクセルの濃度×cov。この値で効きを補間する(0 = 階段のまま)。湿レイヤーは表示時、乾いた層は合成キャッシュを焼くときに層ごとに掛ける(乾いた層のデータは階段の縁のまま) |
 
 ## 9. 顔料個性 ρ/ω/γ/μ(M3、[crates/pigment/src/lib.rs](../crates/pigment/src/lib.rs))
 
@@ -195,13 +195,13 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 | `pencil_eraser_radius` | 16.0 | 1〜64 px | 鉛筆レイヤーの消しゴムの半径。描く太さ(`pencil_radius`)とは別に持つ。消しゴム中は「太さ」スライダーが「消しゴムの太さ」になってこれを動かす(Ctrl+Alt+ドラッグも同じ) |
 | `pencil_strength` | 0.7 | 0〜1 | 鉛筆のインク濃度の基準(筆圧で変調) |
 | `pencil_gran` | 0.5 | 0〜1 | 鉛筆の粒状感: 紙ハイトでインク濃度を変調する度合い(0=一様 / 1=山に強く乗る) |
-| `pen_radius` | 4.0 | 1〜64 px | ペンの半径。水ブラシ(`brush_radius`)とは独立。実効半径 = `pen_radius × mix(1, 筆圧^γ, pressure_radius)`。0.7px を下回る分は太さの代わりに濃さを落とす |
-| `pen_eraser_radius` | 10.0 | 1〜64 px | 清書ペンレイヤーの消しゴムの半径。描く太さ(`pen_radius`)とは別に持つ。消しゴムの形はペンと同じ(筆圧→太さ・縁 1px) |
+| `pen_radius` | 4.0 | 1〜64 px | ペンの半径(シミュのテクセル単位)。水ブラシ(`brush_radius`)とは独立。実効半径 = `pen_radius × mix(1, 筆圧^γ, pressure_radius)`。縁の遷移帯は線画の1画素で、実効半径が線画の 0.7 画素(= 0.7 / `RENDER_SCALE` テクセル)を下回る分は太さの代わりに濃さを落とす |
+| `pen_eraser_radius` | 10.0 | 1〜64 px | 清書ペンレイヤーの消しゴムの半径。描く太さ(`pen_radius`)とは別に持つ。消しゴムの形はペンと同じ(筆圧→太さ・縁は線画の1画素) |
 | `pen_strength` | 0.75 | 0〜1 | ペン1本の濃さ。別のストロークを重ねた所は `下地 + pen_strength×(1 − 下地)` で濃くなる(2本で 0.94)。1本の中の往復では濃くならない |
 | `pen_smooth` | 0.5 | 0〜1 | 清書ペンの手ぶれ補正(ゆっくり描くときの強さ)。速度 0 では、入力点ごとに平滑化した位置と筆圧が入力へ `a₀ = 1 − 0.9×pen_smooth` の割合で近づく(0 = 平滑化なし。入力点の間の曲線補間は常に掛かる)。離すと終点まで追いつく。CPU 側(`LineSmoother`)だけが使い、シェーダーは読まない |
 | `pen_smooth_speed` | 0.3 | 0〜1 | 速く描くほど手ぶれ補正を弱める強さ(1€ フィルタ)。遮断周波数 `fc = fc₀ + 0.4×pen_smooth_speed×v`(`fc₀` は `a₀ = 2πfc₀/(2πfc₀+1)` から、v = 入力1点あたりの移動ベクトルを割合 0.3 で均した大きさ [テクセル])、近づく割合 `a = 2πfc/(2πfc+1)`。0 = 速さによらず `a₀`。上げすぎると大きな震えも速さとみなして残る。CPU 側だけ |
 | `pen_tail` | 0.5 | 0〜1 | 清書ペンの抜き。離したあと遅れたペン先が終点へ追いつく区間の筆圧に `1 − pen_tail×(1 − 残りの距離/最初の遅れ)` を掛ける(1 = 終点で筆圧 0)。追いつき区間は離す直前の速さと手ぶれ補正の強さで長くなる(`pen_smooth` = 0 では抜きは出ない)。CPU 側だけ |
-| `line_block` | 0.0 | 0〜1 | **清書ペン線の透水率(M4.5b)**。透水率 `perm = 1 − line_block×ペン濃度` を ①拡散の隣接流束(diffuse)②にじみ拡張の蓄積(velocity)③速度場(velocity)に掛ける。上げるほどペンで囲った領域を塗っても水が線を越えない。**ブラシの直接スプラットには掛けない**(線を跨ぐ筆使いなら明示的に越えられる)。0=境界なし |
+| `line_block` | 0.0 | 0〜1 | **清書ペン線の透水率(M4.5b)**。透水率 `perm = 1 − line_block×ペン濃度` を ①拡散の隣接流束(diffuse)②にじみ拡張の蓄積(velocity)③速度場(velocity)に掛ける。ペン濃度はシミュのテクセルの足跡にあたる線画の画素の面積平均(`line_coverage`)で、0 のときは線画を読まない。上げるほどペンで囲った領域を塗っても水が線を越えない。**ブラシの直接スプラットには掛けない**(線を跨ぐ筆使いなら明示的に越えられる)。0=境界なし |
 | `highlight_radius` | 6.0 | 1〜64 px | ハイライト(不透明白)の半径(M4.5c)。筆圧で締められる |
 | `highlight_eraser_radius` | 12.0 | 1〜64 px | ハイライトレイヤーの消しゴムの半径。描く太さ(`highlight_radius`)とは別に持つ |
 | `highlight_strength` | 0.85 | 0〜1 | ハイライトの不透明度の基準(筆圧で変調、M4.5c) |
@@ -219,7 +219,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 |---|---|---|---|
 | `active_tiles` | 1 | チェックボックス | **アクティブタイル最適化(M6)**。0=全面計算 / 1=濡れタイル+ブラシ近傍のタイルだけシミュレーションを走らせる。シミュコストを「紙の広さ」比例から「濡れ面積」比例へ。0 で全面計算(A/B・不具合時の退避)。診断表示(H4)の「アクティブタイル」モードで計算中の範囲を目視できる |
 
-`tilescan.wgsl` がタイル(16×16 テクセル)ごとに濡れマスクとブラシ位置(流体へ流す splat)を走査して生の有効フラグを作り、`tiledilate.wgsl` が1タイル分ふくらませて `active` を確定する(にじみ前線の余裕)。各シミュパス(splat/velocity/relax/flowout/advect/diffuse/transfer)は共通レイアウトの binding 11 で `active` を読み、非アクティブなタイルは3テクスチャを素通し(ping-pong 一貫性)して計算を省く。タイルサイズ・タイル数の WGSL 定数(`TILE_SIZE`/`TILES_PER_SIDE`)はキャンバスサイズ依存(M8)のため、[src/gpu/prelude.rs](../src/gpu/prelude.rs) の `shader_prelude` が生成して各シェーダーの先頭に連結する(Rust 側定義が唯一の正典)。**view(パン/ズーム)と同じく最適化トグルは SimParams だが、これは表示でなく計算範囲を絞るノブ**。
+`tilescan.wgsl` がタイル(16×16 テクセル)ごとに濡れマスクとブラシ位置(流体へ流す splat)を走査して生の有効フラグを作り、`tiledilate.wgsl` が1タイル分ふくらませて `active` を確定する(にじみ前線の余裕)。各シミュパス(splat/velocity/relax/flowout/advect/diffuse/transfer)は共通レイアウトの binding 11 で `active` を読み、非アクティブなタイルは3テクスチャを素通し(ping-pong 一貫性)して計算を省く。タイルサイズ・タイル数の WGSL 定数(`TILE_SIZE`/`TILES_X`/`TILES_Y`)はキャンバスの寸法に依存するため、[src/gpu/prelude.rs](../src/gpu/prelude.rs) の `shader_prelude` が生成して各シェーダーの先頭に連結する(Rust 側定義が唯一の正典)。**view(パン/ズーム)と同じく最適化トグルは SimParams だが、これは表示でなく計算範囲を絞るノブ**。
 
 ## 11. パラメータを追加するときの手順(H2 の定型作業)
 
@@ -227,7 +227,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 2. [src/app/ui/](../src/app/ui/) の該当パネルにスライダー1行
 3. [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) の `struct SimParams` に1行(Rust 側と同レイアウト。名前・順序・型の不一致は [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) が検出する)
 
-**現在のレイアウト**: `SimParams` は 69 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 3]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`_pad`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
+**現在のレイアウト**: `SimParams` は 69 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 3]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`_pad`)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
 
 **16 バイト整列の保ち方**: uniform buffer は Rust の構造体を bytemuck で生バイトのまま渡すので、全体サイズを 16 の倍数に保つ(`params_size_aligned` テスト)。次にフィールドを足すとき 16 の倍数から外れるなら、Rust 側の末尾に `#[serde(skip)]` のパディング(例: 1個足すなら `_pad: [f32; 3]`)を置き、以降はそのパディングを1つずつ実フィールドへ置き換えていく。パディングは WGSL 側の struct には書かない([tests/sim_params_layout.rs](../tests/sim_params_layout.rs) は直列化されるフィールドの名前・順序・型を common.wgsl と突き合わせ、直列化されない末尾 16 バイト未満だけをパディングとして許す)。
 

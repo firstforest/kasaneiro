@@ -7,25 +7,25 @@
 
 use super::{
     BASE_SLICES, DRIED_CACHE_FORMAT, GpuCanvas, LayerUniform, MAX_LAYERS, PAPER_SEED, SIM_FORMAT,
-    TEX_KINDS, TILE_SIZE, ViewUniform,
+    TEX_KINDS, ViewUniform, tile_counts,
 };
 use eframe::egui_wgpu::wgpu;
 use paint_core::paper;
-use paint_core::sim::{CANVAS_SIZES, MAX_SPLATS, SimParams, Splat, SplatHeader};
+use paint_core::sim::{CanvasSpec, MAX_SPLATS, SimParams, Splat, SplatHeader};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 impl GpuCanvas {
-    /// `size` = キャンバス1辺(M8。`CANVAS_SIZES` のいずれか)。全テクスチャ・バッファの
-    /// 寸法がここで固定されるため、サイズ変更はインスタンスの作り直しで行う
+    /// `spec` = キャンバスの格子寸法(`CanvasSpec::validate` を通るもの)。全テクスチャ・バッファの
+    /// 寸法がここで固定されるため、寸法の変更はインスタンスの作り直しで行う
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target_format: wgpu::TextureFormat,
         shader_dir: PathBuf,
-        size: u32,
+        spec: CanvasSpec,
     ) -> Self {
-        Self::with_brush(device, queue, target_format, shader_dir, size, None, true)
+        Self::with_brush(device, queue, target_format, shader_dir, spec, None, true)
     }
 
     /// `brush_state` = 筆の中身のバッファ([`GpuCanvas::brush_buffer`])。Some なら別のキャンバスと
@@ -36,21 +36,21 @@ impl GpuCanvas {
         queue: &wgpu::Queue,
         target_format: wgpu::TextureFormat,
         shader_dir: PathBuf,
-        size: u32,
+        spec: CanvasSpec,
         brush_state: Option<wgpu::Buffer>,
         readback: bool,
     ) -> Self {
-        // CANVAS_SIZES と混色皿以外は想定外(64 の倍数 = 読み戻し行の 256B 整列、TILE_SIZE の倍数が前提)
-        assert!(
-            CANVAS_SIZES.contains(&size) || size == super::MIX_CANVAS_SIZE,
-            "未対応のキャンバスサイズです: {size}(選択肢: {CANVAS_SIZES:?})"
-        );
+        // 読み戻し行の 256B 整列・タイル格子への割り切れが前提(呼び出し側で検査済みのはず)
+        if let Err(e) = spec.validate() {
+            panic!("{e}");
+        }
+        let (width, height) = (spec.width, spec.height);
         let make_texture = |label: &str| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
-                    width: size,
-                    height: size,
+                    width,
+                    height,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -83,8 +83,8 @@ impl GpuCanvas {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("wet_backup"),
                 size: wgpu::Extent3d {
-                    width: size,
-                    height: size,
+                    width,
+                    height,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -101,8 +101,8 @@ impl GpuCanvas {
         let dried_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_layers"),
             size: wgpu::Extent3d {
-                width: size,
-                height: size,
+                width,
+                height,
                 depth_or_array_layers: MAX_LAYERS as u32,
             },
             mip_level_count: 1,
@@ -131,12 +131,13 @@ impl GpuCanvas {
                 })
             })
             .collect();
-        // 乾燥レイヤーの合成キャッシュ(display.wgsl の dried_cache_main が焼き、fs_main が読む)
+        // 乾燥レイヤーの合成キャッシュ(display.wgsl の dried_cache_main が焼き、fs_main が読む)。
+        // レンダ格子で持つ(乾燥スライスの縁を画素ごとに再構成した結果を下地へ固めるため)
         let dried_cache_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_cache"),
             size: wgpu::Extent3d {
-                width: size,
-                height: size,
+                width: spec.render_width,
+                height: spec.render_height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -151,13 +152,13 @@ impl GpuCanvas {
         });
         let dried_cache_view =
             dried_cache_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // 下地: 下の乾燥レイヤーを焼き固めた合成結果。キャッシュと同じ形式の2スライス
+        // 下地: 下の乾燥レイヤーを焼き固めた合成結果。キャッシュと同じ形式・同じレンダ格子の2スライス
         // (0 = 乗算 / 1 = KM)。has_base が立つまで読まれない
         let base_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_base"),
             size: wgpu::Extent3d {
-                width: size,
-                height: size,
+                width: spec.render_width,
+                height: spec.render_height,
                 depth_or_array_layers: BASE_SLICES as u32,
             },
             mip_level_count: 1,
@@ -186,8 +187,8 @@ impl GpuCanvas {
         let paper_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("paper_height"),
             size: wgpu::Extent3d {
-                width: size,
-                height: size,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -197,10 +198,10 @@ impl GpuCanvas {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        // ノイズはテクセル座標基準なので、サイズを変えても紙目の細かさは不変(M8 の「広い紙」)
-        let texels: Vec<[f32; 4]> = paper::generate(size, PAPER_SEED)
+        // ノイズはテクセル座標基準なので、寸法を変えても紙目の細かさは不変(M8 の「広い紙」)
+        let texels: Vec<[f32; 4]> = paper::generate(width, height, PAPER_SEED)
             .into_iter()
-            .zip(paper::generate_mottle(size, PAPER_SEED))
+            .zip(paper::generate_mottle(width, height, PAPER_SEED))
             .map(|(h, m)| [h, m[0], m[1], 0.0])
             .collect();
         queue.write_texture(
@@ -213,25 +214,25 @@ impl GpuCanvas {
             bytemuck::cast_slice(&texels),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(size * 16),
+                bytes_per_row: Some(width * 16),
                 rows_per_image: None,
             },
             wgpu::Extent3d {
-                width: size,
-                height: size,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
         );
         let paper_view = paper_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // 線画(M4.5a): 鉛筆・ペン各 r32float 1枚。ping-pong せず、linesplat.wgsl が
-        // read_write storage で直接インクを蓄積する。表示側は sampled として読む
+        // 線画(M4.5a): 鉛筆・ペン・ハイライト各 r32float 1枚をレンダ格子で持つ。ping-pong せず、
+        // linesplat.wgsl が read_write storage で直接インクを蓄積する。表示側は sampled として読む
         let make_line_texture = |label: &str| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
-                    width: size,
-                    height: size,
+                    width: spec.render_width,
+                    height: spec.render_height,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -268,8 +269,8 @@ impl GpuCanvas {
         let snapshot_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("snapshot"),
             size: wgpu::Extent3d {
-                width: size,
-                height: size,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -280,10 +281,10 @@ impl GpuCanvas {
             view_formats: &[],
         });
         let snapshot_view = snapshot_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // rgba8 1 行 = size×4 バイト。CANVAS_SIZES は 64 の倍数なので copy の 256 バイト整列を満たす
+        // rgba8 1 行 = 幅×4 バイト。シミュ幅は 64 の倍数なので copy の 256 バイト整列を満たす
         let snapshot_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("snapshot_readback"),
-            size: (size * size * 4) as u64,
+            size: (spec.texels() * 4) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -350,8 +351,8 @@ impl GpuCanvas {
         // シミュ各パス(binding 11)と display(binding 12)が active を読む。
         // active の値は TILE_COLD / TILE_COPY / TILE_ACTIVE(prelude.rs)。
         // シミュが進むフレームは tilescan が全要素を書き直すので初期値は問わない(zero 初期化のまま)
-        let tiles_per_side = size / TILE_SIZE;
-        let num_tiles = tiles_per_side * tiles_per_side;
+        let tiles = tile_counts(&spec);
+        let num_tiles = tiles[0] * tiles[1];
         let tile_flags_size = (num_tiles as usize * std::mem::size_of::<u32>()) as u64;
         let raw_active_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("tile_raw_active"),
@@ -935,8 +936,8 @@ impl GpuCanvas {
         let canvas = Self {
             shader_dir,
             target_format,
-            size,
-            tiles_per_side,
+            spec,
+            tiles,
             textures,
             sim_views,
             wet_backup,
@@ -965,6 +966,7 @@ impl GpuCanvas {
             bake_layout,
             line_textures,
             pen_base,
+            line_full_dispatch: false,
             raster_bind_groups,
             raster_layout,
             tilescan_bind_groups,
