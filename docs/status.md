@@ -2,7 +2,7 @@
 
 マイルストーン M0〜M8・装備(H1〜H6、狙いは [design.md](design.md) §2)の現在地。**現在の実装状況の正典**で、書くのは現状だけ。実装の経緯・日付ごとの記録は [changelog.md](changelog.md) に残す。マイルストーン・装備を進めたとき、ツール・UI・ファイル形式・主要な仕組みが変わったとき、要目視確認の項目が増えた/片付いたときに、コード変更と同じコミットで更新する。
 
-最終更新: 2026-11-03
+最終更新: 2026-12-06
 
 ## 1. 現在地
 
@@ -27,12 +27,12 @@
 
 ### 1.2 UI 構成
 
-- **上部メニュー**([src/app/ui/file_menu.rs](../src/app/ui/file_menu.rs)): 「ファイル」= 新規キャンバス…(512/1024/2048)/ 作品…(保存と開くの統合モーダル)/ 設定プリセット…/ 画像を書き出す (PNG) / 全部消す…、「ヘルプ」= かさねいろについて(バージョン・ライセンス)。破壊操作・同名作品への上書き保存・描きかけがある状態での作品読込は確認モーダルを挟む
+- **上部メニュー**([src/app/ui/file_menu.rs](../src/app/ui/file_menu.rs)): 「ファイル」= 新規キャンバス…(正方形 512 / 1024 / 2048・A4 縦 1664×2352)/ 作品…(保存と開くの統合モーダル)/ 設定プリセット…/ 画像を書き出す (PNG) / 全部消す…、「ヘルプ」= かさねいろについて(バージョン・ライセンス)。破壊操作・同名作品への上書き保存・描きかけがある状態での作品読込は確認モーダルを挟む
 - **左パネル**: 上部固定 = 元に戻す/やり直し。スクロール域 = 選択中レイヤーのツールだけ([src/app/ui/tools.rs](../src/app/ui/tools.rs) `active_tools_panel`。水彩 = 選択中ツールの説明+筆の状態+ブラシスライダー / 線画 = 各ツールのスライダー / 乾いた層 = 描画不可の案内・濃さの倍率スライダー(0〜2、1 に戻すボタンつき)・その層を描いたときの4色の取り込み)。開発モード時のみ末尾に味付け・診断・シミュ制御・ストローク記録再生・シェーダー状態。下端 = 操作結果のステータス、左下固定 = 開発モードトグル
 - **パレットパネル**([src/app/ui/palette.rs](../src/app/ui/palette.rs)。右パネル、水彩レイヤー選択時のみ): 色ライブラリ(色相順のスウォッチグリッド。使用中マーク、右クリックでスロット指定読込・削除)+ パレット(4色一式。保存状態の表示、一覧から読込、「…」から削除、既定に戻す)。削除はサブメニュー内の確認ボタン経由
 - **「色をつくる」モーダル**: スウォッチ下の「色をつくる(#n)…」ボタン(選択中スロット = 最後に押した色)か、色スウォッチの右クリック →「この色をつくる…」で開く(色・名前・ρ/ω/γ/μ・[この色をとっておく])。色の横の 💧 でモーダルを閉じてキャンバスを1回クリックすると、その点の表示色(乾いた層も含む)がこの色に入り、モーダルが開き直る。右クリックからは筆の中身を変えずにそのスロットを選ぶ。色スウォッチの右クリックには「ライブラリへ保存」もある
 - **右パネル**: 上部固定 = 乾燥3ボタン。スクロール域 = 水彩レイヤー選択時のパレット(ツールバー = 塗る色4つ・水・拭う・洗う・削り・消す・吸い取り、「色をつくる(#n)…」・スポイト、色ライブラリ、パレット)→ 表示(ズーム・回転)→ レイヤースタック([src/app/ui/layers.rs](../src/app/ui/layers.rs)。上=手前: ハイライト → 清書ペン → 下書き鉛筆 → 水彩 → 乾いた層 → 紙。選択 = ツール系統の切替、表示切替、乾いた層の並べ替えと下地への統合(⤓ = その層から下を下地に焼き固める。下地があると紙の行が「下地」になる)、合成方式)
-- **キャンバス**([src/app/ui/canvas.rs](../src/app/ui/canvas.rs)): ホイール=カーソル中心に拡大、Shift+ホイール=15°回転、中ボタンまたはスペース+左ドラッグ=パン。空キャンバスに初回ガイド(最初の一筆・作品読込・再生開始で消える)。シェーダーエラーはオーバーレイ表示
+- **キャンバス**([src/app/ui/canvas.rs](../src/app/ui/canvas.rs)): キャンバスの縦横比のまま中央の領域に収まる最大の枠に描く。ホイール=カーソル中心に拡大、Shift+ホイール=15°回転、中ボタンまたはスペース+左ドラッグ=パン。回転は縦横同じ尺度の空間で回すので、長方形のキャンバスでもせん断にならない。空キャンバスに初回ガイド(最初の一筆・作品読込・再生開始で消える)。シェーダーエラーはオーバーレイ表示
 - **筆の状態パネル**: 塗るツールのとき、左パネルに常設(次に置く色 = 穂先の色を濃さに応じて薄めた丸い見本・濃さ・穂先と腹それぞれの水のゲージと顔料の色別積み上げゲージ(上限4回分)・穂先の色の内訳)。描いて減る・吸って変わる・取って増える様子を GPU から読み戻して追従する(描いている間は数フレーム遅れる)
 - **永続化**(eframe storage): 開発モードの on/off、現行パレット、使っているパレットの保存名、筆の中身(自動補充の戻り先。穂先ごと)と自動補充の on/off(既定 off)。初回起動の筆は空
 - **フォント**: M PLUS 1p を埋め込み、欠けるグリフは Windows のシステム日本語フォントへフォールバック
@@ -41,18 +41,18 @@
 
 | 対象 | 場所 | 形式 |
 |---|---|---|
-| 作品 | `works/*.kasane`(git 管理外) | 独自バイナリ: `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成・レイヤーごとパレット・canvas_size・layer_count・has_base)+ 生ブロブ(f32 の湿3 → 乾燥 → 線画3 → 顔料 latent、下地があれば続けて f16 の下地2スライス)。`has_base` は省略時 false なので下地のない作品は同じ並びのまま。読込時に層数・構成・末尾の余分なバイトを検査し、サイズが違えばそのサイズでキャンバスを作り直す([src/work.rs](../src/work.rs)) |
+| 作品 | `works/*.kasane`(git 管理外) | 独自バイナリ: `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)+ 生ブロブ(f32 の湿3 → 乾燥 → 線画3 → 顔料 latent、下地があれば続けて f16 の下地2スライス)。`has_base` は省略時 false なので下地のない作品は同じ並びのまま。読込時に寸法(`CanvasSpec::validate`。選択肢とは照合しない)・層数・構成・ブロブの長さ・末尾の余分なバイトを検査し、寸法が違えばその寸法でキャンバスを作り直す。寸法を1辺の `canvas_size` だけで持つ作品は正方形として読む([src/work.rs](../src/work.rs)) |
 | 設定プリセット | `assets/presets/*.json`(git 管理) | SimParams の JSON。`#[serde(default)]` で足したパラメータは既定値で埋まる |
 | パレット(4色一式) | `assets/palettes/*.json`(git 管理) | `pigment::Palette`。同梱 4件(`default` は `default_palette()` と同値=テストで検査) |
 | 色ライブラリ | `assets/pigments/*.json`(git 管理) | `pigment::Pigment` 1個 = 1ファイル、保存名 = 顔料名。同梱 24色 |
 | ストローク記録 | `assets/strokes/*.json`(git 管理) | 生ポインタ入力+記録時パレット(`StoredRecording`)。同梱 [two-color-adjacent.json](../assets/strokes/two-color-adjacent.json)・[washed-brush-over-dense.json](../assets/strokes/washed-brush-over-dense.json)・[dark-pool-notches.json](../assets/strokes/dark-pool-notches.json)(e2e の再現用) |
 | PNG 書き出し | `snapshots/`(git 管理外) | キャンバス全体・無回転で焼く。ファイル名はタイムスタンプ+プリセット名 |
 | リプレイ動画 | `videos/`(git 管理外) | 保存済みストローク記録を裏で再生した MP4(H.264・60fps・キャンバス全体・無回転)。ファイル名はタイムスタンプ+ストローク名。外部の ffmpeg を使う([src/video.rs](../src/video.rs)) |
-| 解析用キャプチャ | `target/capture/<日時>/`(起動した checkout の target。git 管理外) | `--capture` 付きで起動したときだけ。`log.txt`(標準エラーと同じログ。キャプチャ中は自前クレートを debug まで。ストローク開始・終了と筆の中身、ツール・パラメータ(止まってから差分をまとめて)・乾燥操作・ステータス表示の変化を、記録の刻み番号付きで)・`strokes.json`(起動直後からの全ストローク。`StoredRecording`)・`params_start.json` / `params_end.json`・`session.json`(終了までの刻み数・キャンバスの大きさ)・終了時の `ui.png`(画面全体)/ `canvas.png` / `work.kasane`(作品ファイル)。閉じる要求を一度止めて書き出し、UI スクショが届いてから閉じる(60 フレーム待って届かなければそのまま閉じる)。[tests/capture_replay.rs](../tests/capture_replay.rs)(ignored、`mise run replay:capture`)がいちばん新しいキャプチャ(`KASANEIRO_CAPTURE` があればそれ)を headless 再生して `replay.png` を書く |
+| 解析用キャプチャ | `target/capture/<日時>/`(起動した checkout の target。git 管理外) | `--capture` 付きで起動したときだけ。`log.txt`(標準エラーと同じログ。キャプチャ中は自前クレートを debug まで。ストローク開始・終了と筆の中身、ツール・パラメータ(止まってから差分をまとめて)・乾燥操作・ステータス表示の変化を、記録の刻み番号付きで)・`strokes.json`(起動直後からの全ストローク。`StoredRecording`)・`params_start.json` / `params_end.json`・`session.json`(終了までの刻み数・キャンバスの寸法。1辺の `canvas_size` だけのものは正方形として読む)・終了時の `ui.png`(画面全体)/ `canvas.png` / `work.kasane`(作品ファイル)。閉じる要求を一度止めて書き出し、UI スクショが届いてから閉じる(60 フレーム待って届かなければそのまま閉じる)。[tests/capture_replay.rs](../tests/capture_replay.rs)(ignored、`mise run replay:capture`)がいちばん新しいキャプチャ(`KASANEIRO_CAPTURE` があればそれ)を headless 再生して `replay.png` を書く |
 | UI スクショ | `screenshots/ui-latest.png`(git 管理外) | 画面全体。`screenshots/request-shot` を書くと実行中アプリが撮影する |
 
 - 保存名はすべて [src/assets.rs](../src/assets.rs) の `sanitize_name` を通し(パス区切り・Windows 禁止文字・制御文字を `_`、予約デバイス名は `_` 前置、空なら保存しない)、`{name}.{ext}.tmp` → rename のアトミック書き込みで保存する
-- 後方互換を持つのは SimParams(プリセット)の `serde(default)` だけ。作品・ストローク記録・パレットは現行形式のみ読む
+- 後方互換を持つのは SimParams(プリセット)の `serde(default)` と、作品・キャプチャの寸法欄(1辺の `canvas_size` を正方形として読む)だけ。それ以外の作品・ストローク記録・パレットは現行形式のみ読む
 - 配布ビルド(feature `embed-assets`)は WGSL と既定 JSON を埋め込み、パス基準を exe のディレクトリにする([architecture.md](architecture.md) §11)
 
 ### 1.4 主要な仕組み
@@ -65,14 +65,14 @@
 - **乾いた層の濃さ**: 層ごとの濃度倍率(`DriedLayer::density`、既定 1)を合成時に顔料濃度へ掛ける。テクスチャは書き換えないのでいつでも戻せる。KM 合成では薄くするほど下が透ける。作品のレイヤー構成に保存する
 - **流れ**: 移流は MacCormack 補正つきのセミラグランジアン(`advect_sharp` 1)
 - **紙**: 紙テクスチャ(r = 紙ハイト、g, b = 混ざりムラの場)。濡れている間、浮遊顔料は紙の谷(`paper_drift` × γ、粒状感)と数十 px 規模の斑(`mix_mottle`、全顔料で顔料ごとに別の場)へ寄るので、混ぜた色に色むらが残る。それ以外のシミュ側の紙の質感(`paper_amp` / `paper_gran` / `paper_wet`)は既定 0。鉛筆の粒状感(`pencil_gran`)とリフトの紙凸部変調は紙ハイトを使う
-- **計算範囲**: アクティブタイル(16×16 テクセル単位)で、まだ動きうる濡れたセル(水・速度・浮遊顔料のどれかが残る)があるタイルと流体 splat の近傍だけを計算する(`active_tiles`=0 で全面計算)。蒸発で水が尽きたタイルは、浮遊顔料が沈み切った数秒後に計算から外れる(濡れマスクは残るが、そのセルは全パスで不動点なので結果は全面計算と同じ)。計算しないタイルは ping-pong の2枚が揃っていれば書き込みも省く(タイルの3状態 COLD / COPY / ACTIVE と dirty フラグ)。キャンバスは 512 / 1024 / 2048 の正方形
+- **計算範囲**: アクティブタイル(16×16 テクセル単位)で、まだ動きうる濡れたセル(水・速度・浮遊顔料のどれかが残る)があるタイルと流体 splat の近傍だけを計算する(`active_tiles`=0 で全面計算)。蒸発で水が尽きたタイルは、浮遊顔料が沈み切った数秒後に計算から外れる(濡れマスクは残るが、そのセルは全パスで不動点なので結果は全面計算と同じ)。計算しないタイルは ping-pong の2枚が揃っていれば書き込みも省く(タイルの3状態 COLD / COPY / ACTIVE と dirty フラグ)。キャンバスは選択肢 `CANVAS_PRESETS`(正方形 512 / 1024 / 2048 と A4 縦 1664×2352。タイルは横・縦で別に数える)
 - **表示**: 乾燥レイヤーの合成(multiply / KM)はキャッシュ(rgba16float 1枚)に焼いておき、毎フレームは湿レイヤーだけを発色して重ねる。焼き直すのは乾燥レイヤー・並び・可視性・濃度倍率・`pigment_density`・`compose_mode` が変わったときだけ
 - **色の縁のアンチエイリアス**: 濡れマスクが二値なので顔料の縁は1テクセルの階段になる。縁のテクセルに覆いの割合を入れてなめらかにする(`edge_aa`、既定 1。式は common.wgsl の `edge_aa_conc`)。湿レイヤーは表示で毎フレーム、乾いた層は乾かすときに一度だけデータへ焼き込む。シミュレーションの水と顔料には触れない。等倍・縮小表示向けで、拡大すると1テクセル幅のぼけは残る
-- **性能**(Apple Silicon / Metal、headless 計測 [tests/perf_bench.rs](../tests/perf_bench.rs)、1フレーム): 2048² で乾いた紙 2.4ms・一部濡れ(320²)2.7ms・全面計算 16.7ms・全面を濡らして蒸発し切った後 2.8ms、表示はキャンバス解像度で 0.45ms(乾燥レイヤーの枚数によらない)。色の縁のアンチエイリアスで表示が読むテクセルは 8 → 32 になり、RTX 4070 Ti(Vulkan)の表示時間は 2048² で 0.34 → 1.76ms、1024² で 0.08 → 0.47ms(`edge_aa` 0 で前者に戻る)。残る乾いた紙のコストは、何もせずに戻るワークグループを全面に起動する分
+- **性能**(Apple Silicon / Metal、headless 計測 [tests/perf_bench.rs](../tests/perf_bench.rs)、1フレーム): 2048² で乾いた紙 2.4ms・一部濡れ(320²)2.7ms・全面計算 14.8ms・全面を濡らして蒸発し切った後 2.8ms・表示 5.5ms。A4 縦(1664×2352、2048² の 93% の面積)で乾いた紙 2.3ms・一部濡れ 2.5ms・全面計算 13.8ms・蒸発後 2.6ms・表示 5.1ms。表示はキャンバス解像度で、乾燥レイヤーの枚数によらない。色の縁のアンチエイリアスで表示が読むテクセルは 8 → 32 になり、RTX 4070 Ti(Vulkan)の表示時間は 2048² で 0.34 → 1.76ms、1024² で 0.08 → 0.47ms(`edge_aa` 0 で前者に戻る)。残る乾いた紙のコストは、何もせずに戻るワークグループを全面に起動する分
 - **時間**: シミュは 1/60 秒の固定刻みで進む(`paint_core::clock::SimClock` がフレームの経過時間を刻み数に変え、1フレーム最大4刻み)。1刻みのステップ数が速度倍率。ストローク記録の時刻も刻み単位なので、乾く速さ・再生のテンポはモニタのリフレッシュレートに依らない。headless は1フレーム=1刻み
 - **乾き方**: `evap_rate` 既定 0.0003 = 水量 0.5 の塗りが約1分濡れたまま
 - **パラメータ**: `SimParams` は 63 フィールド+末尾パディング1 = 256B。
-- **テスト**: `cargo test --workspace` 全102件(kasaneiro crate 27 / km 6 / pigment 7 / paint-core 31 / shader_compile 1 / sim_params_layout 1 / e2e_watercolor 17 / e2e_ui 10 / e2e_video 2)+ `#[ignore]` の計測1件(perf_bench)。e2e は GPU 必須
+- **テスト**: `cargo test --workspace` 全129件(kasaneiro crate 33 / km 6 / pigment 7 / paint-core 39 / shader_compile 1 / sim_params_layout 1 / e2e_watercolor 24 / e2e_ui 16 / e2e_video 2)+ `#[ignore]` の2件(perf_bench・capture_replay)。e2e は GPU 必須
 
 ### 1.5 既知の課題・制約
 
@@ -88,11 +88,19 @@
 - プリセットに `tool` / `brush_channel` / `display_mode` / `display_gain` / `compose_mode` などの作業状態も入る(プリセット読込で選択中ツール・顔料・診断表示まで切り替わる)。外すなら `#[serde(skip)]`。「作業状態ごと復元したい」なら現状が正なので、気になったときに決める
 - 任意の技術的負債(単独でやる必要はない):
   - 乾燥レイヤーは `GpuCanvas.layers: Vec<DriedLayer>` を UI が直接編集して `sync_layers()` を手で呼ぶ規約結合。呼び忘れが将来バグになりうるので、レイヤー編集 UI に手を入れるときに編集メソッドと GPU 同期を内部に持つ `LayerStack` へ閉じる
-  - GPU の読み戻しが [src/gpu/snapshot.rs](../src/gpu/snapshot.rs)(PNG)と [src/gpu/persist.rs](../src/gpu/persist.rs)(作品保存)に inline で重複している。読み戻し箇所が増える、またはキャンバスサイズの 64 の倍数制限(行バイト数の 256B 整列を保証している)を外すときに `gpu/readback.rs` へ寄せる
+  - GPU の読み戻しが [src/gpu/snapshot.rs](../src/gpu/snapshot.rs)(PNG)と [src/gpu/persist.rs](../src/gpu/persist.rs)(作品保存)に inline で重複している。読み戻し箇所が増える、またはシミュ幅の 64 の倍数制限(`CanvasSpec::validate`。行バイト数の 256B 整列を保証している)を外すときに `gpu/readback.rs` へ寄せる
 
 ### 1.6 要目視確認
 
 変更で目視確認が要るものが出たら、ここに日付つきのまとまりで足し、確かめたら消す。
+
+**長方形キャンバス・A4 縦(2026-12-06)**
+
+- 新規キャンバスで「A4 縦」を選ぶと、キャンバス枠が縦長(A4 の縦横比)で中央に収まり、描いた所に色が出るか。ウィンドウの大きさを変えても縦横比が崩れないか
+- A4 縦で表示を回したとき(Shift+ホイール・±15° ボタン)、絵がせん断されずに回り、回した状態でも描いた所に色が出るか。拡大・パン・スポイト(筆へ・「色をつくる」の 💧)が回転・拡大の有無によらずカーソル位置を拾うか
+- A4 縦で塗る・乾かす・作品の保存と読込・PNG 書き出し(1664×2352)・リプレイ動画の書き出しが通るか。A4 の作品を開くと A4 のキャンバスに作り直されるか
+- A4 縦(2048² とほぼ同じ面積)を大きなウィンドウで描くとき、表示が重くなっていないか
+- 表示回転の±15° ボタンと Shift+ホイールが、実際に 15° ずつ回るか
 
 **切れ込みの先端の光る点(2026-11-03)**
 
@@ -189,7 +197,7 @@
 | M5 パレット | ✅ 完了 | `pigment::Palette`(4スロット)をランタイム編集し、`GpuCanvas::set_palette` が physics と現行 latent 枠を `write_buffer`。パレットと色単体のライブラリ([src/palette_store.rs](../src/palette_store.rs) / [src/pigment_store.rs](../src/pigment_store.rs))、スポイト、「色をつくる」モーダル、乾いた層の記録パレットからの取り込み |
 | M6 スケールする土台 | ✅ 完了 | 水彩の1段 Undo(ストローク開始時に湿レイヤー3枚を `wet_backup` へ GPU コピー)と線画の多段 Undo を `undo_stack` で統合。パン・ズーム・回転は display 専用の `ViewUniform`(binding 11)、ポインタ→テクセル変換 `screen_to_texel` も同じ写像。アクティブタイルは [tilescan.wgsl](../assets/shaders/tilescan.wgsl) → [tiledilate.wgsl](../assets/shaders/tiledilate.wgsl) が有効フラグを作り、各シミュパスが非アクティブなタイルを素通しする |
 | M7 作品保存 | ✅ 完了 | 湿レイヤー・乾燥レイヤー・線画・レイヤーごとパレット・現行パレット・SimParams を `works/*.kasane` 1ファイルへ(§1.3)。GPU ⇄ f32 は [src/gpu/persist.rs](../src/gpu/persist.rs) の `export_state` / `import_state`(読み戻しは1回の submit と1回の完了待ち)。ping-pong の parity は保存せず読込時に `current=0`。Undo 履歴は保存せず読込で破棄 |
-| M8 キャンバス 2048² | ✅ 完了 | キャンバス1辺は `CANVAS_SIZES = [512, 1024, 2048]`(既定 512、64 の倍数で readback の行が 256B 整列)。実行時の値は `GpuCanvas.size`、変更は `recreate_canvas` でキャンバスを丸ごと作り直す。テクセル密度は据え置き(広い紙) |
+| M8 キャンバス 2048² | ✅ 完了 | キャンバスの寸法は `CanvasSpec`(シミュ格子の幅・高さとレンダ格子の幅・高さ。[crates/paint-core/src/sim.rs](../crates/paint-core/src/sim.rs))。選択肢は `CANVAS_PRESETS` = 正方形 512 / 1024 / 2048・A4 縦 1664×2352(既定 512²。いまはどれもレンダ格子 = シミュ格子)。`validate` がシミュ幅 64・高さ 16・レンダ幅 64 の倍数、両軸同じ比、上限 8192 を検査する。実行時の値は `GpuCanvas.spec`、変更は `recreate_canvas` でキャンバスを丸ごと作り直す。テクセル密度は据え置き(広い紙) |
 
 ## 3. 装備(試行錯誤ループ)
 
@@ -199,7 +207,7 @@
 | H2 | パラメータパネル | ✅ 完了 | [crates/paint-core/src/sim.rs](../crates/paint-core/src/sim.rs) の `SimParams` → uniform buffer。スライダーは [src/app/ui/tools.rs](../src/app/ui/tools.rs)(ツール別)と [src/app/ui/tuning.rs](../src/app/ui/tuning.rs)(開発モードの味付け) |
 | H3 | プリセット保存/読込 | ✅ 完了 | [src/preset.rs](../src/preset.rs)(SimParams ⇄ JSON)+ [src/app/ui/file_menu.rs](../src/app/ui/file_menu.rs) の設定プリセットモーダル。同梱 [default.json](../assets/presets/default.json) ほかが全部読めることをテストで検査 |
 | H4 | デバッグ表示切替 | ✅ 完了 | [display.wgsl](../assets/shaders/display.wgsl) の `display_mode` 分岐で8モード(通常 / 水量 / 速度場 / 湿りオーバーレイ / 浮遊顔料 / 沈着顔料 / 紙ハイト / アクティブタイル)。選択は開発モードの「表示・診断」([src/app/ui/tuning.rs](../src/app/ui/tuning.rs)) |
-| H5 | ストローク記録・再生 | ✅ 完了 | モデルは [crates/paint-core/src/replay.rs](../crates/paint-core/src/replay.rs)、永続化は [src/replay.rs](../src/replay.rs)、UI は [src/app/ui/panels.rs](../src/app/ui/panels.rs) の `replay_panel`。補間前の生ポインタ入力(刻み番号・テクセル座標・筆圧。JSON のキー名は `frame`)をストローク単位のツール・顔料スロットと記録時パレットごと保存し、再生はキャンバスをリセットして記録時のテンポで流す。記録・再生は 1/60 秒の刻みごとに進み、再生中は毎刻み記録時のツール・スロットで splat を出し、水彩以外のレイヤーを選んでいれば水彩へ切り替える。保存済み記録の行の「🎬 動画」で MP4 に書き出せる([src/video.rs](../src/video.rs)。別スレッドの `HeadlessCanvas` で再生して1刻みずつ ffmpeg の stdin へ流す(1刻み = 動画の1フレーム、60fps)。キャンバスサイズ・パラメータは書き出し開始時の値、パレットは記録時のもの。再生後 2 秒の余韻まで撮る。進捗バーと取り消しあり。画面のキャンバスは変えない) |
+| H5 | ストローク記録・再生 | ✅ 完了 | モデルは [crates/paint-core/src/replay.rs](../crates/paint-core/src/replay.rs)、永続化は [src/replay.rs](../src/replay.rs)、UI は [src/app/ui/panels.rs](../src/app/ui/panels.rs) の `replay_panel`。補間前の生ポインタ入力(刻み番号・テクセル座標・筆圧。JSON のキー名は `frame`)をストローク単位のツール・顔料スロットと記録時パレットごと保存し、再生はキャンバスをリセットして記録時のテンポで流す。記録・再生は 1/60 秒の刻みごとに進み、再生中は毎刻み記録時のツール・スロットで splat を出し、水彩以外のレイヤーを選んでいれば水彩へ切り替える。保存済み記録の行の「🎬 動画」で MP4 に書き出せる([src/video.rs](../src/video.rs)。別スレッドの `HeadlessCanvas` で再生して1刻みずつ ffmpeg の stdin へ流す(1刻み = 動画の1フレーム、60fps)。キャンバスの寸法・パラメータは書き出し開始時の値、パレットは記録時のもの。再生後 2 秒の余韻まで撮る。進捗バーと取り消しあり。画面のキャンバスは変えない) |
 | H6 | シミュレーション制御 | ✅ 完了 | 一時停止 / 1ステップ / 速度倍率(1刻みあたりのステップ数)/ UI スクショは開発モードの「シミュレーション制御」([src/app/ui/tuning.rs](../src/app/ui/tuning.rs))。PNG 書き出し・全部消すはファイルメニュー。PNG は display と同じシェーダーでオフスクリーンに焼いて読み戻す([src/gpu/snapshot.rs](../src/gpu/snapshot.rs))。UI スクショは egui の `ViewportCommand::Screenshot` で撮り、外部トリガーは `ScreenshotWatcher`([src/gpu/hot_reload.rs](../src/gpu/hot_reload.rs))が `screenshots/request-shot` を監視する |
 
 ## 4. 計画外でやったこと
@@ -207,9 +215,9 @@
 - 日本語フォント: M PLUS 1p(OFL、[assets/fonts/](../assets/fonts/))を埋め込み、Windows のシステム日本語フォントをフォールバックに足す([src/app/mod.rs](../src/app/mod.rs) `install_japanese_font`)
 - アセットの基準ディレクトリと保存の共通化: [src/assets.rs](../src/assets.rs) の `base_dir`(通常 = CARGO_MANIFEST_DIR / 配布 = exe 隣)、保存名の正規化・アトミック書き込み・JSON ストア共通関数
 - WGSL 共通定義の連結ロード: SimParams / Splat の struct を [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) に1箇所化し、各シェーダーの先頭に連結してコンパイルする。さらに前に Rust と共有する定数のプレリュード([src/gpu/prelude.rs](../src/gpu/prelude.rs))を足す
-- WGSL コンパイル可能性テスト: naga でパース+検証する [tests/shader_compile.rs](../tests/shader_compile.rs)(assets/shaders を走査し、全キャンバスサイズのプレリュードで検証)
+- WGSL コンパイル可能性テスト: naga でパース+検証する [tests/shader_compile.rs](../tests/shader_compile.rs)(assets/shaders を走査し、キャンバスの全選択肢とレンダ格子が比 1 でない仕様のプレリュードで検証)
 - SimParams のレイアウト検査: [tests/sim_params_layout.rs](../tests/sim_params_layout.rs)(Rust 定義と common.wgsl の struct の名前・順序・型の一致)
-- 性能の計測: [tests/perf_bench.rs](../tests/perf_bench.rs)(`#[ignore]`。`cargo test --test perf_bench -- --ignored --nocapture` で 512/1024/2048 のフレーム時間と表示時間を表で出す)
-- e2e テスト(体験の回帰検知): [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) = ウィンドウなしの `HeadlessCanvas`([src/headless.rs](../src/headless.rs)。H5 の再生と同じ `Player` → `GpuCanvas::encode_frame` 経路)でストロークを再生し、wet-on-wet・グレージング・消去・削り・ステイニング差・同梱ストロークを色相/明度の帯で判定 / [tests/e2e_ui.rs](../tests/e2e_ui.rs) = egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧)・ボタン・「色をつくる」の入口(ボタン・右クリック。スウォッチの連打では開かない)・乾かすを実入力で判定。要素はキャンバスと色スウォッチに付けた AccessKit 名(「キャンバス」「塗る色 N: 顔料名」)とボタン文字で引く。結果画像は `target/tmp/e2e/*.png`
+- 性能の計測: [tests/perf_bench.rs](../tests/perf_bench.rs)(`#[ignore]`。`cargo test --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢(正方形 512 / 1024 / 2048・A4 縦)のフレーム時間と表示時間を表で出す)
+- e2e テスト(体験の回帰検知): [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) = ウィンドウなしの `HeadlessCanvas`([src/headless.rs](../src/headless.rs)。H5 の再生と同じ `Player` → `GpuCanvas::encode_frame` 経路)でストロークを再生し、wet-on-wet・グレージング・消去・削り・ステイニング差・同梱ストローク・縦長キャンバス(アクティブタイルの一致・指した位置への描画)を色相/明度の帯で判定 / [tests/e2e_ui.rs](../tests/e2e_ui.rs) = egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧)・ボタン・「色をつくる」の入口(ボタン・右クリック。スウォッチの連打では開かない)・乾かす・新規キャンバス(A4 縦)と表示回転を実入力で判定。要素はキャンバスと色スウォッチに付けた AccessKit 名(「キャンバス」「塗る色 N: 顔料名」)とボタン文字で引く。結果画像は `target/tmp/e2e/*.png`
 - 通常/開発モードの二層化: 通常は描くための UI だけを出し、味付け・診断・記録再生・シェーダー状態は開発モードのトグルの裏に置く
 - 配布ビルド(feature `embed-assets`): WGSL と既定 JSON を埋め込んだ exe 単体配布。「かさねいろについて」でライセンス一覧([assets/licenses/third-party.txt](../assets/licenses/third-party.txt))を表示する

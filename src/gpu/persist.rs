@@ -159,7 +159,7 @@ impl GpuCanvas {
                 work.dried.len()
             ));
         }
-        let texels = (self.size * self.size) as usize;
+        let texels = self.spec.texels();
         // 湿レイヤー(rgba32float)を parity 0 へ
         for kind in 0..TEX_KINDS {
             if work.wet[kind].len() != texels * 4 {
@@ -232,7 +232,7 @@ impl GpuCanvas {
 
     /// 2D テクスチャ(または array の1スライス)を staging バッファへコピーするコマンドを積む。
     /// `texel_bytes` = テクセルあたりのバイト数(RGBA32 / R32 / RGBA16)。
-    /// CANVAS_SIZES(64 の倍数)では行バイト数が 256 の倍数なのでパディングは生じない
+    /// シミュ幅は 64 の倍数(CanvasSpec::validate)なので行バイト数が 256 の倍数になり、パディングは生じない
     fn copy_texture(
         &self,
         device: &wgpu::Device,
@@ -241,10 +241,10 @@ impl GpuCanvas {
         base_layer: u32,
         texel_bytes: u32,
     ) -> wgpu::Buffer {
-        let bytes_per_row = self.size * texel_bytes;
+        let bytes_per_row = self.spec.width * texel_bytes;
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("work_texture_readback"),
-            size: (bytes_per_row * self.size) as u64,
+            size: (bytes_per_row * self.spec.height) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -267,11 +267,7 @@ impl GpuCanvas {
                     rows_per_image: None,
                 },
             },
-            wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
-                depth_or_array_layers: 1,
-            },
+            self.extent(),
         );
         staging
     }
@@ -285,7 +281,7 @@ impl GpuCanvas {
         texel_bytes: u32,
         data: &[u8],
     ) {
-        let bytes_per_row = self.size * texel_bytes;
+        let bytes_per_row = self.spec.width * texel_bytes;
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -303,11 +299,7 @@ impl GpuCanvas {
                 bytes_per_row: Some(bytes_per_row),
                 rows_per_image: None,
             },
-            wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
-                depth_or_array_layers: 1,
-            },
+            self.extent(),
         );
     }
 }

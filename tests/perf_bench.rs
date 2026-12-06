@@ -7,7 +7,7 @@
 //! headless のキャンバスでフレームを積んで GPU の完了を待ち、1フレームあたりの壁時計時間を出す。
 //! 見る場面:
 //! - 乾いた紙で待機(何も濡れていない = 計算するタイルがない)
-//! - 一部が濡れている(キャンバスサイズによらず同じ面積を濡らす)
+//! - 一部が濡れている(キャンバスの寸法によらず同じ面積を濡らす)
 //! - アクティブタイルを切った全面計算(active_tiles = 0)
 //! - 表示(display.wgsl をキャンバス解像度で描く)を乾燥レイヤー 0 枚 / 8 枚で
 
@@ -16,10 +16,10 @@ mod common;
 use common::*;
 use kasaneiro::headless::HeadlessCanvas;
 use kasaneiro::replay::{RecordedStroke, Recording, TimedPoint};
+use paint_core::sim::{CANVAS_PRESETS, CanvasSpec};
 use paint_core::tool::WetTool;
 use std::time::Instant;
 
-const SIZES: [u32; 3] = [512, 1024, 2048];
 const WARMUP: u32 = 10;
 const SIM_FRAMES: u32 = 120;
 const DISPLAY_FRAMES: u32 = 120;
@@ -53,9 +53,9 @@ fn fill_rect(x0: f32, x1: f32, y0: f32, y1: f32, r: f32, channel: u32) -> Record
     Recording { strokes }
 }
 
-fn new_canvas(size: u32) -> HeadlessCanvas {
+fn new_canvas(spec: CanvasSpec) -> HeadlessCanvas {
     let rs = render_state();
-    HeadlessCanvas::new(rs.device, rs.queue, size).expect("シェーダーのビルドに失敗")
+    HeadlessCanvas::new(rs.device, rs.queue, spec).expect("シェーダーのビルドに失敗")
 }
 
 /// 入力なしで frames フレーム進めたときの 1 フレームあたり ms
@@ -85,14 +85,17 @@ fn time_display(c: &HeadlessCanvas, frames: u32) -> f64 {
 #[ignore = "計測用。--ignored --nocapture で回す"]
 fn perf_bench() {
     println!(
-        "| サイズ | 乾いた紙 | 一部濡れ(320²) | 全面計算 | 全面濡れの蒸発後 | 表示 層0 | 表示 層8 |"
+        "| キャンバス | 乾いた紙 | 一部濡れ(320²) | 全面計算 | 全面濡れの蒸発後 | 表示 層0 | 表示 層8 |"
     );
     println!("|---|---|---|---|---|---|---|");
-    for size in SIZES {
-        let mut c = new_canvas(size);
+    // 新規キャンバスの選択肢(正方形 512 / 1024 / 2048 と A4 縦)を順に測る
+    for preset in CANVAS_PRESETS {
+        let spec = preset.spec;
+        let (w, h) = (spec.width as f32, spec.height as f32);
+        let mut c = new_canvas(spec);
         let dry = time_idle(&mut c, SIM_FRAMES);
 
-        // サイズによらず同じ 320×320 を濡らす(コストが濡れ面積比例なら 3 サイズで揃う)
+        // 寸法によらず同じ 320×320 を濡らす(コストが濡れ面積比例なら寸法によらず揃う)
         c.params.brush_radius = 24.0;
         c.play(fill_rect(96.0, 416.0, 96.0, 416.0, 24.0, 1));
         let wet = time_idle(&mut c, SIM_FRAMES);
@@ -105,9 +108,9 @@ fn perf_bench() {
 
         // 全面を濡らして蒸発し切らせた後(濡れマスクは残る)。乾いた紙と同じ速さに戻るかを見る。
         // 水が尽きてから浮遊顔料が沈み切る(1ステップ約5%ずつ)まで数百ステップ待つ
-        let r = size as f32 / 8.0;
+        let r = w.min(h) / 8.0;
         c.params.brush_radius = r;
-        c.play(fill_rect(0.0, size as f32, 0.0, size as f32, r, 2));
+        c.play(fill_rect(0.0, w, 0.0, h, r, 2));
         let evap = c.params.evap_rate;
         c.params.evap_rate = 0.05;
         c.idle(600);
@@ -116,7 +119,7 @@ fn perf_bench() {
 
         // 全面を塗っては乾かすのを 8 回(表示のコストは顔料が載ったテクセルで決まる)
         for layer in 0..8 {
-            c.play(fill_rect(0.0, size as f32, 0.0, size as f32, r, layer % 4));
+            c.play(fill_rect(0.0, w, 0.0, h, r, layer % 4));
             c.bake_dry().unwrap();
         }
         c.params.brush_radius = 16.0;
@@ -125,7 +128,9 @@ fn perf_bench() {
         let display8 = time_display(&c, DISPLAY_FRAMES);
 
         println!(
-            "| {size}² | {dry:.2} ms | {wet:.2} ms | {full:.2} ms | {evaporated:.2} ms | {display0:.2} ms | {display8:.2} ms |"
+            "| {}({}) | {dry:.2} ms | {wet:.2} ms | {full:.2} ms | {evaporated:.2} ms | {display0:.2} ms | {display8:.2} ms |",
+            preset.name,
+            spec.label()
         );
     }
 }

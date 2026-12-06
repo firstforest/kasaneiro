@@ -95,14 +95,14 @@ struct SimParams {
 // tilescan がタイルごとに濡れ/ブラシ有無を判定し、tiledilate が1タイル分ふくらませて
 // タイルの状態(binding 11 = array<u32>。TILE_COLD / TILE_COPY / TILE_ACTIVE)を作る。
 // 各シミュパスは ACTIVE だけ計算し、COPY は素通しでコピー、COLD は何も書かない。
-// TILE_SIZE(1タイルの1辺テクセル数)・TILES_PER_SIDE(キャンバス1辺のタイル数。M8 で
-// キャンバスサイズ依存)をはじめ Rust と共有する定数(MAX_LAYERS / LATENT_TOTAL など)は、
+// TILE_SIZE(1タイルの1辺テクセル数)・TILES_X / TILES_Y(キャンバスの横・縦のタイル数。キャンバスの
+// 仕様に依存)・RENDER_SCALE(レンダ格子 ÷ シミュ格子)をはじめ Rust と共有する定数(MAX_LAYERS / LATENT_TOTAL など)は、
 // このファイルではなく Rust 側(src/gpu/prelude.rs の shader_prelude)が const として生成し、
 // 本ファイルのさらに前に連結する。
 
 // テクセル座標 → タイルの線形 index(active 配列の添字)
 fn tile_index_of(p: vec2u) -> u32 {
-    return (p.y / TILE_SIZE) * TILES_PER_SIDE + (p.x / TILE_SIZE);
+    return (p.y / TILE_SIZE) * TILES_X + (p.x / TILE_SIZE);
 }
 
 // 筆圧 0..1 → 応答カーブ γ を通した補間係数(M1.5)。

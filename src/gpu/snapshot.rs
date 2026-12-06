@@ -9,7 +9,7 @@ use eframe::egui_wgpu::wgpu;
 use std::sync::atomic::Ordering;
 
 impl GpuCanvas {
-    /// 現在のキャンバス表示を RGBA8(行連続、size²)で読み戻す(H6 PNG スナップショット)。
+    /// 現在のキャンバス表示を RGBA8(行連続、シミュ格子の幅×高さ)で読み戻す(H6 PNG スナップショット)。
     /// display と同じシェーダー・同じ表示モードで、ビュー変換 `view` を当てて焼く
     /// (PNG 書き出しは `ViewUniform::default()` = 全体・無回転、スポイトは画面と同じビュー)。
     /// view_buffer は表示と共有で、次フレームの encode_frame が表示用に書き直す。
@@ -33,16 +33,12 @@ impl GpuCanvas {
                 buffer: &self.snapshot_buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    // CANVAS_SIZES は 64 の倍数なので 256B 整列を満たす(M8)
-                    bytes_per_row: Some(self.size * 4),
+                    // シミュ幅は 64 の倍数(CanvasSpec::validate)なので 256B 整列を満たす
+                    bytes_per_row: Some(self.spec.width * 4),
                     rows_per_image: None,
                 },
             },
-            wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
-                depth_or_array_layers: 1,
-            },
+            self.extent(),
         );
         queue.submit([encoder.finish()]);
 
@@ -77,10 +73,11 @@ impl GpuCanvas {
         radius: u32,
     ) -> Result<[f32; 4], String> {
         const TEXEL: u32 = 16; // rgba32float
-        let x0 = x.min(self.size - 1).saturating_sub(radius);
-        let y0 = y.min(self.size - 1).saturating_sub(radius);
-        let w = (x.min(self.size - 1) + radius + 1).min(self.size) - x0;
-        let h = (y.min(self.size - 1) + radius + 1).min(self.size) - y0;
+        let (width, height) = (self.spec.width, self.spec.height);
+        let x0 = x.min(width - 1).saturating_sub(radius);
+        let y0 = y.min(height - 1).saturating_sub(radius);
+        let w = (x.min(width - 1) + radius + 1).min(width) - x0;
+        let h = (y.min(height - 1) + radius + 1).min(height) - y0;
         let row = (w * TEXEL).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let kind_bytes = (row * h) as u64;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {

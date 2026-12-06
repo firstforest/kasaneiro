@@ -4,6 +4,7 @@
 use eframe::egui_wgpu;
 use kasaneiro::headless::{HeadlessCanvas, Image};
 use kasaneiro::replay::{RecordedStroke, Recording, TimedPoint};
+use paint_core::sim::CanvasSpec;
 use paint_core::tool::WetTool;
 use std::path::PathBuf;
 
@@ -37,9 +38,17 @@ pub fn render_state() -> egui_wgpu::RenderState {
 
 /// 既定パレット・既定パラメータの 512² 白紙キャンバス
 pub fn canvas() -> HeadlessCanvas {
-    let rs = render_state();
-    HeadlessCanvas::new(rs.device, rs.queue, 512).expect("シェーダーのビルドに失敗")
+    canvas_with(CanvasSpec::square(512))
 }
+
+/// 既定パレット・既定パラメータの白紙キャンバス(寸法を指定)
+pub fn canvas_with(spec: CanvasSpec) -> HeadlessCanvas {
+    let rs = render_state();
+    HeadlessCanvas::new(rs.device, rs.queue, spec).expect("シェーダーのビルドに失敗")
+}
+
+/// 長方形キャンバスの検査に使う縦長の寸法(横 16 タイル × 縦 24 タイル)
+pub const PORTRAIT: CanvasSpec = CanvasSpec::same_grid(256, 384);
 
 /// 結果画像の書き出し先(target/e2e/<name>.png)。指標が外れたとき目で確かめる用
 pub fn save(image: &Image, name: &str) -> PathBuf {

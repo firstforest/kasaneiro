@@ -128,7 +128,7 @@ impl GpuCanvas {
         let mut current = canvas.current;
         let mut brush_ran = false;
         if let Some(pipelines) = &canvas.pipelines {
-            let workgroups = canvas.size.div_ceil(8);
+            let [wx, wy] = canvas.sim_workgroups();
 
             // ラスタ線画(M4.5a/c): 対象の線画テクスチャ(read_write)へ直描きする。
             // 流体パスが清書ペンの線を sampled で読む(M4.5b の透水率)ため、同一 compute パスに
@@ -143,7 +143,7 @@ impl GpuCanvas {
                 });
                 line_pass.set_pipeline(pipelines.compute("linesplat.wgsl"));
                 line_pass.set_bind_group(0, canvas.raster_bind_group(target), &[]);
-                line_pass.dispatch_workgroups(workgroups, workgroups, 1);
+                line_pass.dispatch_workgroups(wx, wy, 1);
             }
 
             let bind_groups = &canvas.compute_bind_groups;
@@ -165,19 +165,19 @@ impl GpuCanvas {
             // 以降の splat / sim 各パスは active を読み、ACTIVE だけ計算・COPY はコピー・COLD は何もしない。
             // active_tiles=0 のときは tilescan が全タイルを有効化するので全面計算に戻る。
             // 同一パス内の storage RAW ハザードは wgpu が自動バリアで解決する(テクスチャ ping-pong と同様)
-            let tile_workgroups = canvas.tiles_per_side.div_ceil(8);
+            let [tx, ty] = canvas.tiles.map(|n| n.div_ceil(8));
             pass.set_pipeline(pipelines.compute("tilescan.wgsl"));
             pass.set_bind_group(0, &canvas.tilescan_bind_groups[current], &[]);
-            pass.dispatch_workgroups(tile_workgroups, tile_workgroups, 1);
+            pass.dispatch_workgroups(tx, ty, 1);
             pass.set_pipeline(pipelines.compute("tiledilate.wgsl"));
             pass.set_bind_group(0, &canvas.tiledilate_bind_group, &[]);
-            pass.dispatch_workgroups(tile_workgroups, tile_workgroups, 1);
+            pass.dispatch_workgroups(tx, ty, 1);
 
             // 1 dispatch = current を読み、もう片方へ書き、反転(ping-pong)
             let mut run = |pass: &mut wgpu::ComputePass, pipeline: &wgpu::ComputePipeline| {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &bind_groups[current], &[]);
-                pass.dispatch_workgroups(workgroups, workgroups, 1);
+                pass.dispatch_workgroups(wx, wy, 1);
                 current ^= 1;
             };
 

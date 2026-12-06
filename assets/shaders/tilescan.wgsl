@@ -4,7 +4,7 @@
 // このあと tiledilate.wgsl が1タイル分ふくらませて active を作る(にじみ前線の余裕)。
 // シミュ本体より前(gpu/callback.rs)に current テクスチャを src として読む。
 // active_tiles==0(最適化オフ)のときは全タイルを有効化して全面計算にする。
-// 先頭に common.wgsl が連結される(SimParams / SplatBuffer / TILE_SIZE / TILES_PER_SIDE)。
+// 先頭に common.wgsl が連結される(SimParams / SplatBuffer / TILE_SIZE / TILES_X / TILES_Y)。
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(2) var src_susp: texture_2d<f32>;
@@ -17,10 +17,10 @@ const SUSP_EPS: f32 = 1e-6;
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-    if (gid.x >= TILES_PER_SIDE || gid.y >= TILES_PER_SIDE) {
+    if (gid.x >= TILES_X || gid.y >= TILES_Y) {
         return;
     }
-    let idx = gid.y * TILES_PER_SIDE + gid.x;
+    let idx = gid.y * TILES_X + gid.x;
 
     // 最適化オフ: 全タイル有効(gate は常に通る = 全面計算)
     if (params.active_tiles == 0u) {

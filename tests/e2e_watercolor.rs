@@ -379,9 +379,9 @@ fn recorded_strokes_replay() {
         c.idle(60);
         let img = c.snapshot().unwrap();
         let png = save(&img, &format!("stroke-{name}"));
-        let total = (img.size * img.size) as usize;
-        let painted = (0..img.size)
-            .flat_map(|y| (0..img.size).map(move |x| (x, y)))
+        let total = (img.width * img.height) as usize;
+        let painted = (0..img.height)
+            .flat_map(|y| (0..img.width).map(move |x| (x, y)))
             .filter(|&(x, y)| dist(img.rgb(x, y), paper) > 0.05)
             .count();
         assert!(
@@ -446,6 +446,62 @@ fn active_tiles_match_full_compute() {
     assert!(
         max_diff <= 2,
         "アクティブタイルの有無で絵が変わる(最大差 {max_diff}/255)\n{}",
+        png.display()
+    );
+}
+
+/// アクティブタイル: 縦長のキャンバス(横と縦でタイル数が違う)でも、全面計算と同じ絵になる。
+/// 横幅を超える高さ(y ≥ 256)にも描いて、タイルの添字が横・縦で取り違えられていないかを見る
+#[test]
+fn active_tiles_match_full_compute_on_portrait() {
+    let run = |active_tiles: u32| {
+        let mut c = canvas_with(PORTRAIT);
+        c.params.active_tiles = active_tiles;
+        c.play(recording(vec![hstroke(
+            WetTool::Paint,
+            YELLOW,
+            40.0,
+            200.0,
+            60.0,
+            0,
+        )]));
+        c.idle(30);
+        c.fast_dry().unwrap();
+        c.play(recording(vec![stroke(
+            WetTool::Paint,
+            BLUE,
+            [180.0, 120.0],
+            [180.0, 300.0],
+            0,
+        )]));
+        c.idle(30);
+        c.bake_dry().unwrap();
+        c.idle(3);
+        c.play(recording(vec![hstroke(
+            WetTool::Paint,
+            SIENNA,
+            30.0,
+            230.0,
+            340.0,
+            0,
+        )]));
+        c.idle(30);
+        c.snapshot().unwrap()
+    };
+    let tiled = run(1);
+    let full = run(0);
+    let png = save(&tiled, "active_tiles_portrait_tiled");
+    save(&full, "active_tiles_portrait_full");
+    let max_diff = tiled
+        .rgba
+        .iter()
+        .zip(&full.rgba)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    assert!(
+        max_diff <= 2,
+        "縦長キャンバスでアクティブタイルの有無で絵が変わる(最大差 {max_diff}/255)\n{}",
         png.display()
     );
 }
@@ -541,6 +597,87 @@ fn inactive_tiles_keep_pingpong_in_sync() {
         [0; 3],
         "乾かした後に2枚がずれている"
     );
+}
+
+/// 縦長のキャンバスでも、計算から外れたタイルの ping-pong の2枚は Fast Dry・乾かすの後に揃う
+#[test]
+fn inactive_tiles_keep_pingpong_in_sync_on_portrait() {
+    let mut c = canvas_with(PORTRAIT);
+    c.play(recording(vec![hstroke(
+        WetTool::Paint,
+        YELLOW,
+        40.0,
+        200.0,
+        330.0,
+        0,
+    )]));
+    c.idle(10);
+    assert_ne!(
+        c.pingpong_mismatch().unwrap(),
+        [0; 3],
+        "濡れている間は2枚が食い違うはず"
+    );
+    c.fast_dry().unwrap();
+    c.idle(2);
+    assert_eq!(
+        c.pingpong_mismatch().unwrap(),
+        [0; 3],
+        "Fast Dry の後に2枚がずれている"
+    );
+    c.play(recording(vec![hstroke(
+        WetTool::Paint,
+        BLUE,
+        40.0,
+        200.0,
+        80.0,
+        0,
+    )]));
+    c.idle(10);
+    c.bake_dry().unwrap();
+    c.idle(2);
+    assert_eq!(
+        c.pingpong_mismatch().unwrap(),
+        [0; 3],
+        "乾かした後に2枚がずれている"
+    );
+}
+
+/// 縦長のキャンバスでは、指した位置(シミュ格子のテクセル)にだけ色が乗る。
+/// 横幅を超える高さ(y ≥ 256)の点が描け、縦横を入れ替えた位置には色が出ない
+#[test]
+fn rectangular_canvas_paints_where_pointed() {
+    let mut c = canvas_with(PORTRAIT);
+    let paper = paper(&c);
+    c.play(recording(vec![hstroke(
+        WetTool::Paint,
+        BLUE,
+        40.0,
+        120.0,
+        320.0,
+        0,
+    )]));
+    c.idle(30);
+    let img = c.snapshot().unwrap();
+    let png = save(&img, "rectangular_canvas");
+    assert_eq!((img.width, img.height), (256, 384), "読み戻しの寸法");
+    assert_eq!(img.rgba.len(), 256 * 384 * 4);
+    let on = img.mean_rgb(70, 316, 90, 324);
+    let (h, s, _) = hsv(on);
+    assert!(
+        (170.0..260.0).contains(&h) && s > 0.15,
+        "指した位置が青くない: {on:?} {:?}\n{}",
+        hsv(on),
+        png.display()
+    );
+    // 縦横を入れ替えた位置・上半分は紙のまま
+    for (x0, y0) in [(200u32, 70u32), (70, 60)] {
+        let away = img.mean_rgb(x0, y0, x0 + 20, y0 + 8);
+        assert!(
+            dist(away, paper) < 0.03,
+            "({x0}, {y0}) まで色が付いた: {away:?}\n{}",
+            png.display()
+        );
+    }
 }
 
 /// 塗る筆の吸い込み: 濡れた黄の上を、乾きかけの透明な筆でなでて乾いた紙まで引くと、
@@ -719,7 +856,7 @@ fn dark_pool_notches_do_not_glow() {
     let img = c.snapshot().unwrap();
     let png = save(&img, "dark_pool_notches");
 
-    let n = img.size as i32;
+    let n = img.width as i32;
     let paper = lightness(img.mean_rgb(0, 0, 20, 20));
     let lum: Vec<f32> = (0..n * n)
         .map(|i| lightness(img.rgb((i % n) as u32, (i / n) as u32)))

@@ -44,10 +44,10 @@ pub use prelude::{LATENT_TOTAL, MAX_LAYERS};
 
 /// 下地テクスチャのスライス数(0 = 乗算 / 1 = KM)
 pub const BASE_SLICES: usize = 2;
-use prelude::{LIVE_PALETTE, PALETTE_SLOTS, TILE_SIZE, shader_prelude};
+use prelude::{LIVE_PALETTE, PALETTE_SLOTS, shader_prelude, tile_counts};
 
 use eframe::egui_wgpu::wgpu;
-use paint_core::sim::{MAX_SPLATS, SimParams, Splat, SplatHeader};
+use paint_core::sim::{CanvasSpec, MAX_SPLATS, SimParams, Splat, SplatHeader};
 use shader_error::remap_shader_error_lines;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -174,8 +174,10 @@ impl DriedLayer {
 }
 
 /// display.wgsl の ViewUniform と同レイアウト(32 バイト)。パン/ズーム/回転(M6)。
-/// 画面 uv → キャンバス uv の写像 canvas_uv = center + R(θ)·(uv − 0.5)·span を display へ渡す。
-/// center = 画面中心に来るキャンバス uv、span = 1/zoom、R(θ) = 表示中心まわりの回転。
+/// 画面 uv → キャンバス uv の写像 canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span を display へ渡す。
+/// center = 画面中心に来るキャンバス uv、span = 1/zoom、R(θ) = 表示中心まわりの回転、
+/// S = diag(aspect, 1)(uv を縦横同じ尺度の空間へ写す。長方形のキャンバス枠は縦横比が
+/// キャンバスと同じなので、この空間で回すと回転がせん断にならない)。
 /// SimParams とは分けて display 専用 uniform にしている(プリセット H3・記録 H5 を汚さない)。
 /// 回転で窓の隅がキャンバス外に出るぶんは display が背景色で塗る。
 #[repr(C)]
@@ -188,7 +190,9 @@ pub struct ViewUniform {
     /// 表示回転 θ の cos/sin(画面中心まわり。app 側で保持する角度から算出)
     pub cos_t: f32,
     pub sin_t: f32,
-    pub _pad: [f32; 3],
+    /// キャンバスの横 ÷ 縦(シミュ格子)
+    pub aspect: f32,
+    pub _pad: [f32; 2],
 }
 
 impl Default for ViewUniform {
@@ -198,7 +202,8 @@ impl Default for ViewUniform {
             span: 1.0,
             cos_t: 1.0,
             sin_t: 0.0,
-            _pad: [0.0; 3],
+            aspect: 1.0,
+            _pad: [0.0; 2],
         }
     }
 }
@@ -231,12 +236,12 @@ pub struct GpuCanvas {
     #[cfg_attr(feature = "embed-assets", allow(dead_code))]
     shader_dir: PathBuf,
     target_format: wgpu::TextureFormat,
-    /// キャンバス1辺(テクセル)。全テクスチャ・dispatch・
-    /// 読み戻しの寸法がここから決まる。サイズ変更はキャンバスの作り直し(app::recreate_canvas)
-    size: u32,
-    /// キャンバス1辺あたりのタイル数(= size / TILE_SIZE。M6 アクティブタイル)。
-    /// WGSL 側の TILES_PER_SIDE(shader_prelude が生成)と一致する
-    tiles_per_side: u32,
+    /// キャンバスの格子寸法。全テクスチャ・dispatch・読み戻しの寸法がここから決まる。
+    /// 寸法の変更はキャンバスの作り直し(app::recreate_canvas)
+    spec: CanvasSpec,
+    /// 横・縦のタイル数(prelude::tile_counts。M6 アクティブタイル)。
+    /// WGSL 側の TILES_X / TILES_Y(shader_prelude が生成)と一致する
+    tiles: [u32; 2],
     /// [水, 浮遊顔料, 沈着顔料] × ping-pong 2枚
     textures: [[wgpu::Texture; 2]; TEX_KINDS],
     /// textures と同順のビュー(bake の bind group をボタン押下時に組むため保持)
@@ -331,9 +336,23 @@ pub struct GpuCanvas {
 }
 
 impl GpuCanvas {
-    /// キャンバス1辺(テクセル。M8)。app 側の座標変換・保存が参照する
-    pub fn size(&self) -> u32 {
-        self.size
+    /// キャンバスの格子寸法。app 側の座標変換・保存が参照する
+    pub fn spec(&self) -> CanvasSpec {
+        self.spec
+    }
+
+    /// シミュ格子1枚分のコピー寸法
+    fn extent(&self) -> wgpu::Extent3d {
+        wgpu::Extent3d {
+            width: self.spec.width,
+            height: self.spec.height,
+            depth_or_array_layers: 1,
+        }
+    }
+
+    /// シミュ格子を 8×8 の workgroup で覆う dispatch 数(横, 縦)
+    pub(crate) fn sim_workgroups(&self) -> [u32; 2] {
+        [self.spec.width.div_ceil(8), self.spec.height.div_ceil(8)]
     }
 
     /// キャンバスをリセット(水・速度・濡れマスク・顔料をゼロに = 乾いた白い紙)。
@@ -374,13 +393,13 @@ impl GpuCanvas {
             queue.submit([encoder.finish()]);
             return;
         }
-        let size = self.size;
+        let (width, height) = (self.spec.width, self.spec.height);
         let max_texel = textures
             .iter()
             .filter_map(|t| t.format().block_copy_size(None))
             .max()
             .unwrap_or(0);
-        let zeros = vec![0u8; (size * size * max_texel) as usize];
+        let zeros = vec![0u8; (width * height * max_texel) as usize];
         for texture in textures {
             let texel = texture.format().block_copy_size(None).unwrap_or(0);
             queue.write_texture(
@@ -390,17 +409,13 @@ impl GpuCanvas {
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
-                &zeros[..(size * size * texel) as usize],
+                &zeros[..(width * height * texel) as usize],
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(size * texel),
+                    bytes_per_row: Some(width * texel),
                     rows_per_image: None,
                 },
-                wgpu::Extent3d {
-                    width: size,
-                    height: size,
-                    depth_or_array_layers: 1,
-                },
+                self.extent(),
             );
         }
     }
@@ -428,11 +443,7 @@ impl GpuCanvas {
 
     /// backup(current→退避)/ restore(退避→current)の共通実装。`backup=true` で退避方向。
     fn copy_wet(&self, device: &wgpu::Device, queue: &wgpu::Queue, label: &str, backup: bool) {
-        let extent = wgpu::Extent3d {
-            width: self.size,
-            height: self.size,
-            depth_or_array_layers: 1,
-        };
+        let extent = self.extent();
         fn at(texture: &wgpu::Texture) -> wgpu::TexelCopyTextureInfo<'_> {
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -479,11 +490,7 @@ impl GpuCanvas {
         encoder.copy_texture_to_texture(
             at(&self.line_textures[LineTarget::Pen.index()]),
             at(&self.pen_base),
-            wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
-                depth_or_array_layers: 1,
-            },
+            self.extent(),
         );
         queue.submit([encoder.finish()]);
     }
@@ -505,7 +512,7 @@ impl GpuCanvas {
         if target == LineTarget::Pen {
             self.snapshot_pen_base(device, queue);
         }
-        let workgroups = self.size.div_ceil(8);
+        let [wx, wy] = self.sim_workgroups();
         for chunk in splats.chunks(MAX_SPLATS) {
             // 線画専用の即時実行なので tilescan 向けの fluid_count は 0
             let header = SplatHeader {
@@ -531,7 +538,7 @@ impl GpuCanvas {
                 });
                 pass.set_pipeline(pipelines.compute("linesplat.wgsl"));
                 pass.set_bind_group(0, &self.raster_bind_groups[target.index()], &[]);
-                pass.dispatch_workgroups(workgroups, workgroups, 1);
+                pass.dispatch_workgroups(wx, wy, 1);
             }
             queue.submit([encoder.finish()]);
         }
@@ -637,11 +644,7 @@ impl GpuCanvas {
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                wgpu::Extent3d {
-                    width: self.size,
-                    height: self.size,
-                    depth_or_array_layers: 1,
-                },
+                self.extent(),
             );
             queue.submit([encoder.finish()]);
         }
@@ -688,15 +691,7 @@ impl GpuCanvas {
             },
             aspect: wgpu::TextureAspect::All,
         };
-        encoder.copy_texture_to_texture(
-            at(from),
-            at(to),
-            wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
-                depth_or_array_layers: 1,
-            },
-        );
+        encoder.copy_texture_to_texture(at(from), at(to), self.extent());
     }
 
     /// 乾燥レイヤーの合成キャッシュを焼く compute パスを積む(display.wgsl の dried_cache_main)
@@ -705,10 +700,10 @@ impl GpuCanvas {
             label: Some("dried_cache_pass"),
             timestamp_writes: None,
         });
-        let workgroups = self.size.div_ceil(8);
+        let [wx, wy] = self.sim_workgroups();
         pass.set_pipeline(&pipelines.dried_cache);
         pass.set_bind_group(0, &self.dried_cache_bind_group, &[]);
-        pass.dispatch_workgroups(workgroups, workgroups, 1);
+        pass.dispatch_workgroups(wx, wy, 1);
     }
 
     /// 現行(live)パレットを GPU へ反映する(M5b)。編集のたびに app から呼ぶ。
@@ -811,10 +806,10 @@ impl GpuCanvas {
                 label: Some("bake_pass"),
                 timestamp_writes: None,
             });
-            let workgroups = self.size.div_ceil(8);
+            let [wx, wy] = self.sim_workgroups();
             pass.set_pipeline(pipelines.compute("bake.wgsl"));
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(workgroups, workgroups, 1);
+            pass.dispatch_workgroups(wx, wy, 1);
         }
         queue.submit([encoder.finish()]);
         self.current = dst;
@@ -853,10 +848,10 @@ impl GpuCanvas {
                 label: Some(label),
                 timestamp_writes: None,
             });
-            let workgroups = self.size.div_ceil(8);
+            let [wx, wy] = self.sim_workgroups();
             pass.set_pipeline(pick(pipelines));
             pass.set_bind_group(0, &self.compute_bind_groups[self.current], &[]);
-            pass.dispatch_workgroups(workgroups, workgroups, 1);
+            pass.dispatch_workgroups(wx, wy, 1);
         }
         queue.submit([encoder.finish()]);
         self.current ^= 1;
@@ -886,9 +881,9 @@ impl GpuCanvas {
     /// 失敗したら Err(表示用メッセージ) を返し、直前の正常なパイプラインを保持する。
     pub fn rebuild_pipelines(&mut self, device: &wgpu::Device) -> Result<(), String> {
         let read = |name: &str| self.shader_source(name);
-        // キャンバスサイズ依存の定数(M8)を common.wgsl の前にさらに連結する。
+        // キャンバスの仕様に依存する定数(タイル数・RENDER_SCALE)を common.wgsl の前にさらに連結する。
         // 各シェーダー = プレリュード + common.wgsl + 本体、の3段
-        let common = format!("{}{}", shader_prelude(self.size), read("common.wgsl")?);
+        let common = format!("{}{}", shader_prelude(&self.spec), read("common.wgsl")?);
         // 連結プレフィックスの分、コンパイルエラーの行番号がずれる。
         // 補正のため連結プレフィックス(プレリュード + common + "\n")の行数を数えておく
         let prefix_lines = common.matches('\n').count() + 1;

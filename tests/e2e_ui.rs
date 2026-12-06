@@ -446,6 +446,71 @@ fn dry_keeps_painted_color() {
     );
 }
 
+/// 新規キャンバスで A4 縦を選ぶと、キャンバス枠が縦長(A4 の縦横比)になり、ドラッグした位置に色が出る。
+/// 表示を 90° 回しても、画面でドラッグした線の上に色が出る(入力と表示が同じ写像を通る)
+#[test]
+fn portrait_canvas_paints_where_dragged() {
+    let mut harness = app();
+    harness.get_by_label("ファイル").click();
+    frames(&mut harness, 2);
+    harness.get_by_label("新規キャンバス…").click();
+    frames(&mut harness, 2);
+    harness.get_by_value("正方形 512(512×512)").click();
+    frames(&mut harness, 2);
+    harness.get_by_label("A4 縦(1664×2352)").click();
+    frames(&mut harness, 2);
+    harness.get_by_label("作成する").click();
+    frames(&mut harness, 3);
+    let rect = canvas_rect(&harness);
+    let aspect = rect.width() / rect.height();
+    assert!(
+        (aspect - 1664.0 / 2352.0).abs() < 0.01,
+        "キャンバス枠が A4 縦の比でない: {rect:?}"
+    );
+
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.3);
+    frames(&mut harness, 30);
+    let colors = canvas_color(&mut harness, "portrait", &[(0.5, 0.3), (0.5, 0.7)]);
+    let (stroke, away) = (colors[0], colors[1]);
+    assert!(
+        (170.0..260.0).contains(&hsv(stroke).0) && hsv(stroke).1 > 0.15,
+        "ドラッグした位置が青くない: {stroke:?} {:?}",
+        hsv(stroke)
+    );
+    assert!(lightness(away) > 0.9, "離れた位置に色が付いた: {away:?}");
+
+    // 表示を +90° 回してから画面の横方向へドラッグする(キャンバス上では縦の線になる)
+    harness.get_by_label("表示の詳細").click();
+    frames(&mut harness, 2);
+    for _ in 0..6 {
+        harness.get_by_label("+15°").click_accesskit();
+        frames(&mut harness, 2);
+    }
+    frames(&mut harness, 2);
+    // 1本目で穂先が減った筆を取り直す
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 30);
+    let colors = canvas_color(
+        &mut harness,
+        "portrait-rotated",
+        &[(0.4, 0.5), (0.5, 0.5), (0.6, 0.5), (0.5, 0.62)],
+    );
+    for c in &colors[..3] {
+        assert!(
+            (170.0..260.0).contains(&hsv(*c).0) && hsv(*c).1 > 0.15,
+            "回転後にドラッグした位置が青くない: {colors:?}"
+        );
+    }
+    assert!(
+        lightness(colors[3]) > 0.9,
+        "回転後に線から離れた位置に色が付いた: {colors:?}"
+    );
+}
+
 /// 解析用キャプチャ: 描いてウィンドウを閉じようとすると、閉じる前に記録一式を書き出してから閉じる
 /// (テストの描画では UI スクショが届かないので、待ちきれずに閉じる経路を通る。log.txt は main のログ初期化が作るので見ない)
 #[test]

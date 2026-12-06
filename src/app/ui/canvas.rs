@@ -11,10 +11,12 @@ use paint_core::tool::WetTool;
 
 impl PaintApp {
     pub(in crate::app) fn canvas_ui(&mut self, ui: &mut egui::Ui) {
-        // 正方形キャンバスを利用可能領域の中央に置く
+        // キャンバスの縦横比を保ったまま利用可能領域に収まる最大の枠を中央に置く
         let available = ui.available_size();
-        let side = available.min_elem().max(64.0);
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::drag());
+        let canvas = egui::vec2(self.canvas.width as f32, self.canvas.height as f32);
+        let fit = (available / canvas).min_elem();
+        let size = canvas * fit.max(64.0 / canvas.min_elem());
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::drag());
         // 支援技術向けの名前(e2e テストもこの名前でキャンバスの位置を引く)
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "キャンバス"));
@@ -60,7 +62,7 @@ impl PaintApp {
         let over_canvas = hover.is_some_and(|p| rect.contains(p));
         if over_canvas && shift && wheel_notch != 0.0 {
             // Shift+ホイール: 1ノッチ 15°(上=反時計回り / 下=時計回り)
-            self.rotate_view(wheel_notch.signum() * std::f32::consts::FRAC_PI_8 * 1.5);
+            self.rotate_view(wheel_notch.signum() * crate::app::VIEW_ROTATE_STEP);
         } else if over_canvas
             && scroll_y != 0.0
             && let Some(cursor) = hover
@@ -77,7 +79,7 @@ impl PaintApp {
         if panning && can_move {
             let span = 1.0 / self.view_zoom;
             // 画面ドラッグと逆にキャンバス中心を動かす(回転込みで写す)
-            let d = ptr_delta / rect.width().max(1.0);
+            let d = ptr_delta / rect.size().max(egui::vec2(1.0, 1.0));
             self.view_center -= self.view_rotate(d) * span;
             self.clamp_view();
         }
@@ -86,11 +88,11 @@ impl PaintApp {
 
         // F18: Ctrl+Alt+左ドラッグでブラシ半径を変える(描く前でも最中でも太さを即調整できる)。
         // 横ドラッグ量(画面px)を現ツール半径(テクセル)へ加算する。画面px = テクセル×scale なので
-        // px/scale 加算にすると「リングの縁がカーソルにぴたり追従」= 拡大率やキャンバスサイズに依らず
+        // px/scale 加算にすると「リングの縁がカーソルにぴたり追従」= 拡大率やキャンバスの寸法に依らず
         // 一定の手応えになる。このジェスチャ中は描画を抑止し、リングと数値でサイズを見せる
         let resizing = ctrl && alt && primary_down && over_canvas;
         if resizing && ptr_delta.x != 0.0 {
-            let scale = rect.width() / self.canvas_size as f32 * self.view_zoom;
+            let scale = rect.width() / self.canvas.width as f32 * self.view_zoom;
             self.adjust_active_radius(ptr_delta.x / scale.max(1e-3));
         }
 
@@ -217,7 +219,7 @@ impl PaintApp {
 
         // F18: ブラシサイズのカーソルリング。カーソル位置に実際の描画半径の輪郭を重ね、
         // 「今どのくらいの太さで描くか」を描く前・描いてる最中に見えるようにする。
-        // 半径はテクセル単位(active_base_radius)なので画面 px へ = ×(rect幅/canvas_size)×zoom。
+        // 半径はテクセル単位(active_base_radius)なので画面 px へ = ×(枠の幅/キャンバス幅)×zoom。
         // 明暗どちらの下地でも見えるよう黒→白の二重リングにする。パン中・スポイト待機・
         // 乾燥レイヤー(描画不可)では出さない
         let show_cursor = over_canvas
@@ -225,7 +227,7 @@ impl PaintApp {
                 || (!panning && self.palette_ui.eyedropper.is_none() && !self.drawing_locked()));
         if show_cursor && let Some(pos) = hover {
             let base = self.active_base_radius();
-            let scale = rect.width() / self.canvas_size as f32 * self.view_zoom;
+            let scale = rect.width() / self.canvas.width as f32 * self.view_zoom;
             let r = (base * scale).max(1.5);
             let painter = ui.painter();
             painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));

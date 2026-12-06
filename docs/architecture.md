@@ -33,7 +33,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ pigment/src/lib.rs  Palette(ランタイム4スロット)・mixbox latent / 物性 uniform(mixbox の呼び出しはここだけ)
 │  └─ paint-core/         CPU 純粋部(依存は bytemuck + serde のみ)
 │     └─ src/
-│        ├─ sim.rs        SimParams(全パラメータの唯一の置き場)・Splat・CANVAS_SIZES
+│        ├─ sim.rs        SimParams(全パラメータの唯一の置き場)・Splat・CanvasSpec / CANVAS_PRESETS
 │        ├─ brush.rs      ストローク → splat 列(位置補間、筆圧の線形補間)
 │        ├─ load.rs       筆の中身 BrushLoad(穂先と腹の2室。取る・浸す・拭う・洗う)・GPU 筆バッファのレイアウト BrushState・
 │        │                フレームごとの筆への指示 BrushFrame(置き換え・穂先の残りの予測・補充の時間)・BrushClock
@@ -81,7 +81,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  └─ assets.rs           基準ディレクトリ解決(base_dir)・配布ビルドの既定 JSON 書き出し・
 │                         保存名の正規化・アトミック書き込み・JSON ストア共通関数
 ├─ tests/
-│  ├─ shader_compile.rs     全シェーダーを全キャンバスサイズのプレリュード付きで naga 検証
+│  ├─ shader_compile.rs     全シェーダーをキャンバスの全選択肢のプレリュード付きで naga 検証
 │  ├─ sim_params_layout.rs  SimParams の Rust 定義と common.wgsl の struct の一致検査
 │  ├─ e2e_watercolor.rs     headless でストローク再生 → 3要件を色の指標で判定
 │  ├─ e2e_video.rs          記録を MP4 に書き出す・取り消しで書きかけを消す(ffmpeg が無ければ飛ばす)
@@ -104,12 +104,16 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 
 ## 3. GPU リソース
 
-### 3.1 キャンバスサイズ
+### 3.1 キャンバスの寸法(CanvasSpec)
 
-- 選択肢は `CANVAS_SIZES = [512, 1024, 2048]`(正方形のみ)、既定 `DEFAULT_CANVAS_SIZE = 512`。実行時の値は `GpuCanvas.size` が正典で、全テクスチャ・dispatch・読み戻しの寸法がここから決まる
-- サイズ変更 = `PaintApp::recreate_canvas` で GpuCanvas を作り直す(旧インスタンスは callback_resources の差し替えで drop)。UI はファイルメニューの「新規キャンバス…」
-- 64 の倍数なので読み戻しの行バイト数は常に 256B 整列(パディング不要)
-- VRAM は 2048² で計 ~1.3GB(乾燥レイヤー8枚の 512MB が支配的。下地は 64MB。窮屈なら `MAX_LAYERS` を減らす)
+- `CanvasSpec { width, height, render_width, render_height }`([crates/paint-core/src/sim.rs](../crates/paint-core/src/sim.rs))。`width` × `height` がシミュ格子(水・顔料・紙・乾燥レイヤー・下地・合成キャッシュ・線画・スナップショット)、`render_width` × `render_height` がレンダ格子。いまのテクスチャはすべてシミュ格子の寸法で、レンダ格子はシェーダーの `RENDER_SCALE`(= render_width / width)にだけ渡る
+- アプリ側の座標(`screen_to_texel`・ストローク記録の生ポインタ点・`Splat` の位置と半径・スポイト)はすべてシミュ格子のテクセル単位
+- 選択肢は `CANVAS_PRESETS`(名前つき): 正方形 512 / 1024 / 2048、A4 縦 1664×2352(タイル 104×147)。どれもレンダ格子 = シミュ格子。既定 `DEFAULT_CANVAS` = 正方形 512。実行時の値は `GpuCanvas.spec` が正典で、全テクスチャ・dispatch・読み戻しの寸法がここから決まる
+- `CanvasSpec::validate`: シミュ幅は 64 の倍数・高さは 16 の倍数、レンダ幅は 64 の倍数、レンダ格子はシミュ格子を両軸同じ比(1 以上)で拡大したもの、どの辺も 8192 以下。`GpuCanvas::new` / `HeadlessCanvas::new` / 作品の decode が通す
+- 寸法の変更 = `PaintApp::recreate_canvas` で GpuCanvas を作り直す(旧インスタンスは callback_resources の差し替えで drop)。UI はファイルメニューの「新規キャンバス…」(`CANVAS_PRESETS` から選ぶ)
+- 幅が 64 の倍数なので、rgba8 / r32float / rgba16float / rgba32float の読み戻しの行バイト数は常に 256B 整列(パディング不要)
+- compute の dispatch は軸ごと(シミュ格子 = `width/8 × height/8`、タイル = `TILES_X/8 × TILES_Y/8`)
+- VRAM は 2048² で計 ~1.3GB、A4 縦で ~1.2GB(乾燥レイヤー8枚が支配的で 2048² は 512MB。下地は 64MB。窮屈なら `MAX_LAYERS` を減らす)
 - テクスチャ・バッファは作成時に wgpu がゼロ初期化する。「全部消す」(`clear`)と線画 Undo(`clear_line`)のゼロ化は、`Features::CLEAR_TEXTURE`(アダプタ対応時だけ要求)があれば `clear_texture`、なければゼロ埋めの `write_texture`
 
 ### 3.2 テクスチャ
@@ -142,7 +146,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 | 顔料 latent uniform | `array<vec4f, LATENT_TOTAL>`(§3.5) |
 | LayerUniform | 乾燥レイヤーの重ね順 + visible_mask + 層ごとの濃度倍率(density。重ね順で並べる)+ has_base(下地から合成するか)+ force_mode(0 = compose_mode に従う / 1 = 乗算 / 2 = KM。下地への統合用) |
 | ViewUniform | パン / ズーム / 回転(§3.6) |
-| アクティブタイル | `raw_active` / `active` / `tile_dirty`(いずれも `array<u32>`、要素数 = (size/16)²)。§8 |
+| アクティブタイル | `raw_active` / `active` / `tile_dirty`(いずれも `array<u32>`、要素数 = `TILES_X × TILES_Y` = (width/16)×(height/16)。添字は行優先 `y × TILES_X + x`)。§8 |
 
 ### 3.4 binding レイアウト
 
@@ -169,12 +173,13 @@ display: `0/1/2` 水 / 浮遊 / 沈着、`3` SimParams、`4` 顔料 latent、`5`
 
 ### 3.6 ビューポート変換(ViewUniform)
 
-- `ViewUniform { center: vec2f, span: f32, cos_t: f32, sin_t: f32, _pad×3 }`(32B。末尾を vec3f にすると align 16 で 48B に膨らむので f32×3 で詰める)。`CanvasCallback` がフレームごとに書く
-- fs_main が画面 uv → キャンバス uv を `canvas_uv = center + R(θ)·(画面uv − 0.5)·span`(`span = 1/zoom`)で写してからサンプルするので、拡大 / パン / 回転が全サンプルに一括で効く。キャンバス外は `BG_COLOR`(紙の周りの机)
+- `ViewUniform { center: vec2f, span: f32, cos_t: f32, sin_t: f32, aspect: f32, _pad×2 }`(32B。パディングは f32 スカラーで詰める)。`CanvasCallback` がフレームごとに書く
+- キャンバス枠(画面)はキャンバスと同じ縦横比で置く([src/app/ui/canvas.rs](../src/app/ui/canvas.rs))
+- fs_main が画面 uv → キャンバス uv を `canvas_uv = center + S⁻¹·R(θ)·S·(画面uv − 0.5)·span`(`span = 1/zoom`、`S = diag(aspect, 1)`、`aspect` = キャンバスの横 ÷ 縦)で写してからサンプルするので、拡大 / パン / 回転が全サンプルに一括で効く。uv は縦横で尺度が違うので、縦横同じ尺度の空間で回して戻す(長方形でも回転がせん断にならない)。キャンバス外は `BG_COLOR`(紙の周りの机)
 - `zoom ∈ [1, 32]`。クランプは回転なしなら窓をキャンバス内に(`center` を各軸 `[half, 1−half]`)、回転時は `center` だけ `[0,1]` に留める
-- ポインタ → テクセル変換(描画・スポイト)も同じ写像 `PaintApp::screen_to_texel`(逆回転込み)を通す
+- ポインタ → テクセル変換(描画・スポイト)も同じ写像 `PaintApp::screen_to_texel`(`rotate_uv` が S⁻¹·R(θ)·S)を通す。ズームの固定点・パンも同じ `rotate_uv` を使う
 - 「色をつくる」のスポイト(表示色)の読み戻しは画面と同じビューで焼いて画面 uv で索引する。筆へのスポイトは `screen_to_texel` のテクセルを中心に湿レイヤーの浮遊+沈着テクスチャを直接読む。PNG 書き出しは `ViewUniform::default()`(全体・無回転)で焼く
-- 操作: 回転は Shift+ホイールで15°刻み・「ビュー」パネルのスライダーで自由角。パンは中ボタンまたはスペース+左ドラッグ
+- 操作: 回転は Shift+ホイールと ±15° ボタンで 15° 刻み(`VIEW_ROTATE_STEP`)・「ビュー」パネルのスライダーで自由角。パンは中ボタンまたはスペース+左ドラッグ
 
 ## 4. フレームの流れ
 
@@ -295,19 +300,20 @@ paint:
 ## 10. 保存
 
 - **JSON ストア**(プリセット・パレット・色・ストローク): `assets.rs` の `json_save` / `json_load` / `json_delete` / `json_list` を共通に使う。保存名は `sanitize_name` で正規化し、書き込みは `.tmp` → rename でアトミックにする
-- **作品ファイル**(`works/*.kasane`、[src/work.rs](../src/work.rs)): 先頭に `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成 `[slot, visible, density]`・レイヤーごとパレット・canvas_size・layer_count・has_base)、続けて生ブロブを固定順(f32 の湿レイヤー3 → 乾燥レイヤー → 線画3 → 顔料 latent → `has_base` のときだけ下地2スライスの f16 生ビット)で並べる。`has_base` は省略時 false、`density` は省略時 1
-  - decode はメタの layer_palettes と層数の一致・レイヤー構成・末尾の余分なバイトを検査する(`layer_palettes` の不変条件の入口)。現行形式だけを読む
-  - 読込時に canvas_size(`CANVAS_SIZES` で検証)が現在と違えば、そのサイズでキャンバスを作り直してから復元する
+- **作品ファイル**(`works/*.kasane`、[src/work.rs](../src/work.rs)): 先頭に `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成 `[slot, visible, density]`・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)、続けて生ブロブを固定順(f32 の湿レイヤー3 → 乾燥レイヤー → 線画3 → 顔料 latent → `has_base` のときだけ下地2スライスの f16 生ビット)で並べる。`has_base` は省略時 false、`density` は省略時 1
+  - ブロブの寸法はシミュ格子(`width × height` テクセル)
+  - decode はキャンバスの寸法(`CanvasSpec::validate`。選択肢とは照合しない)・メタの layer_palettes と層数の一致・レイヤー構成・ブロブの長さ・末尾の余分なバイトを検査する(`layer_palettes` の不変条件の入口)。寸法の欄がなく1辺の `canvas_size` を持つメタは正方形・比 1 として読む。それ以外は現行形式だけを読む
+  - 読込時に寸法が現在と違えば、その寸法でキャンバスを作り直してから復元する
   - GPU ⇄ f32 配列は `export_state` / `import_state`([src/gpu/persist.rs](../src/gpu/persist.rs))。読み戻しは全テクスチャのコピーを1回の submit にまとめる。parity は保存せず、読込時に `current=0` へ正規化する
   - 線画の Undo 履歴は保存しない(読込直後の Undo と水彩の undo は効かない)
-- **リプレイ動画**(`videos/*.mp4`、[src/video.rs](../src/video.rs)): 画面と同じ Device / Queue で別の `HeadlessCanvas` を作り、別スレッドで `Player` → `encode_frame` → `snapshot` を1フレームずつ回す。読み戻した RGBA8(size²)を ffmpeg(`-f rawvideo -pix_fmt rgba` → libx264 / yuv420p / crf 18)の stdin へ書く。再生が終わってから `TAIL_FRAMES`(2 秒)だけ入力なしで撮り続ける
+- **リプレイ動画**(`videos/*.mp4`、[src/video.rs](../src/video.rs)): 画面と同じ Device / Queue で別の `HeadlessCanvas` を作り、別スレッドで `Player` → `encode_frame` → `snapshot` を1フレームずつ回す。読み戻した RGBA8(幅×高さ)を ffmpeg(`-f rawvideo -pix_fmt rgba` → libx264 / yuv420p / crf 18)の stdin へ書く。再生が終わってから `TAIL_FRAMES`(2 秒)だけ入力なしで撮り続ける
   - ffmpeg の場所: 環境変数 `KASANEIRO_FFMPEG` → `base_dir()` 直下の ffmpeg(.exe) → PATH。Windows では `CREATE_NO_WINDOW` で起動する
   - UI は `VideoJob` の進捗(書き終えたフレーム数 / 再生 + 余韻の予定数)を出す。取り消しは次のフレームの前で打ち切り、ffmpeg を止めて書きかけを消す。完了は `ui()` が毎フレーム `poll_video_export` で拾う(同時に1本)
 
 ## 11. ホットリロードとパラメータ反映
 
 - WGSL は `assets/shaders/` から実行時ロード。notify で監視し、保存で `rebuild_pipelines()`。コンパイルエラー時は描画をスキップしてエラーオーバーレイを出し、直前の正常なパイプラインで続行する
-- **シェーダーの連結は3段**: `shader_prelude`(Rust と共有する const: TILE_SIZE / TILES_PER_SIDE / MAX_LAYERS / LAYER_ORDER_VEC4S / GLOBAL_LATENTS / PIGMENT_LATENTS / LIVE_PALETTE / LATENT_TOTAL)+ common.wgsl + 本体。エラーの行番号は連結分ずれるので `remap_shader_error_lines` で補正して表示する
+- **シェーダーの連結は3段**: `shader_prelude(&CanvasSpec)`(Rust と共有する const: TILE_SIZE / TILES_X / TILES_Y / RENDER_SCALE / MAX_LAYERS / LAYER_ORDER_VEC4S / GLOBAL_LATENTS / PIGMENT_LATENTS / LIVE_PALETTE / LATENT_TOTAL)+ common.wgsl + 本体。エラーの行番号は連結分ずれるので `remap_shader_error_lines` で補正して表示する
 - compute パイプラインは `COMPUTE_SHADERS` の表(WGSL ファイル名 → レイアウト種別)から作る。参照は名前引き `Pipelines::compute("splat.wgsl")`、実行順は `encode_frame()` のハードコード
 - `SimParams` は毎フレーム uniform へ書く(スライダー即時反映)。WGSL の uniform 規則(16 バイト整列)に合わせ、現在は 62 フィールド+末尾パディング2 = 256B。足すときの手順は [parameters.md](parameters.md) §11
 - **配布ビルド**(`cargo build --release --features embed-assets`):
@@ -325,12 +331,12 @@ paint:
 | pigment crate | 黄+青=緑、latent 往復、物性の範囲とクランプ、古い JSON の既定値 |
 | paint-core crate | SimParams 整列・筆圧式、brush 補間、replay 往復、tool の gpu_id 往復、paper 生成 |
 | kasaneiro crate | 保存名の正規化・JSON ストア往復、シェーダーエラー行番号補正、同梱アセットの読込とコード既定値の一致、作品ファイルの往復と破損の拒否 |
-| [tests/shader_compile.rs](../tests/shader_compile.rs) | 全シェーダーを全キャンバスサイズのプレリュード付きで naga 検証 |
+| [tests/shader_compile.rs](../tests/shader_compile.rs) | 全シェーダーをキャンバスの全選択肢(とレンダ格子が比 1.5 の仕様)のプレリュード付きで naga 検証 |
 | [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) | SimParams の Rust 定義と common.wgsl の struct のフィールド名・順序・型の一致 |
 | [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / 同梱ストロークの再生 / アクティブタイルの不変条件を判定 |
 | [tests/e2e_video.rs](../tests/e2e_video.rs) | 記録を MP4 に書き出し、フレーム数と最後のフレームに絵があることを確かめる / 取り消しで書きかけが残らない。ffmpeg が起動できなければ何もせず通す |
 | [tests/e2e_ui.rs](../tests/e2e_ui.rs) | egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧付き Touch)・ツールボタン・モーダル・乾かすを実入力で送って描画結果と UI 状態を判定 |
-| [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | 512 / 1024 / 2048 で乾いた紙・一部濡れ・全面計算のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間を表で出す。`cargo test --test perf_bench -- --ignored --nocapture` |
+| [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢(正方形 512 / 1024 / 2048・A4 縦)で乾いた紙・一部濡れ・全面計算のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間を表で出す。`cargo test --test perf_bench -- --ignored --nocapture` |
 
 - e2e の結果画像は `target/tmp/e2e/*.png`。落ちたらまず画像を見て、体験として正しければ閾値側を直す
 - UI 要素は AccessKit の名前(キャンバス・「塗る色 N: 顔料名」・ボタン文字)で引く。キャンバスのシミュは prepare で進むので毎フレーム `render()` する。step_dt は実機と同じ 1/60 秒

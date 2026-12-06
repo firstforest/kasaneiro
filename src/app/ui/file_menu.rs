@@ -6,7 +6,7 @@ use crate::app::{FileModal, PaintApp};
 use crate::preset;
 use crate::work;
 use eframe::egui;
-use paint_core::sim::CANVAS_SIZES;
+use paint_core::sim::{CANVAS_PRESETS, CanvasSpec};
 
 impl PaintApp {
     /// 上端のメニューバー(ファイル+ヘルプ)。項目クリックで menu_button は自動で閉じる
@@ -14,9 +14,9 @@ impl PaintApp {
     pub(in crate::app) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("ファイル", |ui| {
-                // 新規キャンバス(破壊操作): コンボの初期表示を現在サイズに合わせてからモーダルへ
+                // 新規キャンバス(破壊操作): コンボの初期表示を現在の仕様に合わせてからモーダルへ
                 if ui.button("新規キャンバス…").clicked() {
-                    self.pending_canvas_size = self.canvas_size;
+                    self.pending_canvas = self.canvas;
                     self.file_modal = Some(FileModal::NewCanvas);
                 }
                 // 作品(保存・開く)は同じ統合モーダル(上段=保存・下段=一覧)。中身が同じなので
@@ -277,38 +277,41 @@ impl PaintApp {
         }
     }
 
-    /// 新規キャンバス モーダル(破壊・確認込み): サイズ選択+[作成する]/[キャンセル]。
-    /// 旧 save_panel の ComboBox + confirm_button(NewCanvas)を明示ボタンへ移植した
+    /// 新規キャンバス モーダル(破壊・確認込み): 選択肢(CANVAS_PRESETS)から選んで[作成する]/[キャンセル]
     fn new_canvas_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_new_canvas")).show(ctx, |ui| {
             ui.heading("新規キャンバス");
             ui.label(
                 egui::RichText::new(
-                    "現在のキャンバスを破棄して選択サイズで作り直します。\
+                    "現在のキャンバスを破棄して選択した紙で作り直します。\
                      保存していない絵は消えます(残すなら先に作品保存を)",
                 )
                 .weak()
                 .small(),
             );
-            if self.pending_canvas_size != self.canvas_size {
+            if self.pending_canvas != self.canvas {
                 ui.label(
-                    egui::RichText::new(format!("現在 {0}×{0}", self.canvas_size))
+                    egui::RichText::new(format!("現在 {}", canvas_title(self.canvas)))
                         .weak()
                         .small(),
                 );
             }
             egui::ComboBox::from_id_salt("new_canvas_size")
-                .selected_text(format!("{0}×{0}", self.pending_canvas_size))
+                .selected_text(canvas_title(self.pending_canvas))
                 .show_ui(ui, |ui| {
-                    for s in CANVAS_SIZES {
-                        ui.selectable_value(&mut self.pending_canvas_size, s, format!("{s}×{s}"));
+                    for preset in CANVAS_PRESETS {
+                        ui.selectable_value(
+                            &mut self.pending_canvas,
+                            preset.spec,
+                            canvas_title(preset.spec),
+                        );
                     }
                 });
             ui.horizontal(|ui| {
                 if ui.button("作成する").clicked() {
-                    let size = self.pending_canvas_size;
-                    self.recreate_canvas(size);
-                    self.status_msg = Some(format!("新規キャンバス: {size}×{size}"));
+                    let spec = self.pending_canvas;
+                    self.recreate_canvas(spec);
+                    self.status_msg = Some(format!("新規キャンバス: {}", canvas_title(spec)));
                     self.file_modal = None;
                 }
                 if ui.button("キャンセル").clicked() {
@@ -427,4 +430,12 @@ impl PaintApp {
 fn danger_button(label: &str) -> egui::Button<'static> {
     egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
         .fill(egui::Color32::from_rgb(200, 60, 60))
+}
+
+/// キャンバスの仕様の表示名。選択肢にあれば「名前(寸法)」、なければ寸法だけ(作品から読んだ仕様など)
+fn canvas_title(spec: CanvasSpec) -> String {
+    match CANVAS_PRESETS.iter().find(|p| p.spec == spec) {
+        Some(preset) => format!("{}({})", preset.name, spec.label()),
+        None => spec.label(),
+    }
 }

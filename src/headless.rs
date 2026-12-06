@@ -10,7 +10,7 @@ use crate::gpu::{CanvasCallback, GpuCanvas, ViewUniform};
 use crate::replay::{Player, Recording};
 use eframe::egui_wgpu::wgpu;
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
-use paint_core::sim::{SimParams, Splat};
+use paint_core::sim::{CanvasSpec, SimParams, Splat};
 use paint_core::tool::WetTool;
 use pigment::Palette;
 use std::path::Path;
@@ -37,8 +37,10 @@ pub struct HeadlessCanvas {
 
 impl HeadlessCanvas {
     /// 既定パレット・既定パラメータの白紙キャンバスを作る。WGSL は assets/shaders/ から読む
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, size: u32) -> Result<Self, String> {
-        let mut canvas = GpuCanvas::new(&device, &queue, TARGET_FORMAT, shader_dir(), size);
+    /// `spec` は [`CanvasSpec::validate`] を通らなければ Err を返す
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, spec: CanvasSpec) -> Result<Self, String> {
+        spec.validate()?;
+        let mut canvas = GpuCanvas::new(&device, &queue, TARGET_FORMAT, shader_dir(), spec);
         canvas.rebuild_pipelines(&device)?;
         let palette = Palette::default_palette();
         canvas.set_palette(&queue, &palette);
@@ -53,8 +55,8 @@ impl HeadlessCanvas {
         })
     }
 
-    pub fn size(&self) -> u32 {
-        self.canvas.size()
+    pub fn spec(&self) -> CanvasSpec {
+        self.canvas.spec()
     }
 
     pub fn palette(&self) -> &Palette {
@@ -170,8 +172,10 @@ impl HeadlessCanvas {
         let rgba = self
             .canvas
             .snapshot(&self.device, &self.queue, &ViewUniform::default())?;
+        let spec = self.canvas.spec();
         Ok(Image {
-            size: self.canvas.size(),
+            width: spec.width,
+            height: spec.height,
             rgba,
         })
     }
@@ -186,17 +190,18 @@ impl Drop for HeadlessCanvas {
     }
 }
 
-/// キャンバスの見た目(sRGB の RGBA8、行連続、size × size)
+/// キャンバスの見た目(sRGB の RGBA8、行連続、width × height)
 #[derive(Clone)]
 pub struct Image {
-    pub size: u32,
+    pub width: u32,
+    pub height: u32,
     pub rgba: Vec<u8>,
 }
 
 impl Image {
     /// 画素 (x, y) の RGB(0..1、sRGB のまま)
     pub fn rgb(&self, x: u32, y: u32) -> [f32; 3] {
-        let i = ((y * self.size + x) * 4) as usize;
+        let i = ((y * self.width + x) * 4) as usize;
         [0, 1, 2].map(|c| self.rgba[i + c] as f32 / 255.0)
     }
 
@@ -225,8 +230,8 @@ impl Image {
         image::save_buffer(
             path,
             &self.rgba,
-            self.size,
-            self.size,
+            self.width,
+            self.height,
             image::ExtendedColorType::Rgba8,
         )
         .map_err(|e| format!("{} に書けません: {e}", path.display()))

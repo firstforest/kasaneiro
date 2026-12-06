@@ -33,7 +33,7 @@ fn out_path(name: &str) -> PathBuf {
 
 fn settings() -> VideoSettings {
     VideoSettings {
-        size: 512,
+        canvas: paint_core::sim::CanvasSpec::square(512),
         params: SimParams::default(),
         steps_per_frame: 1,
         fps: video::VIDEO_FPS,

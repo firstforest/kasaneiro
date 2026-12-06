@@ -17,17 +17,141 @@
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
-/// 選択できるキャンバス(=シミュレーション)1辺(M8)。正方形のみ。
-/// いずれも 64 の倍数(readback の行バイト数が 256B 整列になる = パディング計算が不要)かつ
-/// タイルサイズ 16 の倍数(アクティブタイル M6 の格子に割り切れる)。
-/// 実行時の値は GpuCanvas が持ち、ここは選択肢と既定値だけを定義する
-pub const CANVAS_SIZES: [u32; 3] = [512, 1024, 2048];
+/// キャンバスの格子寸法。シミュ格子(水・顔料・紙・乾燥レイヤー。アプリ側の座標・Splat の位置と半径は
+/// すべてこの単位)と、レンダ格子(線画・書き出しの解像度)の2つを持つ。
+/// レンダ格子はシミュ格子を両軸同じ比で拡大したもので、比 1 ならシミュ格子と同じ。
+/// 実行時の値は GpuCanvas が持ち、作品ファイル(work.rs)とキャプチャ(capture.rs)にも書く
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasSpec {
+    pub width: u32,
+    pub height: u32,
+    pub render_width: u32,
+    pub render_height: u32,
+}
 
-/// 起動時のキャンバス1辺。試行錯誤は軽い 512² で回す(2048² は「広い紙」用。反復速度の原則 = docs/design.md §1)
-pub const DEFAULT_CANVAS_SIZE: u32 = 512;
+/// キャンバス寸法(シミュ格子・レンダ格子とも)の上限
+pub const CANVAS_MAX_SIDE: u32 = 8192;
+
+impl CanvasSpec {
+    /// レンダ格子 = シミュ格子(比 1)の仕様
+    pub const fn same_grid(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            render_width: width,
+            render_height: height,
+        }
+    }
+
+    /// 正方形・比 1 の仕様
+    pub const fn square(size: u32) -> Self {
+        Self::same_grid(size, size)
+    }
+
+    /// GPU 資源を作れる仕様かを検査する。
+    /// - シミュ幅は 64 の倍数(シミュ解像度の rgba8 スナップショット・r32float 線画の読み戻し行
+    ///   = 幅×4 バイトが copy の 256B 整列を満たす)、シミュ高さは 16 の倍数(アクティブタイルの格子)
+    /// - レンダ幅は 64 の倍数(レンダ解像度の読み戻し行の整列)
+    /// - レンダ格子はシミュ格子を両軸同じ比(1 以上)で拡大したもの
+    /// - どの辺も [`CANVAS_MAX_SIDE`] 以下
+    pub fn validate(&self) -> Result<(), String> {
+        let Self {
+            width,
+            height,
+            render_width,
+            render_height,
+        } = *self;
+        let label = self.label();
+        if width == 0 || height == 0 {
+            return Err(format!("キャンバス寸法が 0 です({label})"));
+        }
+        if [width, height, render_width, render_height]
+            .iter()
+            .any(|&v| v > CANVAS_MAX_SIDE)
+        {
+            return Err(format!(
+                "キャンバス寸法が上限 {CANVAS_MAX_SIDE} を超えています({label})"
+            ));
+        }
+        if !width.is_multiple_of(64) || !height.is_multiple_of(16) {
+            return Err(format!(
+                "シミュ格子の幅は 64・高さは 16 の倍数に限ります({label})"
+            ));
+        }
+        if !render_width.is_multiple_of(64) {
+            return Err(format!("レンダ格子の幅は 64 の倍数に限ります({label})"));
+        }
+        if render_width < width || render_height < height {
+            return Err(format!(
+                "レンダ格子はシミュ格子以上の寸法に限ります({label})"
+            ));
+        }
+        if u64::from(render_width) * u64::from(height)
+            != u64::from(render_height) * u64::from(width)
+        {
+            return Err(format!(
+                "レンダ格子とシミュ格子の縦横比が一致しません({label})"
+            ));
+        }
+        Ok(())
+    }
+
+    /// シミュ格子のテクセル数
+    pub fn texels(&self) -> usize {
+        self.width as usize * self.height as usize
+    }
+
+    /// レンダ格子 ÷ シミュ格子の比(両軸で等しい)
+    pub fn render_scale(&self) -> f32 {
+        self.render_width as f32 / self.width as f32
+    }
+
+    /// 表示用の寸法表記(比 1 は「幅×高さ」、比が 1 でなければレンダ格子も添える)
+    pub fn label(&self) -> String {
+        if self.render_width == self.width && self.render_height == self.height {
+            format!("{}×{}", self.width, self.height)
+        } else {
+            format!(
+                "{}×{} → {}×{}",
+                self.width, self.height, self.render_width, self.render_height
+            )
+        }
+    }
+}
+
+/// 新規キャンバスで選べる名前つきの仕様
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasPreset {
+    pub name: &'static str,
+    pub spec: CanvasSpec,
+}
+
+/// 新規キャンバスの選択肢。正方形は試行錯誤用(512² が既定)と「広い紙」用、
+/// A4 縦は A4 の縦横比 1:√2 に寄せた 1664×2352(タイル 104×147)
+pub const CANVAS_PRESETS: [CanvasPreset; 4] = [
+    CanvasPreset {
+        name: "正方形 512",
+        spec: CanvasSpec::square(512),
+    },
+    CanvasPreset {
+        name: "正方形 1024",
+        spec: CanvasSpec::square(1024),
+    },
+    CanvasPreset {
+        name: "正方形 2048",
+        spec: CanvasSpec::square(2048),
+    },
+    CanvasPreset {
+        name: "A4 縦",
+        spec: CanvasSpec::same_grid(1664, 2352),
+    },
+];
+
+/// 起動時のキャンバス。試行錯誤は軽い 512² で回す(反復速度の原則 = docs/design.md §1)
+pub const DEFAULT_CANVAS: CanvasSpec = CANVAS_PRESETS[0].spec;
 
 /// 1フレームで GPU に送る splat の上限(storage buffer の固定長。32B × 8192 = 256KB)。
-/// 1回のポインタ移動の補間数はキャンバス対角 / 最小間隔 0.5(2048² で約 5800)以下なので、
+/// 1回のポインタ移動の補間数はキャンバス対角 / 最小間隔 0.5(2048² で約 5800、A4 縦で約 5800)以下なので、
 /// 通常の描画では届かない。超えた分は gpu/callback.rs が警告ログを出して切り捨てる
 pub const MAX_SPLATS: usize = 8192;
 
@@ -461,5 +585,53 @@ mod tests {
     fn splat_layout() {
         assert_eq!(std::mem::size_of::<Splat>(), 32);
         assert_eq!(std::mem::offset_of!(Splat, scale), 24);
+    }
+
+    /// 選択肢はすべて GPU 資源を作れる仕様
+    #[test]
+    fn canvas_presets_are_valid() {
+        for preset in CANVAS_PRESETS {
+            assert_eq!(preset.spec.validate(), Ok(()), "{}", preset.name);
+        }
+        assert_eq!(DEFAULT_CANVAS, CanvasSpec::square(512));
+    }
+
+    /// 読み戻しの整列・タイル格子・縦横比・上限を満たさない仕様は拒む
+    #[test]
+    fn canvas_spec_rejects_invalid() {
+        let ok = CanvasSpec {
+            width: 768,
+            height: 1088,
+            render_width: 1152,
+            render_height: 1632,
+        };
+        assert_eq!(ok.validate(), Ok(()));
+        assert_eq!(ok.render_scale(), 1.5);
+        let bad = [
+            CanvasSpec::same_grid(0, 512),
+            CanvasSpec::same_grid(520, 512),
+            CanvasSpec::same_grid(512, 520),
+            CanvasSpec::same_grid(8256, 512),
+            // レンダ幅が 64 の倍数でない
+            CanvasSpec {
+                render_width: 1184,
+                render_height: 1184 * 1088 / 768,
+                ..ok
+            },
+            // 縦横比が違う
+            CanvasSpec {
+                render_height: 1600,
+                ..ok
+            },
+            // レンダ格子がシミュ格子より小さい
+            CanvasSpec {
+                render_width: 384,
+                render_height: 544,
+                ..ok
+            },
+        ];
+        for spec in bad {
+            assert!(spec.validate().is_err(), "{spec:?} を受け付けました");
+        }
     }
 }

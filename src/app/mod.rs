@@ -27,10 +27,23 @@ use linehist::{LineHistory, line_smoother, stroke_splats};
 use paint_core::brush::{LineSmoother, StrokeState};
 use paint_core::clock::SimClock;
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
-use paint_core::sim::{DEFAULT_CANVAS_SIZE, SimParams, Splat};
+use paint_core::sim::{CanvasSpec, DEFAULT_CANVAS, SimParams, Splat};
 use paint_core::tool::{RasterTool, Tool, WetTool};
 use std::path::PathBuf;
 use ui::{Eyedropper, NamedStore, PaletteUi, PresetUi, ReplayUi, WorkUi};
+
+/// 画面座標をキャンバス枠内の uv(0..1、縦横それぞれ枠の幅・高さで割る)へ
+fn screen_uv(pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
+    (pos - rect.min) / rect.size().max(egui::vec2(1.0, 1.0))
+}
+
+/// uv の差分 `d` を角度 `angle` だけ回す(S⁻¹·R(θ)·S、S = diag(aspect, 1))。uv は縦横で尺度が違う
+/// (aspect = 横 ÷ 縦)ので、縦横同じ尺度の空間で回して戻す。display.wgsl の fs_main と同じ式
+fn rotate_uv(d: egui::Vec2, angle: f32, aspect: f32) -> egui::Vec2 {
+    let (s, c) = angle.sin_cos();
+    let x = d.x * aspect;
+    egui::vec2((x * c - d.y * s) / aspect, x * s + d.y * c)
+}
 
 /// UI フォントを M PLUS 1p(Google Fonts / OFL、`assets/fonts/`)に差し替える。
 /// egui のデフォルトフォントは日本語グリフを含まないため、実行ファイルに埋め込んだ
@@ -208,11 +221,11 @@ pub struct PaintApp {
     view_center: egui::Vec2,
     /// M6: 表示回転(ラジアン、画面中心まわり)。Shift+ホイールで15°刻み、パネルで自由角。
     view_angle: f32,
-    /// M8: 現在のキャンバス1辺(GpuCanvas::size の写し。座標変換・保存が毎フレーム使うため
+    /// 現在のキャンバスの格子寸法(GpuCanvas::spec の写し。座標変換・保存が毎フレーム使うため
     /// renderer ロックなしで読めるよう app 側にも持つ)。変更は recreate_canvas 経由のみ
-    canvas_size: u32,
-    /// M8: UI のサイズ選択(コンボボックス)。「新規キャンバス」で canvas_size へ反映される
-    pending_canvas_size: u32,
+    canvas: CanvasSpec,
+    /// 新規キャンバスのモーダルで選んでいる仕様。「作成する」で canvas へ反映される
+    pending_canvas: CanvasSpec,
     /// H1/M8: シェーダーディレクトリ(GpuCanvas の作り直しで再利用する)
     shader_dir: PathBuf,
     /// UI スクショ(AI レビュー用): egui の Screenshot コマンドを送った後、
@@ -237,6 +250,9 @@ pub struct PaintApp {
 
 /// M6: ビューの最大拡大率(テクセルが潰れない範囲の実用上限)
 const MAX_ZOOM: f32 = 32.0;
+
+/// 表示回転の1刻み(ボタン ±15° と Shift+ホイール1ノッチ)
+const VIEW_ROTATE_STEP: f32 = std::f32::consts::PI / 12.0;
 
 /// 筆へのスポイトで顔料を平均する窓の半径(テクセル)。紙の斑・粒状感で1テクセルの比が揺れるのをならす
 const EYEDROPPER_RADIUS: u32 = 3;
@@ -265,7 +281,7 @@ impl PaintApp {
             &render_state.queue,
             render_state.target_format,
             dir.clone(),
-            DEFAULT_CANVAS_SIZE,
+            DEFAULT_CANVAS,
         );
         let shader_error = canvas.rebuild_pipelines(&render_state.device).err();
         if let Some(e) = &shader_error {
@@ -376,8 +392,8 @@ impl PaintApp {
             view_zoom: 1.0,
             view_center: egui::vec2(0.5, 0.5),
             view_angle: 0.0,
-            canvas_size: DEFAULT_CANVAS_SIZE,
-            pending_canvas_size: DEFAULT_CANVAS_SIZE,
+            canvas: DEFAULT_CANVAS,
+            pending_canvas: DEFAULT_CANVAS,
             shader_dir: dir,
             screenshot_pending: false,
             shot_watcher: ScreenshotWatcher::new(&screenshots_dir()),
@@ -392,11 +408,11 @@ impl PaintApp {
         app
     }
 
-    /// M8: キャンバスを指定サイズで作り直す(現在の絵・履歴・ビューは破棄)。
-    /// テクスチャ・タイルバッファ・bind group が全てサイズ依存のため、GpuCanvas を丸ごと
+    /// キャンバスを指定の仕様で作り直す(現在の絵・履歴・ビューは破棄)。
+    /// テクスチャ・タイルバッファ・bind group が全て寸法依存のため、GpuCanvas を丸ごと
     /// 生成し直して callback_resources を差し替える(部分的な作り直しより単純で安全。
     /// 旧キャンバスは差し替えで drop され VRAM が返る)。現行パレット・SimParams は引き継ぐ
-    fn recreate_canvas(&mut self, size: u32) {
+    fn recreate_canvas(&mut self, spec: CanvasSpec) {
         // 筆の中身は旧キャンバスの GPU にあるので、確定させてから新キャンバスへ書き直す
         self.sync_brush();
         let mut canvas = GpuCanvas::new(
@@ -404,7 +420,7 @@ impl PaintApp {
             &self.render_state.queue,
             self.render_state.target_format,
             self.shader_dir.clone(),
-            size,
+            spec,
         );
         self.shader_error = canvas.rebuild_pipelines(&self.render_state.device).err();
         // 新キャンバスは既定パレットで生成されるので、現行パレットを書き直して引き継ぐ
@@ -415,8 +431,8 @@ impl PaintApp {
             .write()
             .callback_resources
             .insert(canvas);
-        self.canvas_size = size;
-        self.pending_canvas_size = size;
+        self.canvas = spec;
+        self.pending_canvas = spec;
         // 旧キャンバス由来の状態は全て無効: 履歴・ストローク・ビューを初期化し、
         // 消えた乾燥レイヤーを選択していたら水彩へ戻す
         self.line_history.clear();
@@ -430,7 +446,7 @@ impl PaintApp {
     }
 
     /// M6: 現在のビュー状態を display 用 uniform へ。
-    /// canvas_uv = center + R(θ)·(画面uv − 0.5)·span、span = 1/zoom。
+    /// canvas_uv = center + S⁻¹·R(θ)·S·(画面uv − 0.5)·span、span = 1/zoom、S = diag(横÷縦, 1)。
     /// CanvasCallback へ渡してフレームごとに反映する
     fn view_uniform(&self) -> crate::gpu::ViewUniform {
         let (sin_t, cos_t) = self.view_angle.sin_cos();
@@ -439,15 +455,20 @@ impl PaintApp {
             span: 1.0 / self.view_zoom,
             cos_t,
             sin_t,
-            _pad: [0.0; 3],
+            aspect: self.canvas_aspect(),
+            _pad: [0.0; 2],
         }
     }
 
-    /// M6: 画面 uv からのオフセット(画面中心基準)を回転・スケールしてキャンバス uv 差分へ。
+    /// キャンバスの横 ÷ 縦(シミュ格子)。キャンバス枠も同じ縦横比で置く
+    fn canvas_aspect(&self) -> f32 {
+        self.canvas.width as f32 / self.canvas.height as f32
+    }
+
+    /// M6: 画面 uv からのオフセット(画面中心基準)を回転してキャンバス uv 差分へ。
     /// screen_to_texel と zoom/pan で共有する display と同じ写像の芯
     fn view_rotate(&self, d: egui::Vec2) -> egui::Vec2 {
-        let (s, c) = self.view_angle.sin_cos();
-        egui::vec2(d.x * c - d.y * s, d.x * s + d.y * c)
+        rotate_uv(d, self.view_angle, self.canvas_aspect())
     }
 
     /// M6: ビューを健全な範囲に収める。回転なしなら窓をキャンバス内に(従来挙動)、
@@ -474,7 +495,7 @@ impl PaintApp {
     /// M6: カーソル位置(画面座標)を中心に据えたまま拡大率を factor 倍する。
     /// カーソル下のキャンバス uv を固定して zoom を変え、center を解き直す(回転込み)
     fn zoom_at(&mut self, cursor: egui::Pos2, rect: egui::Rect, factor: f32) {
-        let d = (cursor - rect.min) / rect.width().max(1.0) - egui::vec2(0.5, 0.5); // 画面中心からのオフセット
+        let d = screen_uv(cursor, rect) - egui::vec2(0.5, 0.5); // 画面中心からのオフセット
         let dr = self.view_rotate(d);
         let old_span = 1.0 / self.view_zoom;
         let anchor = self.view_center + dr * old_span; // カーソル下のキャンバス uv(固定したい点)
@@ -495,11 +516,11 @@ impl PaintApp {
     }
 
     /// M6: 画面座標(キャンバス枠内)をキャンバステクセル座標へ写す。ビュー変換(パン/ズーム/回転)込み。
-    /// texel = (center + R(θ)·(画面uv − 0.5)·span) × キャンバス1辺。描画・スポイトの共通経路
+    /// texel = (center + S⁻¹·R(θ)·S·(画面uv − 0.5)·span) × (幅, 高さ)。描画・スポイトの共通経路
     fn screen_to_texel(&self, pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
-        let d = (pos - rect.min) / rect.width().max(1.0) - egui::vec2(0.5, 0.5);
+        let d = screen_uv(pos, rect) - egui::vec2(0.5, 0.5);
         let cuv = self.view_center + self.view_rotate(d) * (1.0 / self.view_zoom);
-        cuv * self.canvas_size as f32
+        cuv * egui::vec2(self.canvas.width as f32, self.canvas.height as f32)
     }
 
     /// レイヤー選択(右のレイヤーパネル)。レイヤーごとにツール系統が決まっているため、
@@ -1101,8 +1122,9 @@ impl PaintApp {
     /// 乾いた層は乾かした時点のパレットで記録されていて今の4スロットへ写せないので拾わない
     fn pick_to_brush(&mut self, pos: egui::Pos2, rect: egui::Rect) {
         let t = self.screen_to_texel(pos, rect);
-        let size = self.canvas_size as f32;
-        if !(0.0..size).contains(&t.x) || !(0.0..size).contains(&t.y) {
+        if !(0.0..self.canvas.width as f32).contains(&t.x)
+            || !(0.0..self.canvas.height as f32).contains(&t.y)
+        {
             return;
         }
         let read = {
@@ -1170,10 +1192,10 @@ impl PaintApp {
         // M6: snapshot を画面と同じビュー変換(パン/ズーム/回転)で焼くので、
         // 画面 uv でそのまま索引する(= カーソル下に見えている画素)。screen_to_texel は
         // キャンバステクセルなので拡大・回転時にはズレる(zoom=1・無回転でのみ一致)
-        let size = self.canvas_size;
-        let su = (pos - rect.min) / rect.width().max(1.0);
-        let x = ((su.x * size as f32) as i32).clamp(0, size as i32 - 1) as u32;
-        let y = ((su.y * size as f32) as i32).clamp(0, size as i32 - 1) as u32;
+        let (width, height) = (self.canvas.width, self.canvas.height);
+        let su = screen_uv(pos, rect);
+        let x = ((su.x * width as f32) as i32).clamp(0, width as i32 - 1) as u32;
+        let y = ((su.y * height as f32) as i32).clamp(0, height as i32 - 1) as u32;
         let data = {
             let renderer = self.render_state.renderer.read();
             match renderer.callback_resources.get::<GpuCanvas>() {
@@ -1192,8 +1214,8 @@ impl PaintApp {
                 return;
             }
         };
-        // snapshot は RGBA8 の行連続(bytes_per_row = キャンバス1辺×4、パディングなし)
-        let idx = ((y * size + x) * 4) as usize;
+        // snapshot は RGBA8 の行連続(bytes_per_row = 幅×4、パディングなし)
+        let idx = ((y * width + x) * 4) as usize;
         let rgb = [data[idx], data[idx + 1], data[idx + 2]];
         let slot = self.params.brush_channel.min(3) as usize;
         self.palette.pigments[slot].rgb = rgb;
@@ -1226,8 +1248,8 @@ impl PaintApp {
             image::save_buffer(
                 &path,
                 &data,
-                self.canvas_size,
-                self.canvas_size,
+                self.canvas.width,
+                self.canvas.height,
                 image::ExtendedColorType::Rgba8,
             )
             .map_err(|e| format!("PNG の書き出しに失敗: {e}"))?;
@@ -1292,7 +1314,7 @@ impl PaintApp {
         let png = self.canvas_rgba();
         let work = self.export_work().and_then(|w| work::encode(&w));
         if let Some(c) = &mut self.capture {
-            c.flush(&self.params, &self.palette, self.canvas_size, png, work);
+            c.flush(&self.params, &self.palette, self.canvas, png, work);
         }
     }
 
@@ -1304,7 +1326,7 @@ impl PaintApp {
             .chain(self.capture.as_mut().map(|c| &mut c.recorder))
     }
 
-    /// キャンバス全体を表示どおりに RGBA8(行連続、canvas_size²)で読み戻す。
+    /// キャンバス全体を表示どおりに RGBA8(行連続、幅×高さ)で読み戻す。
     /// ビュー(パン/ズーム/回転)に依らず全体を無回転で焼く
     fn canvas_rgba(&self) -> Result<Vec<u8>, String> {
         let renderer = self.render_state.renderer.read();
@@ -1395,8 +1417,8 @@ impl PaintApp {
             })
             .collect();
         Ok(work::WorkFile {
-            // GpuCanvas の実寸を直接読む(app 側ミラー canvas_size との取り違え防止)
-            canvas_size: canvas.size(),
+            // GpuCanvas の実寸を直接読む(app 側の写し canvas との取り違え防止)
+            canvas: canvas.spec(),
             params: self.params,
             palette: self.palette.clone(),
             layers,
@@ -1416,10 +1438,10 @@ impl PaintApp {
                 return;
             }
         };
-        // M8: 保存時のサイズが現在と違えば、そのサイズでキャンバスを作り直してから復元する
-        // (テクスチャ寸法が一致しないと書き戻せない。サイズは decode 済み = CANVAS_SIZES 検証済み)
-        if file.canvas_size != self.canvas_size {
-            self.recreate_canvas(file.canvas_size);
+        // 保存時の仕様が現在と違えば、その仕様でキャンバスを作り直してから復元する
+        // (テクスチャ寸法が一致しないと書き戻せない。仕様は decode で validate 済み)
+        if file.canvas != self.canvas {
+            self.recreate_canvas(file.canvas);
         }
         // GPU 側(テクスチャ・レイヤー・パレット)を復元
         let result: Result<(), String> = {
@@ -1590,5 +1612,33 @@ impl eframe::App for PaintApp {
 
         // 常時シミュレーションが走るため連続再描画
         ui.ctx().request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 長方形のキャンバスでも、uv で回した差分はテクセル単位で見てただの回転(せん断にならない)
+    #[test]
+    fn rotate_uv_is_rotation_in_texels() {
+        let (w, h) = (1664.0f32, 2352.0f32);
+        let texel = |d: egui::Vec2| egui::vec2(d.x * w, d.y * h);
+        for angle in [0.3f32, std::f32::consts::FRAC_PI_2, 2.5] {
+            let (s, c) = angle.sin_cos();
+            for d in [
+                egui::vec2(0.1, 0.0),
+                egui::vec2(0.0, 0.1),
+                egui::vec2(0.07, -0.04),
+            ] {
+                let t = texel(d);
+                let want = egui::vec2(t.x * c - t.y * s, t.x * s + t.y * c);
+                let got = texel(rotate_uv(d, angle, w / h));
+                assert!(
+                    (got - want).length() < 1e-4 * t.length(),
+                    "角度 {angle}: {t:?} → {got:?}(期待 {want:?})"
+                );
+            }
+        }
     }
 }

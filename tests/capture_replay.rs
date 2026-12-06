@@ -28,7 +28,7 @@ fn replay_capture() {
     let session: Session = serde_json::from_slice(&read("session.json")).unwrap();
 
     let rs = render_state();
-    let mut c = kasaneiro::headless::HeadlessCanvas::new(rs.device, rs.queue, session.canvas_size)
+    let mut c = kasaneiro::headless::HeadlessCanvas::new(rs.device, rs.queue, session.canvas)
         .expect("シェーダーのビルドに失敗");
     c.set_palette(stored.palette.clone());
     c.params = params;
