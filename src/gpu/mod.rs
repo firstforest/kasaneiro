@@ -44,10 +44,16 @@ pub use prelude::{LATENT_TOTAL, MAX_LAYERS};
 
 /// 下地テクスチャのスライス数(0 = 乗算 / 1 = KM)
 pub const BASE_SLICES: usize = 2;
+
+/// 線画の引き直し(rasterize_line)で1回の dispatch に渡す連続 splat の数。
+/// 塊ごとに足跡の範囲だけ回すので、小さいほど範囲が狭く、大きいほど dispatch が減る
+const LINE_REDRAW_CHUNK: usize = 256;
+
+const _: () = assert!(LINE_REDRAW_CHUNK <= MAX_SPLATS);
 use prelude::{LIVE_PALETTE, PALETTE_SLOTS, shader_prelude, tile_counts};
 
 use eframe::egui_wgpu::wgpu;
-use paint_core::sim::{CanvasSpec, MAX_SPLATS, SimParams, Splat, SplatHeader};
+use paint_core::sim::{CanvasSpec, LineDispatch, MAX_SPLATS, SimParams, Splat, SplatHeader};
 use shader_error::remap_shader_error_lines;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -288,12 +294,14 @@ pub struct GpuCanvas {
     layers_buffer: wgpu::Buffer,
     bake_bgl: wgpu::BindGroupLayout,
     bake_layout: wgpu::PipelineLayout,
-    /// 線画(M4.5a/c): [鉛筆, ペン, ハイライト] の r32float テクスチャ(read_write。ping-pong しない)。
-    /// clear() / clear_line() でゼロに戻すため実体を保持する
+    /// 線画(M4.5a/c): [鉛筆, ペン, ハイライト] の r32float テクスチャ(レンダ格子。read_write。
+    /// ping-pong しない)。clear() / clear_line() でゼロに戻すため実体を保持する
     line_textures: [wgpu::Texture; 3],
     /// 清書ペンの下地: ストロークを描き始めたときのペン層の複製。linesplat.wgsl は描いている1本を
     /// これに重ねるので、1本の中は均一な濃さのまま、別のストロークと重なった所だけ濃くなる
     pen_base: wgpu::Texture,
+    /// 線画パスを splat の足跡の範囲でなく全面で回す(検査・計測用。false が通常)
+    pub(crate) line_full_dispatch: bool,
     /// linesplat.wgsl 用の描画先別 bind group([鉛筆, ペン, ハイライト]。LineTarget::index の順)
     raster_bind_groups: [wgpu::BindGroup; 3],
     raster_layout: wgpu::PipelineLayout,
@@ -355,6 +363,19 @@ impl GpuCanvas {
         [self.spec.width.div_ceil(8), self.spec.height.div_ceil(8)]
     }
 
+    /// 線画パスで回すレンダ格子の範囲(`line_full_dispatch` なら全面)。回す画素が無ければ None
+    pub(crate) fn line_dispatch(
+        &self,
+        params: &SimParams,
+        splats: &[Splat],
+    ) -> Option<LineDispatch> {
+        if self.line_full_dispatch {
+            Some(LineDispatch::full(&self.spec))
+        } else {
+            LineDispatch::covering(&self.spec, params, splats)
+        }
+    }
+
     /// キャンバスをリセット(水・速度・濡れマスク・顔料をゼロに = 乾いた白い紙)。
     /// 乾燥レイヤー(M2)も全て破棄する(スロットは焼き込み時に上書きされるため
     /// テクスチャ自体はクリア不要。count=0 で表示から消える)。
@@ -376,7 +397,8 @@ impl GpuCanvas {
 
     /// 2D テクスチャ(1 スライス・1 mip)群をゼロにする。`CLEAR_TEXTURE` が使えるデバイス
     /// (main.rs がアダプタ対応時に要求する)では GPU 上の clear_texture、使えなければ
-    /// ゼロ埋めのバイト列を write_texture する(sim は rgba32float=16B、線画は r32float=4B)
+    /// ゼロ埋めのバイト列を write_texture する(sim は rgba32float=16B、線画は r32float=4B。
+    /// 寸法はテクスチャごと: シミュ格子と線画のレンダ格子が混ざる)
     fn zero_textures(
         &self,
         device: &wgpu::Device,
@@ -393,15 +415,15 @@ impl GpuCanvas {
             queue.submit([encoder.finish()]);
             return;
         }
-        let (width, height) = (self.spec.width, self.spec.height);
-        let max_texel = textures
+        let max_bytes = textures
             .iter()
-            .filter_map(|t| t.format().block_copy_size(None))
+            .map(|t| t.width() * t.height() * t.format().block_copy_size(None).unwrap_or(0))
             .max()
             .unwrap_or(0);
-        let zeros = vec![0u8; (width * height * max_texel) as usize];
+        let zeros = vec![0u8; max_bytes as usize];
         for texture in textures {
             let texel = texture.format().block_copy_size(None).unwrap_or(0);
+            let (width, height) = (texture.width(), texture.height());
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture,
@@ -415,7 +437,7 @@ impl GpuCanvas {
                     bytes_per_row: Some(width * texel),
                     rows_per_image: None,
                 },
-                self.extent(),
+                texture.size(),
             );
         }
     }
@@ -490,14 +512,17 @@ impl GpuCanvas {
         encoder.copy_texture_to_texture(
             at(&self.line_textures[LineTarget::Pen.index()]),
             at(&self.pen_base),
-            self.extent(),
+            self.pen_base.size(),
         );
         queue.submit([encoder.finish()]);
     }
 
     /// 1ストロークを対象の線画テクスチャへ引き直す(M4.5d の Undo/Redo 再ラスタライズ)。
     /// 保存済みの実効パラメータ(params)で linesplat を回すので、現在のスライダー値に依らず
-    /// 過去の線の形が保たれる。splat 数が MAX_SPLATS を超える長い線は分割して dispatch する。
+    /// 過去の線の形が保たれる。連続する splat を [`LINE_REDRAW_CHUNK`] 個ずつの塊に分け、
+    /// 塊ごとにその足跡を覆う範囲だけ dispatch する(長い線でも1塊の範囲は狭い)。
+    /// 塊ごとの splat は1本のアップロード用バッファに並べ、dispatch の直前に splat バッファへ
+    /// コピーするので、1ストロークが1回の submit で済む。
     /// フレーム外の即時実行(params_buffer は次フレームの prepare() が上書きする)
     pub fn rasterize_line(
         &self,
@@ -512,36 +537,55 @@ impl GpuCanvas {
         if target == LineTarget::Pen {
             self.snapshot_pen_base(device, queue);
         }
-        let [wx, wy] = self.sim_workgroups();
-        for chunk in splats.chunks(MAX_SPLATS) {
+        // 塊ごとの [ヘッダ + splat] と dispatch 範囲。足跡がキャンバスの外の塊は回さない
+        let mut bytes = Vec::new();
+        let mut segments = Vec::new();
+        // 全面で回すときは範囲が狭まらないので、塊は splat バッファに入るだけ大きくする
+        let chunk_len = if self.line_full_dispatch {
+            MAX_SPLATS
+        } else {
+            LINE_REDRAW_CHUNK
+        };
+        for chunk in splats.chunks(chunk_len) {
+            let Some(range) = self.line_dispatch(params, chunk) else {
+                continue;
+            };
             // 線画専用の即時実行なので tilescan 向けの fluid_count は 0
             let header = SplatHeader {
                 count: chunk.len() as u32,
                 fluid_count: 0,
                 brush_dt: 0.0,
-                _pad: 0,
+                line_origin: range.packed_origin(),
             };
-            let mut bytes = Vec::with_capacity(
-                std::mem::size_of::<SplatHeader>() + std::mem::size_of_val(chunk),
-            );
+            let offset = bytes.len() as u64;
             bytes.extend_from_slice(bytemuck::bytes_of(&header));
             bytes.extend_from_slice(bytemuck::cast_slice(chunk));
-            queue.write_buffer(&self.splat_buffer, 0, &bytes);
-
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rasterize_line_encoder"),
-            });
-            {
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("rasterize_line_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(pipelines.compute("linesplat.wgsl"));
-                pass.set_bind_group(0, &self.raster_bind_groups[target.index()], &[]);
-                pass.dispatch_workgroups(wx, wy, 1);
-            }
-            queue.submit([encoder.finish()]);
+            segments.push((offset, (bytes.len() as u64) - offset, range));
         }
+        if segments.is_empty() {
+            return Ok(());
+        }
+        let upload = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rasterize_line_upload"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&upload, 0, &bytes);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("rasterize_line_encoder"),
+        });
+        for (offset, size, range) in segments {
+            encoder.copy_buffer_to_buffer(&upload, offset, &self.splat_buffer, 0, size);
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("rasterize_line_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipelines.compute("linesplat.wgsl"));
+            pass.set_bind_group(0, &self.raster_bind_groups[target.index()], &[]);
+            pass.dispatch_workgroups(range.groups[0], range.groups[1], 1);
+        }
+        queue.submit([encoder.finish()]);
         Ok(())
     }
 

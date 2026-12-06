@@ -91,6 +91,12 @@ impl GpuCanvas {
             );
         }
         let splat_count = frame.splats.len().min(MAX_SPLATS);
+        let splats = &frame.splats[..splat_count];
+        // 線画ツールのフレームは splat の足跡を覆うレンダ格子の範囲だけ回す
+        let line_range = frame
+            .line_target
+            .filter(|_| splat_count > 0)
+            .and_then(|_| canvas.line_dispatch(&frame.params, splats));
         // ヘッダは splat 0 個のフレームでも毎回書く(tilescan が前フレームの count・位置で
         // タイルを立て続けないように)。線画ツールのフレームは流体側に splat を見せない
         let header = SplatHeader {
@@ -101,13 +107,13 @@ impl GpuCanvas {
                 0
             },
             brush_dt: frame.brush.dt,
-            _pad: 0,
+            line_origin: line_range.map_or(0, |r| r.packed_origin()),
         };
         let mut bytes = Vec::with_capacity(
             std::mem::size_of::<SplatHeader>() + splat_count * std::mem::size_of::<Splat>(),
         );
         bytes.extend_from_slice(bytemuck::bytes_of(&header));
-        bytes.extend_from_slice(bytemuck::cast_slice(&frame.splats[..splat_count]));
+        bytes.extend_from_slice(bytemuck::cast_slice(splats));
         queue.write_buffer(&canvas.splat_buffer, 0, &bytes);
 
         // 乾燥レイヤーの合成キャッシュ: レイヤー側が変わったか、キャッシュに効く SimParams が
@@ -131,12 +137,13 @@ impl GpuCanvas {
         if let Some(pipelines) = &canvas.pipelines {
             let [wx, wy] = canvas.sim_workgroups();
 
-            // ラスタ線画(M4.5a/c): 対象の線画テクスチャ(read_write)へ直描きする。
+            // ラスタ線画(M4.5a/c): 対象の線画テクスチャ(read_write、レンダ格子)へ、splat の足跡を
+            // 覆う範囲だけ直描きする。
             // 流体パスが清書ペンの線を sampled で読む(M4.5b の透水率)ため、同一 compute パスに
             // 混ぜると同じテクスチャが read_write と sampled を兼ねて使用範囲が衝突する。別パスに分ける。
             // ブラシ入力は一時停止中でも反映する(ping-pong しないので current は反転しない)。
-            if splat_count > 0
-                && let Some(target) = frame.line_target
+            if let Some(target) = frame.line_target
+                && let Some(range) = line_range
             {
                 let mut line_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("line_pass"),
@@ -144,7 +151,7 @@ impl GpuCanvas {
                 });
                 line_pass.set_pipeline(pipelines.compute("linesplat.wgsl"));
                 line_pass.set_bind_group(0, canvas.raster_bind_group(target), &[]);
-                line_pass.dispatch_workgroups(wx, wy, 1);
+                line_pass.dispatch_workgroups(range.groups[0], range.groups[1], 1);
             }
 
             let bind_groups = &canvas.compute_bind_groups;

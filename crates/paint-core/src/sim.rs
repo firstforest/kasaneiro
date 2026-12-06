@@ -101,6 +101,11 @@ impl CanvasSpec {
         self.width as usize * self.height as usize
     }
 
+    /// レンダ格子の画素数(線画テクスチャ1枚分)
+    pub fn render_texels(&self) -> usize {
+        self.render_width as usize * self.render_height as usize
+    }
+
     /// レンダ格子 ÷ シミュ格子の比(両軸で等しい)
     pub fn render_scale(&self) -> f32 {
         self.render_width as f32 / self.width as f32
@@ -127,8 +132,9 @@ pub struct CanvasPreset {
 }
 
 /// 新規キャンバスの選択肢。正方形は試行錯誤用(512² が既定)と「広い紙」用、
+/// A6 縦はレンダ格子が比 1.5 の確認用(シミュ 768×1088 → レンダ 1152×1632)、
 /// A4 縦は A4 の縦横比 1:√2 に寄せた 1664×2352(タイル 104×147)
-pub const CANVAS_PRESETS: [CanvasPreset; 4] = [
+pub const CANVAS_PRESETS: [CanvasPreset; 5] = [
     CanvasPreset {
         name: "正方形 512",
         spec: CanvasSpec::square(512),
@@ -140,6 +146,15 @@ pub const CANVAS_PRESETS: [CanvasPreset; 4] = [
     CanvasPreset {
         name: "正方形 2048",
         spec: CanvasSpec::square(2048),
+    },
+    CanvasPreset {
+        name: "A6 縦",
+        spec: CanvasSpec {
+            width: 768,
+            height: 1088,
+            render_width: 1152,
+            render_height: 1632,
+        },
     },
     CanvasPreset {
         name: "A4 縦",
@@ -390,6 +405,23 @@ impl SimParams {
         (self.radius_at_base(base, pressure) * SPLAT_SPACING).max(0.25)
     }
 
+    /// 線画ツール(line_mode)の基準半径(linesplat.wgsl と同じ選び方)
+    pub fn line_base_radius(&self) -> f32 {
+        match self.line_mode {
+            1 => self.pen_radius,
+            2 => self.highlight_radius,
+            _ => self.pencil_radius,
+        }
+    }
+
+    /// 線画の1 splat がインクを置きうる splat 中心からの距離の上限(シミュのテクセル単位)。
+    /// linesplat.wgsl は筆圧の効きを [0, 1] に丸めないので、効きが負でも半径が基準を超える分を含め、
+    /// ペンの最小半径と縁の遷移帯(どちらもレンダ画素で 1 未満)の分として 1 を足す
+    pub fn line_reach(&self) -> f32 {
+        let factor = (1.0 - self.pressure_radius).max(1.0);
+        (self.line_base_radius() * factor).max(1.0) + 1.0
+    }
+
     /// 水ブラシの実効半径
     pub fn radius_at(&self, pressure: f32) -> f32 {
         self.radius_at_base(self.brush_radius, pressure)
@@ -551,7 +583,73 @@ pub struct SplatHeader {
     pub fluid_count: u32,
     /// brush.wgsl が腹から穂先へ補充する時間(秒。前回の brush パスからの経過)
     pub brush_dt: f32,
-    pub _pad: u32,
+    /// 線画パスの dispatch 原点(レンダ格子の 8×8 workgroup 単位。下位 16bit = x / 上位 16bit = y)。
+    /// linesplat.wgsl が global_invocation_id に足す。[`LineDispatch::packed_origin`]
+    pub line_origin: u32,
+}
+
+/// 線画パス(linesplat.wgsl)の dispatch 範囲。レンダ格子を 8×8 の workgroup で数える
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineDispatch {
+    /// 左上の workgroup(x, y)
+    pub origin: [u32; 2],
+    /// 横・縦の workgroup 数
+    pub groups: [u32; 2],
+}
+
+impl LineDispatch {
+    /// linesplat.wgsl の @workgroup_size の1辺
+    pub const WORKGROUP: u32 = 8;
+
+    /// レンダ格子の全面
+    pub fn full(spec: &CanvasSpec) -> Self {
+        Self {
+            origin: [0, 0],
+            groups: [
+                spec.render_width.div_ceil(Self::WORKGROUP),
+                spec.render_height.div_ceil(Self::WORKGROUP),
+            ],
+        }
+    }
+
+    /// `splats` の足跡(位置 ± [`SimParams::line_reach`])を覆うレンダ格子の範囲。
+    /// 足跡の外の画素は linesplat.wgsl で値が変わらないので、この範囲だけ回せば全面と同じ線になる。
+    /// splat が無いか足跡がキャンバスの外なら None
+    pub fn covering(spec: &CanvasSpec, params: &SimParams, splats: &[Splat]) -> Option<Self> {
+        let reach = params.line_reach();
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for s in splats {
+            for a in 0..2 {
+                lo[a] = lo[a].min(s.pos[a] - reach);
+                hi[a] = hi[a].max(s.pos[a] + reach);
+            }
+        }
+        if splats.is_empty() || !(lo[0] <= hi[0] && lo[1] <= hi[1]) {
+            return None;
+        }
+        let scale = spec.render_scale();
+        let size = [spec.render_width, spec.render_height];
+        let mut origin = [0; 2];
+        let mut groups = [0; 2];
+        for a in 0..2 {
+            // 画素 i の中心はシミュ座標 (i + 0.5) / scale。1画素の余白を足して端の丸めを吸収する
+            let first = ((lo[a] * scale).floor() - 1.0).max(0.0);
+            let last = ((hi[a] * scale).ceil() + 1.0).min(size[a] as f32);
+            if first >= last {
+                return None;
+            }
+            let g0 = first as u32 / Self::WORKGROUP;
+            let g1 = (last as u32).div_ceil(Self::WORKGROUP);
+            origin[a] = g0;
+            groups[a] = g1 - g0;
+        }
+        Some(Self { origin, groups })
+    }
+
+    /// [`SplatHeader::line_origin`] に書く値
+    pub fn packed_origin(&self) -> u32 {
+        self.origin[0] | (self.origin[1] << 16)
+    }
 }
 
 #[cfg(test)]
@@ -594,6 +692,51 @@ mod tests {
             assert_eq!(preset.spec.validate(), Ok(()), "{}", preset.name);
         }
         assert_eq!(DEFAULT_CANVAS, CanvasSpec::square(512));
+    }
+
+    /// ヘッダは WGSL の SplatBuffer の先頭 16 バイトと同じ並び
+    #[test]
+    fn splat_header_layout() {
+        assert_eq!(std::mem::size_of::<SplatHeader>(), 16);
+        assert_eq!(std::mem::offset_of!(SplatHeader, line_origin), 12);
+    }
+
+    /// 線画の dispatch 範囲は splat の足跡を覆い、レンダ格子に収まる
+    #[test]
+    fn line_dispatch_covers_footprint() {
+        let spec = CanvasSpec {
+            width: 768,
+            height: 1088,
+            render_width: 1152,
+            render_height: 1632,
+        };
+        let params = SimParams {
+            line_mode: 1,
+            pen_radius: 4.0,
+            ..SimParams::default()
+        };
+        let splats = [
+            Splat::new([100.0, 200.0], [1.0, 0.0], 1.0),
+            Splat::new([140.0, 210.0], [1.0, 0.0], 1.0),
+        ];
+        let d = LineDispatch::covering(&spec, &params, &splats).unwrap();
+        let w = LineDispatch::WORKGROUP;
+        let reach = params.line_reach();
+        let (x0, y0) = (d.origin[0] * w, d.origin[1] * w);
+        let (x1, y1) = (x0 + d.groups[0] * w, y0 + d.groups[1] * w);
+        assert!(x0 as f32 <= (100.0 - reach) * 1.5 && x1 as f32 >= (140.0 + reach) * 1.5);
+        assert!(y0 as f32 <= (200.0 - reach) * 1.5 && y1 as f32 >= (210.0 + reach) * 1.5);
+        assert_eq!(d.packed_origin(), d.origin[0] | d.origin[1] << 16);
+
+        // 端では格子に丸め、外なら回さない
+        let edge = LineDispatch::covering(&spec, &params, &[Splat::new([0.0, 0.0], [0.0; 2], 1.0)])
+            .unwrap();
+        assert_eq!(edge.origin, [0, 0]);
+        let outside = Splat::new([-50.0, 10.0], [0.0; 2], 1.0);
+        assert_eq!(LineDispatch::covering(&spec, &params, &[outside]), None);
+        assert_eq!(LineDispatch::covering(&spec, &params, &[]), None);
+        let full = LineDispatch::full(&spec);
+        assert_eq!(full.groups, [144, 204]);
     }
 
     /// 読み戻しの整列・タイル格子・縦横比・上限を満たさない仕様は拒む

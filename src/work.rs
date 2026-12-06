@@ -235,10 +235,12 @@ fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     for _ in 0..meta.layer_count {
         dried.push(take_f32(bytes, &mut cur, rgba)?);
     }
+    // 線画はレンダ格子
+    let line_len = canvas.render_texels();
     let lines = [
-        take_f32(bytes, &mut cur, texels)?,
-        take_f32(bytes, &mut cur, texels)?,
-        take_f32(bytes, &mut cur, texels)?,
+        take_f32(bytes, &mut cur, line_len)?,
+        take_f32(bytes, &mut cur, line_len)?,
+        take_f32(bytes, &mut cur, line_len)?,
     ];
     let latents = take_f32(bytes, &mut cur, latent_len)?;
     let base = if meta.has_base {
@@ -329,7 +331,11 @@ mod tests {
                     ramp(3.0, texels * 4),
                 ],
                 dried: vec![ramp(4.0, texels * 4), ramp(5.0, texels * 4)],
-                lines: [ramp(6.0, texels), ramp(7.0, texels), ramp(8.0, texels)],
+                lines: [
+                    ramp(6.0, canvas.render_texels()),
+                    ramp(7.0, canvas.render_texels()),
+                    ramp(8.0, canvas.render_texels()),
+                ],
                 latents: ramp(9.0, crate::gpu::LATENT_TOTAL * 4),
                 base: Some((0..BASE_SLICES * texels * 4).map(|i| i as u16).collect()),
             };

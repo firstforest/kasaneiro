@@ -11,19 +11,24 @@
 //! - アクティブタイルを切った全面計算(active_tiles = 0)
 //! - 表示(display.wgsl をキャンバス解像度で描く)を乾燥レイヤー 0 枚 / 8 枚で
 //! - 乾燥レイヤーの合成キャッシュの焼き直し(8 枚。層ごとに縁のアンチエイリアスを掛ける)
+//!
+//! 線画(perf_lines)は清書ペンのライブ描画1フレームと Undo の引き直しを、線画パスを splat の足跡の
+//! 範囲に絞ったときと全面で回したときで比べる。
 
 mod common;
 
 use common::*;
-use kasaneiro::headless::HeadlessCanvas;
+use kasaneiro::gpu::LineTarget;
+use kasaneiro::headless::{HeadlessCanvas, LINE_FRAME_SPLATS};
 use kasaneiro::replay::{RecordedStroke, Recording, TimedPoint};
-use paint_core::sim::{CANVAS_PRESETS, CanvasSpec};
+use paint_core::sim::{CANVAS_PRESETS, CanvasSpec, SimParams, Splat};
 use paint_core::tool::WetTool;
 use std::time::Instant;
 
 const WARMUP: u32 = 10;
 const SIM_FRAMES: u32 = 120;
 const DISPLAY_FRAMES: u32 = 120;
+const LINE_FRAMES: u32 = 200;
 
 /// 矩形 [x0,x1)×[y0,y1) を半径 r の筆で横縞に塗りつぶす記録(1フレームに r ずつ進む)
 fn fill_rect(x0: f32, x1: f32, y0: f32, y1: f32, r: f32, channel: u32) -> Recording {
@@ -94,6 +99,103 @@ fn time_display(c: &HeadlessCanvas, frames: u32) -> f64 {
     }
     c.wait_idle();
     t.elapsed().as_secs_f64() * 1000.0 / frames as f64
+}
+
+/// 清書ペンの直線の splat 列(アプリと同じ間隔 = 実効半径 × 0.25)
+fn pen_splats(params: &SimParams, a: [f32; 2], b: [f32; 2]) -> Vec<Splat> {
+    let step = params.splat_spacing(params.line_base_radius(), 1.0);
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+    let dir = [d[0] / len, d[1] / len];
+    let n = (len / step).ceil() as u32;
+    (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            Splat::new([a[0] + d[0] * t, a[1] + d[1] * t], dir, 1.0)
+        })
+        .collect()
+}
+
+/// 線画1フレーム(ペンを1フレームに [`LINE_FRAME_SPLATS`] 個の splat 分動かす)の ms
+fn time_line_frame(c: &mut HeadlessCanvas, params: &SimParams, frames: u32) -> f64 {
+    let spec = c.spec();
+    let (w, h) = (spec.width as f32, spec.height as f32);
+    let step = params.splat_spacing(params.line_base_radius(), 1.0);
+    let seg = step * (LINE_FRAME_SPLATS - 1) as f32;
+    let frame_splats = |i: u32| {
+        let y = h * (0.2 + 0.6 * (i % 37) as f32 / 37.0);
+        let x = w * 0.2 + (i % 11) as f32 * seg;
+        pen_splats(params, [x, y], [x + seg, y])
+    };
+    for i in 0..WARMUP {
+        c.line_stroke(LineTarget::Pen, params, &frame_splats(i));
+    }
+    c.wait_idle();
+    let t = Instant::now();
+    for i in 0..frames {
+        c.line_stroke(LineTarget::Pen, params, &frame_splats(i));
+    }
+    c.wait_idle();
+    t.elapsed().as_secs_f64() * 1000.0 / frames as f64
+}
+
+/// 線画の Undo(ペン層を消して `strokes` 本を引き直す)の ms
+fn time_line_redraw(c: &mut HeadlessCanvas, strokes: &[(SimParams, Vec<Splat>)]) -> f64 {
+    c.redraw_lines(LineTarget::Pen, strokes).unwrap();
+    c.wait_idle();
+    let t = Instant::now();
+    const REPEAT: u32 = 3;
+    for _ in 0..REPEAT {
+        c.redraw_lines(LineTarget::Pen, strokes).unwrap();
+    }
+    c.wait_idle();
+    t.elapsed().as_secs_f64() * 1000.0 / REPEAT as f64
+}
+
+/// 清書ペンの線画のコスト: ライブ描画の1フレームと、Undo の引き直し(40 本。1本はキャンバス幅の 4 割)。
+/// 「全面」は線画パスをレンダ格子の全面で回したとき(splat の足跡の範囲に絞る前と同じ仕事量)
+#[test]
+#[ignore = "計測用。--ignored --nocapture で回す"]
+fn perf_lines() {
+    println!(
+        "| キャンバス | 線画1フレーム 範囲 | 線画1フレーム 全面 | Undo 40本 範囲 | Undo 40本 全面 |"
+    );
+    println!("|---|---|---|---|---|");
+    for preset in CANVAS_PRESETS {
+        let spec = preset.spec;
+        let (w, h) = (spec.width as f32, spec.height as f32);
+        let mut c = new_canvas(spec);
+        let params = SimParams {
+            line_mode: 1,
+            ..c.params
+        };
+        let strokes: Vec<(SimParams, Vec<Splat>)> = (0..40)
+            .map(|i| {
+                let t = i as f32 / 40.0;
+                let a = [w * (0.1 + 0.4 * t), h * (0.1 + 0.8 * t)];
+                let b = [a[0] + w * 0.4, a[1] + h * 0.05];
+                (params, pen_splats(&params, a, b))
+            })
+            .collect();
+        let mut row = Vec::new();
+        for full in [false, true] {
+            c.set_line_full_dispatch(full);
+            row.push(time_line_frame(&mut c, &params, LINE_FRAMES));
+        }
+        for full in [false, true] {
+            c.set_line_full_dispatch(full);
+            row.push(time_line_redraw(&mut c, &strokes));
+        }
+        println!(
+            "| {}({}) | {:.3} ms | {:.3} ms | {:.1} ms | {:.1} ms |",
+            preset.name,
+            spec.label(),
+            row[0],
+            row[1],
+            row[2],
+            row[3]
+        );
+    }
 }
 
 #[test]

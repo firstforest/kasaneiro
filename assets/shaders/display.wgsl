@@ -289,12 +289,14 @@ fn wet_conc_aa(p: vec2f) -> vec4f {
 // 表示切替(show_pencil / show_pen)で各レイヤーを消せる
 fn apply_lines(color_in: vec3f, p: vec2f) -> vec3f {
     var color = color_in;
-    let pencil = load_bilinear(pencil_tex, p).r;
-    let pen = load_bilinear(pen_tex, p).r;
+    // 線画はレンダ格子(p はシミュのテクセル座標)
+    let q = p * RENDER_SCALE;
+    let pencil = load_bilinear(pencil_tex, q).r;
+    let pen = load_bilinear(pen_tex, q).r;
     color = mix(color, vec3f(0.42, 0.42, 0.44), pencil * f32(params.show_pencil));
     color = mix(color, vec3f(0.08, 0.08, 0.10), pen * f32(params.show_pen));
     // ハイライト(M4.5c): 不透明白を最上段に重ねる(合成順 紙→乾燥→湿→線画→ハイライト)
-    let hi = load_bilinear(highlight_tex, p).r;
+    let hi = load_bilinear(highlight_tex, q).r;
     color = mix(color, vec3f(1.0), clamp(hi, 0.0, 1.0) * f32(params.show_highlight));
     return color;
 }

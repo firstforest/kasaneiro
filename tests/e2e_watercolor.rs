@@ -9,8 +9,10 @@
 mod common;
 
 use common::*;
+use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, Image};
 use paint_core::load::BrushLoad;
+use paint_core::sim::{CanvasSpec, SimParams, Splat};
 use paint_core::tool::WetTool;
 
 const YELLOW: u32 = 0;
@@ -1299,4 +1301,305 @@ fn wiped_brush_paints_without_spreading() {
         wiped_ripple < 0.0025,
         "拭った筆の線が粒の列になっている\n{ctx}"
     );
+}
+
+// ---- 線画(レンダ格子) ----
+
+/// [`PORTRAIT`] と同じシミュ格子で、線画をレンダ格子 1.5 倍で持つ仕様
+const PORTRAIT_X15: CanvasSpec = CanvasSpec {
+    width: 256,
+    height: 384,
+    render_width: 384,
+    render_height: 576,
+};
+
+/// 線画ツールのパラメータ(line_mode を target に合わせる)
+fn line_params(base: &SimParams, target: LineTarget) -> SimParams {
+    SimParams {
+        line_mode: match target {
+            LineTarget::Pencil => 0,
+            LineTarget::Pen => 1,
+            LineTarget::Highlight => 2,
+        },
+        ..*base
+    }
+}
+
+/// 点列 path を順に結ぶ線の splat 列(アプリと同じ間隔 = 実効半径 × 0.25)
+fn line_splats(params: &SimParams, path: &[[f32; 2]], pressure: f32) -> Vec<Splat> {
+    let step = params.splat_spacing(params.line_base_radius(), pressure);
+    let mut out = Vec::new();
+    for pair in path.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        let dir = [d[0] / len, d[1] / len];
+        let n = (len / step).ceil() as u32;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            out.push(Splat::new(
+                [a[0] + d[0] * t, a[1] + d[1] * t],
+                dir,
+                pressure,
+            ));
+        }
+    }
+    out.push(Splat::new(*path.last().unwrap(), [0.0; 2], pressure));
+    out
+}
+
+/// 同じ長さの2枚の最大の差
+fn max_diff(a: &[f32], b: &[f32]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f32::max)
+}
+
+/// 線画(レンダ格子)の矩形 [x0,x1)×[y0,y1)(シミュのテクセル単位。レンダ画素の境界に乗る値で渡す)の
+/// インク量の合計を、シミュのテクセル1つの面積を 1 として数えた値
+fn ink_in(line: &[f32], spec: CanvasSpec, [x0, y0, x1, y1]: [u32; 4]) -> f32 {
+    let scale = spec.render_scale();
+    let px = |v: u32| (v as f32 * scale).round() as usize;
+    let w = spec.render_width as usize;
+    let mut sum = 0.0;
+    for y in px(y0)..px(y1) {
+        for x in px(x0)..px(x1) {
+            sum += line[y * w + x];
+        }
+    }
+    sum / (scale * scale)
+}
+
+/// 鉛筆・ペン・ハイライト・ペンの消しゴムで引く線(キャンバスの端をはみ出す線と交差を含む)
+fn line_strokes(base: &SimParams) -> Vec<(LineTarget, SimParams, Vec<Splat>)> {
+    let pencil = line_params(base, LineTarget::Pencil);
+    let pen = line_params(base, LineTarget::Pen);
+    let highlight = line_params(base, LineTarget::Highlight);
+    let eraser = SimParams {
+        line_eraser: 1,
+        ..pen
+    };
+    vec![
+        (
+            LineTarget::Pencil,
+            pencil,
+            line_splats(&pencil, &[[20.0, 40.0], [230.0, 90.0], [-10.0, 150.0]], 0.8),
+        ),
+        (
+            LineTarget::Pen,
+            pen,
+            line_splats(&pen, &[[30.0, 200.0], [240.0, 210.0], [250.0, 400.0]], 1.0),
+        ),
+        (
+            LineTarget::Pen,
+            pen,
+            line_splats(&pen, &[[128.0, 160.0], [131.0, 300.0]], 0.4),
+        ),
+        (
+            LineTarget::Pen,
+            eraser,
+            line_splats(&eraser, &[[100.0, 190.0], [150.0, 230.0]], 1.0),
+        ),
+        (
+            LineTarget::Highlight,
+            highlight,
+            line_splats(&highlight, &[[60.0, 300.0], [200.0, 330.0]], 0.7),
+        ),
+    ]
+}
+
+/// 3枚の線画をまとめて読む([鉛筆, ペン, ハイライト])
+fn read_lines(c: &HeadlessCanvas) -> [Vec<f32>; 3] {
+    [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight].map(|t| c.read_line(t).unwrap())
+}
+
+/// 線画パスを splat の足跡の範囲だけ回しても、全面を回したのと同じ線になる。
+/// ライブ描画(フレームごと)と引き直し(Undo。連続 splat の塊ごと)のどちらの経路でも、比 1 と 1.5 で
+#[test]
+fn line_bbox_dispatch_matches_full_dispatch() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        let strokes = line_strokes(&c.params);
+        let mut live = Vec::new();
+        for full in [false, true] {
+            c.set_line_full_dispatch(full);
+            for target in [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight] {
+                c.redraw_lines(target, &[]).unwrap();
+            }
+            for (target, params, splats) in &strokes {
+                c.line_stroke(*target, params, splats);
+            }
+            live.push(read_lines(&c));
+        }
+        let mut redraw = Vec::new();
+        for full in [false, true] {
+            c.set_line_full_dispatch(full);
+            for target in [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight] {
+                let mine: Vec<(SimParams, Vec<Splat>)> = strokes
+                    .iter()
+                    .filter(|(t, ..)| *t == target)
+                    .map(|(_, p, s)| (*p, s.clone()))
+                    .collect();
+                c.redraw_lines(target, &mine).unwrap();
+            }
+            redraw.push(read_lines(&c));
+        }
+        for i in 0..3 {
+            let ink: f32 = live[0][i].iter().sum();
+            assert!(ink > 100.0, "{spec:?} 線画 {i} が描けていない: {ink}");
+            assert_eq!(
+                max_diff(&live[0][i], &live[1][i]),
+                0.0,
+                "{spec:?} 線画 {i}: ライブ描画で範囲を絞ると全面と違う"
+            );
+            assert_eq!(
+                max_diff(&redraw[0][i], &redraw[1][i]),
+                0.0,
+                "{spec:?} 線画 {i}: 引き直しで範囲を絞ると全面と違う"
+            );
+        }
+    }
+}
+
+/// [`pen_line_downscales_to_same_coverage`] の1本
+struct PenCase {
+    name: &'static str,
+    radius: f32,
+    path: [[f32; 2]; 2],
+    /// 線の両端から離れた区間を、線の幅より十分広く囲む [x0, y0, x1, y1]
+    rect: [u32; 4],
+}
+
+/// 清書ペンの線をレンダ格子 1.5 倍で持っても、シミュのテクセルの面積で数えたインク量
+/// (線の断面の合計 × 長さ)は比 1 と一致する。太い線・細い線(最小半径を下回る)・斜めの線で、
+/// 表示(シミュ解像度のスナップショット)の線の濃さも揃う
+#[test]
+fn pen_line_downscales_to_same_coverage() {
+    let cases = [
+        PenCase {
+            name: "thick",
+            radius: 4.0,
+            path: [[30.0, 60.3], [226.0, 60.3]],
+            rect: [80, 40, 176, 80],
+        },
+        PenCase {
+            name: "thin",
+            radius: 0.5,
+            path: [[30.0, 150.6], [226.0, 150.6]],
+            rect: [80, 140, 176, 160],
+        },
+        PenCase {
+            name: "diagonal",
+            radius: 3.0,
+            path: [[30.0, 200.0], [226.0, 330.0]],
+            rect: [80, 210, 176, 320],
+        },
+    ];
+    let mut ink = Vec::new();
+    let mut looks = Vec::new();
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        for case in &cases {
+            let params = SimParams {
+                pen_radius: case.radius,
+                ..line_params(&c.params, LineTarget::Pen)
+            };
+            c.line_stroke(
+                LineTarget::Pen,
+                &params,
+                &line_splats(&params, &case.path, 1.0),
+            );
+        }
+        let line = c.read_line(LineTarget::Pen).unwrap();
+        ink.push(
+            cases
+                .iter()
+                .map(|case| ink_in(&line, spec, case.rect))
+                .collect::<Vec<_>>(),
+        );
+        let img = c.snapshot().unwrap();
+        save(&img, &format!("pen_downscale_x{}", spec.render_scale()));
+        looks.push(img);
+    }
+    for (i, case) in cases.iter().enumerate() {
+        let name = case.name;
+        let [x0, y0, x1, y1] = case.rect;
+        let (a, b) = (ink[0][i], ink[1][i]);
+        let (la, lb) = (
+            lightness(looks[0].mean_rgb(x0, y0, x1, y1)),
+            lightness(looks[1].mean_rgb(x0, y0, x1, y1)),
+        );
+        println!("{name}: インク量 比1 {a:.2} / 比1.5 {b:.2}、表示の明るさ {la:.4} / {lb:.4}");
+        assert!(a > 10.0, "{name}: 線が描けていない: {a}");
+        assert!(
+            (a - b).abs() / a < 0.02,
+            "{name}: 比 1.5 のインク量が比 1 と違う: {a} vs {b}"
+        );
+        assert!(
+            (la - lb).abs() < 0.01,
+            "{name}: 表示の線の濃さが比 1 と違う: {la} vs {lb}"
+        );
+    }
+}
+
+/// 透水率(line_block)の境界は、線画がレンダ格子 1.5 倍でも水を止める。
+/// 白い紙へも濡れが広がる設定(wick_bare = 1)で、ペンの縦線の左に色水を置くと、線の右は紙のまま残る。
+/// line_block = 0 なら同じ配置で線の右まで色が届く(検査が効いていることの確認)
+#[test]
+fn line_block_stops_water_at_render_scale() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut right = Vec::new();
+        for block in [1.0, 0.0] {
+            let mut c = canvas_with(spec);
+            let paper = paper(&c);
+            c.params.wick_bare = 1.0;
+            c.params.wet_expand = 1.0;
+            c.params.brush_water = 1.0;
+            c.params.line_block = block;
+            let pen = SimParams {
+                pen_radius: 2.5,
+                pen_strength: 1.0,
+                ..line_params(&c.params, LineTarget::Pen)
+            };
+            c.line_stroke(
+                LineTarget::Pen,
+                &pen,
+                &line_splats(&pen, &[[140.0, -10.0], [140.0, 394.0]], 1.0),
+            );
+            c.params.brush_radius = 12.0;
+            c.play(recording(vec![stroke(
+                WetTool::Paint,
+                BLUE,
+                [126.0, 60.0],
+                [126.0, 320.0],
+                0,
+            )]));
+            c.idle(400);
+            let img = c.snapshot().unwrap();
+            let png = save(
+                &img,
+                &format!("line_block_{block}_x{}", spec.render_scale()),
+            );
+            let left = img.mean_rgb(126, 100, 134, 280);
+            assert!(
+                dist(left, paper) > 0.05,
+                "{spec:?} line_block={block}: 線の左に色が届いていない: {left:?}\n{}",
+                png.display()
+            );
+            right.push((dist(img.mean_rgb(146, 100, 160, 280), paper), png));
+        }
+        let ((blocked, png_on), (open, png_off)) = (&right[0], &right[1]);
+        assert!(
+            *blocked < 0.02,
+            "{spec:?}: 線の右まで色が越えた: {blocked}\n{}",
+            png_on.display()
+        );
+        assert!(
+            *open > 0.05,
+            "{spec:?}: 線が無くても色が右へ届かない(検査の配置が効いていない): {open}\n{}",
+            png_off.display()
+        );
+    }
 }

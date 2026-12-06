@@ -209,14 +209,14 @@ impl GpuCanvas {
         );
         let paper_view = paper_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // 線画(M4.5a): 鉛筆・ペン各 r32float 1枚。ping-pong せず、linesplat.wgsl が
-        // read_write storage で直接インクを蓄積する。表示側は sampled として読む
+        // 線画(M4.5a): 鉛筆・ペン・ハイライト各 r32float 1枚をレンダ格子で持つ。ping-pong せず、
+        // linesplat.wgsl が read_write storage で直接インクを蓄積する。表示側は sampled として読む
         let make_line_texture = |label: &str| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
-                    width,
-                    height,
+                    width: spec.render_width,
+                    height: spec.render_height,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
@@ -950,6 +950,7 @@ impl GpuCanvas {
             bake_layout,
             line_textures,
             pen_base,
+            line_full_dispatch: false,
             raster_bind_groups,
             raster_layout,
             tilescan_bind_groups,

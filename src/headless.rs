@@ -6,7 +6,7 @@
 //! wgpu の Device / Queue は呼び出し側が用意する(テストでは egui_kittest の render state を借りる)。
 
 use crate::gpu::hot_reload::shader_dir;
-use crate::gpu::{CanvasCallback, GpuCanvas, ViewUniform};
+use crate::gpu::{CanvasCallback, GpuCanvas, LineTarget, ViewUniform};
 use crate::replay::{Player, Recording};
 use eframe::egui_wgpu::wgpu;
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
@@ -20,6 +20,9 @@ pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSr
 
 /// 再生が終わらない記録(壊れたフレーム番号など)でテストが止まらないための上限
 const MAX_REPLAY_FRAMES: u32 = 100_000;
+
+/// [`HeadlessCanvas::line_stroke`] が1フレームに渡す splat 数(ペンを速めに動かしたときの1フレーム分)
+pub const LINE_FRAME_SPLATS: usize = 32;
 
 pub struct HeadlessCanvas {
     device: wgpu::Device,
@@ -90,6 +93,56 @@ impl HeadlessCanvas {
         self.canvas.encode_frame(&self.queue, &mut encoder, &frame);
         self.queue.submit([encoder.finish()]);
         self.canvas.poll_brush(&self.device);
+    }
+
+    /// 線画ツールで1ストローク引く(アプリのライブ描画と同じ経路)。ペンは描き始めに下地を複製し、
+    /// `splats` を [`LINE_FRAME_SPLATS`] 個ずつのフレームに分けて `params` で線画パスへ流す。
+    /// シミュは進めない(sim_steps = 0)
+    pub fn line_stroke(&mut self, target: LineTarget, params: &SimParams, splats: &[Splat]) {
+        if target == LineTarget::Pen {
+            self.canvas.snapshot_pen_base(&self.device, &self.queue);
+        }
+        for chunk in splats.chunks(LINE_FRAME_SPLATS) {
+            let frame = CanvasCallback {
+                params: *params,
+                splats: chunk.to_vec(),
+                sim_steps: 0,
+                line_target: Some(target),
+                view: ViewUniform::default(),
+                brush: BrushFrame::default(),
+            };
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("headless_line_frame"),
+                });
+            self.canvas.encode_frame(&self.queue, &mut encoder, &frame);
+            self.queue.submit([encoder.finish()]);
+        }
+    }
+
+    /// 線画テクスチャ1枚を消して、ストローク群を引き直す(アプリの線画の Undo と同じ経路)
+    pub fn redraw_lines(
+        &mut self,
+        target: LineTarget,
+        strokes: &[(SimParams, Vec<Splat>)],
+    ) -> Result<(), String> {
+        self.canvas.clear_line(&self.device, &self.queue, target);
+        for (params, splats) in strokes {
+            self.canvas
+                .rasterize_line(&self.device, &self.queue, target, params, splats)?;
+        }
+        Ok(())
+    }
+
+    /// 線画パスを splat の足跡の範囲でなく全面で回す(範囲を絞っても同じ線になるかの検査・計測用)
+    pub fn set_line_full_dispatch(&mut self, on: bool) {
+        self.canvas.line_full_dispatch = on;
+    }
+
+    /// 線画テクスチャ1枚(レンダ格子、行連続)
+    pub fn read_line(&self, target: LineTarget) -> Result<Vec<f32>, String> {
+        self.canvas.read_line(&self.device, &self.queue, target)
     }
 
     /// 塗る筆の中身(GPU の完了を待った最新の値)

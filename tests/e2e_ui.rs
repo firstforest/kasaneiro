@@ -612,10 +612,27 @@ fn luma(c: [f32; 3]) -> f32 {
     (c[0] + c[1] + c[2]) / 3.0
 }
 
-/// 清書ペン: 別のストロークを重ねた所は濃くなり、1本の中で往復した所は濃くならない
-#[test]
-fn pen_overlapping_strokes_darken() {
+/// 新規キャンバスで `preset`(選択肢の表示名)を作った直後のアプリ
+fn app_with_canvas(preset: &str) -> Harness<'static, PaintApp> {
     let mut harness = app();
+    harness.get_by_label("ファイル").click();
+    frames(&mut harness, 2);
+    harness.get_by_label("新規キャンバス…").click();
+    frames(&mut harness, 2);
+    harness.get_by_value("正方形 512(512×512)").click();
+    frames(&mut harness, 2);
+    harness.get_by_label(preset).click();
+    frames(&mut harness, 2);
+    harness.get_by_label("作成する").click();
+    frames(&mut harness, 3);
+    harness
+}
+
+/// 線画をレンダ格子 1.5 倍で持つキャンバス(A6 縦)
+const A6: &str = "A6 縦(768×1088 → 1152×1632)";
+
+/// 清書ペン: 別のストロークを重ねた所は濃くなり、1本の中で往復した所は濃くならない
+fn check_pen_overlapping_strokes_darken(mut harness: Harness<'_, PaintApp>, name: &str) {
     harness.get_by_label("清書(ペン)").click();
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
@@ -624,28 +641,36 @@ fn pen_overlapping_strokes_darken() {
     frames(&mut harness, 2);
     let c = canvas_color(
         &mut harness,
-        "pen-overlap",
+        name,
         &[(0.3, 0.5), (0.5, 0.5), (0.4, 0.25), (0.05, 0.05)],
     );
     let (single, cross, back_and_forth, paper) = (luma(c[0]), luma(c[1]), luma(c[2]), luma(c[3]));
     assert!(
         single < paper - 0.3,
-        "線が描けていない: {single} vs 紙 {paper}"
+        "{name}: 線が描けていない: {single} vs 紙 {paper}"
     );
     assert!(
         cross < single - 0.05,
-        "重ねても濃くならない: {cross} vs {single}"
+        "{name}: 重ねても濃くならない: {cross} vs {single}"
     );
     assert!(
         (back_and_forth - single).abs() < 0.05,
-        "1本の往復で濃さが変わった: {back_and_forth} vs {single}"
+        "{name}: 1本の往復で濃さが変わった: {back_and_forth} vs {single}"
     );
 }
 
-/// 清書ペン: 弱い筆圧の細い線が点線に欠けず、薄く連続して描ける
 #[test]
-fn pen_light_pressure_line_is_continuous() {
-    let mut harness = app();
+fn pen_overlapping_strokes_darken() {
+    check_pen_overlapping_strokes_darken(app(), "pen-overlap");
+}
+
+#[test]
+fn pen_overlapping_strokes_darken_a6() {
+    check_pen_overlapping_strokes_darken(app_with_canvas(A6), "pen-overlap-a6");
+}
+
+/// 清書ペン: 弱い筆圧の細い線が点線に欠けず、薄く連続して描ける
+fn check_pen_light_pressure_line_is_continuous(mut harness: Harness<'_, PaintApp>, name: &str) {
     harness.get_by_label("清書(ペン)").click();
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 0.15);
@@ -653,20 +678,31 @@ fn pen_light_pressure_line_is_continuous() {
     let at: Vec<(f32, f32)> = (0..20).map(|i| (0.3 + 0.02 * i as f32, 0.5)).collect();
     let mut probe = at.clone();
     probe.push((0.05, 0.05));
-    let c = canvas_color(&mut harness, "pen-light", &probe);
+    let c = canvas_color(&mut harness, name, &probe);
     let paper = luma(*c.last().unwrap());
     let along: Vec<f32> = c[..at.len()].iter().map(|&x| luma(x)).collect();
     let (min, max) = along
         .iter()
         .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-    assert!(max < paper - 0.03, "途切れた所がある: {along:?} 紙 {paper}");
-    assert!(max - min < 0.1, "濃さがまだらに揺れる: {along:?}");
+    assert!(
+        max < paper - 0.03,
+        "{name}: 途切れた所がある: {along:?} 紙 {paper}"
+    );
+    assert!(max - min < 0.1, "{name}: 濃さがまだらに揺れる: {along:?}");
+}
+
+#[test]
+fn pen_light_pressure_line_is_continuous() {
+    check_pen_light_pressure_line_is_continuous(app(), "pen-light");
+}
+
+#[test]
+fn pen_light_pressure_line_is_continuous_a6() {
+    check_pen_light_pressure_line_is_continuous(app_with_canvas(A6), "pen-light-a6");
 }
 
 /// 清書ペン: 元に戻す → やり直しで、重なりの濃さも手ぶれ補正した線の形も描いたときと同じに戻る
-#[test]
-fn pen_undo_redo_restores_same_lines() {
-    let mut harness = app();
+fn check_pen_undo_redo_restores_same_lines(mut harness: Harness<'_, PaintApp>, name: &str) {
     harness.get_by_label("清書(ペン)").click();
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
@@ -682,14 +718,24 @@ fn pen_undo_redo_restores_same_lines() {
             [(0.5, t), (0.49, t), (0.51, t), (t + 0.2, 0.5)]
         })
         .collect();
-    let before = canvas_color(&mut harness, "pen-undo-before", &at);
+    let before = canvas_color(&mut harness, &format!("{name}-before"), &at);
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 2);
     harness.get_by_label("やり直し").click();
     frames(&mut harness, 2);
-    let after = canvas_color(&mut harness, "pen-undo-after", &at);
+    let after = canvas_color(&mut harness, &format!("{name}-after"), &at);
     for (i, (b, a)) in before.iter().zip(&after).enumerate() {
         let d = (0..3).map(|c| (b[c] - a[c]).abs()).fold(0.0, f32::max);
-        assert!(d < 0.02, "{:?} で違う: {b:?} → {a:?}", at[i]);
+        assert!(d < 0.02, "{name}: {:?} で違う: {b:?} → {a:?}", at[i]);
     }
+}
+
+#[test]
+fn pen_undo_redo_restores_same_lines() {
+    check_pen_undo_redo_restores_same_lines(app(), "pen-undo");
+}
+
+#[test]
+fn pen_undo_redo_restores_same_lines_a6() {
+    check_pen_undo_redo_restores_same_lines(app_with_canvas(A6), "pen-undo-a6");
 }
