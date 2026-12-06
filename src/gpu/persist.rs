@@ -13,7 +13,7 @@ use eframe::egui_wgpu::wgpu;
 use std::sync::atomic::Ordering;
 
 /// エクスポート時に読み戻した全テクスチャ / latent の生データ(f32)。GPU 非依存の中間表現。
-/// 各ブロブは行連続(パディングなし)。線画はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
+/// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
 #[derive(Clone, PartialEq)]
 pub struct WorkTextures {
     /// [水, 浮遊, 沈着] 各 シミュ格子·4 f32(rgba32float、現在表示中の parity)
@@ -24,7 +24,7 @@ pub struct WorkTextures {
     pub lines: [Vec<f32>; 3],
     /// 顔料 + 光学 latent(M1c/M5c)。LATENT_TOTAL·4 f32
     pub latents: Vec<f32>,
-    /// 下地(焼き固めた乾燥レイヤーの合成結果)。BASE_SLICES·シミュ格子·4 個の f16 の生ビット
+    /// 下地(焼き固めた乾燥レイヤーの合成結果)。BASE_SLICES·レンダ格子·4 個の f16 の生ビット
     /// (rgba16float をそのまま)。下地がなければ None
     pub base: Option<Vec<u16>>,
 }
@@ -226,12 +226,13 @@ impl GpuCanvas {
             );
         }
 
-        // 下地(rgba16float の生ビット)。なければ合成は紙から始まる
+        // 下地(rgba16float の生ビット、レンダ格子)。なければ合成は紙から始まる
         if let Some(base) = &work.base {
-            if base.len() != BASE_SLICES * texels * 4 {
+            let slice_len = self.spec.render_texels() * 4;
+            if base.len() != BASE_SLICES * slice_len {
                 return Err("作品データの下地のサイズが不正です".to_owned());
             }
-            for (slice, data) in base.chunks_exact(texels * 4).enumerate() {
+            for (slice, data) in base.chunks_exact(slice_len).enumerate() {
                 self.write_texture(
                     queue,
                     &self.base_texture,
@@ -254,7 +255,7 @@ impl GpuCanvas {
 
     /// 2D テクスチャ(または array の1スライス)を staging バッファへコピーするコマンドを積む。
     /// `texel_bytes` = テクセルあたりのバイト数(RGBA32 / R32 / RGBA16)。寸法はテクスチャの1スライス分
-    /// (線画はレンダ格子、それ以外はシミュ格子)。シミュ幅・レンダ幅とも 64 の倍数(CanvasSpec::validate)
+    /// (線画・下地はレンダ格子、それ以外はシミュ格子)。シミュ幅・レンダ幅とも 64 の倍数(CanvasSpec::validate)
     /// なので行バイト数が 256 の倍数になり、パディングは生じない
     fn copy_texture(
         &self,

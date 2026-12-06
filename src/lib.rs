@@ -8,6 +8,7 @@
 pub mod app;
 pub mod assets;
 pub mod capture;
+pub mod export;
 pub mod gpu;
 pub mod headless;
 mod input;

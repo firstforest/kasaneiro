@@ -129,23 +129,29 @@ impl CanvasSpec {
 pub struct CanvasPreset {
     pub name: &'static str,
     pub spec: CanvasSpec,
+    /// 紙の判の横幅(mm)。書き出しの解像度(PNG の pHYs)をレンダ格子の幅 ÷ これで決める。
+    /// 判に対応しない試行錯誤用の正方形は None
+    pub paper_width_mm: Option<f32>,
 }
 
-/// 新規キャンバスの選択肢。正方形は試行錯誤用(512² が既定)と「広い紙」用、
-/// A6 縦はレンダ格子が比 1.5 の確認用(シミュ 768×1088 → レンダ 1152×1632)、
-/// A4 縦は A4 の縦横比 1:√2 に寄せた 1664×2352(タイル 104×147)
+/// 新規キャンバスの選択肢。正方形は試行錯誤用(512² が既定)と「広い紙」用。
+/// A6 縦(シミュ 768×1088 → レンダ 1152×1632)と A4 縦(シミュ 1664×2352 → レンダ 2496×3528、
+/// 書き出し約 302dpi)はレンダ格子が比 1.5 で、縦横比を 1:√2 に寄せている(シミュ格子はタイルの 16 の倍数)
 pub const CANVAS_PRESETS: [CanvasPreset; 5] = [
     CanvasPreset {
         name: "正方形 512",
         spec: CanvasSpec::square(512),
+        paper_width_mm: None,
     },
     CanvasPreset {
         name: "正方形 1024",
         spec: CanvasSpec::square(1024),
+        paper_width_mm: None,
     },
     CanvasPreset {
         name: "正方形 2048",
         spec: CanvasSpec::square(2048),
+        paper_width_mm: None,
     },
     CanvasPreset {
         name: "A6 縦",
@@ -155,12 +161,27 @@ pub const CANVAS_PRESETS: [CanvasPreset; 5] = [
             render_width: 1152,
             render_height: 1632,
         },
+        paper_width_mm: Some(105.0),
     },
     CanvasPreset {
         name: "A4 縦",
-        spec: CanvasSpec::same_grid(1664, 2352),
+        spec: CanvasSpec {
+            width: 1664,
+            height: 2352,
+            render_width: 2496,
+            render_height: 3528,
+        },
+        paper_width_mm: Some(210.0),
     },
 ];
+
+/// 書き出し画像の解像度(1 メートルあたりの画素数、両軸共通)。仕様が判のある選択肢と一致すれば
+/// レンダ格子の幅 ÷ 紙の横幅、そうでなければ None(解像度を書かない)
+pub fn print_pixels_per_meter(spec: &CanvasSpec) -> Option<u32> {
+    let preset = CANVAS_PRESETS.iter().find(|p| p.spec == *spec)?;
+    let width_mm = preset.paper_width_mm?;
+    Some((spec.render_width as f32 * 1000.0 / width_mm).round() as u32)
+}
 
 /// 起動時のキャンバス。試行錯誤は軽い 512² で回す(反復速度の原則 = docs/design.md §1)
 pub const DEFAULT_CANVAS: CanvasSpec = CANVAS_PRESETS[0].spec;
@@ -692,6 +713,20 @@ mod tests {
             assert_eq!(preset.spec.validate(), Ok(()), "{}", preset.name);
         }
         assert_eq!(DEFAULT_CANVAS, CanvasSpec::square(512));
+    }
+
+    /// A4 縦の書き出しは約 302dpi、判のない正方形は解像度を書かない
+    #[test]
+    fn print_resolution_follows_paper_width() {
+        let a4 = CANVAS_PRESETS.iter().find(|p| p.name == "A4 縦").unwrap();
+        assert_eq!([a4.spec.render_width, a4.spec.render_height], [2496, 3528]);
+        assert_eq!(a4.spec.render_scale(), 1.5);
+        let ppm = print_pixels_per_meter(&a4.spec).unwrap();
+        let dpi = ppm as f32 * 0.0254;
+        assert!((301.0..303.0).contains(&dpi), "{dpi}");
+        assert_eq!(print_pixels_per_meter(&CanvasSpec::square(512)), None);
+        // 選択肢にない仕様(作品から読んだ寸法など)も書かない
+        assert_eq!(print_pixels_per_meter(&CanvasSpec::same_grid(1664, 2352)), None);
     }
 
     /// ヘッダは WGSL の SplatBuffer の先頭 16 バイトと同じ並び

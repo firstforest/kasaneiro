@@ -358,6 +358,15 @@ impl GpuCanvas {
         }
     }
 
+    /// レンダ格子1枚分のコピー寸法(合成キャッシュ・下地・線画)
+    fn render_extent(&self) -> wgpu::Extent3d {
+        wgpu::Extent3d {
+            width: self.spec.render_width,
+            height: self.spec.render_height,
+            depth_or_array_layers: 1,
+        }
+    }
+
     /// シミュ格子を 8×8 の workgroup で覆う dispatch 数(横, 縦)
     pub(crate) fn sim_workgroups(&self) -> [u32; 2] {
         [self.spec.width.div_ceil(8), self.spec.height.div_ceil(8)]
@@ -688,7 +697,7 @@ impl GpuCanvas {
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                self.extent(),
+                self.render_extent(),
             );
             queue.submit([encoder.finish()]);
         }
@@ -738,13 +747,17 @@ impl GpuCanvas {
         encoder.copy_texture_to_texture(at(from), at(to), self.extent());
     }
 
-    /// 乾燥レイヤーの合成キャッシュを焼く compute パスを積む(display.wgsl の dried_cache_main)
+    /// 乾燥レイヤーの合成キャッシュを焼く compute パスを積む(display.wgsl の dried_cache_main。
+    /// レンダ格子を 8×8 の workgroup で覆う)
     fn encode_dried_cache(&self, encoder: &mut wgpu::CommandEncoder, pipelines: &Pipelines) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("dried_cache_pass"),
             timestamp_writes: None,
         });
-        let [wx, wy] = self.sim_workgroups();
+        let [wx, wy] = [
+            self.spec.render_width.div_ceil(8),
+            self.spec.render_height.div_ceil(8),
+        ];
         pass.set_pipeline(&pipelines.dried_cache);
         pass.set_bind_group(0, &self.dried_cache_bind_group, &[]);
         pass.dispatch_workgroups(wx, wy, 1);

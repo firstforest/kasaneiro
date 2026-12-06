@@ -116,12 +116,13 @@ impl GpuCanvas {
                 })
             })
             .collect();
-        // 乾燥レイヤーの合成キャッシュ(display.wgsl の dried_cache_main が焼き、fs_main が読む)
+        // 乾燥レイヤーの合成キャッシュ(display.wgsl の dried_cache_main が焼き、fs_main が読む)。
+        // レンダ格子で持つ(乾燥スライスの縁を画素ごとに再構成した結果を下地へ固めるため)
         let dried_cache_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_cache"),
             size: wgpu::Extent3d {
-                width,
-                height,
+                width: spec.render_width,
+                height: spec.render_height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -136,13 +137,13 @@ impl GpuCanvas {
         });
         let dried_cache_view =
             dried_cache_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // 下地: 下の乾燥レイヤーを焼き固めた合成結果。キャッシュと同じ形式の2スライス
+        // 下地: 下の乾燥レイヤーを焼き固めた合成結果。キャッシュと同じ形式・同じレンダ格子の2スライス
         // (0 = 乗算 / 1 = KM)。has_base が立つまで読まれない
         let base_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_base"),
             size: wgpu::Extent3d {
-                width,
-                height,
+                width: spec.render_width,
+                height: spec.render_height,
                 depth_or_array_layers: BASE_SLICES as u32,
             },
             mip_level_count: 1,

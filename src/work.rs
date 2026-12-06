@@ -165,7 +165,7 @@ pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
 }
 
 /// バイト列 → WorkFile。ブロブの並びはメタのキャンバス寸法 / layer_count から決まる
-fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     let mut cur = 0usize;
     if bytes.len() < 8 || &bytes[0..4] != MAGIC {
         return Err("識別子が一致しません(作品ファイルではありません)".to_owned());
@@ -243,8 +243,9 @@ fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
         take_f32(bytes, &mut cur, line_len)?,
     ];
     let latents = take_f32(bytes, &mut cur, latent_len)?;
+    // 下地もレンダ格子
     let base = if meta.has_base {
-        Some(take_u16(bytes, &mut cur, BASE_SLICES * rgba)?)
+        Some(take_u16(bytes, &mut cur, BASE_SLICES * line_len * 4)?)
     } else {
         None
     };
@@ -337,7 +338,11 @@ mod tests {
                     ramp(8.0, canvas.render_texels()),
                 ],
                 latents: ramp(9.0, crate::gpu::LATENT_TOTAL * 4),
-                base: Some((0..BASE_SLICES * texels * 4).map(|i| i as u16).collect()),
+                base: Some(
+                    (0..BASE_SLICES * canvas.render_texels() * 4)
+                        .map(|i| i as u16)
+                        .collect(),
+                ),
             };
             // M5h: レイヤーごとパレット(index = slot)。1枚目だけ色を変えて取り違えも検出する
             let mut recorded = Palette::default_palette();

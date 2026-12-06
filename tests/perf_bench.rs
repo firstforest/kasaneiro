@@ -9,8 +9,9 @@
 //! - 乾いた紙で待機(何も濡れていない = 計算するタイルがない)
 //! - 一部が濡れている(キャンバスの寸法によらず同じ面積を濡らす)
 //! - アクティブタイルを切った全面計算(active_tiles = 0)
-//! - 表示(display.wgsl をキャンバス解像度で描く)を乾燥レイヤー 0 枚 / 8 枚で
-//! - 乾燥レイヤーの合成キャッシュの焼き直し(8 枚。層ごとに縁のアンチエイリアスを掛ける)
+//! - 表示(display.wgsl をシミュ格子の解像度で描く)を乾燥レイヤー 0 枚 / 8 枚で
+//! - 乾燥レイヤーの合成キャッシュの焼き直し(8 枚、レンダ格子。層ごとに縁のアンチエイリアスを掛ける)
+//! - PNG 書き出しの画像づくり(8 枚。レンダ格子へ描いて読み戻す)
 //!
 //! 線画(perf_lines)は清書ペンのライブ描画1フレームと Undo の引き直しを、線画パスを splat の足跡の
 //! 範囲に絞ったときと全面で回したときで比べる。
@@ -86,6 +87,16 @@ fn time_dried_cache(c: &HeadlessCanvas, frames: u32) -> f64 {
     }
     c.wait_idle();
     t.elapsed().as_secs_f64() * 1000.0 / frames as f64
+}
+
+/// PNG 書き出しの画像づくり(レンダ格子のターゲットへ描いて読み戻すまで。ファイル化は含まない)
+fn time_export(c: &HeadlessCanvas, repeat: u32) -> f64 {
+    c.export_image().unwrap();
+    let t = Instant::now();
+    for _ in 0..repeat {
+        c.export_image().unwrap();
+    }
+    t.elapsed().as_secs_f64() * 1000.0 / repeat as f64
 }
 
 fn time_display(c: &HeadlessCanvas, frames: u32) -> f64 {
@@ -202,10 +213,10 @@ fn perf_lines() {
 #[ignore = "計測用。--ignored --nocapture で回す"]
 fn perf_bench() {
     println!(
-        "| キャンバス | 乾いた紙 | 一部濡れ(320²) | 全面計算 | 全面濡れの蒸発後 | 表示 層0 | 表示 層8 | キャッシュ焼き直し 層8 |"
+        "| キャンバス | 乾いた紙 | 一部濡れ(320²) | 全面計算 | 全面濡れの蒸発後 | 表示 層0 | 表示 層8 | キャッシュ焼き直し 層8 | 書き出し 層8 |"
     );
-    println!("|---|---|---|---|---|---|---|---|");
-    // 新規キャンバスの選択肢(正方形 512 / 1024 / 2048 と A4 縦)を順に測る
+    println!("|---|---|---|---|---|---|---|---|---|");
+    // 新規キャンバスの選択肢(正方形 512 / 1024 / 2048 と A6 縦・A4 縦)を順に測る
     for preset in CANVAS_PRESETS {
         let spec = preset.spec;
         let (w, h) = (spec.width as f32, spec.height as f32);
@@ -244,9 +255,10 @@ fn perf_bench() {
         c.idle(1);
         let display8 = time_display(&c, DISPLAY_FRAMES);
         let cache8 = time_dried_cache(&c, DISPLAY_FRAMES);
+        let export8 = time_export(&c, 5);
 
         println!(
-            "| {}({}) | {dry:.2} ms | {wet:.2} ms | {full:.2} ms | {evaporated:.2} ms | {display0:.2} ms | {display8:.2} ms | {cache8:.2} ms |",
+            "| {}({}) | {dry:.2} ms | {wet:.2} ms | {full:.2} ms | {evaporated:.2} ms | {display0:.2} ms | {display8:.2} ms | {cache8:.2} ms | {export8:.1} ms |",
             preset.name,
             spec.label()
         );

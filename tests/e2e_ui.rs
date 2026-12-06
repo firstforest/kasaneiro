@@ -457,7 +457,7 @@ fn portrait_canvas_paints_where_dragged() {
     frames(&mut harness, 2);
     harness.get_by_value("正方形 512(512×512)").click();
     frames(&mut harness, 2);
-    harness.get_by_label("A4 縦(1664×2352)").click();
+    harness.get_by_label("A4 縦(1664×2352 → 2496×3528)").click();
     frames(&mut harness, 2);
     harness.get_by_label("作成する").click();
     frames(&mut harness, 3);

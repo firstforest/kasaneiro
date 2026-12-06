@@ -1229,11 +1229,23 @@ impl PaintApp {
         ));
     }
 
-    /// H6: キャンバス全体(表示モードはそのまま、ビュー変換なし)を snapshots/ に PNG 保存する。
+    /// H6: キャンバス全体(表示モードはそのまま、ビュー変換なし)をレンダ格子の解像度で
+    /// snapshots/ に PNG 保存する。判のあるキャンバス(A4 縦など)は印刷の解像度(pHYs)も書く。
     /// ファイル名はタイムスタンプ+プリセット名(入力欄の値。「どの設定の絵か」を残す)
     fn save_snapshot(&mut self) {
         let result = (|| -> Result<PathBuf, String> {
-            let data = self.canvas_rgba()?;
+            let data = {
+                let renderer = self.render_state.renderer.read();
+                let canvas = renderer
+                    .callback_resources
+                    .get::<GpuCanvas>()
+                    .ok_or("キャンバスが初期化されていません")?;
+                canvas.export_image(
+                    &self.render_state.device,
+                    &self.render_state.queue,
+                    &crate::gpu::ViewUniform::default(),
+                )?
+            };
             let dir = crate::assets::base_dir().join("snapshots");
             std::fs::create_dir_all(&dir)
                 .map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
@@ -1245,12 +1257,12 @@ impl PaintApp {
                 format!("{stamp}_{preset}.png")
             };
             let path = dir.join(name);
-            image::save_buffer(
+            crate::export::save_png(
                 &path,
+                self.canvas.render_width,
+                self.canvas.render_height,
                 &data,
-                self.canvas.width,
-                self.canvas.height,
-                image::ExtendedColorType::Rgba8,
+                paint_core::sim::print_pixels_per_meter(&self.canvas),
             )
             .map_err(|e| format!("PNG の書き出しに失敗: {e}"))?;
             Ok(path)
@@ -1326,8 +1338,8 @@ impl PaintApp {
             .chain(self.capture.as_mut().map(|c| &mut c.recorder))
     }
 
-    /// キャンバス全体を表示どおりに RGBA8(行連続、幅×高さ)で読み戻す。
-    /// ビュー(パン/ズーム/回転)に依らず全体を無回転で焼く
+    /// キャンバス全体を表示どおりに RGBA8(行連続、シミュ格子の幅×高さ)で読み戻す(解析用キャプチャの
+    /// canvas.png)。ビュー(パン/ズーム/回転)に依らず全体を無回転で焼く
     fn canvas_rgba(&self) -> Result<Vec<u8>, String> {
         let renderer = self.render_state.renderer.read();
         let canvas = renderer

@@ -2,11 +2,13 @@
 //!
 //! アプリの「ストローク再生」(H5)と同じ経路をたどる: [`Player`] が記録時のテンポで splat を出し、
 //! [`GpuCanvas::encode_frame`] がフレームごとに splat 注入とシミュレーションを積む。
-//! 結果は [`GpuCanvas::snapshot`](display.wgsl で焼いた見た目)として読み戻す。
+//! 結果は [`GpuCanvas::snapshot`](display.wgsl で焼いた見た目、シミュ格子)か、アプリの PNG 書き出しと
+//! 同じ [`GpuCanvas::export_image`](レンダ格子)として読み戻す。
 //! wgpu の Device / Queue は呼び出し側が用意する(テストでは egui_kittest の render state を借りる)。
 
 use crate::gpu::hot_reload::shader_dir;
-use crate::gpu::{CanvasCallback, GpuCanvas, LineTarget, ViewUniform};
+use crate::gpu::{CanvasCallback, DriedLayer, GpuCanvas, LineTarget, ViewUniform, WorkTextures};
+use crate::work;
 use crate::replay::{Player, Recording};
 use eframe::egui_wgpu::wgpu;
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
@@ -200,6 +202,61 @@ impl HeadlessCanvas {
         self.canvas.layers.len()
     }
 
+    /// 全テクスチャの読み戻し(作品保存と同じ中身)
+    pub fn export_state(&self) -> Result<WorkTextures, String> {
+        self.canvas.export_state(&self.device, &self.queue)
+    }
+
+    /// 作品ファイル(works/*.kasane と同じ形式)のバイト列へ書き出す。アプリの作品保存と同じ中身
+    pub fn encode_work(&self) -> Result<Vec<u8>, String> {
+        let file = work::WorkFile {
+            canvas: self.canvas.spec(),
+            params: self.params,
+            palette: self.palette.clone(),
+            layers: self
+                .canvas
+                .layers
+                .iter()
+                .map(|l| work::StoredLayer {
+                    slot: l.slot,
+                    visible: l.visible,
+                    density: l.density,
+                })
+                .collect(),
+            layer_palettes: self.canvas.layer_palettes.clone(),
+            textures: self.export_state()?,
+        };
+        work::encode(&file)
+    }
+
+    /// 作品ファイルのバイト列を読み込んで状態を差し替える(アプリの作品読込と同じ復元)。
+    /// 作品の仕様がこのキャンバスと違えば Err
+    pub fn load_work(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let file = work::decode(bytes)?;
+        if file.canvas != self.canvas.spec() {
+            return Err(format!(
+                "作品の仕様 {} がキャンバス {} と違います",
+                file.canvas.label(),
+                self.canvas.spec().label()
+            ));
+        }
+        self.canvas.import_state(&self.queue, &file.textures)?;
+        self.canvas.layers = file
+            .layers
+            .iter()
+            .map(|l| DriedLayer {
+                slot: l.slot,
+                visible: l.visible,
+                density: l.density,
+            })
+            .collect();
+        self.canvas.layer_palettes = file.layer_palettes;
+        self.canvas.sync_layers(&self.queue);
+        self.set_palette(file.palette);
+        self.params = file.params;
+        Ok(())
+    }
+
     /// display と同じシェーダーでキャンバス全体をオフスクリーンに1回描く(読み戻しなし)。
     /// 表示コストの計測用。完了を待つなら [`Self::wait_idle`]
     pub fn render_display(&self) -> Result<(), String> {
@@ -225,7 +282,20 @@ impl HeadlessCanvas {
         });
     }
 
-    /// 現在の見た目を読み戻す
+    /// アプリの PNG 書き出しと同じ画像(レンダ格子の解像度、全体・無回転)を読み戻す
+    pub fn export_image(&self) -> Result<Image, String> {
+        let rgba = self
+            .canvas
+            .export_image(&self.device, &self.queue, &ViewUniform::default())?;
+        let spec = self.canvas.spec();
+        Ok(Image {
+            width: spec.render_width,
+            height: spec.render_height,
+            rgba,
+        })
+    }
+
+    /// 現在の見た目をシミュ格子の解像度で読み戻す
     pub fn snapshot(&self) -> Result<Image, String> {
         // ビュー変換なし(キャンバス全体・無回転)で焼く
         let rgba = self
@@ -282,17 +352,15 @@ impl Image {
 
     /// PNG として書き出す(テスト失敗時に目で確かめる用)
     pub fn save_png(&self, path: &Path) -> Result<(), String> {
+        self.save_png_at(path, None)
+    }
+
+    /// PNG として書き出し、`pixels_per_meter` があれば印刷の解像度(pHYs)も書く(アプリの書き出しと同じ形)
+    pub fn save_png_at(&self, path: &Path, pixels_per_meter: Option<u32>) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
         }
-        image::save_buffer(
-            path,
-            &self.rgba,
-            self.width,
-            self.height,
-            image::ExtendedColorType::Rgba8,
-        )
-        .map_err(|e| format!("{} に書けません: {e}", path.display()))
+        crate::export::save_png(path, self.width, self.height, &self.rgba, pixels_per_meter)
     }
 }
