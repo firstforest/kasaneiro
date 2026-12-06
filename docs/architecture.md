@@ -196,7 +196,7 @@ prepare(毎フレーム)= encode_frame:
   splat storage へヘッダ+splat 列を書く(0 個でもヘッダは書く。一時停止中でもブラシは反映。
     MAX_SPLATS 超過分は警告ログを出して切り捨て。fluid_count は線画ツールのフレームで 0)
   ラスタツール(line_target=Some)→ 専用 line_pass で linesplat.wgsl(線画テクスチャへ直描き)
-  乾燥レイヤーの合成キャッシュ: dirty か pigment_density / compose_mode が変わったフレームだけ dried_cache_main
+  乾燥レイヤーの合成キャッシュ: dirty か pigment_density / compose_mode / edge_aa が変わったフレームだけ dried_cache_main
   (ping-pong するパスが1つもないフレーム = 一時停止中で流体へ筆を流さない、はここで終わり)
   sim_pass:
     tilescan → tiledilate(アクティブタイルの決定。§8)
@@ -229,13 +229,13 @@ paint:
 | advect.wgsl | セミラグランジアン移流(水量・速度・浮遊顔料)に MacCormack 補正を `advect_sharp` の割合で掛ける。補正に要る逆向きの値は、戻り先を囲む4格子点でその場で前進移流して求める(1パス・追加テクスチャなし)。バイリニア補間は濡れたタップだけで重みを割り直す(`bilinear_wet`。濡れたタップが無ければ自セルの値) |
 | diffuse.wgsl | 浮遊顔料+水の拡散(陽解法・濡れセル間のみ・保存則あり)。顔料は粒の細かさ μ で per-channel に拡散倍率が変わり、溜まりやすさ φ(紙の谷への寄り `paper_drift`×γ + 混ざりムラ `mix_mottle`)の差で流束が偏る。水は毛細管拡散([note/05](note/05-wet-spreading.md))。ペン線を挟む流束に透水率を掛ける |
 | transfer.wgsl | 吸着 / 脱着(ρ/ω で per-channel 変調)+蒸発 |
-| bake.wgsl | 乾かす = 乾燥レイヤーへの焼き込み+湿レイヤー全ゼロ |
+| bake.wgsl | 乾かす = 乾燥レイヤーへの焼き込み(縁のアンチエイリアスは掛けない)+湿レイヤー全ゼロ |
 | fastdry.wgsl | 浮遊 → 沈着に落として水と流れをゼロに(焼き込まない) |
 | rewet.wgsl | 全面マスク=1+rewet_water(沈着は既存の脱着で再浮遊) |
 | linesplat.wgsl | ラスタ線画。鉛筆 / ペン / ハイライトを対象テクスチャへ直描き(line_mode で見た目を分岐、line_eraser で減算) |
 | tilescan.wgsl | アクティブタイル第1段。タイルごとに濡れとブラシ近傍を走査して raw_active を書く |
 | tiledilate.wgsl | アクティブタイル第2段。raw_active を3×3で膨張し、dirty と合わせて active を確定 |
-| display.wgsl | 表示: 湿レイヤーの濃度に縁のアンチエイリアス(`wet_conc_aa`: 4×4 テクセルを読み、補間する4点それぞれに `edge_aa_conc` を掛けてからバイリニア補間)→ 層内発色 → レイヤー合成 → 線画合成 → sRGB。デバッグ表示の分岐もここ。乾燥レイヤーの合成は compute 入口 `dried_cache_main` がキャッシュへ焼く(色の関数を共有するため同じファイル) |
+| display.wgsl | 表示: 湿レイヤーの濃度に縁のアンチエイリアス(`wet_conc_aa`: 4×4 テクセルを読み、補間する4点それぞれに `edge_aa_conc` を掛けてからバイリニア補間)→ 層内発色 → レイヤー合成 → 線画合成 → sRGB。デバッグ表示の分岐もここ。乾燥レイヤーの合成は compute 入口 `dried_cache_main` がキャッシュへ焼く(層ごとに 3×3 を読んで `edge_aa_conc` を掛けてから重ねる `dried_conc_aa`。色の関数を共有するため同じファイル) |
 
 ## 5. 発色と合成
 
@@ -244,11 +244,11 @@ paint:
 - **CPU 側**([crates/pigment/src/lib.rs](../crates/pigment/src/lib.rs)): グローバル光学(紙+白+黒)と `Palette` の顔料 latent を計算して uniform で渡す。パレットは起動時に eframe storage から復元し(無い・壊れていれば既定パレット)、UI で編集するたびに再計算する
 - **層内**(display.wgsl): 画素ごとに4顔料の濃度比で latent を線形混合 → latent→RGB 多項式(mixbox eval_polynomial の WGSL 移植)。紙とは被覆率 `1−exp(−pigment_density·総濃度)` で混合
 - **層間**: 紙(下地があれば下地)→ 乾燥レイヤー(LayerUniform の order 順)→ 湿レイヤーを、白地・黒地の発色から出した R, T でリニア色空間で下から合成(`compose_mode=1`)。`compose_mode=0` は multiply
-- **キャッシュ**: 乾燥レイヤーまでの合成は `dried_cache_main` が rgba16float に焼き、fs_main は湿レイヤーだけを毎フレーム発色して重ねる。焼き直すのは乾燥レイヤーの中身・並び・可視性・濃度倍率・記録パレット・シェーダー(`dried_cache_dirty`)か `pigment_density` / `compose_mode` が変わったフレームだけ。フレームを挟まない snapshot は dirty なら自分で焼く
+- **キャッシュ**: 乾燥レイヤーまでの合成は `dried_cache_main` が rgba16float に焼き、fs_main は湿レイヤーだけを毎フレーム発色して重ねる。焼き直すのは乾燥レイヤーの中身・並び・可視性・濃度倍率・記録パレット・シェーダー(`dried_cache_dirty`)か `pigment_density` / `compose_mode` / `edge_aa` が変わったフレームだけ(キー `dried_cache_key`)。各層には縁のアンチエイリアスを掛けてから重ねる。「色がある」の判定は層の濃度倍率を掛ける前の濃度で行い、倍率で縁の位置が動かないようにする。下地は AA 済みの合成キャッシュを写したものなので、そのまま出発点にする。フレームを挟まない snapshot は dirty なら自分で焼く
 
 ## 6. 乾燥とレイヤー
 
-- 乾かす = bake パスが `edge_aa_conc(浮遊+沈着) × dry_shift × 粒状感ゲート × (1 + dry_edge×縁バンド)` を texture array の新スライスへ書き、湿レイヤーを全ゼロにする
+- 乾かす = bake パスが `(浮遊+沈着) × dry_shift × 粒状感ゲート × (1 + dry_edge×縁バンド)` を texture array の新スライスへ書き、湿レイヤーを全ゼロにする。乾燥レイヤーは縁を階段のまま持ち、縁のアンチエイリアスは合成キャッシュで掛ける
 - レイヤーの重ね順・可視性・濃度倍率は `LayerUniform`(order + visible_mask + density)で `dried_cache_main` へ渡す。倍率は読んだ顔料濃度に掛けてから発色・合成する。UI の並べ替えがそのまま合成順になる。`sync_layers` が合成キャッシュの焼き直しを予約する
 - **下地への統合**(`merge_into_base`): 下から N 枚だけを並べた LayerUniform を `force_mode` 1 / 2 で2回 `dried_cache_main` に通し、それぞれの合成キャッシュを下地のスライス 0 / 1 へコピーして `has_base` を立てる。続けて残りの層を重ね順のままスロット 0.. へ詰め直す(同じテクスチャ内のスライス間コピー。行き先にまだ動かしていない層がいれば空きスロットへ逃がす `compaction_moves`)。`clear` で `has_base` を下ろす
 - 水彩の undo: ストローク開始時に `current` の3枚を退避テクスチャへコピーし、Ctrl+Z で書き戻す

@@ -150,6 +150,70 @@ fn merge_into_base_keeps_look() {
     assert_eq!(c.layer_count(), 2);
 }
 
+/// 乾かしても見た目が変わらない: 焼き込みの効果(dry_shift / 粒状感 / エッジダークニング)を切って乾かすと、
+/// 乾かす前(湿レイヤー)と後(乾いた層 → 合成キャッシュ)のスナップショットが乗算・KM の両方式で一致する。
+/// 斜めのストロークで階段の縁を作り、縁のアンチエイリアスが乾いた層にも同じに掛かることも見る
+#[test]
+fn bake_keeps_look() {
+    let mut c = canvas();
+    c.params.dry_shift = 1.0;
+    c.params.dry_gran = 0.0;
+    c.params.dry_edge = 0.0;
+    c.play(recording(vec![
+        stroke(WetTool::Paint, BLUE, [100.0, 140.0], [400.0, 330.0], 0),
+        stroke(WetTool::Paint, YELLOW, [120.0, 380.0], [380.0, 160.0], 80),
+    ]));
+    c.idle(120);
+    // 水が残っていると湿レイヤーは濡れの暗さが乗るので、水だけ抜いて顔料をその場に沈める
+    c.fast_dry().unwrap();
+    let look = |c: &mut HeadlessCanvas| {
+        [0, 1].map(|mode| {
+            c.params.compose_mode = mode;
+            c.idle(1); // 合成キャッシュを焼き直すフレーム
+            c.snapshot().unwrap()
+        })
+    };
+    let worst = |a: &Image, b: &Image| {
+        a.rgba
+            .iter()
+            .zip(&b.rgba)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap()
+    };
+    let before = look(&mut c);
+    c.bake_dry().unwrap();
+    assert_eq!(c.layer_count(), 1);
+    let after = look(&mut c);
+    save(&before[1], "bake_keeps_look_before");
+    let png = save(&after[1], "bake_keeps_look_after");
+
+    // 乗算は湿レイヤー(紙の上で発色)と乾いた層(白地に置いた透過率 × 紙)で式が違い、
+    // 縁のアンチエイリアスがなくても 8bit で数段ずれる。KM は同じ式なので半精度の丸めだけ
+    for (mode, tolerance) in [(0, 4), (1, 2)] {
+        let d = worst(&before[mode], &after[mode]);
+        eprintln!("合成方式 {mode}: 乾かす前後の最大差 {d}");
+        assert!(
+            d <= tolerance,
+            "乾かすと見た目が変わった(合成方式 {mode}、最大差 {d})\n{}",
+            png.display()
+        );
+    }
+
+    // 乾いた層の縁にもアンチエイリアスが掛かっている(切ると縁の見た目が変わる)。
+    // 合成方式は KM のまま edge_aa だけ変え、合成キャッシュが edge_aa の変化で焼き直されることも見る
+    c.params.edge_aa = 0.0;
+    c.idle(1);
+    let stair = c.snapshot().unwrap();
+    let d = worst(&after[1], &stair);
+    eprintln!("edge_aa 1 と 0 の最大差 {d}");
+    assert!(
+        d >= 8,
+        "乾いた層に縁のアンチエイリアスが掛かっていない(edge_aa 0 との最大差 {d})\n{}",
+        png.display()
+    );
+}
+
 /// 乾いた層の濃度倍率: 倍率を下げると薄く、上げると濃くなり、0 で紙に戻り、1 に戻せば元の見た目になる
 #[test]
 fn dried_layer_density_scales_look() {

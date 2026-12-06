@@ -150,6 +150,22 @@ impl GpuCanvas {
         Ok(sum.map(|s| s / n))
     }
 
+    /// 乾燥レイヤーの合成キャッシュを1回焼く(display.wgsl の dried_cache_main)。
+    /// 焼き直しコストの計測(tests/perf_bench.rs)用で、完了は待たない
+    pub fn render_dried_cache(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<(), String> {
+        let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dried_cache_encoder"),
+        });
+        self.encode_dried_cache(&mut encoder, pipelines);
+        queue.submit([encoder.finish()]);
+        Ok(())
+    }
+
     /// display と同じシェーダーでオフスクリーン(snapshot_texture)に1回描く。読み戻しはしない。
     /// 表示コストの計測(tests/perf_bench.rs)用で、完了は待たない
     pub fn render_offscreen(

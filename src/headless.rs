@@ -153,6 +153,12 @@ impl HeadlessCanvas {
         self.canvas.render_offscreen(&self.device, &self.queue)
     }
 
+    /// 乾燥レイヤーの合成キャッシュを1回焼く(読み戻しなし)。焼き直しコストの計測用。
+    /// 完了を待つなら [`Self::wait_idle`]
+    pub fn render_dried_cache(&self) -> Result<(), String> {
+        self.canvas.render_dried_cache(&self.device, &self.queue)
+    }
+
     /// ping-pong の2枚が食い違っているテクセル数([水, 浮遊, 沈着])
     pub fn pingpong_mismatch(&self) -> Result<[usize; 3], String> {
         self.canvas.pingpong_mismatch(&self.device, &self.queue)

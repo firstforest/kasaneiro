@@ -272,9 +272,9 @@ pub struct GpuCanvas {
     /// 合成キャッシュの作り直しが必要か。乾燥レイヤーの中身・並び・可視性・記録パレット・
     /// シェーダーが変わったときに立てる。sync_layers が &self なので atomic にしている
     dried_cache_dirty: AtomicBool,
-    /// 最後にキャッシュを焼いたときの (pigment_density のビット列, compose_mode)。
-    /// SimParams のうちキャッシュに効くのはこの2つ
-    dried_cache_key: Option<(u32, u32)>,
+    /// 最後にキャッシュを焼いたときの (pigment_density のビット列, compose_mode, edge_aa のビット列)。
+    /// SimParams のうちキャッシュに効くのはこの3つ
+    dried_cache_key: Option<(u32, u32, u32)>,
     /// 乾燥レイヤー(M2): スライス = レイヤースロット、rgba = 4顔料濃度。
     /// 作品保存(M7)で全スライスを読み戻し/書き戻しするため実体テクスチャを保持する
     dried_texture: wgpu::Texture,
@@ -611,7 +611,7 @@ impl GpuCanvas {
     /// 下から `count` 枚の乾燥レイヤーを下地に焼き固めて、そのスロットを空ける。
     /// 乗算・KM の両方式について「今の下地(なければ紙)+下の count 枚」の合成結果を焼くので
     /// 見た目は変わらない。代わりに焼いた層の並べ替え・表示切替・記録パレットは失われ、
-    /// 非表示だった層は合成されずに消える。焼いた時点の紙色・顔料濃度・層の濃度倍率も下地に固まる。
+    /// 非表示だった層は合成されずに消える。焼いた時点の紙色・顔料濃度・層の濃度倍率・縁のアンチエイリアスも下地に固まる。
     /// 残った層は重ね順のままスロット 0.. へ詰め直す(layer_palettes の添字 = slot を保つ)
     pub fn merge_into_base(
         &mut self,

@@ -10,6 +10,7 @@
 //! - 一部が濡れている(キャンバスの寸法によらず同じ面積を濡らす)
 //! - アクティブタイルを切った全面計算(active_tiles = 0)
 //! - 表示(display.wgsl をキャンバス解像度で描く)を乾燥レイヤー 0 枚 / 8 枚で
+//! - 乾燥レイヤーの合成キャッシュの焼き直し(8 枚。層ごとに縁のアンチエイリアスを掛ける)
 
 mod common;
 
@@ -68,6 +69,20 @@ fn time_idle(c: &mut HeadlessCanvas, frames: u32) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0 / frames as f64
 }
 
+/// 乾燥レイヤーの合成キャッシュを1回焼き直す時間(ms)
+fn time_dried_cache(c: &HeadlessCanvas, frames: u32) -> f64 {
+    for _ in 0..WARMUP {
+        c.render_dried_cache().unwrap();
+    }
+    c.wait_idle();
+    let t = Instant::now();
+    for _ in 0..frames {
+        c.render_dried_cache().unwrap();
+    }
+    c.wait_idle();
+    t.elapsed().as_secs_f64() * 1000.0 / frames as f64
+}
+
 fn time_display(c: &HeadlessCanvas, frames: u32) -> f64 {
     for _ in 0..WARMUP {
         c.render_display().unwrap();
@@ -85,9 +100,9 @@ fn time_display(c: &HeadlessCanvas, frames: u32) -> f64 {
 #[ignore = "計測用。--ignored --nocapture で回す"]
 fn perf_bench() {
     println!(
-        "| キャンバス | 乾いた紙 | 一部濡れ(320²) | 全面計算 | 全面濡れの蒸発後 | 表示 層0 | 表示 層8 |"
+        "| キャンバス | 乾いた紙 | 一部濡れ(320²) | 全面計算 | 全面濡れの蒸発後 | 表示 層0 | 表示 層8 | キャッシュ焼き直し 層8 |"
     );
-    println!("|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|");
     // 新規キャンバスの選択肢(正方形 512 / 1024 / 2048 と A4 縦)を順に測る
     for preset in CANVAS_PRESETS {
         let spec = preset.spec;
@@ -126,9 +141,10 @@ fn perf_bench() {
         // 乾燥レイヤーの合成キャッシュを焼かせる(表示の計測に焼き直しを混ぜない)
         c.idle(1);
         let display8 = time_display(&c, DISPLAY_FRAMES);
+        let cache8 = time_dried_cache(&c, DISPLAY_FRAMES);
 
         println!(
-            "| {}({}) | {dry:.2} ms | {wet:.2} ms | {full:.2} ms | {evaporated:.2} ms | {display0:.2} ms | {display8:.2} ms |",
+            "| {}({}) | {dry:.2} ms | {wet:.2} ms | {full:.2} ms | {evaporated:.2} ms | {display0:.2} ms | {display8:.2} ms | {cache8:.2} ms |",
             preset.name,
             spec.label()
         );

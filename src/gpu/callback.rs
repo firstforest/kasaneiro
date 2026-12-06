@@ -115,6 +115,7 @@ impl GpuCanvas {
         let cache_key = (
             frame.params.pigment_density.to_bits(),
             frame.params.compose_mode,
+            frame.params.edge_aa.to_bits(),
         );
         if let Some(pipelines) = &canvas.pipelines
             && (canvas.dried_cache_dirty.load(Ordering::Relaxed)

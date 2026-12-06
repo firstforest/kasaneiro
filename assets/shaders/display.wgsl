@@ -299,9 +299,29 @@ fn apply_lines(color_in: vec3f, p: vec2f) -> vec3f {
     return color;
 }
 
+// 乾燥レイヤー slot の ip の濃度に縁のアンチエイリアス(edge_aa_conc)を掛けた値。
+// 「色がある」の判定は層の濃度倍率を掛ける前の濃度で行う(edge_aa_conc は判定を固定すれば濃度に線形なので、
+// 倍率は後から掛けても同じ。倍率で縁の位置が動かない)
+fn dried_conc_aa(ip: vec2i, slot: u32) -> vec4f {
+    if (params.edge_aa <= 0.0) {
+        return max(textureLoad(dried_tex, ip, slot, 0), vec4f(0.0));
+    }
+    let hi = vec2i(textureDimensions(dried_tex)) - 1;
+    var nb: array<vec4f, 9>;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let q = clamp(ip + vec2i(dx, dy), vec2i(0), hi);
+            nb[(dy + 1) * 3 + dx + 1] = textureLoad(dried_tex, q, slot, 0);
+        }
+    }
+    return edge_aa_conc(nb, params.pigment_density, params.edge_aa);
+}
+
 // 乾燥レイヤーの合成キャッシュを焼く(1 invocation = 1 テクセル)。
 // compose_mode=0: 可視な各レイヤーを白地に置いた透過率の積(色はレイヤーの記録スロットの顔料)。
-// compose_mode=1: 紙の反射率(リニア)から下の層順に KM で重ねた反射率
+// compose_mode=1: 紙の反射率(リニア)から下の層順に KM で重ねた反射率。
+// 各層に縁のアンチエイリアスを掛けてから重ねる(乾いた層のデータは縁を階段のまま持つ)。
+// 下地(base_tex)はこのキャッシュを焼き固めたものなので、AA 済みとしてそのまま使う
 @compute @workgroup_size(8, 8)
 fn dried_cache_main(@builtin(global_invocation_id) gid: vec3u) {
     let dims = textureDimensions(dried_cache_out);
@@ -323,7 +343,7 @@ fn dried_cache_main(@builtin(global_invocation_id) gid: vec3u) {
             continue;
         }
         let slot = layers.order[k >> 2u][k & 3u];
-        let conc = textureLoad(dried_tex, ip, slot, 0) * layers.density[k >> 2u][k & 3u];
+        let conc = dried_conc_aa(ip, slot) * layers.density[k >> 2u][k & 3u];
         if (km) {
             acc = km_over_conc(conc, acc, slot);
         } else {
