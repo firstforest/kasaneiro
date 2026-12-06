@@ -8,8 +8,8 @@
 
 use crate::gpu::hot_reload::shader_dir;
 use crate::gpu::{CanvasCallback, DriedLayer, GpuCanvas, LineTarget, ViewUniform, WorkTextures};
-use crate::work;
 use crate::replay::{Player, Recording};
+use crate::work;
 use eframe::egui_wgpu::wgpu;
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
 use paint_core::sim::{CanvasSpec, SimParams, Splat};

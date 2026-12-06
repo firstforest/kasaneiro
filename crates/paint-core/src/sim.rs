@@ -726,7 +726,10 @@ mod tests {
         assert!((301.0..303.0).contains(&dpi), "{dpi}");
         assert_eq!(print_pixels_per_meter(&CanvasSpec::square(512)), None);
         // 選択肢にない仕様(作品から読んだ寸法など)も書かない
-        assert_eq!(print_pixels_per_meter(&CanvasSpec::same_grid(1664, 2352)), None);
+        assert_eq!(
+            print_pixels_per_meter(&CanvasSpec::same_grid(1664, 2352)),
+            None
+        );
     }
 
     /// ヘッダは WGSL の SplatBuffer の先頭 16 バイトと同じ並び

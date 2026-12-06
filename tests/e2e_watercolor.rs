@@ -1937,5 +1937,8 @@ fn a4_export_has_print_size_and_resolution() {
     let dims = info.pixel_dims.expect("pHYs がない");
     assert_eq!(dims.unit, png::Unit::Meter);
     let dpi = dims.xppu as f32 * 0.0254;
-    assert!((301.0..303.0).contains(&dpi) && dims.xppu == dims.yppu, "{dims:?}");
+    assert!(
+        (301.0..303.0).contains(&dpi) && dims.xppu == dims.yppu,
+        "{dims:?}"
+    );
 }
