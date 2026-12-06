@@ -50,7 +50,8 @@ Rust は mise で管理(`mise.toml`、rust 1.96.0)。ビルド・実行は mise 
 
 - **Python で日本語を含むファイルを書き換えるとき**は、スクリプトを Write でファイルに書いて `python -X utf8 <file>` で実行する。`python - <<'EOF'` で標準入力から流すと cp932 として読まれ、マルチバイト文字が引用符を飲み込んで構文エラーや文字化けになる
 - **整形は hook が行う**([.claude/settings.json](.claude/settings.json))。Edit / Write の後は書き換えたファイル、Bash の後は作業ツリーで HEAD から変更・追加された `.rs` に rustfmt がかかるので、Python や sed で書き換えても整形される
-- **線画ツールの見た目の確認は e2e_ui で**。headless(`HeadlessCanvas`)は流体ツール専用で線画を描けない。e2e_ui ではレイヤー名(「清書(ペン)」など)をクリックしてから `pen_path` / `pen_stroke` で引き、`canvas_color` の画像(`target/tmp/e2e/ui-*.png`)を Read で見る
+- **線画の確認は2通り**。描き味(手ぶれ補正・筆圧・Undo/Redo など、ポインタ入力から splat への変換を含む)は e2e_ui で見る: レイヤー名(「清書(ペン)」など)をクリックしてから `pen_path` / `pen_stroke` で引き、`canvas_color` の画像(`target/tmp/e2e/ui-*.png`)を Read で見る。ラスタライズそのもの(レンダ格子での太さ・濃さ・縁、bbox dispatch、`line_block`)は headless で見る: `HeadlessCanvas::line_stroke` に splat 列を直接渡し、`read_line` か `export_image`(レンダ格子の書き出し画像)で確かめる。headless はポインタ入力の変換を通らない
+- **見た目の検査はレンダ格子の書き出し(`export_image`)とシミュ格子のスナップショット(`snapshot`)を使い分ける**。比 ≠ 1 のキャンバス(A6 縦・A4 縦)で線画・乾いた層の縁を見るなら `export_image`、流体の挙動だけなら `snapshot` で足りる
 - **線画のストローク → splat の変換は2か所**(ライブ描画 `app::apply_pointer_events` と引き直し `linehist::stroke_splats`)。片方だけ変えると Undo/Redo で線が変わるので両方に通し、`pen_undo_redo_restores_same_lines` で一致を確かめる
 - **ワークツリーで作業するセッションでは git コマンドを1つずつ実行する**。`;` や `|` でつないだ git コマンドは、ワークツリー外を触らないか検証できず拒否される
 
