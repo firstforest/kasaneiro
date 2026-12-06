@@ -95,6 +95,7 @@ struct SimParams {
     highlight_eraser_radius: f32, // ハイライトレイヤーの消しゴムの半径
     pen_smooth_speed: f32,  // 清書ペンの手ぶれ補正を速さで弱める強さ(CPU 側で使う)
     pen_tail: f32,          // 清書ペンの抜き(CPU 側で使う)
+    brush_contact: f32,     // 塗る筆の顔料が濡れた紙へ接触で移る強さ(濃さの差 × min(穂先, 紙の濡れ具合) に掛ける)
 };
 
 // アクティブタイル(M6): シミュレーションを「濡れているタイル+ブラシ近傍」だけに絞る土台。

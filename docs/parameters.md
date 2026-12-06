@@ -18,6 +18,7 @@
 | `lift_blot` | 0.5 | 0〜1 | リフト(tool=1)の吸い取り: 浮かせた後、1 splat で水・浮遊顔料・速度を取り去る割合(coverage×筆圧で変調。吸い取り tool=3 と同じ式)。浮かせるだけだと色は周りへ移るだけなので、その場から色を抜くために押さえて吸う。0 = 浮かせるだけ |
 | `paint_pickup` | 0.2 | 0〜1 | 色の溶かし戻し: 塗る筆が触れた沈着顔料を浮遊層へ戻す割合(coverage×筆圧×(1−ω) で変調。リフト tool=1 の弱い版)。筆の色と下の色が同じ浮遊層で混ざり、置いた境界が馴染む。水だけの筆(顔料 0)でなでるときはこれがぼかしの強さになる。feed splat 経由(筆の含み)では毎フレーム適用になるため 0.1 倍に減衰される。0=無効 |
 | `brush_exchange` | 0.3 | 0〜1(開発モード) | 穂先と紙の受け渡しの速さ: 1 splat で動く水 = `brush_exchange` × coverage × 筆圧(`pressure_water` で変調)×(穂先の濡れ具合 − 紙の濡れ具合)× 満タン水位。正なら穂先 → 紙(顔料は穂先の濃さ × 筆圧(`pressure_pigment`)で出る)、負なら紙 → 穂先(浮遊顔料は紙の濃さで入る。穂先の渇き(1 − 濡れ具合)を掛ける)。1回なぞる間に筆跡が約 6 回重なるので、0.3 で紙が穂先の濡れ具合の 9 割近くまで濡れる |
+| `brush_contact` | 1.0 | 0〜3(開発モード) | 顔料の接触での移り(たらし込み)の強さ: 濡れた紙に触れている間、水の向きに依らず、1 splat で `min(brush_exchange × coverage × 筆圧 × brush_contact × min(穂先, 紙の濡れ具合) × 満タン水位, 紙の水)` の量の色水ぶん、穂先と紙の色水の濃さの差(穂先が濃い分だけ。筆圧 `pressure_pigment` で変調)の顔料が穂先から紙へ移る。水の少ない濃い筆で濡れた所を描くと、水は筆へ吸われながら色はにじみ込む。乾いた紙・空の筆では 0。0 = 顔料は水と一緒にしか動かない |
 | `absorb_rate` | 0.5 | 0〜1 | 吸い取り(tool=3)の強さ: 1 splat で表面の自由水と浮遊顔料を取り除く割合(coverage×筆圧で変調)。浮遊顔料は水に乗っているだけなので水と同率で取れ、ω(染みつき)は関与しない。沈着顔料は紙に付いているので残る(剥がすのはリフト)。速度も同率で減衰=吸った水の運動量ごと持ち去る |
 | `brush_hold` | 500 | 0〜5000 px | 筆の腹の大きさ: 満タンの腹だけで乾いた紙をこの長さ塗ると半分になる(既定 500px で、乾いた紙にキャンバス幅の線を1本引くと 6〜7 割まで減る。濡れた所ではほとんど減らない)。容量 = `brush_hold` × `CROSS_RATIO` × `brush_radius` × 満タン水位 ÷ ln2(紙のセルの量)。腹は紙と直接は受け渡さず、穂先へ送る。0 = 減らない筆(紙から吸いもしない) |
 | `brush_tip` | 80 | 10〜1000 px | 筆の穂先の大きさ(容量の式は腹と同じ)。穂先が紙と受け渡す。小さいほど吸った色ですぐ満ち、その色を短く運ぶ。80px で吸った色を 100px ほど運ぶ |
@@ -229,7 +230,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 2. [src/app/ui/](../src/app/ui/) の該当パネルにスライダー1行
 3. [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) の `struct SimParams` に1行(Rust 側と同レイアウト。名前・順序・型の不一致は [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) が検出する)
 
-**現在のレイアウト**: `SimParams` は 69 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 3]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
+**現在のレイアウト**: `SimParams` は 70 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 2]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
 
 **16 バイト整列の保ち方**: uniform buffer は Rust の構造体を bytemuck で生バイトのまま渡すので、全体サイズを 16 の倍数に保つ(`params_size_aligned` テスト)。次にフィールドを足すとき 16 の倍数から外れるなら、Rust 側の末尾に `#[serde(skip)]` のパディング(例: 1個足すなら `_pad: [f32; 3]`)を置き、以降はそのパディングを1つずつ実フィールドへ置き換えていく。パディングは WGSL 側の struct には書かない([tests/sim_params_layout.rs](../tests/sim_params_layout.rs) は直列化されるフィールドの名前・順序・型を common.wgsl と突き合わせ、直列化されない末尾 16 バイト未満だけをパディングとして許す)。
 

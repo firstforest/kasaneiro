@@ -214,7 +214,7 @@ pub const SAT_RATIO: f32 = 4.3;
 /// フィールドを足したら: ①ここに1行 ②src/app/ui/ の該当パネルにスライダー1行 ③common.wgsl の struct に1行
 /// (名前・順序・型の一致は tests/sim_params_layout.rs が検査する)。
 /// メモリレイアウトは WGSL の uniform 規則(16 バイト整列)に合わせること。
-/// 全体サイズは 16 の倍数を保つ(69 フィールド + 末尾の #[serde(skip)] な _pad: [f32; 3] = 288B。
+/// 全体サイズは 16 の倍数を保つ(70 フィールド + 末尾の #[serde(skip)] な _pad: [f32; 2] = 288B。
 /// 次に足すときは _pad を1つずつ実フィールドへ置き換え、使い切ったら末尾に _pad: [f32; 3] を置き直して
 /// 16B 境界を保つ。_pad は WGSL 側には書かない。手順は docs/parameters.md §11)。
 /// serde(default): プリセット(H3)にないフィールドは Default 値で埋める
@@ -422,9 +422,13 @@ pub struct SimParams {
     /// 0 = 細らせない / 1 = 終点で太さ 0。速く払うほど追いつき区間が長く、抜きも長い。
     /// CPU 側(LineSmoother)だけが使う
     pub pen_tail: f32,
+    /// 塗る筆の顔料が接触で紙へ移る強さ(0〜)。濡れた紙に触れている間、穂先の色水が紙の色水より濃ければ、
+    /// 濃さの差 × min(穂先, 紙の濡れ具合) × 満タン水位 × brush_exchange × これ だけ顔料が水と別に移る。
+    /// 水の少ない濃い筆を濡れた所に置いても色がにじみ込む(たらし込み)。乾いた紙(濡れ具合 0)では 0
+    pub brush_contact: f32,
     /// uniform を 16 バイト境界に揃える詰め物(WGSL 側には書かない)
     #[serde(skip)]
-    pub _pad: [f32; 3],
+    pub _pad: [f32; 2],
 }
 
 impl SimParams {
@@ -601,7 +605,8 @@ impl Default for SimParams {
             highlight_eraser_radius: 12.0,
             pen_smooth_speed: 0.3,
             pen_tail: 0.5,
-            _pad: [0.0; 3],
+            brush_contact: 1.0,
+            _pad: [0.0; 2],
         }
     }
 }

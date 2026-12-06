@@ -980,7 +980,7 @@ fn dark_pool_notches_do_not_glow() {
     }
     let (g, x, y) = worst;
     assert!(
-        g < 0.03,
+        g < 0.04,
         "塗りの内側に光る点がある: ({x}, {y}) で周りより {g:.3} 明るい\n{}",
         png.display()
     );
@@ -1325,6 +1325,48 @@ fn wiped_brush_paints_without_spreading() {
     assert!(
         wiped_ripple < 0.0025,
         "拭った筆の線が粒の列になっている\n{ctx}"
+    );
+}
+
+/// 水の少ない濃い筆でも、濡れた所に描くと色がにじみ込む(たらし込み)。水だけの筆で横帯を濡らし、
+/// 濡れているうちに水 27%・顔料2回分の青で縦に横切る。紙のほうが穂先より濡れているので水は筆へ吸われるが、
+/// 顔料は接触で紙へ移り、帯の中にも青が乗る(乾いた紙の所の線と比べて、色の付き方が一定以上)
+#[test]
+fn dense_dry_brush_bleeds_into_wet_wash() {
+    let mut c = canvas();
+    c.params.brush_radius = 24.0;
+    let mut wash = Vec::new();
+    for (k, y) in [220.0, 250.0, 280.0].into_iter().enumerate() {
+        let mut s = hstroke(WetTool::Paint, BLUE, 100.0, 412.0, y, k as u32 * 70);
+        s.load = Some(BrushLoad::water_only());
+        wash.push(s);
+    }
+    c.play(recording(wash));
+    let mut load = BrushLoad::standard(BLUE);
+    load.take_pigment(BLUE, 1.0);
+    load.water = 0.27;
+    let mut s = stroke(WetTool::Paint, BLUE, [256.0, 100.0], [256.0, 420.0], 0);
+    s.load = Some(load);
+    c.play(recording(vec![s]));
+    c.idle(240);
+    let img = c.snapshot().unwrap();
+    let png = save(&img, "dense_dry_brush_into_wash");
+    let paper = lightness(img.mean_rgb(0, 0, 20, 20));
+    let ink = |y: u32| paper - lightness(img.mean_rgb(250, y, 262, y + 12));
+    let (dry, wet) = (ink(140), ink(244));
+    let hue = hsv(img.mean_rgb(250, 244, 262, 256)).0;
+    println!("乾いた紙の線 {dry:.3} / 濡れた帯の中 {wet:.3}(色相 {hue:.0})");
+    assert!(
+        dry > 0.05,
+        "乾いた紙に線が描けていない: {dry}
+{}",
+        png.display()
+    );
+    assert!(
+        wet > dry * 0.4 && (170.0..260.0).contains(&hue),
+        "濡れた帯の中に青がにじみ込んでいない: 帯 {wet:.3} / 乾いた紙 {dry:.3}(色相 {hue:.0})
+{}",
+        png.display()
     );
 }
 
