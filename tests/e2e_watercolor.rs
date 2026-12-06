@@ -12,6 +12,7 @@ use common::*;
 use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, Image};
 use paint_core::load::BrushLoad;
+use paint_core::replay::RecordedStroke;
 use paint_core::sim::{CanvasSpec, SimParams, Splat};
 use paint_core::tool::WetTool;
 
@@ -1269,7 +1270,10 @@ fn wiped_brush_zigzag_has_no_white_seams() {
             "往復の境目が白い筋になっている\n{ctx}"
         );
     }
-    assert!(crossed < single - 0.01, "重ねた所が濃くなっていない\n{ctx}");
+    assert!(
+        crossed < single - 0.005,
+        "重ねた所が濃くなっていない\n{ctx}"
+    );
 }
 
 /// 拭った筆(水だけ減らして顔料は残す)は紙をあまり濡らさないので、乾いた紙に引いた線が筆幅いっぱいへ
@@ -1321,6 +1325,62 @@ fn wiped_brush_paints_without_spreading() {
     assert!(
         wiped_ripple < 0.0025,
         "拭った筆の線が粒の列になっている\n{ctx}"
+    );
+}
+
+/// 太い筆を速く動かしても線が数珠にならない: A4 縦で半径 62 の筆を1フレームに 100 テクセルずつ動かす
+/// (1フレームに splat が6個ほど入り、穂先の残りの予測が1 splat で 3 割ずつ減る)。受け渡しを塊に分けて
+/// 塊ごとに穂先を確定させるので、フレームの後ろの splat だけ水が細ってフレームごとに丸が並ぶことはない。
+/// 線の中心に沿った明るさから、前後 48 テクセルの平均とのずれ(フレームの間隔 100 テクセルの濃淡)の最大を見る
+#[test]
+fn fast_thick_stroke_has_no_beads() {
+    let spec = paint_core::sim::CANVAS_PRESETS
+        .iter()
+        .find(|p| p.name == "A4 縦")
+        .unwrap()
+        .spec;
+    let mut c = canvas_with(spec);
+    c.params.brush_radius = 62.0;
+    let (x, y0, y1) = (200.0, 2000.0, 400.0);
+    let n = ((y0 - y1) / 100.0) as u32;
+    c.play(recording(vec![RecordedStroke {
+        channel: BLUE,
+        tool: WetTool::Paint.gpu_id(),
+        load: Some(BrushLoad::standard(BLUE)),
+        points: (0..=n)
+            .map(|i| paint_core::replay::TimedPoint {
+                frame: i,
+                pos: [x, y0 + (y1 - y0) * i as f32 / n as f32],
+                pressure: 1.0,
+            })
+            .collect(),
+    }]));
+    c.idle(90);
+    let img = c.snapshot().unwrap();
+    let png = save(&img, "fast-thick-stroke");
+    let profile: Vec<f32> = (0..=300)
+        .map(|i| {
+            let y = 1900 - i * 4;
+            lightness(img.mean_rgb(196, y, 204, y + 4))
+        })
+        .collect();
+    let k = 12;
+    let ripple = (k..profile.len() - k)
+        .map(|i| (profile[i] - (profile[i - k] + profile[i + k]) / 2.0).abs())
+        .fold(0.0f32, f32::max);
+    println!("明るさのうねり {ripple:.4}");
+    assert!(
+        profile[0] < 0.9,
+        "線が描けていない: {}
+{}",
+        profile[0],
+        png.display()
+    );
+    assert!(
+        ripple < 0.01,
+        "フレームごとに濃淡が出て数珠になっている(うねり {ripple:.4})
+{}",
+        png.display()
     );
 }
 

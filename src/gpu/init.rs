@@ -10,6 +10,7 @@ use super::{
     TEX_KINDS, ViewUniform, tile_counts,
 };
 use eframe::egui_wgpu::wgpu;
+use paint_core::load::MAX_BRUSH_CHUNKS;
 use paint_core::paper;
 use paint_core::sim::{CanvasSpec, MAX_SPLATS, SimParams, Splat, SplatHeader};
 use std::path::PathBuf;
@@ -300,6 +301,13 @@ impl GpuCanvas {
             size: (std::mem::size_of::<SplatHeader>() + MAX_SPLATS * std::mem::size_of::<Splat>())
                 as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let splat_chunks = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("splat_chunks"),
+            size: (MAX_BRUSH_CHUNKS as usize * std::mem::size_of::<SplatHeader>()
+                + MAX_SPLATS * std::mem::size_of::<Splat>()) as u64,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         // 顔料+紙色の mixbox latent(M1c/M5c)。レイアウト = グローバル光学(紙/白/黒)+
@@ -946,6 +954,7 @@ impl GpuCanvas {
             display_bind_groups,
             params_buffer,
             splat_buffer,
+            splat_chunks,
             latents_buffer,
             physics_buffer,
             view_buffer,

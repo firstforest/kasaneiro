@@ -295,6 +295,12 @@ impl From<BrushState> for BrushLoad {
     }
 }
 
+/// 受け渡しの塊を切る、穂先の残りの予測の下限。予測がこれを下回る splat から新しい塊にする
+pub const CHUNK_MIN_SCALE: f32 = 0.9;
+
+/// 1フレームの受け渡しの塊の数の上限。使い切ったら残りの splat は最後の塊に入れる(予測はそのまま減っていく)
+pub const MAX_BRUSH_CHUNKS: u32 = 16;
+
 /// 1フレーム分の、GPU の筆の中身への指示。
 /// set はフレーム頭で中身を置き換える。scale は splat ごとの穂先の残りの予測を前から掛けていく途中の値。
 /// dt は brush.wgsl が腹から穂先へ補充する時間(前回の brush パスからの経過。[`BrushClock`])
@@ -302,8 +308,10 @@ impl From<BrushState> for BrushLoad {
 pub struct BrushFrame {
     /// 中身をこれに置き換える(再生のストローク開始)
     pub set: Option<BrushLoad>,
-    /// このフレームでここまでに置いた splat で、穂先が最も減った場合に残る割合
+    /// いまの受け渡しの塊でここまでに置いた splat で、穂先が最も減った場合に残る割合
     pub scale: f32,
+    /// このフレームの受け渡しの塊の数(splat を1つも置いていなければ 0)
+    pub chunks: u32,
     /// 腹から穂先へ補充する時間(秒)
     pub dt: f32,
 }
@@ -313,6 +321,7 @@ impl Default for BrushFrame {
         Self {
             set: None,
             scale: 1.0,
+            chunks: 0,
             dt: 0.0,
         }
     }
@@ -328,11 +337,20 @@ impl BrushFrame {
         };
     }
 
-    /// 塗る筆の splat 列に「置く時点で穂先に残っている割合」の予測を載せる。予測は乾いた紙に置き、
-    /// 腹からの補充も無い場合(= 穂先が最も減る場合)なので、フレームの中で穂先に残っている以上を出すことはない。
-    /// 実際の中身はフレームの最後に GPU が受け渡しの集計と補充から確定する
+    /// 塗る筆の splat 列に「置く時点で穂先に残っている割合」の予測を載せ、受け渡しの塊に切る。
+    /// 予測は乾いた紙に置き、腹からの補充も無い場合(= 穂先が最も減る場合)なので、塊の中で穂先に
+    /// 残っている以上を出すことはない。予測が [`CHUNK_MIN_SCALE`] を下回る splat から新しい塊にして
+    /// (`chunk` = 1)予測を 1 に戻す。GPU は塊ごとに受け渡しを集計して穂先を確定させてから次の塊を置くので、
+    /// 速く・太く描いて1フレームの splat が多いときも、フレームの後ろの splat だけ水が細ることはない
     pub fn drag(&mut self, splats: &mut [Splat], params: &SimParams) {
         for s in splats {
+            if self.chunks == 0 {
+                self.chunks = 1;
+            } else if self.scale < CHUNK_MIN_SCALE && self.chunks < MAX_BRUSH_CHUNKS {
+                self.chunks += 1;
+                self.scale = 1.0;
+                s.chunk = 1.0;
+            }
             s.scale = self.scale;
             self.scale *= 1.0 - params.brush_release_max(s.pressure);
         }
@@ -502,12 +520,15 @@ mod tests {
         let params = SimParams::default();
         let f = params.brush_release_max(1.0);
         assert!(f > 0.0 && f < 0.1, "1 splat の減り {f}");
-        let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); 3];
+        // 2 splat なら予測は CHUNK_MIN_SCALE を下回らず、1つの塊のまま
+        let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); 2];
         let mut frame = BrushFrame::default();
         frame.drag(&mut splats, &params);
         assert_eq!(splats[0].scale, 1.0);
         assert!((splats[1].scale - (1.0 - f)).abs() < 1e-6);
-        assert!((frame.scale - (1.0 - f).powi(3)).abs() < 1e-6);
+        assert!((frame.scale - (1.0 - f).powi(2)).abs() < 1e-6);
+        assert_eq!(frame.chunks, 1);
+        assert!(splats.iter().all(|s| s.chunk == 0.0));
     }
 
     /// 予測は減りの上限なので、乾いた紙を穂先の大きさ(brush_tip)の長さ塗ったときに半分以下になる
@@ -515,11 +536,35 @@ mod tests {
     fn prediction_is_upper_bound_of_tip() {
         let params = SimParams::default();
         let spacing = params.radius_at(1.0) * crate::sim::SPLAT_SPACING;
-        let n = (params.brush_tip / spacing) as usize;
-        let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); n];
+        let n = (params.brush_tip / spacing) as i32;
+        let left = (1.0 - params.brush_release_max(1.0)).powi(n);
+        assert!(left < 0.5, "予測 {left}");
+    }
+
+    /// 予測が CHUNK_MIN_SCALE を下回る splat から新しい塊になり、塊の頭で予測が 1 に戻る。
+    /// 塊の数は MAX_BRUSH_CHUNKS で頭打ちになり、その後は最後の塊の中で予測が減り続ける
+    #[test]
+    fn drag_splits_into_chunks() {
+        let params = SimParams {
+            brush_radius: 62.0,
+            ..SimParams::default()
+        };
+        let f = params.brush_release_max(1.0);
+        assert!(1.0 - f < CHUNK_MIN_SCALE, "太い筆は1 splat で塊を切る: {f}");
+        let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); 40];
         let mut frame = BrushFrame::default();
-        frame.drag(&mut splats, &params);
-        assert!(frame.scale < 0.5, "予測 {}", frame.scale);
+        frame.drag(&mut splats[..3], &params);
+        frame.drag(&mut splats[3..], &params);
+        let n = MAX_BRUSH_CHUNKS as usize;
+        assert_eq!(frame.chunks, MAX_BRUSH_CHUNKS);
+        for (i, s) in splats.iter().enumerate() {
+            let head = (1..n).contains(&i);
+            assert_eq!(s.chunk == 1.0, head, "{i}");
+            if i < n {
+                assert_eq!(s.scale, 1.0, "{i}");
+            }
+        }
+        assert!(splats[n].scale < 1.0 && splats[39].scale < splats[n].scale);
     }
 
     #[test]

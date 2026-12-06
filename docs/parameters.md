@@ -110,6 +110,8 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `CHORD_MAX` | 3.0 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 弦の補正の上限。筆跡の縁のセルほど 1 回なぞる間に触れる splat が少ない分(弦 ∝ √(1−(u/r)²))を 1 splat あたりに掛け戻す倍率が、縁で発散しないよう頭打ちにする |
 | `SAT_RATIO` | 4.3 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 紙が満タンに濡れた水位 = `brush_water` × これ。満タンの筆で乾いた紙を1回なぞり、筆跡の幅の中で均された後の水位の計測値([memo](memo/2026-11-01-brush-exchange.md) §6) |
 | `SPLAT_SPACING` | 0.25 | [sim.rs](../crates/paint-core/src/sim.rs) | splat の間隔 = 実効半径 × これ(下限 0.25px。`SimParams::splat_spacing`)。ポインタ点の間の1区間でも、各地点の補間した筆圧の半径で間隔を決める(筆圧が大きく変わる払いの区間で、太い所に細い筆用の間隔で splat が詰まらない)。ライブ描画・記録の再生・ラスタ線画の履歴のストローク補間が使う。下限を 1px にすると細い線ほど1セルをなぞる回数が減り、紙が穂先の濡れ具合まで濡れきらず線だけ薄くなる |
+| `CHUNK_MIN_SCALE` | 0.9 | [load.rs](../crates/paint-core/src/load.rs) | 塗る筆の受け渡しの塊を切る、穂先の残りの予測の下限。予測がこれを下回る splat から新しい塊にし、GPU はその前までの受け渡しを穂先へ集計してから置く(`BrushFrame::drag`)。上げるほど塊が細かくなり、太い筆を速く動かしたときのフレームごとの濃淡(数珠)が消えるが、塊ごとに splat / brush パスが増える |
+| `MAX_BRUSH_CHUNKS` | 16 | [load.rs](../crates/paint-core/src/load.rs) | 1フレームの受け渡しの塊の数の上限。超える分は最後の塊に入れる(予測はそのまま減っていく) |
 | `DEPOSIT_WET_FLOOR` | 0.1 | [transfer.wgsl](../assets/shaders/transfer.wgsl) | 水膜がある間(w ≥ DRY_POINT)の吸着倍率。0 にすると濡れている間は全く沈まない |
 | `DEPOSIT_DRY_POINT` | 0.35 | [transfer.wgsl](../assets/shaders/transfer.wgsl) | 吸着が立ち上がる水量しきい値(=水膜が切れる点)。上げるほど早く沈み始め、下げるほど流れている間は浮遊し続ける |
 | `DRIFT_MAX` | 0.25 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 顔料の寄り(φ の差)による流束の偏り d の上限。陽解法の安定条件(4 近傍 × 0.2 × (1+d) ≦ 1)から決まる |
@@ -227,7 +229,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 2. [src/app/ui/](../src/app/ui/) の該当パネルにスライダー1行
 3. [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) の `struct SimParams` に1行(Rust 側と同レイアウト。名前・順序・型の不一致は [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) が検出する)
 
-**現在のレイアウト**: `SimParams` は 69 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 3]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`_pad`)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
+**現在のレイアウト**: `SimParams` は 69 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 3]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
 
 **16 バイト整列の保ち方**: uniform buffer は Rust の構造体を bytemuck で生バイトのまま渡すので、全体サイズを 16 の倍数に保つ(`params_size_aligned` テスト)。次にフィールドを足すとき 16 の倍数から外れるなら、Rust 側の末尾に `#[serde(skip)]` のパディング(例: 1個足すなら `_pad: [f32; 3]`)を置き、以降はそのパディングを1つずつ実フィールドへ置き換えていく。パディングは WGSL 側の struct には書かない([tests/sim_params_layout.rs](../tests/sim_params_layout.rs) は直列化されるフィールドの名前・順序・型を common.wgsl と突き合わせ、直列化されない末尾 16 バイト未満だけをパディングとして許す)。
 

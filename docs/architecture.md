@@ -36,7 +36,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │        ├─ sim.rs        SimParams(全パラメータの唯一の置き場)・Splat・CanvasSpec / CANVAS_PRESETS
 │        ├─ brush.rs      ストローク → splat 列(位置補間、筆圧の線形補間)
 │        ├─ load.rs       筆の中身 BrushLoad(穂先と腹の2室。取る・浸す・拭う・洗う)・GPU 筆バッファのレイアウト BrushState・
-│        │                フレームごとの筆への指示 BrushFrame(置き換え・穂先の残りの予測・補充の時間)・BrushClock
+│        │                フレームごとの筆への指示 BrushFrame(置き換え・穂先の残りの予測と受け渡しの塊・補充の時間)・BrushClock
 │        ├─ paper.rs      紙テクスチャの CPU 生成(紙ハイト = 値ノイズ4成分、混ざりムラの場2枚 = グラディエントノイズ)
 │        ├─ replay.rs     ストローク記録・再生モデル(Recorder / Player)
 │        └─ tool.rs       ツールの階層 enum(Tool = Wet / Raster、gpu_id、ToolInfo)
@@ -146,6 +146,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 |---|---|
 | SimParams uniform | 毎フレーム書く(§11) |
 | splat storage | ヘッダ(splat 数・流体へ流す数・腹から穂先へ補充する時間 `brush_dt`)+ splat 列。上限 `MAX_SPLATS=8192` |
+| splat_chunks | 塗る筆の受け渡しの塊ごとの「ヘッダ + splat 列」を並べる COPY_SRC バッファ(`MAX_BRUSH_CHUNKS` 個のヘッダ + `MAX_SPLATS` 個の splat)。塊が2つ以上のフレームだけ書き、塊ごとに splat storage の先頭へコピーする |
 | 筆の中身 storage | 塗る筆の中身 `Brush`(穂先と腹それぞれ水 + 4色の顔料、64B。read_write)。正典は GPU。CPU は `set` で置き換え、中身が変わったフレームに MAP_READ のバッファへコピーして非同期で読み戻す(§9) |
 | 受け渡しの集計 storage | `array<atomic<i32>, 5>`(水 + 4色の顔料、穂先へ入った向きが正、固定小数点 × `FLOW_SCALE`)。splat が足し、brush が穂先へ移して 0 に戻す |
 | 顔料個性 uniform | ρ/ω/γ/μ(全レイヤー共通) |
@@ -210,8 +211,11 @@ prepare(毎フレーム)= encode_frame:
   (ping-pong するパスが1つもないフレーム = 一時停止中で流体へ筆を流さない、はここで終わり)
   sim_pass:
     tilescan → tiledilate(アクティブタイルの決定。§8)
-    splat.wgsl(流体ツール: 水+初速+顔料の注入。tool で分岐。塗る筆は穂先と紙の受け渡しを集計へ足す)
-    brush.wgsl(塗るツールで splat があるフレームだけ。1スレッドで、受け渡しを穂先へ → 腹から穂先へ補充)
+    塗るツールで splat があるフレームは、受け渡しの塊(Splat.chunk で切る)ごとに次の2つを繰り返す。
+    塊が2つ以上なら、塊ごとに splat_chunks から「ヘッダ + splat 列」を splat_buffer の先頭へコピーしてから
+    (コピーはパスの外。tilescan はコピー前のフレーム全体のヘッダを読む。補充の時間は塊に等分)
+      splat.wgsl(流体ツール: 水+初速+顔料の注入。tool で分岐。塗る筆は穂先と紙の受け渡しを集計へ足す)
+      brush.wgsl(塗るツールのみ。1スレッドで、受け渡しを穂先へ → 腹から穂先へ補充)
     sim_steps 回:
       velocity → relax × relax_iters
       → flowout(edge_eta > 0 のときだけ) → advect(水+浮遊顔料)
@@ -297,8 +301,10 @@ paint:
 ペン → Windows Ink(WM_POINTER)→ winit(GetPointerPenInfo で筆圧)→ egui::Event::Touch{force}
   → input.rs PenSource → PointerEvent(論理ピクセル+筆圧 0..1)
   → paint_core::brush(ストローク補間。サンプル間隔は区間内の各地点の筆圧を反映した実効半径から SimParams::splat_spacing)
-  → 塗る筆なら paint_core::load::BrushFrame::drag(各 splat に置く時点の穂先の残りの予測を載せる。乾いた紙に置いた場合 = 最も減る場合)
-  → Splat 列 + BrushFrame → splat storage buffer → splat.wgsl(穂先と紙の受け渡しを集計)→ brush.wgsl
+  → 塗る筆なら paint_core::load::BrushFrame::drag(各 splat に置く時点の穂先の残りの予測を載せる。乾いた紙に置いた場合 = 最も減る場合。
+    予測が CHUNK_MIN_SCALE を下回る splat に Splat.chunk = 1 を付けて受け渡しの塊を切り、予測を 1 に戻す)
+  → Splat 列 + BrushFrame → splat storage buffer(塊が2つ以上なら塊ごとの列を splat_chunks にも)
+  → 塊ごとに splat.wgsl(穂先と紙の受け渡しを集計)→ brush.wgsl
 ```
 
 - winit(Windows)は筆圧 0 を `force: None` で送る。PenSource は `None` を常に筆圧 0 と読む(筆圧を返さない指タッチは最も細い線になる)
@@ -307,7 +313,7 @@ paint:
 - 筆圧マッピングは `実効値 = 基準値 × mix(1, 筆圧^γ, 効き)` を半径・水量・顔料量に適用(splat.wgsl と CPU 側で同式)
 - **筆の中身**: 正典は GPU の筆バッファ(`GpuBrush`)。`PaintApp` は `brush_load`(フレーム頭に読み戻した値。描いている間は数フレーム遅れる)と `brush_refill`(自動補充の戻り先 = 最後に色・水・洗うで作った中身)を持つ。色・水・拭う・洗う・自動補充・再生の停止は、`sync_brush`(GPU の完了を待って最新の値を得る。読み戻しが追いついていれば待たない)→ CPU で `BrushLoad` を変える → `set_brush` で筆バッファへその場で write_buffer、の順で置き換える。置き換えをフレームのコールバックに載せないのは、egui が UI を組み直したパスのコールバックを捨てるため。ツールバーの色・水スウォッチと拭うは押した瞬間と押し続けている間の2段で中身を変える。`brush_refill` と自動補充の on/off は eframe storage に保存する
 - **混色皿**: `MixCanvas` は本体と同じ筆の中身のバッファ(binding 12)を bind する(`GpuCanvas::with_brush`)。読み戻しと CPU からの置き換えは本体の `GpuBrush` だけが受け持ち、皿の側は読み戻さない。皿のフレームで brush.wgsl を積んだら、`MixCallback` は本体の筆の版を進めるだけで(`brush_touched_elsewhere`)、読み戻しのコピーは同じフレームで後に積まれる本体の `encode_frame` が積む(皿の側で積むと、その後の本体の `poll_brush` が staging の map を始め、map 待ちのバッファを submit してしまう)。皿のストロークは `PaintApp.mixpad`(別の `StrokeState`・`PenSource`・`MouseSource`)で splat にし、記録・Undo・線画は通さない。`PenSource` は接地点が自分の面の矩形の中のときだけ追跡を始めるので、面ごとに持っても1本のペンを取り合わない。本体の作り直しでは旧キャンバスの筆のバッファを新しいキャンバスへ渡し、皿は作り直さない
-- **受け渡しと補充**: CPU はフレームごとに `BrushFrame`(穂先の残りの予測 `scale` と補充の時間 `dt`)を `CanvasCallback.brush` で渡すだけで、筆の中身そのものは GPU で進む。補充の時間は `BrushClock` が刻みを溜め、brush パスが走るフレーム(塗るツールで流体へ splat を流すフレーム)でまとめて渡す(上限 2 秒)。記録の再生は `Player` がストロークの始めに `BrushFrame.set` で記録した中身へ置き換えるので、受け渡しまで含めて画面と headless で同じ経路を通る
+- **受け渡しと補充**: CPU はフレームごとに `BrushFrame`(穂先の残りの予測 `scale` と補充の時間 `dt`)を `CanvasCallback.brush` で渡すだけで、筆の中身そのものは GPU で進む。受け渡しの塊は `Splat.chunk`(塊の頭に 1)で splat 列に載る。塊の数は1フレーム `MAX_BRUSH_CHUNKS`(16)まで。`GpuCanvas::write_brush_chunks` が塊ごとの「ヘッダ + splat 列」を `splat_chunks`(`MAX_BRUSH_CHUNKS` 個のヘッダ + `MAX_SPLATS` 個の splat の大きさ)へ書き、encode_frame が塊ごとに splat_buffer の先頭へコピーして splat → brush パスを回す(線画の引き直し `rasterize_line` と同じ形)。補充の時間は `BrushClock` が刻みを溜め、brush パスが走るフレーム(塗るツールで流体へ splat を流すフレーム)でまとめて渡す(上限 2 秒)。記録の再生は `Player` がストロークの始めに `BrushFrame.set` で記録した中身へ置き換えるので、受け渡しまで含めて画面と headless で同じ経路を通る
 - **置いたまま**: 塗る筆を置いたまま動かないフレームは、読み戻した穂先か腹に水が残る間、`PaintApp::hold_still` が毎フレーム置いたままの splat(`Splat.feed=1`)を1つ積む。受け渡しの式は同じなので、紙と釣り合うまで色水が出続け、毛細管拡散が外へ運ぶ。ストローク記録は生ポインタ点のみなので置いたままの splat は再生で再現されない
 - ストローク記録は補間前の生ポインタ入力と、ストロークごとに筆を下ろした時点の筆の中身(`RecordedStroke.load`)を保存する。`load` の無い記録はそのストロークの顔料スロットを標準の1回分含んだ筆で再生する。時刻は 1/60 秒の刻み番号(JSON のキー名は `frame`)
 

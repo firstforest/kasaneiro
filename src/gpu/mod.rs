@@ -271,6 +271,9 @@ pub struct GpuCanvas {
     display_bind_groups: [wgpu::BindGroup; 2],
     params_buffer: wgpu::Buffer,
     splat_buffer: wgpu::Buffer,
+    /// 塗る筆の受け渡しの塊([`paint_core::load::BrushFrame::drag`])ごとの「ヘッダ + splat 列」を
+    /// 並べて置く所。encode_frame が塊ごとに splat_buffer の先頭へコピーして splat → brush パスを回す
+    splat_chunks: wgpu::Buffer,
     /// 顔料+光学 latent(M1c/M5c)。display の binding 4。set_palette / bake_dry が書き替える。
     /// レイアウト = グローバル光学 6 vec4 + パレット PALETTE_SLOTS 個 × PIGMENT_LATENTS vec4
     latents_buffer: wgpu::Buffer,
