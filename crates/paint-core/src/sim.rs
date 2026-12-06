@@ -206,6 +206,10 @@ pub const FOOTPRINT_RATIO: f32 = 1.25;
 /// 塗る筆の穂先が触れる範囲を中心を通る直線に沿って積分した長さ ÷ r(= 1回なぞって濡れる帯の幅 ÷ r)
 pub const CROSS_RATIO: f32 = 2.0;
 
+/// 塗る筆の容量の基準半径(テクセル): この半径の筆は brush_hold / brush_tip の長さ塗ると半分になる。
+/// 半径 r の筆の容量はこれに (r / BRUSH_REF_RADIUS)^brush_size_hold を掛けた長さで決まる
+pub const BRUSH_REF_RADIUS: f32 = 16.0;
+
 /// 紙が満タンに濡れた水位 = brush_water × これ。満タンの筆で乾いた紙を1回なぞり、
 /// 筆跡の幅の中で均された後の水位の計測値(docs/memo/2026-11-01-brush-exchange.md §6)
 pub const SAT_RATIO: f32 = 4.3;
@@ -214,7 +218,7 @@ pub const SAT_RATIO: f32 = 4.3;
 /// フィールドを足したら: ①ここに1行 ②src/app/ui/ の該当パネルにスライダー1行 ③common.wgsl の struct に1行
 /// (名前・順序・型の一致は tests/sim_params_layout.rs が検査する)。
 /// メモリレイアウトは WGSL の uniform 規則(16 バイト整列)に合わせること。
-/// 全体サイズは 16 の倍数を保つ(70 フィールド + 末尾の #[serde(skip)] な _pad: [f32; 2] = 288B。
+/// 全体サイズは 16 の倍数を保つ(71 フィールド + 末尾の #[serde(skip)] な _pad: [f32; 1] = 288B。
 /// 次に足すときは _pad を1つずつ実フィールドへ置き換え、使い切ったら末尾に _pad: [f32; 3] を置き直して
 /// 16B 境界を保つ。_pad は WGSL 側には書かない。手順は docs/parameters.md §11)。
 /// serde(default): プリセット(H3)にないフィールドは Default 値で埋める
@@ -368,8 +372,9 @@ pub struct SimParams {
     /// (coverage×筆圧で変調)。浮遊顔料は水に乗っているだけなので水と同率で取れ、
     /// ω(染みつき)は関与しない。沈着顔料は紙に付いているので残る(剥がすのはリフト)
     pub absorb_rate: f32,
-    /// 筆の腹の大きさ(px): 満タンの腹だけで乾いた紙をこの長さ塗ると中身が半分になる。
-    /// 腹の容量 = brush_hold × CROSS_RATIO × brush_radius × 満タン水位 ÷ ln2(紙のセルの量の単位)。
+    /// 筆の腹の大きさ(px): 半径 BRUSH_REF_RADIUS の筆の満タンの腹だけで乾いた紙をこの長さ塗ると中身が半分になる。
+    /// 腹の容量 = brush_hold × (r / BRUSH_REF_RADIUS)^brush_size_hold × CROSS_RATIO × r × 満タン水位 ÷ ln2
+    /// (r = brush_radius、紙のセルの量の単位。SimParams::brush_length)。
     /// 腹は紙と直接は受け渡さず、穂先へ水を送る。0=減らない筆(紙から吸いもしない)
     pub brush_hold: f32,
     /// 削り(tool=1)の吸い取り: 1 splat で、浮かせた色ごと水を取り去る割合(coverage×筆圧で変調)。
@@ -426,9 +431,14 @@ pub struct SimParams {
     /// 濃さの差 × min(穂先, 紙の濡れ具合) × 満タン水位 × brush_exchange × これ だけ顔料が水と別に移る。
     /// 水の少ない濃い筆を濡れた所に置いても色がにじみ込む(たらし込み)。乾いた紙(濡れ具合 0)では 0
     pub brush_contact: f32,
+    /// 太い筆ほど多く含み長く塗れる度合い(0〜)。穂先・腹の塗れる長さが
+    /// brush_tip / brush_hold × (brush_radius / BRUSH_REF_RADIUS)^これ になる。
+    /// 1 = 長さが半径に比例(容量 ∝ r²)。大きいキャンバスで画面上の太さを揃えた筆は画面上で同じ長さ塗れる。
+    /// 0 = 太さによらず同じ長さ(容量 ∝ r)
+    pub brush_size_hold: f32,
     /// uniform を 16 バイト境界に揃える詰め物(WGSL 側には書かない)
     #[serde(skip)]
-    pub _pad: [f32; 2],
+    pub _pad: [f32; 1],
 }
 
 impl SimParams {
@@ -503,6 +513,13 @@ impl SimParams {
     /// 乾いた紙(s_p = 0)では出る水が穂先の濡れ具合に比例するので、濡れ具合に依らない割合になる。
     /// 実際は先に置いた splat で紙が濡れている分と、腹からの補充の分だけ少ない。
     /// BrushFrame::drag がフレーム内の残りの予測に使う
+    /// 半径 BRUSH_REF_RADIUS で測った室の大きさ(brush_tip / brush_hold)を、今のブラシ半径の筆が
+    /// 満タンで乾いた紙を塗って半分になる長さ(テクセル)に直す(brush.wgsl の capacity と同じ式)
+    pub fn brush_length(&self, half_length: f32) -> f32 {
+        let base = self.brush_radius.max(0.5);
+        half_length * (base / BRUSH_REF_RADIUS).powf(self.brush_size_hold.max(0.0))
+    }
+
     pub fn brush_release_max(&self, pressure: f32) -> f32 {
         if self.brush_hold <= 0.0 || self.brush_tip <= 0.0 {
             return 0.0;
@@ -511,9 +528,9 @@ impl SimParams {
         let rate = self.brush_exchange * (1.0 + (p - 1.0) * self.pressure_water.clamp(0.0, 1.0));
         let r = self.radius_at(pressure);
         let base = self.brush_radius.max(0.5);
-        // 出る水 = rate × s_t × 満タン水位 × 被覆の面積、穂先の容量 = tip × 幅 × 満タン水位 ÷ ln2
+        // 出る水 = rate × s_t × 満タン水位 × 被覆の面積、穂先の容量 = 塗れる長さ × 幅 × 満タン水位 ÷ ln2
         let frac = rate * FOOTPRINT_RATIO * std::f32::consts::PI * r * r * std::f32::consts::LN_2
-            / (self.brush_tip * CROSS_RATIO * base);
+            / (self.brush_length(self.brush_tip) * CROSS_RATIO * base);
         frac.clamp(0.0, 1.0)
     }
 }
@@ -606,7 +623,8 @@ impl Default for SimParams {
             pen_smooth_speed: 0.3,
             pen_tail: 0.5,
             brush_contact: 1.0,
-            _pad: [0.0; 2],
+            brush_size_hold: 1.0,
+            _pad: [0.0; 1],
         }
     }
 }

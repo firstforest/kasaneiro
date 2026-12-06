@@ -854,8 +854,8 @@ fn full_brush_depletes_on_dry_paper_only() {
     back.load = Some(there);
     c.play(recording(vec![back]));
     let back = c.brush_load().unwrap();
-    // 腹だけで 300px 塗ったときの見積もり 0.5^(300 / brush_hold)
-    let expected = 0.5f32.powf(300.0 / c.params.brush_hold);
+    // 腹だけで 300px 塗ったときの見積もり 0.5^(300 / 腹で塗れる長さ)
+    let expected = 0.5f32.powf(300.0 / c.params.brush_length(c.params.brush_hold));
     let ctx = format!("行き {there:?} / 戻り {back:?}(腹の見積もり {expected:.2})");
     assert!(
         (expected - 0.02..0.97).contains(&there.water),
@@ -873,6 +873,41 @@ fn full_brush_depletes_on_dry_paper_only() {
     assert!(
         (there.concentration() - 1.0).abs() < 0.1 && (back.concentration() - 1.0).abs() < 0.1,
         "筆の濃さが変わった: {ctx}"
+    );
+}
+
+/// 太い筆ほど多く含み、乾いた紙を同じ長さ塗っても減りが少ない(brush_size_hold = 1 で塗れる長さが半径に比例)。
+/// 0 にすると太さによらず同じだけ減る
+#[test]
+fn thick_brush_lasts_longer() {
+    let left = |radius: f32, size_hold: f32| {
+        let mut c = canvas();
+        c.params.brush_radius = radius;
+        c.params.brush_size_hold = size_hold;
+        c.play(recording(vec![hstroke(
+            WetTool::Paint,
+            BLUE,
+            60.0,
+            460.0,
+            256.0,
+            0,
+        )]));
+        let water = c.brush_load().unwrap().water;
+        println!("半径 {radius} / brush_size_hold {size_hold}: 筆の残り {water:.3}");
+        water
+    };
+    let (thin, thick) = (left(8.0, 1.0), left(32.0, 1.0));
+    let (thin_flat, thick_flat) = (left(8.0, 0.0), left(32.0, 0.0));
+    let ctx = format!(
+        "半径 8 / 32 の残り: 比例 {thin:.3} / {thick:.3}、一定 {thin_flat:.3} / {thick_flat:.3}"
+    );
+    assert!(
+        1.0 - thick < 0.5 * (1.0 - thin),
+        "太い筆の減りが細い筆の半分より多い: {ctx}"
+    );
+    assert!(
+        (thin_flat - thick_flat).abs() < 0.1,
+        "brush_size_hold = 0 で太さによって減りが変わった: {ctx}"
     );
 }
 
@@ -1371,7 +1406,8 @@ fn dense_dry_brush_bleeds_into_wet_wash() {
 }
 
 /// 太い筆を速く動かしても線が数珠にならない: A4 縦で半径 62 の筆を1フレームに 100 テクセルずつ動かす
-/// (1フレームに splat が6個ほど入り、穂先の残りの予測が1 splat で 3 割ずつ減る)。受け渡しを塊に分けて
+/// (1フレームに splat が6個ほど入る)。塗れる長さを太さによらず一定(brush_size_hold = 0)にして、
+/// 穂先の残りの予測が1 splat で 3 割ずつ減るいちばん厳しい筆にする。受け渡しを塊に分けて
 /// 塊ごとに穂先を確定させるので、フレームの後ろの splat だけ水が細ってフレームごとに丸が並ぶことはない。
 /// 線の中心に沿った明るさから、前後 48 テクセルの平均とのずれ(フレームの間隔 100 テクセルの濃淡)の最大を見る
 #[test]
@@ -1383,6 +1419,7 @@ fn fast_thick_stroke_has_no_beads() {
         .spec;
     let mut c = canvas_with(spec);
     c.params.brush_radius = 62.0;
+    c.params.brush_size_hold = 0.0;
     let (x, y0, y1) = (200.0, 2000.0, 400.0);
     let n = ((y0 - y1) / 100.0) as u32;
     c.play(recording(vec![RecordedStroke {

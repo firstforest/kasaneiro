@@ -19,7 +19,7 @@
 //!   水は拾った所の紙の濡れ具合まで増やす([`BrushLoad::fill_water_to`])
 //!
 //! 筆は穂先(紙と受け渡す。小さい)と腹(穂先へ水を送る。大きい)の2室。乾いた紙に描くと穂先から出て、
-//! 腹が補充するので全体が減っていく(腹 `brush_hold` px で半分)。出るときは穂先の濃さのまま出るので濃さは
+//! 腹が補充するので全体が減っていく(半径 16 の筆なら腹 `brush_hold` px で半分。太い筆ほど長い: `SimParams::brush_length`)。出るときは穂先の濃さのまま出るので濃さは
 //! 変わらない。紙のほうが濡れている所では穂先が水と浮いている色を吸うので、乾きかけの筆で濡れた色を
 //! なでると穂先がその色で満ち、その色を運んで置ける。
 
@@ -536,9 +536,23 @@ mod tests {
     fn prediction_is_upper_bound_of_tip() {
         let params = SimParams::default();
         let spacing = params.radius_at(1.0) * crate::sim::SPLAT_SPACING;
-        let n = (params.brush_tip / spacing) as i32;
+        let n = (params.brush_length(params.brush_tip) / spacing) as i32;
         let left = (1.0 - params.brush_release_max(1.0)).powi(n);
         assert!(left < 0.5, "予測 {left}");
+    }
+
+    /// 太い筆の予測は、穂先で塗れる長さが半径に比例して延びる分だけ1 splat あたりの減りが小さい
+    #[test]
+    fn thick_brush_releases_smaller_fraction() {
+        let thin = SimParams::default();
+        let thick = SimParams {
+            brush_radius: thin.brush_radius * 4.0,
+            ..thin
+        };
+        assert!((thick.brush_length(thick.brush_tip) - 4.0 * thin.brush_tip).abs() < 1e-3);
+        // 1 splat の減り ∝ r² / (長さ × r) なので、長さが r に比例すると太さによらない
+        let (a, b) = (thin.brush_release_max(1.0), thick.brush_release_max(1.0));
+        assert!((a - b).abs() < 1e-4, "細い {a} / 太い {b}");
     }
 
     /// 予測が CHUNK_MIN_SCALE を下回る splat から新しい塊になり、塊の頭で予測が 1 に戻る。
@@ -547,10 +561,14 @@ mod tests {
     fn drag_splits_into_chunks() {
         let params = SimParams {
             brush_radius: 62.0,
+            brush_size_hold: 0.0,
             ..SimParams::default()
         };
         let f = params.brush_release_max(1.0);
-        assert!(1.0 - f < CHUNK_MIN_SCALE, "太い筆は1 splat で塊を切る: {f}");
+        assert!(
+            1.0 - f < CHUNK_MIN_SCALE,
+            "塗れる長さが太さによらない太い筆は1 splat で塊を切る: {f}"
+        );
         let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); 40];
         let mut frame = BrushFrame::default();
         frame.drag(&mut splats[..3], &params);

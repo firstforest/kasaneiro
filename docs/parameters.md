@@ -20,8 +20,9 @@
 | `brush_exchange` | 0.3 | 0〜1(開発モード) | 穂先と紙の受け渡しの速さ: 1 splat で動く水 = `brush_exchange` × coverage × 筆圧(`pressure_water` で変調)×(穂先の濡れ具合 − 紙の濡れ具合)× 満タン水位。正なら穂先 → 紙(顔料は穂先の濃さ × 筆圧(`pressure_pigment`)で出る)、負なら紙 → 穂先(浮遊顔料は紙の濃さで入る。穂先の渇き(1 − 濡れ具合)を掛ける)。1回なぞる間に筆跡が約 6 回重なるので、0.3 で紙が穂先の濡れ具合の 9 割近くまで濡れる |
 | `brush_contact` | 1.0 | 0〜3(開発モード) | 顔料の接触での移り(たらし込み)の強さ: 濡れた紙に触れている間、水の向きに依らず、1 splat で `min(brush_exchange × coverage × 筆圧 × brush_contact × min(穂先, 紙の濡れ具合) × 満タン水位, 紙の水)` の量の色水ぶん、穂先と紙の色水の濃さの差(穂先が濃い分だけ。筆圧 `pressure_pigment` で変調)の顔料が穂先から紙へ移る。水の少ない濃い筆で濡れた所を描くと、水は筆へ吸われながら色はにじみ込む。乾いた紙・空の筆では 0。0 = 顔料は水と一緒にしか動かない |
 | `absorb_rate` | 0.5 | 0〜1 | 吸い取り(tool=3)の強さ: 1 splat で表面の自由水と浮遊顔料を取り除く割合(coverage×筆圧で変調)。浮遊顔料は水に乗っているだけなので水と同率で取れ、ω(染みつき)は関与しない。沈着顔料は紙に付いているので残る(剥がすのはリフト)。速度も同率で減衰=吸った水の運動量ごと持ち去る |
-| `brush_hold` | 500 | 0〜5000 px | 筆の腹の大きさ: 満タンの腹だけで乾いた紙をこの長さ塗ると半分になる(既定 500px で、乾いた紙にキャンバス幅の線を1本引くと 6〜7 割まで減る。濡れた所ではほとんど減らない)。容量 = `brush_hold` × `CROSS_RATIO` × `brush_radius` × 満タン水位 ÷ ln2(紙のセルの量)。腹は紙と直接は受け渡さず、穂先へ送る。0 = 減らない筆(紙から吸いもしない) |
-| `brush_tip` | 80 | 10〜1000 px | 筆の穂先の大きさ(容量の式は腹と同じ)。穂先が紙と受け渡す。小さいほど吸った色ですぐ満ち、その色を短く運ぶ。80px で吸った色を 100px ほど運ぶ |
+| `brush_hold` | 500 | 0〜5000 px | 筆の腹の大きさ: 半径 `BRUSH_REF_RADIUS`(16)の筆の満タンの腹だけで乾いた紙をこの長さ塗ると半分になる(既定 500px で、乾いた紙にキャンバス幅の線を1本引くと 6〜7 割まで減る。濡れた所ではほとんど減らない)。半径 r の筆が半分になる長さは `brush_hold` × (r ÷ `BRUSH_REF_RADIUS`)^`brush_size_hold`(`SimParams::brush_length`)で、容量 = その長さ × `CROSS_RATIO` × r × 満タン水位 ÷ ln2(紙のセルの量)。腹は紙と直接は受け渡さず、穂先へ送る。0 = 減らない筆(紙から吸いもしない) |
+| `brush_size_hold` | 1.0 | 0〜2 | 太さと含み: 太い筆ほど多く含み長く塗れる度合い。穂先・腹の塗れる長さに (`brush_radius` ÷ `BRUSH_REF_RADIUS`)^これ を掛ける。1 = 塗れる長さが半径に比例(容量 ∝ r²。大きいキャンバスで画面上の太さを揃えた筆は、画面上で同じ長さ塗れる)/ 0 = 太さによらず同じ長さ(容量 ∝ r)。1 だと1 splat で穂先が減る割合が太さによらず一定になる |
+| `brush_tip` | 80 | 10〜1000 px | 筆の穂先の大きさ(容量の式・長さの測り方は腹と同じ)。穂先が紙と受け渡す。小さいほど吸った色ですぐ満ち、その色を短く運ぶ。80px で吸った色を 100px ほど運ぶ |
 | `brush_refill_time` | 0.05 秒 | 0〜2 秒(開発モード) | 腹から穂先へ送る時定数: 腹が穂先より濡れていれば、濡れ具合の差(2室が揃う量)を `1 − exp(−dt/τ)` だけ詰める。顔料は腹の濃さで一緒に動く。一方向(穂先 → 腹へは戻さない)。dt は前回の brush パスからの経過(筆を上げていた間の分は次に塗るフレームでまとめて、上限 2 秒)。0.05 秒で、ふつうの速さ(300px/秒)で描いても穂先が 9 割近くを保つ |
 
 **筆の中身**([crates/paint-core/src/load.rs](../crates/paint-core/src/load.rs) の `BrushLoad`): 塗る筆は穂先と腹の2室で、各室が水 W(1 = その室が満タン)と4スロットの顔料 c(1 = 標準の1回分)を持つ。中身は GPU の筆バッファにあり、穂先と紙が受け渡す(`brush_exchange`)。次に置く色の濃さ = 穂先の Σc ÷ W。中身を作るのはツールバーの色・水・拭う・洗う(穂先と腹の両方にかける。色は顔料だけを変え、水は水と拭うで決める。洗うは水も顔料も 0 の空の筆にする。空の筆は紙に何も置かず、濡れた所の色水を吸うだけ)で、量は SimParams ではなく load.rs の定数で決まる:
@@ -108,6 +109,7 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `DIFFUSE_GAMMA` | 4.0 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 顔料の混ざりの水依存 γ: 拡散流束の重み = (水量平均)^γ。水たっぷり=自由に混ざる/引くと止まる |
 | `FOOTPRINT_RATIO` | 1.25 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 塗る筆の 1 splat の触れ方 touch = clamp(r − d + 0.5, 0, 1) × min(1/√(1−(u/r)²), `CHORD_MAX`) を円で積分した面積 ÷ πr²(u = 進行方向と直交する中心線からの距離)。CPU の「乾いた紙での減りの上限」の予測に使う |
 | `CROSS_RATIO` | 2.0 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 1回なぞって濡れる帯の幅 ÷ r(塗る筆は円の内側が一様に触れ、弦の補正で幅のどこでも同じだけ受け渡すので 2r)。穂先・腹の容量の式に使う |
+| `BRUSH_REF_RADIUS` | 16.0 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 穂先・腹の大きさ(`brush_tip` / `brush_hold`)を測る基準の半径(既定のブラシ半径)。この半径の筆はその長さ塗ると半分になり、ほかの半径では `brush_size_hold` に従って長さが変わる |
 | `CHORD_MAX` | 3.0 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 弦の補正の上限。筆跡の縁のセルほど 1 回なぞる間に触れる splat が少ない分(弦 ∝ √(1−(u/r)²))を 1 splat あたりに掛け戻す倍率が、縁で発散しないよう頭打ちにする |
 | `SAT_RATIO` | 4.3 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 紙が満タンに濡れた水位 = `brush_water` × これ。満タンの筆で乾いた紙を1回なぞり、筆跡の幅の中で均された後の水位の計測値([memo](memo/2026-11-01-brush-exchange.md) §6) |
 | `SPLAT_SPACING` | 0.25 | [sim.rs](../crates/paint-core/src/sim.rs) | splat の間隔 = 実効半径 × これ(下限 0.25px。`SimParams::splat_spacing`)。ポインタ点の間の1区間でも、各地点の補間した筆圧の半径で間隔を決める(筆圧が大きく変わる払いの区間で、太い所に細い筆用の間隔で splat が詰まらない)。ライブ描画・記録の再生・ラスタ線画の履歴のストローク補間が使う。下限を 1px にすると細い線ほど1セルをなぞる回数が減り、紙が穂先の濡れ具合まで濡れきらず線だけ薄くなる |
@@ -230,7 +232,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 2. [src/app/ui/](../src/app/ui/) の該当パネルにスライダー1行
 3. [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) の `struct SimParams` に1行(Rust 側と同レイアウト。名前・順序・型の不一致は [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) が検出する)
 
-**現在のレイアウト**: `SimParams` は 70 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 2]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
+**現在のレイアウト**: `SimParams` は 71 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 1]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
 
 **16 バイト整列の保ち方**: uniform buffer は Rust の構造体を bytemuck で生バイトのまま渡すので、全体サイズを 16 の倍数に保つ(`params_size_aligned` テスト)。次にフィールドを足すとき 16 の倍数から外れるなら、Rust 側の末尾に `#[serde(skip)]` のパディング(例: 1個足すなら `_pad: [f32; 3]`)を置き、以降はそのパディングを1つずつ実フィールドへ置き換えていく。パディングは WGSL 側の struct には書かない([tests/sim_params_layout.rs](../tests/sim_params_layout.rs) は直列化されるフィールドの名前・順序・型を common.wgsl と突き合わせ、直列化されない末尾 16 バイト未満だけをパディングとして許す)。
 
