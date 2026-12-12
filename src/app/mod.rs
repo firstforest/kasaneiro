@@ -28,7 +28,7 @@ use eframe::egui_wgpu;
 use linehist::{LineHistory, LineOp, line_smoother, stroke_splats};
 use lineselect::LineSelect;
 use paint_core::brush::{LineSmoother, StrokeState};
-use paint_core::clock::SimClock;
+use paint_core::clock::{FAST_FORWARD_SPEED, SimClock};
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
 use paint_core::sim::{CanvasSpec, DEFAULT_CANVAS, SimParams, Splat};
 use paint_core::tool::{RasterTool, Tool, WetTool};
@@ -194,6 +194,8 @@ pub struct PaintApp {
     steps_per_tick: u32,
     /// シミュレーションの固定刻み時計(フレームの経過時間を刻み数に変える)
     sim_clock: SimClock,
+    /// 早送り中(F キーを押している間)。時計を [`FAST_FORWARD_SPEED`] 倍で進める
+    fast_forward: bool,
     /// H3: プリセットの UI 状態(名前入力+一覧)
     preset_ui: PresetUi,
     /// M7: 作品保存の UI 状態(名前入力+一覧)
@@ -443,6 +445,7 @@ impl PaintApp {
             step_once: false,
             steps_per_tick: 1,
             sim_clock: SimClock::default(),
+            fast_forward: false,
             preset_ui: PresetUi {
                 store: NamedStore::new(preset::list()),
             },
@@ -1766,7 +1769,20 @@ impl PaintApp {
         // 時間は固定刻み(1/60 秒)で数える。リフレッシュレートに依らず同じ実時間で同じだけ乾き、
         // 記録再生も刻み単位なので別のモニタで再生しても同じテンポになる
         let dt = ctx.input(|i| i.stable_dt);
-        let ticks = self.sim_clock.advance(dt);
+        // 早送り(F を押している間): 時計そのものを速めるので、乾燥・にじみ・筆の補充がそろって速まり、
+        // 記録も刻み単位のまま残る(再生すると等速で同じ結果になる)。テキスト入力中はキーを奪わない
+        let fast_forward =
+            !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(egui::Key::F));
+        if fast_forward != self.fast_forward {
+            log::info!("早送り: {}", if fast_forward { "開始" } else { "終了" });
+            self.fast_forward = fast_forward;
+        }
+        let speed = if fast_forward {
+            FAST_FORWARD_SPEED
+        } else {
+            1.0
+        };
+        let ticks = self.sim_clock.advance(dt * speed);
         self.frame_ticks = ticks;
         // 腹から穂先へ補充する時間: 塗るフレームで前回からの経過をまとめて渡す
         self.brush_clock.tick(ticks);

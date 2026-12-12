@@ -15,6 +15,11 @@ pub const TICK_HZ: f32 = 60.0;
 /// 1フレームで出す刻みの上限。超えた分は捨てて実時間より遅れることを許す
 pub const MAX_TICKS_PER_FRAME: u32 = 4;
 
+/// 早送り(押している間だけ時間を速める)の倍率。経過時間をこの倍で時計に積む。
+/// 60Hz の画面で1フレームに出せる刻みの上限([`MAX_TICKS_PER_FRAME`])にちょうど収まる。
+/// シミュが重くて追いつけなければ、時計がふだんと同じく刻みを減らすので実際の倍率は下がる
+pub const FAST_FORWARD_SPEED: f32 = 4.0;
+
 /// n 刻み(n ≧ 2)進めたフレームが n 刻み分の実時間のこの倍より長くかかったら、刻みを増やしても
 /// 追いつけない(1刻みが 1/60 秒より重い)とみなして上限を n − 1 に下げる
 const OVERRUN: f32 = 1.1;
@@ -145,6 +150,19 @@ mod tests {
         for _ in 0..1000 {
             assert_eq!(clock.advance(1.0 / 60.0), 1);
         }
+    }
+
+    /// 早送りの倍率で経過時間を積むと、60Hz では毎フレーム上限いっぱいの刻みが出る
+    #[test]
+    fn fast_forward_fills_the_frame_at_60hz() {
+        let mut clock = SimClock::default();
+        for _ in 0..1000 {
+            assert_eq!(
+                clock.advance(FAST_FORWARD_SPEED / 60.0),
+                FAST_FORWARD_SPEED as u32
+            );
+        }
+        assert_eq!(clock.limit(), MAX_TICKS_PER_FRAME);
     }
 
     /// 長く止まったフレームは上限で打ち切り、積み残しも捨てる

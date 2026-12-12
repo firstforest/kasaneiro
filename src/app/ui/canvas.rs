@@ -261,6 +261,24 @@ impl PaintApp {
             }
         }
 
+        // 早送り中(F を押している間)は枠の左上に札を出す。時間が速まっていることを描きながら見失わないように
+        if self.fast_forward {
+            let text = format!("⏩ 早送り ×{}", paint_core::clock::FAST_FORWARD_SPEED);
+            let painter = ui.painter();
+            let galley = painter.layout_no_wrap(
+                text,
+                egui::FontId::proportional(15.0),
+                egui::Color32::WHITE,
+            );
+            let pad = egui::vec2(8.0, 4.0);
+            let badge = egui::Rect::from_min_size(
+                rect.left_top() + egui::vec2(8.0, 8.0),
+                galley.size() + pad * 2.0,
+            );
+            painter.rect_filled(badge, 4.0, egui::Color32::from_black_alpha(170));
+            painter.galley(badge.min + pad, galley, egui::Color32::WHITE);
+        }
+
         // F15: 初回ガイド。まだ一度も描いていない間だけ、空キャンバス中央に淡いヒントを出す。
         // 最初の一筆・作品の読込・再生開始(has_painted)で消える。開発機能・描画には一切影響しない
         if !self.has_painted {

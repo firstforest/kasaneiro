@@ -104,6 +104,11 @@ impl PaintApp {
                 self.wet_cleared = false;
             }
         });
+        // 早送りはキーだけの操作なので、乾かす操作のそばで在りかを知らせる
+        ui.weak(format!(
+            "F を押している間は時間が{}倍速で進みます",
+            paint_core::clock::FAST_FORWARD_SPEED
+        ));
     }
 
     /// M6: 統一 Undo/Redo(水彩=1段 / 線画=多段)。スクロールの外=左パネル最上部に常時表示する。

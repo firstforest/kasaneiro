@@ -194,7 +194,7 @@ display: `0/1/2` 水 / 浮遊 / 沈着、`3` SimParams、`4` 顔料 latent、`5`
 egui-wgpu の `CallbackTrait`(`gpu/callback.rs` の `CanvasCallback`)で駆動する。compute は `GpuCanvas::encode_frame` に集約してあり、prepare と headless 駆動(e2e)が同じ経路を通る:
 
 ```
-app(毎フレームの頭に1回 advance_clock): SimClock がフレームの経過時間を 1/60 秒の刻み数(最大4。
+app(毎フレームの頭に1回 advance_clock): SimClock がフレームの経過時間(F で早送り中は FAST_FORWARD_SPEED 倍)を 1/60 秒の刻み数(最大4。
   シミュが重くて追いつけない間は上限を下げ、時間の進みを遅らせる)に変える。
   記録・再生は刻みごとに進め、sim_steps = 刻み数 × 速度倍率(一時停止中は 0、1ステップなら 1)。
   本体と混色皿は同じ sim_steps で進む。右パネルの混色皿の MixCallback が本体の CanvasCallback より先に積まれる
