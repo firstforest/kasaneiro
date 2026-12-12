@@ -478,29 +478,14 @@ impl PaintApp {
         );
     }
 
-    /// 範囲選択ツールの案内と、確定・取り消しのボタン(キーボードなしでも終えられるように)
+    /// 範囲選択ツールの案内(確定・取り消しのボタンは選択の枠のそばに出す。lineselect.rs)
     fn line_select_controls(&mut self, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(
-                "ドラッグで範囲を囲む → 四隅で拡大縮小 / 丸いつまみで回転(Shift で 15° 刻み)/ 内側で移動。\nEnter か範囲の外を押すと確定、Esc で取り消し",
+                "ドラッグで範囲を囲む → 四隅で拡大縮小 / 丸いつまみで回転(Shift で 15° 刻み)/ 内側で移動。\n枠の下の「確定」か Enter、範囲の外を押すと確定。「取り消し」か Esc で元に戻す",
             )
             .weak(),
         );
-        ui.horizontal(|ui| {
-            let selected = self.has_line_select();
-            if ui
-                .add_enabled(selected, egui::Button::new("確定"))
-                .clicked()
-            {
-                self.commit_line_select();
-            }
-            if ui
-                .add_enabled(selected, egui::Button::new("取り消し"))
-                .clicked()
-            {
-                self.cancel_line_select();
-            }
-        });
     }
 
     /// 下書き鉛筆レイヤーのツール(M4.5a)。太さ・濃さは水ブラシの brush_radius とは独立

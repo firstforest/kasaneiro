@@ -22,6 +22,8 @@ const ROTATE_OFFSET: f32 = 24.0;
 const ROTATE_RADIUS: f32 = 5.0;
 /// Shift を押しながら回すときの刻み
 const ROTATE_SNAP: f32 = std::f32::consts::PI / 12.0;
+/// 確定・取り消しのボタンを枠の下端から離す距離(画面 px)
+const BAR_GAP: f32 = 12.0;
 /// これより小さく囲んだ範囲は選択にしない(画面 px。クリックだけで選択が残らないように)
 const MIN_SELECT_PX: f32 = 4.0;
 /// 縮小した範囲の短い辺の下限(シミュのテクセル)
@@ -146,8 +148,8 @@ impl PaintApp {
         }
     }
 
-    /// 範囲が選ばれているか(確定・取り消しボタンを押せるか)
-    pub(in crate::app) fn has_line_select(&self) -> bool {
+    /// 範囲が選ばれているか(確定・取り消しができるか)
+    fn has_line_select(&self) -> bool {
         self.line_select.as_ref().is_some_and(|s| s.drag.is_none())
     }
 
@@ -360,6 +362,46 @@ impl PaintApp {
         });
         if ok && let Some(sel) = &mut self.line_select {
             sel.applied = Some(pose);
+        }
+    }
+
+    /// 確定・取り消しのボタンを、選択の枠のすぐ下に浮かせて出す(キーボードなしでも終えられるように)。
+    /// 枠と回転のハンドルに重ならない位置に置き、キャンバスの枠からはみ出す分は内側へ寄せる。
+    /// ドラッグ中は邪魔にならないよう出さない
+    pub(in crate::app) fn line_select_bar(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        let Some(sel) = self.line_select.as_ref().filter(|s| s.drag.is_none()) else {
+            return;
+        };
+        let (knob, _) = self.rotate_handle(sel, rect);
+        let mut bounds = egui::Rect::from_min_max(knob, knob);
+        for c in sel.corners() {
+            bounds.extend_with(self.texel_to_screen(c, rect));
+        }
+        let pos = egui::pos2(bounds.center().x, bounds.bottom() + BAR_GAP);
+        let (mut commit, mut cancel) = (false, false);
+        egui::Area::new(egui::Id::new("line_select_bar"))
+            .order(egui::Order::Middle)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(pos)
+            .constrain_to(rect)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        commit = ui
+                            .button("確定")
+                            .on_hover_text("変形を確定する(Enter)")
+                            .clicked();
+                        cancel = ui
+                            .button("取り消し")
+                            .on_hover_text("動かす前に戻して選択を外す(Esc)")
+                            .clicked();
+                    });
+                });
+            });
+        if commit {
+            self.commit_line_select();
+        } else if cancel {
+            self.cancel_line_select();
         }
     }
 

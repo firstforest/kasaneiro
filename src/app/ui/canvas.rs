@@ -214,8 +214,9 @@ impl PaintApp {
             egui::StrokeKind::Outside,
         );
 
-        // 範囲選択の枠とハンドル、つかめる所に応じたカーソル
+        // 範囲選択の枠とハンドル、確定・取り消しのボタン、つかめる所に応じたカーソル
         self.draw_line_select(ui, rect);
+        self.line_select_bar(ui, rect);
         if select_target.is_some()
             && over_canvas
             && !panning
