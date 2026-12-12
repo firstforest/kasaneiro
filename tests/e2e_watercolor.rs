@@ -1506,6 +1506,31 @@ fn wet_state_roundtrip_keeps_wet_paint() {
     assert!(back[0].iter().any(|&w| w > 0.0), "戻した皿の水がすぐ消えた");
 }
 
+/// 筆が水と顔料を置いたセルは必ず濡れマスクが立つ: 乾いたセルは移流・拡散・吸着・蒸発から外れるので、
+/// マスクの外に置かれた色水は筆の色のまま筆跡の縁に点で居座る。斜めの筆跡は円の外周がテクセルを
+/// いろいろな距離でかすめるので、縁の取りこぼしが出やすい
+#[test]
+fn paint_leaves_no_water_on_dry_cells() {
+    let mut c = canvas();
+    c.play(recording(vec![
+        stroke(WetTool::Paint, YELLOW, [40.0, 50.0], [210.0, 190.0], 0),
+        stroke(WetTool::Paint, BLUE, [50.0, 200.0], [200.0, 60.0], 40),
+    ]));
+    c.idle(30);
+    let [water, susp, dep] = c.export_wet().unwrap();
+    let stray = (0..water.len() / 4)
+        .filter(|&i| {
+            let held = water[i * 4]
+                + (0..4)
+                    .map(|k| susp[i * 4 + k] + dep[i * 4 + k])
+                    .sum::<f32>();
+            water[i * 4 + 3] <= 0.5 && held > 0.0
+        })
+        .count();
+    save(&c.snapshot().unwrap(), "paint-no-dry-water");
+    assert_eq!(stray, 0, "乾いたセルに水か顔料が残っている({stray} セル)");
+}
+
 // ---- 線画(レンダ格子) ----
 
 /// 新規キャンバスの A6 縦(シミュ 768×1088 → レンダ 1152×1632、比 1.5)
