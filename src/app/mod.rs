@@ -11,6 +11,7 @@ mod linehist;
 mod lineselect;
 mod ui;
 
+use crate::backup::{self, BackupInfo};
 use crate::capture::{self, Capture, Closing};
 use crate::gpu::DriedLayer;
 use crate::gpu::LineTarget;
@@ -134,6 +135,8 @@ pub(in crate::app) enum FileModal {
     Clear,
     /// かさねいろについて(バージョン・ライセンス表示)
     About,
+    /// 自動バックアップから復元する確認(対象は PaintApp::backup_found)
+    BackupRestore,
 }
 
 pub struct PaintApp {
@@ -266,6 +269,23 @@ pub struct PaintApp {
     /// 最初の一筆(apply_pointer_events の Down)・作品の読込(load_work)・再生開始
     /// (start_replay)で true になり、以降ガイドは消える
     has_painted: bool,
+    /// いま開いている作品の名前(最後に保存・読込した作品)。Some なら Ctrl+S で確認なしに上書き保存する。
+    /// 新規キャンバス・全部消す・バックアップからの復元で None に戻る
+    current_work: Option<String>,
+    /// 最後の保存・読込から絵を変えたか(ウィンドウタイトルの印)
+    unsaved: bool,
+    /// 最後のバックアップ・保存・読込から絵を変えたか(自動バックアップを取る条件)
+    backup_stale: bool,
+    /// 自動バックアップを取るか(eframe の保存先があるときだけ。e2e では false)
+    auto_backup: bool,
+    /// 最後にバックアップ・保存・読込した時刻(次の自動バックアップまでの間隔の起点)
+    last_backup: std::time::Instant,
+    /// 裏スレッドで書いている最中のバックアップ
+    backup_job: Option<std::thread::JoinHandle<Result<PathBuf, String>>>,
+    /// 復元の確認モーダルに出しているバックアップ
+    backup_found: Option<BackupInfo>,
+    /// 最後にウィンドウへ送ったタイトル
+    window_title: String,
 }
 
 /// 混色皿のストローク状態。本体のキャンバスとは別に持つ(記録・Undo・線画は通さない)
@@ -498,7 +518,25 @@ impl PaintApp {
             frame_ticks: 0,
             frame_sim_steps: 0,
             has_painted: false,
+            current_work: None,
+            unsaved: false,
+            backup_stale: false,
+            auto_backup: mixpad_persist,
+            last_backup: std::time::Instant::now(),
+            backup_job: None,
+            backup_found: None,
+            window_title: String::new(),
         };
+        // 保存していない描き足しを含むバックアップが残っていれば、起動時に知らせる
+        if app.auto_backup
+            && let Some(info) = backup::latest().filter(BackupInfo::newer_than_saved)
+        {
+            app.status_msg = Some(format!(
+                "保存していない作品のバックアップがあります:「{}」({})。ファイル → バックアップから復元…",
+                info.name,
+                info.time_label()
+            ));
+        }
         if let Some(dir) = capture_dir {
             app.status_msg = Some(format!("解析用に記録中: {}", dir.display()));
             app.capture = Some(Capture::new(dir, &app.params));
@@ -553,6 +591,7 @@ impl PaintApp {
         if matches!(self.active_layer, ActiveLayer::Dried(_)) {
             self.select_layer(ActiveLayer::Wet);
         }
+        self.forget_work();
     }
 
     /// M6: 現在のビュー状態を display 用 uniform へ。
@@ -761,6 +800,7 @@ impl PaintApp {
         // 統一 Undo 履歴も破棄(退避テクスチャは次の水彩ストロークで上書きされるので消さなくてよい)
         self.undo_stack.clear();
         self.wet_cleared = false;
+        self.forget_work();
     }
 
     /// 選択中のレイヤーを空にする。線画は線画履歴に、水彩は1段 undo に積むので Ctrl+Z で戻せる。
@@ -860,7 +900,7 @@ impl PaintApp {
     /// GPU の筆の中身を待って brush_load に取り込む。CPU で中身を変える前・記録に残す前に呼ぶ
     fn sync_brush(&mut self) {
         let mut synced = None;
-        self.run_canvas_action(|c, d, q| {
+        self.with_canvas(|c, d, q| {
             synced = Some(c.sync_brush(d, q)?);
             Ok(())
         });
@@ -873,7 +913,7 @@ impl PaintApp {
     /// フレームのコールバックに載せると、egui が UI を組み直して捨てたパスの分が届かないため
     fn set_brush(&mut self, load: BrushLoad) {
         self.brush_load = load;
-        self.run_canvas_action(|c, _, q| {
+        self.with_canvas(|c, _, q| {
             c.set_brush(q, load);
             Ok(())
         });
@@ -897,7 +937,7 @@ impl PaintApp {
 
     /// 水彩ストローク開始(Down)時に湿レイヤーを退避する(M6)。restore の読み元になる
     fn backup_wet_layer(&mut self) {
-        self.run_canvas_action(|c, d, q| {
+        self.with_canvas(|c, d, q| {
             c.backup_wet(d, q);
             Ok(())
         });
@@ -1059,9 +1099,26 @@ impl PaintApp {
         }
     }
 
-    /// M2 の手動アクション(乾かす / Fast Dry / 再湿潤)を GpuCanvas 上で実行する共通経路。
-    /// 失敗(シェーダー未ビルド・レイヤー上限)はステータス表示に流す。成功したら true
+    /// 絵を変える操作(乾かす / Fast Dry / 再湿潤・クリア・元に戻すなど)を GpuCanvas 上で実行する共通経路。
+    /// 失敗(シェーダー未ビルド・レイヤー上限)はステータス表示に流す。成功したら true を返し、
+    /// 絵が変わった印を付ける
     fn run_canvas_action(
+        &mut self,
+        action: impl FnOnce(
+            &mut GpuCanvas,
+            &egui_wgpu::wgpu::Device,
+            &egui_wgpu::wgpu::Queue,
+        ) -> Result<(), String>,
+    ) -> bool {
+        let ok = self.with_canvas(action);
+        if ok {
+            self.mark_changed();
+        }
+        ok
+    }
+
+    /// 絵を変えない操作(筆の中身の読み書き・退避)を GpuCanvas 上で実行する。失敗はステータス表示に流す
+    fn with_canvas(
         &mut self,
         action: impl FnOnce(
             &mut GpuCanvas,
@@ -1150,6 +1207,7 @@ impl PaintApp {
                     }
                     self.painting = true;
                     self.has_painted = true; // F15: 最初の一筆で初回ガイドを消す
+                    self.mark_changed();
                     self.stroke.begin();
                     // 自動補充: 最後に作った筆の中身へ戻してから描き始める
                     if self.auto_refill {
@@ -1646,7 +1704,162 @@ impl PaintApp {
     /// 現行パレット・SimParams)を1ファイルへ保存する。GPU から読み戻して work::save へ渡す。
     /// 描きかけ(湿った絵の具含む)から翌日続けられるようにするのが目的
     fn save_work(&mut self, name: &str) -> Result<PathBuf, String> {
-        work::save(name, &self.export_work()?)
+        let path = work::save(name, &self.export_work()?)?;
+        self.current_work = Some(name.to_owned());
+        self.mark_saved();
+        Ok(path)
+    }
+
+    /// 絵が変わった(保存・バックアップの対象ができた)
+    pub(in crate::app) fn mark_changed(&mut self) {
+        self.unsaved = true;
+        self.backup_stale = true;
+    }
+
+    /// いまの絵がファイルにある状態になった(保存・読込の直後)。次の自動バックアップはここから数える
+    fn mark_saved(&mut self) {
+        self.unsaved = false;
+        self.backup_stale = false;
+        self.last_backup = std::time::Instant::now();
+    }
+
+    /// 開いている作品との結び付きを外す(キャンバスを作り直した・全部消した)
+    fn forget_work(&mut self) {
+        self.current_work = None;
+        self.mark_saved();
+    }
+
+    /// 上書き保存(Ctrl+S・メニュー): 開いている作品があれば確認なしで上書きし、
+    /// まだ名前がなければ作品モーダルを開いて名前を付けてもらう
+    pub(in crate::app) fn save_current(&mut self) {
+        match self.current_work.clone() {
+            Some(name) => self.save_work_with_status(&name),
+            None => {
+                self.work_ui.store.list = work::list();
+                self.file_modal = Some(FileModal::Work);
+            }
+        }
+    }
+
+    /// Ctrl+S = 上書き保存。モーダルを開いている間・ストローク中は受け付けない
+    fn handle_save_shortcut(&mut self, ctx: &egui::Context) {
+        let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
+        if !ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
+            return;
+        }
+        if self.file_modal.is_some() || self.palette_ui.color_modal || self.painting {
+            return;
+        }
+        self.save_current();
+    }
+
+    /// 自動バックアップ(毎フレーム呼ぶ): 書き終えたバックアップの結果を拾い、前回から
+    /// [`backup::INTERVAL`] 経っていて描き足しがあれば、手を止めている間に次を取る
+    fn poll_backup(&mut self, ctx: &egui::Context) {
+        if self.backup_job.as_ref().is_some_and(|j| j.is_finished()) {
+            self.finish_backup();
+        }
+        if !self.auto_backup
+            || !self.backup_stale
+            || self.backup_job.is_some()
+            || self.last_backup.elapsed() < backup::INTERVAL
+        {
+            return;
+        }
+        // GPU からの読み戻しで一瞬止まるので、描いている・何かを押している・再生している間は待つ
+        let busy = self.painting
+            || self.mixpad.painting
+            || self.replay_ui.player.is_some()
+            || ctx.input(|i| i.pointer.any_down() || i.any_touches());
+        if busy {
+            return;
+        }
+        self.backup_stale = false;
+        self.last_backup = std::time::Instant::now();
+        match self.export_work() {
+            Ok(work) => {
+                let name = self.backup_name();
+                self.backup_job = Some(std::thread::spawn(move || backup::write(&name, &work)));
+            }
+            Err(e) => log::warn!("自動バックアップを取れません: {e}"),
+        }
+    }
+
+    /// バックアップに付ける名前(開いている作品の名前。まだなければ「無題」)
+    fn backup_name(&self) -> String {
+        self.current_work
+            .clone()
+            .unwrap_or_else(|| backup::UNTITLED.to_owned())
+    }
+
+    /// 裏で書いていたバックアップの終わりを待って結果を残す。失敗だけステータスに出す
+    fn finish_backup(&mut self) {
+        let Some(job) = self.backup_job.take() else {
+            return;
+        };
+        match job.join() {
+            Ok(Ok(path)) => log::info!("自動バックアップ: {}", path.display()),
+            Ok(Err(e)) => {
+                log::warn!("自動バックアップに失敗: {e}");
+                self.status_msg = Some(format!("自動バックアップに失敗: {e}"));
+            }
+            Err(_) => log::warn!("自動バックアップのスレッドが異常終了しました"),
+        }
+    }
+
+    /// 終了時: 書いている途中のバックアップを待ち、保存もバックアップもしていない描き足しがあれば
+    /// 最後にもう一度取る(保存し忘れて閉じても次の起動で戻せる)
+    fn backup_on_exit(&mut self) {
+        self.finish_backup();
+        if !self.auto_backup || !self.backup_stale || !self.canvas_has_content() {
+            return;
+        }
+        let name = self.backup_name();
+        match self.export_work().and_then(|w| backup::write(&name, &w)) {
+            Ok(path) => log::info!("終了時のバックアップ: {}", path.display()),
+            Err(e) => log::warn!("終了時のバックアップに失敗: {e}"),
+        }
+    }
+
+    /// 自動バックアップをキャンバスへ読み込む。作品名欄はバックアップ元の名前にするが、
+    /// 開いている作品にはしない(Ctrl+S は名前の確認から。保存済みの作品を黙って上書きしない)
+    pub(in crate::app) fn restore_backup(&mut self, info: &BackupInfo) {
+        let file = match backup::read(info) {
+            Ok(f) => f,
+            Err(e) => {
+                self.status_msg = Some(e);
+                return;
+            }
+        };
+        if !self.apply_work(file) {
+            return;
+        }
+        self.current_work = None;
+        if info.is_untitled() {
+            self.work_ui.store.name.clear();
+        } else {
+            self.work_ui.store.name = info.name.clone();
+        }
+        // 復元した絵はまだ作品として保存されていない(バックアップにはあるので取り直しはしない)
+        self.unsaved = true;
+        self.status_msg = Some(format!(
+            "バックアップから復元:「{}」({})",
+            info.name,
+            info.time_label()
+        ));
+    }
+
+    /// ウィンドウのタイトルに開いている作品名と未保存の印(*)を出す
+    fn update_window_title(&mut self, ctx: &egui::Context) {
+        let mark = if self.unsaved { " *" } else { "" };
+        let title = match &self.current_work {
+            Some(name) => format!("かさねいろ — {name}{mark}"),
+            None => format!("かさねいろ{mark}"),
+        };
+        if title != self.window_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
     }
 
     /// 現在の全状態を作品ファイルの形で GPU から読み戻す
@@ -1688,6 +1901,17 @@ impl PaintApp {
                 return;
             }
         };
+        if !self.apply_work(file) {
+            return;
+        }
+        // 作品名欄は読み込んだ作品にする(続きを描いてそのまま上書き保存できる)
+        self.work_ui.store.name = name.to_owned();
+        self.current_work = Some(name.to_owned());
+        self.status_msg = Some(format!("読込: {name}"));
+    }
+
+    /// 作品ファイルの中身でキャンバス全体を差し替える。失敗したらステータスに出して false
+    fn apply_work(&mut self, file: work::WorkFile) -> bool {
         // 保存時の仕様が現在と違えば、その仕様でキャンバスを作り直してから復元する
         // (テクスチャ寸法が一致しないと書き戻せない。仕様は decode で validate 済み)
         if file.canvas != self.canvas {
@@ -1723,7 +1947,7 @@ impl PaintApp {
         };
         if let Err(e) = result {
             self.status_msg = Some(e);
-            return;
+            return false;
         }
         // app 側の状態を復元。読込後は履歴を破棄する(退避テクスチャ・線画履歴は旧キャンバスのもの)
         self.params = file.params;
@@ -1739,11 +1963,10 @@ impl PaintApp {
         self.wet_cleared = false;
         self.stroke.end();
         self.painting = false;
-        // 作品名欄は読み込んだ作品にする(続きを描いてそのまま上書き保存できる)
-        self.work_ui.store.name = name.to_owned();
         // 絵が載ったので初回ガイドは出さない
         self.has_painted = true;
-        self.status_msg = Some(format!("読込: {name}"));
+        self.mark_saved();
+        true
     }
 
     /// 破棄すると失われる絵がキャンバスにあるか(作品読込の確認に使う)。
@@ -1829,6 +2052,7 @@ impl eframe::App for PaintApp {
     /// ウィンドウの閉じる以外の経路で終わったときも、解析用キャプチャの記録は残す
     fn on_exit(&mut self) {
         self.flush_capture();
+        self.backup_on_exit();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1842,6 +2066,9 @@ impl eframe::App for PaintApp {
 
         // M4.5d/M6: 統一 Undo/Redo(Ctrl+Z / Ctrl+Shift+Z)。線画・水彩の両方を振り分ける
         self.handle_undo_shortcuts(ui.ctx());
+        self.handle_save_shortcut(ui.ctx());
+        self.poll_backup(ui.ctx());
+        self.update_window_title(ui.ctx());
 
         // スポイト(I)・消す(E)の押しっぱなし一時切替(ペンタブレットのキー割当用)。
         // パネル描画前に self.tool / 待機フラグを確定させる

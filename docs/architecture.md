@@ -84,6 +84,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ pigment_store.rs    色単体(顔料1個)⇄ JSON(保存名 = 顔料名)
 │  ├─ mixpad_store.rs     混色皿の中身 ⇄ eframe の保存先の mixpad.bin
 │  ├─ work.rs             作品ファイル works/*.kasane の encode / decode
+│  ├─ backup.rs           自動バックアップ works/backup/*.kasane(1世代)の書き込み・検索・読込
 │  └─ assets.rs           基準ディレクトリ解決(base_dir)・配布ビルドの既定 JSON 書き出し・
 │                         保存名の正規化・アトミック書き込み・JSON ストア共通関数
 ├─ tests/
@@ -332,6 +333,7 @@ paint:
   - 湿レイヤーだけの読み戻し / 書き戻しは `export_wet` / `import_wet`(`import_state` も湿レイヤーはこれを通す。混色皿の保存が使う)
   - GPU ⇄ f32 配列は `export_state` / `import_state`([src/gpu/persist.rs](../src/gpu/persist.rs))。読み戻しは全テクスチャのコピーを1回の submit にまとめる。parity は保存せず、読込時に `current=0` へ正規化する
   - 線画の Undo 履歴は保存しない(読込直後の Undo と水彩の undo は効かない)。読み込んだ線画は、そのあとの線画の引き直しの起点として CPU にも持つ(空でないレイヤーだけ。A4 縦で1枚 約 35MB)
+- **自動バックアップ**(`works/backup/<作品名>.kasane`、[src/backup.rs](../src/backup.rs)): 作品ファイルと同じバイト列。`PaintApp::poll_backup` が毎フレーム条件(`backup_stale`・`backup::INTERVAL` の経過・ストローク中でない・ポインタを押していない)を見て、`export_work` で読み戻した `WorkFile` を別スレッドへ渡し、`backup::write` がエンコードしてアトミックに書いてから同じディレクトリの他の `.kasane` を消す。終了時(`on_exit`)は同期で書く。`backup::latest` は更新時刻がいちばん新しい1件を返し、復元は `backup::read` → `PaintApp::apply_work`(作品の読込と同じ差し替え)。eframe の保存先があるときだけ動く(`auto_backup`)
 - **混色皿**([src/mixpad_store.rs](../src/mixpad_store.rs)): `eframe::storage_dir(APP_ID)` の `mixpad.bin` に `MAGIC "KSM1"` + 1辺(u32 LE)+ f32 LE の湿レイヤー [水, 浮遊, 沈着]。`PaintApp` は eframe の保存先があるときだけ(`mixpad_persist`)、起動時に `import_wet` で戻し、`eframe::App::save` で `export_wet` して書く(アトミック書き込み)
 - **PNG 書き出し**(`snapshots/<日時>[_<プリセット名>].png`、`PaintApp::save_snapshot`): `export_image` で読み戻したレンダ格子そのまま(A4 縦は 2496×3528。切り抜かない)を `export::save_png` が書く。キャンバスの仕様が紙の判のある選択肢(A6 縦・A4 縦)に一致すれば pHYs に 1 メートルあたりの画素数(レンダ幅 ÷ 紙の横幅)を書き、正方形や選択肢にない仕様では書かない
 - **リプレイ動画**(`videos/*.mp4`、[src/video.rs](../src/video.rs)): 画面と同じ Device / Queue で別の `HeadlessCanvas` を作り、別スレッドで `Player` → `encode_frame` → `snapshot` を1フレームずつ回す。読み戻した RGBA8(幅×高さ)を ffmpeg(`-f rawvideo -pix_fmt rgba` → libx264 / yuv420p / crf 18)の stdin へ書く。再生が終わってから `TAIL_FRAMES`(2 秒)だけ入力なしで撮り続ける

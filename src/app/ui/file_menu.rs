@@ -3,6 +3,7 @@
 //! 破壊操作(新規キャンバス・全部消す・同名作品への上書き保存・描いた絵を破棄する作品読込)はモーダル内の明示ボタンで確認する。
 
 use crate::app::{FileModal, PaintApp};
+use crate::backup;
 use crate::preset;
 use crate::work;
 use eframe::egui;
@@ -24,6 +25,31 @@ impl PaintApp {
                 if ui.button("作品…").clicked() {
                     self.work_ui.store.list = work::list();
                     self.file_modal = Some(FileModal::Work);
+                }
+                // 上書き保存: 開いている作品へ確認なしで保存。まだ名前がなければ作品モーダルが開く
+                let save_hint = match &self.current_work {
+                    Some(name) => format!("作品「{name}」へ上書き保存"),
+                    None => "まだ名前がないので、作品の画面で名前を付けて保存".to_owned(),
+                };
+                if ui
+                    .add(egui::Button::new("上書き保存").shortcut_text("Ctrl+S"))
+                    .on_hover_text(save_hint)
+                    .clicked()
+                {
+                    self.save_current();
+                }
+                // 自動バックアップ(1世代)から戻す。残っているときだけ押せる
+                let found = backup::latest();
+                if ui
+                    .add_enabled(found.is_some(), egui::Button::new("バックアップから復元…"))
+                    .on_hover_text(format!(
+                        "描いている間 {} 分ごとと終了時に、保存していない絵を1つだけ自動で残しています",
+                        backup::INTERVAL.as_secs() / 60
+                    ))
+                    .clicked()
+                {
+                    self.backup_found = found;
+                    self.file_modal = Some(FileModal::BackupRestore);
                 }
                 // パレット(4色一式)・色ライブラリ(1色)はメイン機能なので左パネルに常時表示
                 // (palette.rs。旧モーダルは廃止)。メニューにはファイル操作だけを残す。
@@ -63,6 +89,7 @@ impl PaintApp {
             Some(FileModal::NewCanvas) => self.new_canvas_modal(ctx),
             Some(FileModal::Clear) => self.clear_modal(ctx),
             Some(FileModal::About) => self.about_modal(ctx),
+            Some(FileModal::BackupRestore) => self.backup_restore_modal(ctx),
             None => {}
         }
     }
@@ -80,7 +107,10 @@ impl PaintApp {
                     egui::TextEdit::singleline(&mut self.work_ui.store.name)
                         .hint_text("作品名")
                         .desired_width(200.0),
-                );
+                )
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "作品名")
+                });
                 let has_name = !self.work_ui.store.name.trim().is_empty();
                 if ui
                     .add_enabled(has_name, egui::Button::new("保存"))
@@ -140,7 +170,7 @@ impl PaintApp {
     }
 
     /// 作品を保存して結果を status_msg へ出す(成功時は一覧を更新)
-    fn save_work_with_status(&mut self, name: &str) {
+    pub(in crate::app) fn save_work_with_status(&mut self, name: &str) {
         self.status_msg = Some(match self.save_work(name) {
             Ok(path) => {
                 self.work_ui.store.list = work::list();
@@ -215,6 +245,56 @@ impl PaintApp {
                 self.file_modal = Some(FileModal::Work);
             }
             None => {}
+        }
+    }
+
+    /// 自動バックアップから復元する確認。いまのキャンバスは破棄される。[キャンセル]・背景クリック・
+    /// Esc は復元せず閉じる
+    fn backup_restore_modal(&mut self, ctx: &egui::Context) {
+        let Some(info) = self.backup_found.clone() else {
+            self.file_modal = None;
+            return;
+        };
+        let mut decided = None;
+        let response =
+            egui::Modal::new(egui::Id::new("file_modal_backup_restore")).show(ctx, |ui| {
+                ui.heading("バックアップから復元");
+                ui.label(format!(
+                    "「{}」の自動バックアップ({})があります。",
+                    info.name,
+                    info.time_label()
+                ));
+                ui.label(
+                    egui::RichText::new(
+                        "復元すると、いまのキャンバスは破棄されます。復元した絵は、\
+                         作品の画面で名前を確かめて保存してください",
+                    )
+                    .weak()
+                    .small(),
+                );
+                ui.horizontal(|ui| {
+                    let restore = if self.canvas_has_content() {
+                        ui.add(danger_button("破棄して復元する"))
+                    } else {
+                        ui.button("復元する")
+                    };
+                    if restore.clicked() {
+                        decided = Some(true);
+                    }
+                    if ui.button("キャンセル").clicked() {
+                        decided = Some(false);
+                    }
+                });
+            });
+        if response.should_close() && decided.is_none() {
+            decided = Some(false);
+        }
+        if let Some(ok) = decided {
+            self.backup_found = None;
+            self.file_modal = None;
+            if ok {
+                self.restore_backup(&info);
+            }
         }
     }
 

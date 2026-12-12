@@ -655,6 +655,8 @@ impl PaintApp {
         });
         if changed {
             canvas.sync_layers(&self.render_state.queue);
+            self.unsaved = true;
+            self.backup_stale = true;
         }
     }
 

@@ -200,6 +200,8 @@ impl PaintApp {
             }
             if changed {
                 canvas.sync_layers(&self.render_state.queue);
+                self.unsaved = true;
+                self.backup_stale = true;
             }
             if let Some(n) = merge {
                 match canvas.merge_into_base(&self.render_state.device, &self.render_state.queue, n)

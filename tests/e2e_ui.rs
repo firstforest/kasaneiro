@@ -1168,3 +1168,116 @@ fn line_select_rotates() {
 fn line_select_rotates_a6() {
     check_line_select_rotates(app_with_canvas(A6), "line-rotate-a6");
 }
+
+/// まだ名前を付けていない絵で Ctrl+S を押すと、名前を付けて保存する作品の画面が開く
+#[test]
+fn ctrl_s_opens_work_modal_for_untitled() {
+    let mut harness = app();
+    assert!(harness.query_by_label("保存済みの作品").is_none());
+    for pressed in [true, false] {
+        harness.event(egui::Event::Key {
+            key: egui::Key::S,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+    }
+    frames(&mut harness, 3);
+    assert!(
+        harness.query_by_label("保存済みの作品").is_some(),
+        "Ctrl+S で作品の画面が開かない"
+    );
+}
+
+/// 名前を付けて保存した後は、Ctrl+S が作品の画面を開かずにそのファイルへ上書き保存する。
+/// バックアップに置いた作品は、メニューの「バックアップから復元…」でキャンバスへ戻る
+#[test]
+fn ctrl_s_overwrites_and_backup_restores() {
+    let name = "e2e-ctrl-s";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("works")
+        .join(format!("{name}.kasane"));
+    let _ = std::fs::remove_file(&path);
+    let ctrl_s = |harness: &mut Harness<'_, PaintApp>| {
+        for pressed in [true, false] {
+            harness.event(egui::Event::Key {
+                key: egui::Key::S,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            });
+        }
+        frames(harness, 3);
+    };
+
+    let mut harness = app();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    ctrl_s(&mut harness);
+    let field = harness.get_by_label("作品名");
+    field.focus();
+    field.type_text(name);
+    frames(&mut harness, 2);
+    // 「保存」はパレットにもあるので、作品名欄と同じ行のものを押す
+    let row = harness.get_by_label("作品名").rect().center().y;
+    harness
+        .get_all_by_label("保存")
+        .min_by(|a, b| {
+            let d = |n: &egui_kittest::Node<'_>| (n.rect().center().y - row).abs();
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap()
+        .click();
+    frames(&mut harness, 3);
+    let first = std::fs::metadata(&path).expect("作品が保存されていない");
+    harness.key_press(egui::Key::Escape);
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("保存済みの作品").is_none());
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    mouse_drag(&mut harness, 0.3, 0.7, 0.3);
+    ctrl_s(&mut harness);
+    assert!(
+        harness.query_by_label("保存済みの作品").is_none(),
+        "保存済みの作品で Ctrl+S が作品の画面を開いた"
+    );
+    let second = std::fs::metadata(&path).unwrap();
+    assert!(
+        second.modified().unwrap() > first.modified().unwrap(),
+        "Ctrl+S で上書きされていない"
+    );
+
+    // 保存した作品をバックアップとして置き、全部消してからメニューで復元すると絵が戻る
+    let backup = path
+        .parent()
+        .unwrap()
+        .join("backup")
+        .join("e2e-restore.kasane");
+    std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&backup);
+    std::fs::copy(&path, &backup).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    harness.get_by_label("ファイル").click();
+    frames(&mut harness, 3);
+    harness.get_by_label("全部消す…").click();
+    frames(&mut harness, 3);
+    harness.get_by_label("はい、全部消す").click();
+    frames(&mut harness, 3);
+    let blank = canvas_color(&mut harness, "restore-blank", &[(0.5, 0.5)])[0];
+    assert!(lightness(blank) > 0.9, "全部消しても白くない: {blank:?}");
+    harness.get_by_label("ファイル").click();
+    frames(&mut harness, 3);
+    harness.get_by_label("バックアップから復元…").click();
+    frames(&mut harness, 3);
+    harness.get_by_label("破棄して復元する").click();
+    frames(&mut harness, 5);
+    std::fs::remove_file(&backup).unwrap();
+    let restored = canvas_color(&mut harness, "restore", &[(0.5, 0.5)])[0];
+    assert!(
+        hsv(restored).1 > 0.15,
+        "バックアップから絵が戻っていない: {restored:?}"
+    );
+}
