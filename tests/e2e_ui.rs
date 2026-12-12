@@ -1113,3 +1113,58 @@ fn line_select_moves_scales_and_undoes() {
 fn line_select_moves_scales_and_undoes_a6() {
     check_line_select_moves_scales_and_undoes(app_with_canvas(A6), "line-select-a6");
 }
+
+/// 線画の範囲選択の回転: 枠の上の丸いハンドルを枠の右まで回すと、横の線が縦になる。
+/// 確定した回転は元に戻す / やり直しで行き来できる
+fn check_line_select_rotates(mut harness: Harness<'_, PaintApp>, name: &str) {
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.3, 0.3), (0.5, 0.3)], 1.0);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 2);
+
+    // [縦になった線の上端寄り, 下端寄り, 横の線の左寄り, 右寄り, 紙]
+    let at = [
+        (0.4, 0.24),
+        (0.4, 0.36),
+        (0.32, 0.3),
+        (0.48, 0.3),
+        (0.9, 0.1),
+    ];
+    let mut shot = 0;
+    let mut ink = |h: &mut Harness<'_, PaintApp>| -> Vec<bool> {
+        shot += 1;
+        let c = canvas_color(h, &format!("{name}-{shot}"), &at);
+        let paper = luma(c[4]);
+        c[..4].iter().map(|&x| paper - luma(x) > 0.05).collect()
+    };
+    let flat = [false, false, true, true];
+    let upright = [true, true, false, false];
+    assert_eq!(ink(&mut harness), flat);
+
+    // 線を囲み、上辺の中点の 24px 上にある丸いハンドルを、枠の中心の真横まで回す(90°)
+    pen_path(&mut harness, &[(0.2, 0.2), (0.6, 0.4)], 1.0);
+    let knob = 0.2 - 24.0 / canvas_rect(&harness).height();
+    pen_path(&mut harness, &[(0.4, knob), (0.5, 0.22), (0.58, 0.3)], 1.0);
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), upright, "丸いハンドルで回っていない");
+
+    harness.key_press(egui::Key::Enter);
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), upright, "確定で絵が変わった");
+    for (label, expect) in [("元に戻す", flat), ("やり直し", upright)] {
+        harness.get_by_label(label).click();
+        frames(&mut harness, 2);
+        assert_eq!(ink(&mut harness), expect, "{label} で違う絵になった");
+    }
+}
+
+#[test]
+fn line_select_rotates() {
+    check_line_select_rotates(app(), "line-rotate");
+}
+
+#[test]
+fn line_select_rotates_a6() {
+    check_line_select_rotates(app_with_canvas(A6), "line-rotate-a6");
+}

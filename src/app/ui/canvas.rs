@@ -148,7 +148,7 @@ impl PaintApp {
             // F18: Ctrl+Alt+ドラッグでの半径調整中も同様に描かない
             match select_target {
                 // 範囲選択ツールは描かず、選択と変形だけを行う
-                Some(target) => self.line_select_input(target, &events, rect),
+                Some(target) => self.line_select_input(target, &events, rect, shift),
                 None => {
                     self.apply_pointer_events(&events, rect, &mut splats);
                     // 塗る筆を置いたまま動かないフレームでも、筆と紙の受け渡しを続ける(色水が流れ出続ける)

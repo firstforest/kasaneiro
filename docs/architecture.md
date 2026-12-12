@@ -50,7 +50,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ app/                egui UI
 │  │  ├─ mod.rs           PaintApp の状態・ライフサイクル・ツールパネルの振り分け・App::ui / save
 │  │  ├─ linehist.rs      線画の多段 Undo/Redo 履歴(RasterStroke / LineHistory / 再ラスタライズ)
-│  │  ├─ lineselect.rs    線画の範囲選択と変形(拡大縮小・移動)。選択の状態・ポインタ入力・枠の描画
+│  │  ├─ lineselect.rs    線画の範囲選択と変形(拡大縮小・移動・回転)。選択の状態・ポインタ入力・枠の描画
 │  │  └─ ui/              パネルごとに impl PaintApp を分割
 │  │     ├─ mod.rs        UI 状態(PresetUi / WorkUi / PaletteUi / ReplayUi)+ 共通部品 NamedStore
 │  │     ├─ tools.rs      乾燥ボタン・開発モード切替と、アクティブレイヤーごとのツールパネル
@@ -162,7 +162,7 @@ compute は種別ごとに5レイアウト(`ComputeLayout`)+ dried_cache:
 
 - **共通**(splat と流体パス。[common.wgsl](../assets/shaders/common.wgsl)): `0/1` 水 src/dst、`2/3` 浮遊 src/dst、`4/5` 沈着 src/dst、`6` SimParams、`7` splat storage、`8` 紙(r = 紙ハイト、g, b = 混ざりムラの場)、`9` 顔料個性、`10` 清書ペンの線画(レンダ格子。透水率。読むのは velocity / diffuse だけで、`line_block > 0` のとき `line_coverage` で読む)、`11` アクティブタイルの状態(splat / velocity / relax / flowout / advect / diffuse / transfer が読む。fastdry / rewet は宣言せず全面計算)、`12` 筆の中身、`13` 吸い込みの集計(splat / brush だけが宣言する)
 - **bake**: 共通の `0..6, 8` + `9` = 乾燥レイヤーの書き込みスライス(splat なし)
-- **raster**(linesplat.wgsl): `0` 対象の線画テクスチャ(read_write r32float、レンダ格子)、`1` SimParams、`2` splat storage(ヘッダの `line_origin` が dispatch 原点)、`3` 紙ハイト(シミュ格子)、`4` 線画の複製(`pen_base`、レンダ格子)。描画先は bind group の差し替えで選ぶ(パイプラインは1本。複製はどの描画先の bind group にも入り、linesplat.wgsl ではペンだけが読む)。linexform.wgsl も同じ bind group を使い、`2` の先頭 48 バイトを `LineTransformHeader`(src / dst の矩形と dispatch 原点)として読み、`4` を変形の元の絵として読む
+- **raster**(linesplat.wgsl): `0` 対象の線画テクスチャ(read_write r32float、レンダ格子)、`1` SimParams、`2` splat storage(ヘッダの `line_origin` が dispatch 原点)、`3` 紙ハイト(シミュ格子)、`4` 線画の複製(`pen_base`、レンダ格子)。描画先は bind group の差し替えで選ぶ(パイプラインは1本。複製はどの描画先の bind group にも入り、linesplat.wgsl ではペンだけが読む)。linexform.wgsl も同じ bind group を使い、`2` の先頭 48 バイトを `LineTransformHeader`(src / dst の矩形・dispatch 原点・回転角の cos / sin)として読み、`4` を変形の元の絵として読む
 - **tilescan**: `0` 水・`2` 浮遊顔料(read。`current` の値ごとの bind group)、`3` SimParams、`4` splat storage、`5` raw_active(write)
 - **tiledilate**: `0` raw_active(read)、`1` active(write)、`2` SimParams(common.wgsl が参照するため束ねるだけ)、`3` tile_dirty(read_write)
 - **dried_cache**(display.wgsl の `dried_cache_main`): `3` SimParams、`4` 顔料 latent、`6` 乾燥レイヤー array(シミュ格子)、`7` LayerUniform、`14` 合成キャッシュ(write-only storage、rgba16float、レンダ格子)、`15` 下地(2d array、レンダ格子)
@@ -249,7 +249,7 @@ paint:
 | fastdry.wgsl | 浮遊 → 沈着に落として水と流れをゼロに(焼き込まない) |
 | rewet.wgsl | 全面マスク=1+rewet_water(沈着は既存の脱着で再浮遊) |
 | linesplat.wgsl | ラスタ線画。鉛筆 / ペン / ハイライトを対象テクスチャへ直描き(line_mode で見た目を分岐、line_eraser で減算。半径は line_mode と line_eraser でレイヤーごとの描く太さ / 消しゴムの太さを選ぶ = `SimParams::line_radius` と同じ対応) |
-| linexform.wgsl | 線画の範囲の変形。`pen_base` の複製を読み、矩形 src の中を切り取って、矩形 dst の中へ引き伸ばして重ねた絵を対象テクスチャへ書く(元からあった線とは max。縮小は dst の1画素が覆う src の範囲を最大 8×8 サンプルで平均) |
+| linexform.wgsl | 線画の範囲の変形。`pen_base` の複製を読み、矩形 src の中を切り取って、矩形 dst をその中心まわりに回した中へ引き伸ばして重ねた絵を対象テクスチャへ書く(元からあった線とは max。縮小は dst の1画素が覆う src の範囲を最大 8×8 サンプルで平均) |
 | tilescan.wgsl | アクティブタイル第1段。タイルごとに濡れとブラシ近傍を走査して raw_active を書く |
 | tiledilate.wgsl | アクティブタイル第2段。raw_active を3×3で膨張し、dirty と合わせて active を確定 |
 | display.wgsl | 表示: 湿レイヤーの濃度に縁のアンチエイリアス(`wet_conc_aa`)→ 層内発色 → レイヤー合成 → 線画合成 → sRGB。デバッグ表示の分岐もここ。縁の再構成は湿レイヤー・乾燥スライス共通の `aa_bilinear`(4×4 テクセルのブロックから、補間する4点それぞれに `edge_aa_conc` を掛けてバイリニア補間。ブロックの「色がある」が揃っていれば素のバイリニア)で、読み込みだけを湿レイヤー用(浮遊+沈着の和)と乾燥スライス用(`dried_conc_aa`。端数 0 = 比 1 では 3×3 だけ読む)に分ける。乾燥レイヤーの合成は compute 入口 `dried_cache_main` がレンダ画素ごとにキャッシュへ焼く(色の関数を共有するため同じファイル) |
@@ -285,7 +285,7 @@ paint:
 - **合成**: display.wgsl で色を合成した後、`apply_lines()` が線画をシミュ座標 × `RENDER_SCALE` でバイリニアに読み、鉛筆(グレー)→ ペン(濃色)→ ハイライト(白)の順にアルファ合成。`show_pencil` / `show_pen` / `show_highlight` で非表示にできる
 - **透水率**: 清書ペン濃度から `perm = 1 − line_block×ペン濃度` を出し、velocity(速度場・にじみ拡張)と diffuse(隣接流束)に掛ける。ペン濃度はシミュのテクセルの足跡 `[ip, ip+1) × RENDER_SCALE` の面積平均(common.wgsl の `line_coverage`)。`line_block=0` で境界なし(線画を読まない)
 - **多段 Undo/Redo**([src/app/linehist.rs](../src/app/linehist.rs)): ストローク単位で生ポインタ点+実効 SimParams を `LineHistory` に持つ。Undo = 対象テクスチャを履歴の起点の絵へ戻してから残りを引き直す / Redo = 取り消し分を再適用(Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)。起点の絵は作品を読み込んだ直後の線画(`LineHistory::reset_with_base` が CPU に持つ。空のレイヤーは持たない)で、`write_line` で書き戻す。読み込んでいなければ `clear_line` でゼロにする。レイヤーのクリアと範囲の変形も点のない1件(`RasterStroke::op` = `LineOp::Clear` / `LineOp::Transform`)として同じ列に積み、引き直しはその target の最後のクリアより後だけを使う(`live_strokes`。クリアを挟めばゼロから)。線は `rasterize_line`、変形は `transform_line` で順に適用し直す。`rasterize_line` は連続する splat を 256 個ずつの塊に分けて塊ごとに足跡の範囲だけ dispatch する。塊ごとの [ヘッダ + splat] を1本のアップロード用バッファに並べ、dispatch の直前に splat バッファへコピーするので、1ストロークが1回の submit
-- **範囲の変形**([src/app/lineselect.rs](../src/app/lineselect.rs)): 選択ツール(`Tool::Select`)は splat を出さず、矩形 `src`(選んだ範囲)と `dst`(中身の行き先)をシミュのテクセル座標で持つ(`LineTransform`)。行き先が最初に動いたとき `snapshot_line_base` で対象の層を `pen_base` へ複製し、以後は行き先が変わるたびに `apply_line_transform` が複製を対象へ写してから linexform.wgsl を src と dst を覆う範囲だけ回す(元の絵は複製に残るので、何度掛け直しても結果は行き先だけで決まる)。確定は `LineHistory::push_transform`(テクスチャはプレビューのまま)、取り消しは `restore_line_base`。画素座標への換算は `LineTransform::pixel_rects`: src を画素の境界に丸め、dst は丸めた src を同じ写像で写し、大きさを変えない移動は移動量も画素の整数にする(動かさない変形は元の絵と一致し、移動は補間を通らない)。枠とハンドルは `texel_to_screen`(`screen_to_texel` の逆)で画面へ写して egui で描く
+- **範囲の変形**([src/app/lineselect.rs](../src/app/lineselect.rs)): 選択ツール(`Tool::Select`)は splat を出さず、矩形 `src`(選んだ範囲)・`dst`(中身の行き先。回す前の矩形)と、`dst` の中心まわりの回転角 `angle` をシミュのテクセル座標で持つ(`LineTransform`)。四隅のハンドルは回した枠の中で対角の隅を止めて `dst` の大きさを変え、丸いハンドルは中心から見たポインタの向きで `angle` を決める。行き先が最初に動いたとき `snapshot_line_base` で対象の層を `pen_base` へ複製し、以後は行き先が変わるたびに `apply_line_transform` が複製を対象へ写してから linexform.wgsl を src と、回した dst を覆う範囲だけ回す(元の絵は複製に残るので、何度掛け直しても結果は行き先だけで決まる)。確定は `LineHistory::push_transform`(テクスチャはプレビューのまま)、取り消しは `restore_line_base`。画素座標への換算は `LineTransform::pixel_rects`: src を画素の境界に丸め、dst は丸めた src を同じ写像で写し、大きさを変えない移動は移動量も画素の整数にする(動かさない変形は元の絵と一致し、回さない移動は補間を通らない)。linexform.wgsl は画素ごとに回転を戻して、回す前の dst の中での位置から src を引く。枠とハンドルは `texel_to_screen`(`screen_to_texel` の逆)で画面へ写して egui で描く
 - **記録との関係**: ストローク記録は流体ツールだけが対象(`line_target` が Some の間は recorder をスキップ)
 
 ## 8. アクティブタイル

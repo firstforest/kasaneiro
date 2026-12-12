@@ -1648,8 +1648,12 @@ fn line_transform_moves_and_scales_selection() {
         assert!(src_ink > 100.0, "{spec:?} 選ぶ線が描けていない: {src_ink}");
 
         // 動かさない変形は元の絵と一致する
-        c.transform_line(target, &LineTransform { src, dst: src })
-            .unwrap();
+        let same = LineTransform {
+            src,
+            dst: src,
+            angle: 0.0,
+        };
+        c.transform_line(target, &same).unwrap();
         assert_eq!(
             max_diff(&before, &c.read_line(target).unwrap()),
             0.0,
@@ -1660,6 +1664,7 @@ fn line_transform_moves_and_scales_selection() {
         let moved = LineTransform {
             src,
             dst: [40.0, 180.0, 200.0, 220.0],
+            angle: 0.0,
         };
         c.transform_line(target, &moved).unwrap();
         let after = c.read_line(target).unwrap();
@@ -1682,6 +1687,7 @@ fn line_transform_moves_and_scales_selection() {
         let shrunk = LineTransform {
             src: [40.0, 180.0, 200.0, 220.0],
             dst: [40.0, 180.0, 120.0, 200.0],
+            angle: 0.0,
         };
         c.transform_line(target, &shrunk).unwrap();
         let after = c.read_line(target).unwrap();
@@ -1700,6 +1706,7 @@ fn line_transform_moves_and_scales_selection() {
         let onto = LineTransform {
             src: [40.0, 180.0, 120.0, 200.0],
             dst: [40.0, 290.0, 120.0, 310.0],
+            angle: 0.0,
         };
         let kept_before = ink_in(&after, spec, [40, 280, 200, 320]);
         c.transform_line(target, &onto).unwrap();
@@ -1708,6 +1715,54 @@ fn line_transform_moves_and_scales_selection() {
         assert!(
             kept >= kept_before,
             "{spec:?} 重ねた先の線が減った: {kept_before} → {kept}"
+        );
+    }
+}
+
+/// 線画の範囲の回転: その場で 90° 回すと、横の線が枠の中心を通る縦の線になり、インクの量は変わらない。
+/// 範囲の外の線は動かない。比 1 と 1.5 で
+#[test]
+fn line_transform_rotates_selection() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        let pencil = line_params(&c.params, LineTarget::Pencil);
+        let target = LineTarget::Pencil;
+        c.line_stroke(
+            target,
+            &pencil,
+            &line_splats(&pencil, &[[60.0, 100.0], [180.0, 100.0]], 1.0),
+        );
+        c.line_stroke(
+            target,
+            &pencil,
+            &line_splats(&pencil, &[[60.0, 300.0], [180.0, 300.0]], 1.0),
+        );
+        let before = c.read_line(target).unwrap();
+        // 中心 (120, 100) の範囲。線は中心を通る
+        let src = [40.0, 60.0, 200.0, 140.0];
+        let src_ink = ink_in(&before, spec, [40, 60, 200, 140]);
+        let outside = ink_in(&before, spec, [40, 280, 200, 320]);
+        let turned = LineTransform {
+            src,
+            dst: src,
+            angle: std::f32::consts::FRAC_PI_2,
+        };
+        c.transform_line(target, &turned).unwrap();
+        let after = c.read_line(target).unwrap();
+        let vertical = ink_in(&after, spec, [105, 30, 135, 170]);
+        assert!(
+            (vertical / src_ink - 1.0).abs() < 0.02,
+            "{spec:?} 回した線のインクの量: {src_ink} → {vertical}"
+        );
+        assert_eq!(
+            ink_in(&after, spec, [40, 60, 100, 140]) + ink_in(&after, spec, [140, 60, 200, 140]),
+            0.0,
+            "{spec:?} 横の線が残っている"
+        );
+        assert_eq!(
+            ink_in(&after, spec, [40, 280, 200, 320]),
+            outside,
+            "{spec:?} 範囲の外の線が変わった"
         );
     }
 }
@@ -1725,6 +1780,7 @@ fn line_transform_preview_and_redraw_match() {
     let last = LineTransform {
         src: [40.0, 80.0, 200.0, 160.0],
         dst: [90.0, 200.0, 330.0, 320.0],
+        angle: 0.4,
     };
     let steps = [
         LineTransform {

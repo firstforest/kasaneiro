@@ -260,6 +260,7 @@ mod tests {
         let t = LineTransform {
             src: [0.0, 0.0, 10.0, 10.0],
             dst: [5.0, 5.0, 10.0, 10.0],
+            angle: 0.0,
         };
         let mut h = LineHistory::default();
         h.push_transform(LineTarget::Pen, t);

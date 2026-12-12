@@ -451,7 +451,7 @@ impl PaintApp {
             selecting = false;
         }
         ui.toggle_value(&mut selecting, "範囲選択").on_hover_text(
-            "ドラッグで囲んだ範囲の線を、四隅で拡大縮小・内側のドラッグで移動します(このレイヤーだけ)",
+            "ドラッグで囲んだ範囲の線を、四隅で拡大縮小・丸いつまみで回転・内側のドラッグで移動します(このレイヤーだけ)",
         );
         self.tool = if selecting {
             Tool::Select { kind }
@@ -482,7 +482,7 @@ impl PaintApp {
     fn line_select_controls(&mut self, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(
-                "ドラッグで範囲を囲む → 四隅で拡大縮小 / 内側で移動。\nEnter か範囲の外を押すと確定、Esc で取り消し",
+                "ドラッグで範囲を囲む → 四隅で拡大縮小 / 丸いつまみで回転(Shift で 15° 刻み)/ 内側で移動。\nEnter か範囲の外を押すと確定、Esc で取り消し",
             )
             .weak(),
         );
