@@ -46,11 +46,8 @@ impl GpuCanvas {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("work_readback_encoder"),
         });
-        let cur = self.current;
         let wet: Vec<wgpu::Buffer> = (0..TEX_KINDS)
-            .map(|kind| {
-                self.copy_texture(device, &mut encoder, &self.textures[kind][cur], 0, RGBA32)
-            })
+            .map(|kind| self.copy_texture(device, &mut encoder, self.live_texture(kind), 0, RGBA32))
             .collect();
         // 乾燥レイヤーはスロット 0..len を焼き込み順(= slot 昇順)に読む。
         // bake は slot = layers.len() で採番し解放しないので使用スロットは常に連続 0..len
@@ -181,15 +178,7 @@ impl GpuCanvas {
             label: Some("wet_readback_encoder"),
         });
         let buffers: Vec<wgpu::Buffer> = (0..TEX_KINDS)
-            .map(|kind| {
-                self.copy_texture(
-                    device,
-                    &mut encoder,
-                    &self.textures[kind][self.current],
-                    0,
-                    RGBA32,
-                )
-            })
+            .map(|kind| self.copy_texture(device, &mut encoder, self.live_texture(kind), 0, RGBA32))
             .collect();
         queue.submit([encoder.finish()]);
         let all: Vec<&wgpu::Buffer> = buffers.iter().collect();

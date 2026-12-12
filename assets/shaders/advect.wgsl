@@ -3,7 +3,7 @@
 // Stam の安定流体法)に MacCormack の誤差補正を advect_sharp の割合で掛ける。
 // バイリニア補間は毎ステップ少しずつぼかすので、補正なしでは流れが作った筋が数十ステップで溶ける。
 // 浮遊顔料は水と同じ速度場・同じバックトレースで運ぶ。
-// 沈着顔料は紙に固定なので移流しない(素通し)。
+// 沈着顔料は紙に固定なので移流しない(書くのは水と浮遊顔料。沈着顔料は dst に書かず、反転もしない)。
 // 【差し替えポイント】移流スキームを変える(風上差分など)場合はこのファイルだけ書き換える。
 // 先頭に common.wgsl が連結される。
 
@@ -11,8 +11,6 @@
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(2) var src_susp: texture_2d<f32>;
 @group(0) @binding(3) var dst_susp: texture_storage_2d<rgba32float, write>;
-@group(0) @binding(4) var src_dep: texture_2d<f32>;
-@group(0) @binding(5) var dst_dep: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(6) var<uniform> params: SimParams;
 @group(0) @binding(7) var<storage, read> splat_buf: SplatBuffer;
 // アクティブタイル(M6): タイルの状態(TILE_COLD / TILE_COPY / TILE_ACTIVE。tiledilate.wgsl 参照)
@@ -81,7 +79,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    // アクティブタイル(M6): 計算しないタイルは、2枚が食い違いうる(COPY)ときだけ 3 テクスチャを
+    // アクティブタイル: 計算しないタイルは、2枚が食い違いうる(COPY)ときだけこのパスが書くテクスチャを
     // 素通しでコピーして揃え、一致している(COLD)ときは何も書かずに return
     let tile = tile_active[tile_index_of(gid.xy)];
     if (tile != TILE_ACTIVE) {
@@ -89,15 +87,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             let cp = vec2i(gid.xy);
             textureStore(dst_water, cp, textureLoad(src_water, cp, 0));
             textureStore(dst_susp, cp, textureLoad(src_susp, cp, 0));
-            textureStore(dst_dep, cp, textureLoad(src_dep, cp, 0));
         }
         return;
     }
     let ip = vec2i(gid.xy);
     let cell = textureLoad(src_water, ip, 0);
-
-    // 沈着顔料は移流しない(素通し。ping-pong のため必ず書く)
-    textureStore(dst_dep, ip, textureLoad(src_dep, ip, 0));
 
     // 乾いたセルは素通し(wet-area mask)。濡れたセルのバックトレースは乾いたタップを使わない(bilinear_wet)
     if (!is_wet(cell)) {

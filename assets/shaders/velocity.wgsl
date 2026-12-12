@@ -3,15 +3,12 @@
 // 紙ハイト(M1d)はここで2箇所に効く:
 //   ①水面 = 水深 + paper_amp × 高さ → 水が紙の谷へ流れ、紙目に沿ったストリークが出る
 //   ②にじみ拡張(wet_expand)を紙目で変調 → 濡れ前線が谷を選んで進み、縁が不規則になる
-// 顔料テクスチャはこのパスでは変更しない(素通しで dst へコピー)。
+// 書くのは水テクスチャだけ(顔料テクスチャは dst に書かず、反転もしない)。
 // 先頭に common.wgsl が連結される。
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
-@group(0) @binding(2) var src_susp: texture_2d<f32>;
-@group(0) @binding(3) var dst_susp: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(4) var src_dep: texture_2d<f32>;
-@group(0) @binding(5) var dst_dep: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(6) var<uniform> params: SimParams;
 @group(0) @binding(7) var<storage, read> splat_buf: SplatBuffer;
 @group(0) @binding(8) var paper_tex: texture_2d<f32>;
@@ -33,15 +30,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    // アクティブタイル(M6): 計算しないタイルは、2枚が食い違いうる(COPY)ときだけ 3 テクスチャを
+    // アクティブタイル: 計算しないタイルは、2枚が食い違いうる(COPY)ときだけこのパスが書くテクスチャを
     // 素通しでコピーして揃え、一致している(COLD)ときは何も書かずに return
     let tile = tile_active[tile_index_of(gid.xy)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
             let cp = vec2i(gid.xy);
             textureStore(dst_water, cp, textureLoad(src_water, cp, 0));
-            textureStore(dst_susp, cp, textureLoad(src_susp, cp, 0));
-            textureStore(dst_dep, cp, textureLoad(src_dep, cp, 0));
         }
         return;
     }
@@ -52,10 +47,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (params.line_block > 0.0) {
         perm = clamp(1.0 - params.line_block * line_coverage(pen_line_tex, ip), 0.0, 1.0);
     }
-
-    // 顔料は素通し(ping-pong のため必ず書く)
-    textureStore(dst_susp, ip, textureLoad(src_susp, ip, 0));
-    textureStore(dst_dep, ip, textureLoad(src_dep, ip, 0));
 
     // 乾いたセルは水が動かない(wet-area mask)。速度ゼロで素通し。
     // にじみ拡張(wet_expand > 0): 濡れた隣の水量に比例してマスク値を蓄積し、

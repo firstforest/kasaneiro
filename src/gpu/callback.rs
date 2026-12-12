@@ -5,7 +5,9 @@
 //! compute を積む本体は [`GpuCanvas::encode_frame`] で、headless 駆動(e2e)も同じ経路を通る。
 //! パス実行順(encode_frame 内)はシミュレーションの心臓部で、ここがその正典。
 
-use super::{GpuCanvas, LineTarget, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, MixCanvas, ViewUniform};
+use super::{
+    GpuCanvas, LineTarget, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, MixCanvas, ViewUniform, wet_writes,
+};
 use eframe::egui_wgpu::{self, wgpu};
 use paint_core::load::{BrushFrame, MAX_BRUSH_CHUNKS};
 use paint_core::sim::{MAX_SPLATS, SimParams, Splat, SplatHeader};
@@ -151,7 +153,7 @@ impl GpuCanvas {
             // 覆う範囲だけ直描きする。
             // 流体パスが清書ペンの線を sampled で読む(M4.5b の透水率)ため、同一 compute パスに
             // 混ぜると同じテクスチャが read_write と sampled を兼ねて使用範囲が衝突する。別パスに分ける。
-            // ブラシ入力は一時停止中でも反映する(ping-pong しないので current は反転しない)。
+            // ブラシ入力は一時停止中でも反映する(湿レイヤーを書かないので current は反転しない)。
             if let Some(target) = frame.line_target
                 && let Some(range) = line_range
             {
@@ -166,8 +168,9 @@ impl GpuCanvas {
 
             let bind_groups = &canvas.compute_bind_groups;
             // ping-pong するパスが1つもないフレーム(一時停止中で筆も流体へ流さない)は
-            // タイル判定ごと積まない。tiledilate の dirty 更新は「このフレームに少なくとも1パス進む」
-            // ことを前提にしているため(tiledilate.wgsl)。active は前フレームの値が残る
+            // タイル判定ごと積まない。tiledilate の dirty 更新は「このフレームに湿レイヤーを3枚とも書く
+            // パス(splat か transfer)が進む」ことを前提にしているため(tiledilate.wgsl)。
+            // active は前フレームの値が残る
             if !run_splat && frame.sim_steps == 0 {
                 canvas.brush.encode_readback(encoder);
                 return false;
@@ -190,12 +193,13 @@ impl GpuCanvas {
             pass.set_bind_group(0, &canvas.tiledilate_bind_group, &[]);
             pass.dispatch_workgroups(tx, ty, 1);
 
-            // 1 dispatch = current を読み、もう片方へ書き、反転(ping-pong)
-            let mut run = |pass: &mut wgpu::ComputePass, pipeline: &wgpu::ComputePipeline| {
-                pass.set_pipeline(pipeline);
+            // 1 dispatch = 3枚の最新の面を読み、そのパスが書くテクスチャだけもう片方の面へ書いて
+            // 反転する(ping-pong はテクスチャごと)
+            let mut run = |pass: &mut wgpu::ComputePass, shader: &str| {
+                pass.set_pipeline(pipelines.compute(shader));
                 pass.set_bind_group(0, &bind_groups[current], &[]);
                 pass.dispatch_workgroups(wx, wy, 1);
-                current ^= 1;
+                current ^= wet_writes(shader);
             };
 
             // 流体ツールのときだけ splat を流す(ラスタツールは上の line_pass で処理済み)
@@ -217,9 +221,9 @@ impl GpuCanvas {
                             timestamp_writes: None,
                         });
                     }
-                    run(&mut pass, pipelines.compute("splat.wgsl"));
+                    run(&mut pass, "splat.wgsl");
                     // 塗る筆: 受け渡しの集計を穂先へ反映し、腹から補充する。テクスチャは読み書き
-                    // しない(ping-pong しない)ので、筆のバッファが同じならどちらの bind group でもよい
+                    // しない(ping-pong しない)ので、筆のバッファが同じならどの bind group でもよい
                     if paint {
                         pass.set_pipeline(pipelines.compute("brush.wgsl"));
                         pass.set_bind_group(0, &bind_groups[0], &[]);
@@ -233,19 +237,19 @@ impl GpuCanvas {
             let relax_iters = frame.params.relax_iters.clamp(1, MAX_RELAX_ITERS);
             let diffuse_iters = frame.params.diffuse_iters.min(MAX_DIFFUSE_ITERS);
             for _ in 0..frame.sim_steps {
-                run(&mut pass, pipelines.compute("velocity.wgsl"));
+                run(&mut pass, "velocity.wgsl");
                 for _ in 0..relax_iters {
-                    run(&mut pass, pipelines.compute("relax.wgsl"));
+                    run(&mut pass, "relax.wgsl");
                 }
                 // エッジダークニング(M1d)。η=0 ならぼかしの読み出しごと省略
                 if frame.params.edge_eta > 0.0 {
-                    run(&mut pass, pipelines.compute("flowout.wgsl"));
+                    run(&mut pass, "flowout.wgsl");
                 }
-                run(&mut pass, pipelines.compute("advect.wgsl"));
+                run(&mut pass, "advect.wgsl");
                 for _ in 0..diffuse_iters {
-                    run(&mut pass, pipelines.compute("diffuse.wgsl"));
+                    run(&mut pass, "diffuse.wgsl");
                 }
-                run(&mut pass, pipelines.compute("transfer.wgsl"));
+                run(&mut pass, "transfer.wgsl");
             }
         }
         canvas.current = current;

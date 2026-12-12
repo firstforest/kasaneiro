@@ -2,7 +2,7 @@
 
 実装の構造のリファレンス(モジュール・GPU リソース・パス順序・シェーダー・データの流れ)。**「どうなっているか」の正典**で、「なぜそうしたか」は [design.md](design.md)、要件は [requirements.md](requirements.md)、パラメータの意味は [parameters.md](parameters.md)、現在地は [status.md](status.md) を参照。
 
-最終更新: 2026-11-01
+最終更新: 2026-12-07
 
 ## 1. 技術スタック
 
@@ -137,7 +137,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 | 清書ペンの下地 | r32float × 1(`pen_base`)、レンダ格子 | ペンのストロークを描き始めたときのペン層の複製。保存しない。§7 |
 | 湿レイヤー退避 | rgba32float × 3(水・浮遊・沈着、COPY のみ) | 水彩ストローク開始時に `current` の3枚を GPU 間コピーで退避し、水彩の undo で書き戻す。最新1本ぶん |
 
-- **ping-pong は水・浮遊・沈着の3テクスチャまとめて単一の `current`**。各 compute パスは3枚の src を読み、3枚の dst を書いて(変更しない分は素通し)反転する。書くのは計算するタイルと2枚が食い違いうるタイルだけ(§8)。線画テクスチャは `current` に依存しない
+- **ping-pong の反転は水・浮遊・沈着のテクスチャごと**。`GpuCanvas.current` が3枚それぞれの最新の面を1ビットずつ持ち(bit 0 = 水 / 1 = 浮遊 / 2 = 沈着)、各 compute パスは3枚の最新の面を読んで、自分が変えるテクスチャだけをもう片方の面へ書き、その分だけ反転する。書くテクスチャは `COMPUTE_SHADERS` の3列目: splat / transfer / bake / fastdry / rewet = 3枚、advect / diffuse = 水+浮遊、velocity / relax / flowout = 水。compute・display・tilescan の bind group は `current` の値ごとに 8 個。書くのは計算するタイルと2枚が食い違いうるタイルだけ(§8)。線画テクスチャは `current` に依存しない
 - 乾燥レイヤー array・線画3枚・下地・顔料 latent uniform には作品保存のために `COPY_SRC` / `COPY_DST` を付ける(乾燥レイヤー array はスロットの詰め直し、合成キャッシュは下地への書き写しにも使う)。`copy_texture_to_buffer` に実体が要るので、乾燥レイヤーはスライスビューとは別に実体テクスチャを `dried_texture` として持つ
 
 ### 3.3 バッファ
@@ -162,7 +162,7 @@ compute は種別ごとに5レイアウト(`ComputeLayout`)+ dried_cache:
 - **共通**(splat と流体パス。[common.wgsl](../assets/shaders/common.wgsl)): `0/1` 水 src/dst、`2/3` 浮遊 src/dst、`4/5` 沈着 src/dst、`6` SimParams、`7` splat storage、`8` 紙(r = 紙ハイト、g, b = 混ざりムラの場)、`9` 顔料個性、`10` 清書ペンの線画(レンダ格子。透水率。読むのは velocity / diffuse だけで、`line_block > 0` のとき `line_coverage` で読む)、`11` アクティブタイルの状態(splat / velocity / relax / flowout / advect / diffuse / transfer が読む。fastdry / rewet は宣言せず全面計算)、`12` 筆の中身、`13` 吸い込みの集計(splat / brush だけが宣言する)
 - **bake**: 共通の `0..6, 8` + `9` = 乾燥レイヤーの書き込みスライス(splat なし)
 - **raster**(linesplat.wgsl): `0` 対象の線画テクスチャ(read_write r32float、レンダ格子)、`1` SimParams、`2` splat storage(ヘッダの `line_origin` が dispatch 原点)、`3` 紙ハイト(シミュ格子)、`4` 清書ペンの下地(`pen_base`、レンダ格子)。描画先は bind group の差し替えで選ぶ(パイプラインは1本。下地はどの描画先の bind group にも入り、ペンだけが読む)
-- **tilescan**: `0` 水・`2` 浮遊顔料(read。parity 別 bind group)、`3` SimParams、`4` splat storage、`5` raw_active(write)
+- **tilescan**: `0` 水・`2` 浮遊顔料(read。`current` の値ごとの bind group)、`3` SimParams、`4` splat storage、`5` raw_active(write)
 - **tiledilate**: `0` raw_active(read)、`1` active(write)、`2` SimParams(common.wgsl が参照するため束ねるだけ)、`3` tile_dirty(read_write)
 - **dried_cache**(display.wgsl の `dried_cache_main`): `3` SimParams、`4` 顔料 latent、`6` 乾燥レイヤー array(シミュ格子)、`7` LayerUniform、`14` 合成キャッシュ(write-only storage、rgba16float、レンダ格子)、`15` 下地(2d array、レンダ格子)
 
@@ -193,7 +193,8 @@ display: `0/1/2` 水 / 浮遊 / 沈着、`3` SimParams、`4` 顔料 latent、`5`
 egui-wgpu の `CallbackTrait`(`gpu/callback.rs` の `CanvasCallback`)で駆動する。compute は `GpuCanvas::encode_frame` に集約してあり、prepare と headless 駆動(e2e)が同じ経路を通る:
 
 ```
-app(毎フレームの頭に1回 advance_clock): SimClock がフレームの経過時間を 1/60 秒の刻み数(最大4)に変える。
+app(毎フレームの頭に1回 advance_clock): SimClock がフレームの経過時間を 1/60 秒の刻み数(最大4。
+  シミュが重くて追いつけない間は上限を下げ、時間の進みを遅らせる)に変える。
   記録・再生は刻みごとに進め、sim_steps = 刻み数 × 速度倍率(一時停止中は 0、1ステップなら 1)。
   本体と混色皿は同じ sim_steps で進む。右パネルの混色皿の MixCallback が本体の CanvasCallback より先に積まれる
 prepare(毎フレーム)= encode_frame:
@@ -238,7 +239,7 @@ paint:
 | splat.wgsl | ブラシ入力。tool(描画 / リフト / 消去 / 吸い取り)で分岐。描画は穂先と紙が濡れ具合の差で水を受け渡す(穂先の濡れ具合 = 穂先の水 × `Splat.scale`(置く時点の残りの予測)、紙の濡れ具合 = 水位 ÷ (`brush_water` × `SAT_RATIO`))。出るときは穂先の濃さ、入るときは紙の浮遊顔料の濃さで顔料も動く。濡れた紙では水の向きに依らず、穂先の色水が濃い分だけ顔料が接触でも移る(`brush_contact` × min(穂先, 紙の濡れ具合))。受け渡した量を集計へ atomic で足す。出た水は筆の速度(`brush_velocity` × 穂先の濡れ具合 × 進行方向)を持ち、紙の水と運動量で混ぜる。置いたままの splat(`feed`)は初速なし・溶かし戻し弱め |
 | brush.wgsl | 塗る筆の中身の更新(1スレッド)。受け渡しの集計を穂先の容量で割って穂先に足し引き → 腹が穂先より濡れていれば `brush_dt` / `brush_refill_time` で腹から穂先へ補充(一方向、顔料は腹の濃さ)。室の容量は「満タンの室だけで乾いた紙をこの長さ塗ると半分」の長さ(`brush_tip` / `brush_hold` × (`brush_radius` ÷ `BRUSH_REF_RADIUS`)^`brush_size_hold`)から。集計は 0 に戻す |
 | velocity.wgsl | 速度更新(水面勾配 = 水深 + paper_amp×紙ハイト → 加速)。ペン線の透水率を速度場・にじみ拡張に掛ける。にじみ拡張は乾いたセルの沈着顔料の量でも変える(白い紙は `wick_bare` 倍) |
-| relax.wgsl | 発散の反復緩和(δ = −ξ·div。濡れセルのみ、乾いたセルは壁) |
+| relax.wgsl | 発散の反復緩和(δ = −ξ·div。濡れセルのみ、乾いたセルは壁)。自セルと左右上下の δ に要る 13 テクセルを1回ずつ読む |
 | flowout.wgsl | FlowOutward(縁の水を抜く)。既定オフ(edge_eta 0 で dispatch ごと省略) |
 | advect.wgsl | セミラグランジアン移流(水量・速度・浮遊顔料)に MacCormack 補正を `advect_sharp` の割合で掛ける。補正に要る逆向きの値は、戻り先を囲む4格子点でその場で前進移流して求める(1パス・追加テクスチャなし)。バイリニア補間は濡れたタップだけで重みを割り直す(`bilinear_wet`。濡れたタップが無ければ自セルの値) |
 | diffuse.wgsl | 浮遊顔料+水の拡散(陽解法・濡れセル間のみ・保存則あり)。顔料は粒の細かさ μ で per-channel に拡散倍率が変わり、溜まりやすさ φ(紙の谷への寄り `paper_drift`×γ + 混ざりムラ `mix_mottle`)の差で流束が偏る。水は毛細管拡散([note/05](note/05-wet-spreading.md))。ペン線を挟む流束に透水率を掛ける |
@@ -289,8 +290,8 @@ paint:
 
 - **判定**: tilescan がタイル(`TILE_SIZE`=16×16)ごとに、動きうる濡れたセル(濡れマスク a > 0.5 で、水・速度・浮遊顔料(> `SUSP_EPS`=1e-6)のどれかが残る)があるかと、このフレームの流体 splat の近傍かを見て `raw_active` を作る。顔料が載っているだけで乾いたタイルや、蒸発で水が尽き浮遊顔料も沈み切ったタイルは立てない(濡れマスクは残るが、水・速度・浮遊が 0 のセルは全パスで不動点。隣から水が入るセルは水の残るセルのタイル+膨張に含まれる)
 - **膨張**: tiledilate が 3×3 で膨張して `active` を確定する。1タイル分の余裕は「濡れ前線が1フレームに進む距離 < TILE_SIZE」のための halo(既定 vel_max×sim_steps ≪ 16px)
-- **3状態**: `TILE_ACTIVE`(計算)/ `TILE_COPY`(計算しないが dirty → 3テクスチャを src→dst に素通しコピー)/ `TILE_COLD`(何も書かずに return)。定数は gpu/prelude.rs が正典
-- **dirty**: tiledilate が `dirty = 今フレーム有効か` を残し、次にシミュが進むフレームで有効でなければ COPY として2枚を揃える。この更新は「そのフレームに少なくとも1パス進む」前提なので、ping-pong するパスが1つもないフレームは tilescan / tiledilate ごと積まない。`current` 側だけを書き替えるフレーム外の操作の後は `mark_tiles_dirty` で全タイルを dirty にする
+- **3状態**: `TILE_ACTIVE`(計算)/ `TILE_COPY`(計算しないが dirty → そのパスが書くテクスチャを src→dst に素通しコピー)/ `TILE_COLD`(何も書かずに return)。定数は gpu/prelude.rs が正典
+- **dirty**: tiledilate が `dirty = 今フレーム有効か` を残し(3枚共通の1ビット)、次にシミュが進むフレームで有効でなければ COPY として2枚を揃える。COPY のタイルは3枚とも書くパス(splat / transfer)を通った時点で全部が揃う。この更新は「そのフレームに splat か transfer が進む」前提なので、ping-pong するパスが1つもないフレームは tilescan / tiledilate ごと積まない。`current` 側だけを書き替えるフレーム外の操作の後は `mark_tiles_dirty` で全タイルを dirty にする
 - **ハザード**: tiledilate が書いた `active` を後続パスが読む storage RAW は wgpu の自動バリアで解決する
 - **退避と可視化**: `active_tiles=0` で全タイル有効(全面計算)。デバッグ表示モード7が状態を可視化(計算中 = 緑 / コピーだけ = 青 / 何もしない = 暗く + タイル格子)
 - **検査**: e2e の `active_tiles_match_full_compute`(全面計算と同じ絵)、`active_tiles_match_full_compute_after_evaporation`(水が尽きた跡の隣に水を置いても同じ絵)と `inactive_tiles_keep_pingpong_in_sync`(2枚を読み戻して比較)
@@ -337,7 +338,7 @@ paint:
 
 - WGSL は `assets/shaders/` から実行時ロード。notify で監視し、保存で `rebuild_pipelines()`。コンパイルエラー時は描画をスキップしてエラーオーバーレイを出し、直前の正常なパイプラインで続行する
 - **シェーダーの連結は3段**: `shader_prelude(&CanvasSpec)`(Rust と共有する const: TILE_SIZE / TILES_X / TILES_Y / RENDER_SCALE / MAX_LAYERS / LAYER_ORDER_VEC4S / GLOBAL_LATENTS / PIGMENT_LATENTS / LIVE_PALETTE / LATENT_TOTAL)+ common.wgsl + 本体。エラーの行番号は連結分ずれるので `remap_shader_error_lines` で補正して表示する
-- compute パイプラインは `COMPUTE_SHADERS` の表(WGSL ファイル名 → レイアウト種別)から作る。参照は名前引き `Pipelines::compute("splat.wgsl")`、実行順は `encode_frame()` のハードコード
+- compute パイプラインは `COMPUTE_SHADERS` の表(WGSL ファイル名 → レイアウト種別・湿レイヤーのどのテクスチャを書くか)から作る。書くテクスチャの列とシェーダーの `textureStore` の一致は単体テスト `wet_writes_match_shaders` が検査する。参照は名前引き `Pipelines::compute("splat.wgsl")`、実行順は `encode_frame()` のハードコード
 - `SimParams` は毎フレーム uniform へ書く(スライダー即時反映)。WGSL の uniform 規則(16 バイト整列)に合わせ、現在は 67 フィールド+末尾パディング1 = 272B。足すときの手順は [parameters.md](parameters.md) §11
 - **配布ビルド**(`cargo build --release --features embed-assets`):
   1. `assets/shaders/` を `include_dir!` で埋め込む(取得元の分岐は `GpuCanvas::shader_source` の1か所。ファイル監視は無効)
@@ -359,7 +360,7 @@ paint:
 | [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / 同梱ストロークの再生 / アクティブタイルの不変条件を判定。線画は `line_stroke`(ライブ描画と同じ経路)/ `redraw_lines`(Undo と同じ経路)で引き、足跡の範囲と全面の dispatch の一致・レンダ格子 1.5 倍でのインク量と透水率を確かめる。レンダ格子の書き出しは、寸法・比 1 でスナップショットと一致・乾かす前後と下地への統合で見た目が変わらない(比 1.5 でも)・比 1.5 をリニア光で面積平均してシミュ格子へ縮小すると比 1 と一致(色の有無が一様な領域はテクセルごと、縁をまたぐ 8×8 窓は平均色)・作品の往復(比 1.5、下地あり)・A4 縦の寸法と pHYs を見る(A4 の絵を `target/tmp/e2e/a4_export.png` に残す) |
 | [tests/e2e_video.rs](../tests/e2e_video.rs) | 記録を MP4 に書き出し、フレーム数と最後のフレームに絵があることを確かめる / 取り消しで書きかけが残らない。ffmpeg が起動できなければ何もせず通す |
 | [tests/e2e_ui.rs](../tests/e2e_ui.rs) | egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧付き Touch)・ツールボタン・モーダル・乾かすを実入力で送って描画結果と UI 状態を判定 |
-| [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。`cargo test --test perf_bench -- --ignored --nocapture` |
+| [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。`cargo test --test perf_bench -- --ignored --nocapture` |
 
 - e2e の結果画像は `target/tmp/e2e/*.png`。落ちたらまず画像を見て、体験として正しければ閾値側を直す
 - UI 要素は AccessKit の名前(キャンバス・「塗る色 N: 顔料名」・ボタン文字)で引く。キャンバスのシミュは prepare で進むので毎フレーム `render()` する。step_dt は実機と同じ 1/60 秒

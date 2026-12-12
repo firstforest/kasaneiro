@@ -140,7 +140,7 @@ impl GpuCanvas {
         for (i, kind) in [0usize, 1, 2].into_iter().enumerate() {
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
-                    texture: &self.textures[kind][self.current],
+                    texture: self.live_texture(kind),
                     mip_level: 0,
                     origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
                     aspect: wgpu::TextureAspect::All,
