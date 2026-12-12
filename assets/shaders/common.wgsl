@@ -19,8 +19,10 @@
 //   12 = 塗る筆の中身(Brush、穂先と腹の2室、read_write)。splat が穂先を読んで受け渡しを決め、
 //        brush.wgsl がフレームの最後に更新する
 //   13 = 穂先と紙が受け渡した量の集計(BrushFlow、atomic)。splat が足し、brush.wgsl が穂先へ移して 0 に戻す
-// dst は計算するタイル(TILE_ACTIVE)とコピーするタイル(TILE_COPY)の全テクセルを書くこと
-// (変更しないテクスチャも素通しで write する。ping-pong のため)。TILE_COLD のタイルは2枚が一致しているので書かない
+// ping-pong の反転はテクスチャごと。パスは自分が変えるテクスチャだけを dst に書き、Rust 側がその分だけ反転する
+// (どのパスがどれを書くかは src/gpu/mod.rs の COMPUTE_SHADERS が正典。シェーダーの textureStore と揃える)。
+// 書くテクスチャは、計算するタイル(TILE_ACTIVE)とコピーするタイル(TILE_COPY)の全テクセルを書くこと。
+// TILE_COLD のタイルは2枚が一致しているので書かない
 // 乾燥レイヤー(M2): rgba32float の texture array(1 スライス = 1 乾燥レイヤー、rgba = 4顔料濃度)。
 // bake.wgsl だけが binding 9 に書き込みスライスを持つ(splats は持たない)。表示側の合成は display.wgsl 参照
 
@@ -102,7 +104,7 @@ struct SimParams {
 // アクティブタイル(M6): シミュレーションを「濡れているタイル+ブラシ近傍」だけに絞る土台。
 // tilescan がタイルごとに濡れ/ブラシ有無を判定し、tiledilate が1タイル分ふくらませて
 // タイルの状態(binding 11 = array<u32>。TILE_COLD / TILE_COPY / TILE_ACTIVE)を作る。
-// 各シミュパスは ACTIVE だけ計算し、COPY は素通しでコピー、COLD は何も書かない。
+// 各シミュパスは ACTIVE だけ計算し、COPY は自分が書くテクスチャを素通しでコピー、COLD は何も書かない。
 // TILE_SIZE(1タイルの1辺テクセル数)・TILES_X / TILES_Y(キャンバスの横・縦のタイル数。キャンバスの
 // 仕様に依存)・RENDER_SCALE(レンダ格子 ÷ シミュ格子)をはじめ Rust と共有する定数(MAX_LAYERS / LATENT_TOTAL など)は、
 // このファイルではなく Rust 側(src/gpu/prelude.rs の shader_prelude)が const として生成し、

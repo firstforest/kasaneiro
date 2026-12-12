@@ -617,7 +617,7 @@ impl GpuCanvas {
         });
 
         // アクティブタイル走査(M6、tilescan): 水・浮遊顔料(read)+ params + splats + raw_active(write)。
-        // current テクスチャを src として読むので bind group は parity 別
+        // 水・浮遊顔料の最新の面を src として読むので bind group は current の値ごと
         let tilescan_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tilescan_bgl"),
             entries: &[
@@ -670,10 +670,12 @@ impl GpuCanvas {
         });
 
         let brush = super::brush::GpuBrush::new(device, brush_state, readback);
-        // src=current / dst=もう片方 の2方向分
-        let make_compute_bg = |src: usize, dst: usize| {
+        // current の値ごと: 3枚それぞれ src = 最新の面 / dst = もう片方
+        let make_compute_bg = |current: usize| {
             let mut entries = Vec::new();
             for (kind, pair) in sim_views.iter().enumerate() {
+                let src = (current >> kind) & 1;
+                let dst = 1 - src;
                 entries.push(wgpu::BindGroupEntry {
                     binding: (kind * 2) as u32,
                     resource: wgpu::BindingResource::TextureView(&pair[src]),
@@ -725,14 +727,14 @@ impl GpuCanvas {
                 entries: &entries,
             })
         };
-        let compute_bind_groups = [make_compute_bg(0, 1), make_compute_bg(1, 0)];
+        let compute_bind_groups = std::array::from_fn(make_compute_bg);
 
-        let make_display_bg = |i: usize| {
+        let make_display_bg = |current: usize| {
             let mut entries = Vec::new();
             for (kind, pair) in sim_views.iter().enumerate() {
                 entries.push(wgpu::BindGroupEntry {
                     binding: kind as u32,
-                    resource: wgpu::BindingResource::TextureView(&pair[i]),
+                    resource: wgpu::BindingResource::TextureView(&pair[(current >> kind) & 1]),
                 });
             }
             entries.push(wgpu::BindGroupEntry {
@@ -780,7 +782,7 @@ impl GpuCanvas {
                 entries: &entries,
             })
         };
-        let display_bind_groups = [make_display_bg(0), make_display_bg(1)];
+        let display_bind_groups = std::array::from_fn(make_display_bg);
 
         let dried_cache_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dried_cache_bg"),
@@ -849,20 +851,22 @@ impl GpuCanvas {
             make_raster_bg(2, "raster_highlight_bg"),
         ];
 
-        // アクティブタイル走査(M6): current テクスチャ(parity 別)を読んで raw_active を書く。
-        // 水・浮遊顔料の parity ビューを 0/2 に、params/splats/raw を 3/4/5 に
-        let make_tilescan_bg = |i: usize| {
+        // アクティブタイル走査: 水・浮遊顔料の最新の面(current の値ごと)を読んで raw_active を書く。
+        // 水・浮遊顔料のビューを 0/2 に、params/splats/raw を 3/4/5 に
+        let make_tilescan_bg = |current: usize| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("tilescan_bg"),
                 layout: &tilescan_bgl,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&sim_views[0][i]),
+                        resource: wgpu::BindingResource::TextureView(&sim_views[0][current & 1]),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&sim_views[1][i]),
+                        resource: wgpu::BindingResource::TextureView(
+                            &sim_views[1][(current >> 1) & 1],
+                        ),
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
@@ -879,7 +883,7 @@ impl GpuCanvas {
                 ],
             })
         };
-        let tilescan_bind_groups = [make_tilescan_bg(0), make_tilescan_bg(1)];
+        let tilescan_bind_groups = std::array::from_fn(make_tilescan_bg);
 
         // アクティブタイル膨張(M6): raw_active → active(バッファ固定なので1つ)
         let tiledilate_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
