@@ -78,8 +78,11 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ input.rs            PointerSource trait(MouseSource / PenSource = egui Touch)
 │  ├─ preset.rs           SimParams ⇄ JSON
 │  ├─ replay.rs           ストローク記録の永続化(記録時パレット同梱の StoredRecording)
-│  ├─ video.rs            ストローク記録の動画書き出し(HeadlessCanvas で再生 → snapshot → ffmpeg。
-│  │                      VideoJob = 別スレッド実行・進捗・取り消し)
+│  ├─ journal.rs          制作過程の記録(GpuCanvas に届いた命令の列)の書き手 Journal・読み出し・
+│  │                      headless への流し直し Replay
+│  ├─ rec_store.rs        制作過程の記録と起点の作品ファイルの置き場 works/rec/
+│  ├─ video.rs            動画書き出し(HeadlessCanvas で再生 → snapshot → ffmpeg)。ストローク記録の
+│  │                      リプレイと、制作過程の記録の早回し。VideoJob = 別スレッド実行・進捗・取り消し
 │  ├─ palette_store.rs    パレット ⇄ JSON
 │  ├─ pigment_store.rs    色単体(顔料1個)⇄ JSON(保存名 = 顔料名)
 │  ├─ mixpad_store.rs     混色皿の中身 ⇄ eframe の保存先の mixpad.bin
@@ -92,6 +95,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ sim_params_layout.rs  SimParams の Rust 定義と common.wgsl の struct の一致検査
 │  ├─ e2e_watercolor.rs     headless でストローク再生 → 3要件を色の指標で判定
 │  ├─ e2e_video.rs          記録を MP4 に書き出す・取り消しで書きかけを消す(ffmpeg が無ければ飛ばす)
+│  ├─ e2e_journal.rs        同じ入力を流した2枚のキャンバスがビット単位で一致する(流体の計算が決定的)
 │  ├─ e2e_ui.rs             egui_kittest で PaintApp を実入力で操作 → 画面と UI 状態を判定
 │  ├─ perf_bench.rs         GPU の所要時間の計測(#[ignore])
 │  └─ common/mod.rs         e2e の共通部品(テスト用 wgpu・記録の組み立て・色の指標)
@@ -334,6 +338,13 @@ paint:
   - GPU ⇄ f32 配列は `export_state` / `import_state`([src/gpu/persist.rs](../src/gpu/persist.rs))。読み戻しは全テクスチャのコピーを1回の submit にまとめる。parity は保存せず、読込時に `current=0` へ正規化する
   - 線画の Undo 履歴は保存しない(読込直後の Undo と水彩の undo は効かない)。読み込んだ線画は、そのあとの線画の引き直しの起点として CPU にも持つ(空でないレイヤーだけ。A4 縦で1枚 約 35MB)
 - **自動バックアップ**(`works/backup/<作品名>.kasane`、[src/backup.rs](../src/backup.rs)): 作品ファイルと同じバイト列。`PaintApp::poll_backup` が毎フレーム条件(`backup_stale`・`backup::INTERVAL` の経過・ストローク中でない・ポインタを押していない)を見て、`export_work` で読み戻した `WorkFile` を別スレッドへ渡し、`backup::write` がエンコードしてアトミックに書いてから同じディレクトリの他の `.kasane` を消す。終了時(`on_exit`)は同期で書く。`backup::latest` は更新時刻がいちばん新しい1件を返し、復元は `backup::read` → `PaintApp::apply_work`(作品の読込と同じ差し替え)。eframe の保存先があるときだけ動く(`auto_backup`)
+- **制作過程の記録**(`works/rec/<作品名>.rec`、[src/journal.rs](../src/journal.rs) / [src/rec_store.rs](../src/rec_store.rs)): `GpuCanvas` が `journal: Mutex<Option<Journal>>` を持ち、Some の間、絵を変える命令を受けるたびに足す
+  - 足す所: `encode_frame`(フレーム = パラメータ・上限で切った splat 列・ステップ数・線画の描画先・筆への指示)と、`clear` / `clear_wet` / `backup_wet` / `restore_wet` / `clear_line` / `snapshot_line_base` / `restore_line_base` / `apply_line_transform` / `transform_line` / `rasterize_line` / `write_line` / `set_brush` / `sync_layers`(レイヤーの並び・可視性・濃度倍率の全体)/ `merge_into_base` / `delete_dried_layer` / `set_palette` / `bake_dry` / `fast_dry` / `rewet`。失敗して何も変えなかった呼び出しは足さない。別の操作の内側から呼ぶ分は `_quiet` 版(`sync_layers_quiet` など)を通り、足さない。`import_state` / `import_wet` は足さない(作品の読込は記録の起点を替える)
+  - params バッファへ最後に書いた値を `params_written` に覚え、記録の起点(ヘッダ)に残す(フレームの外の操作はその値で走る)
+  - 形式: `MAGIC "KSJ1"` + ヘッダ長(u32 LE)+ ヘッダ JSON(`JournalHeader`)+ レコード列(種別 u8 + 長さ u32 LE + 本体)。種別 = フレーム(SimParams は前のフレームから変わったときだけ)/ 入力のないフレームの連なり(ステップ数・回数)/ 操作(`Op` の JSON)/ 線画の引き直し / 線画の絵(deflate 圧縮。番号は出てきた順)/ 線画の書き戻し(絵の番号。同じ絵を続けて書くときは絵を残さない)
+  - `PaintApp` の扱い: 起動時・`forget_work`(新規キャンバス・全部消す)で白紙を起点に始める。作品の保存で `rec_store::save`(作品ファイルの後に書く)、読込で `rec_store::load` が返した記録を `Journal::resume` して続きへ追記する(記録が作品ファイルより古い・寸法が違う・起点が無いときは使わない)。記録がなければ、開いた作品ファイルを起点(`rec_store::keep_session_base`)に新しく始める。起点は保存のとき作品の名前へ移す(`rec_store::keep_base`。作品ファイルを上書きする前に呼ぶ)
+  - 流し直し: `journal::Replay::start` がヘッダの寸法で `HeadlessCanvas` を作り(起点が作品ならそれを読み込み)、パレット・筆・params を起点の値にして、`Replay::step` がレコードを順に同じメソッドへ流す
+- **制作過程の動画**(`videos/<日時>_<作品名>_制作過程.mp4`、`video::encode_journal`): 別スレッドで記録を流し直し、`timelapse_stride`(記録のステップ数 ÷ (動画の秒数 × 30fps)、最小 1)ステップごとに `snapshot` を ffmpeg へ流す。最後に仕上がりを 2 秒分重ねる。`HeadlessCanvas::with_format` にアプリの表示先フォーマットを渡すので、画面と同じ色で焼かれる。ffmpeg の scale フィルタで長辺を 1920px に収める
 - **混色皿**([src/mixpad_store.rs](../src/mixpad_store.rs)): `eframe::storage_dir(APP_ID)` の `mixpad.bin` に `MAGIC "KSM1"` + 1辺(u32 LE)+ f32 LE の湿レイヤー [水, 浮遊, 沈着]。`PaintApp` は eframe の保存先があるときだけ(`mixpad_persist`)、起動時に `import_wet` で戻し、`eframe::App::save` で `export_wet` して書く(アトミック書き込み)
 - **PNG 書き出し**(`snapshots/<日時>[_<プリセット名>].png`、`PaintApp::save_snapshot`): `export_image` で読み戻したレンダ格子そのまま(A4 縦は 2496×3528。切り抜かない)を `export::save_png` が書く。キャンバスの仕様が紙の判のある選択肢(A6 縦・A4 縦)に一致すれば pHYs に 1 メートルあたりの画素数(レンダ幅 ÷ 紙の横幅)を書き、正方形や選択肢にない仕様では書かない
 - **リプレイ動画**(`videos/*.mp4`、[src/video.rs](../src/video.rs)): 画面と同じ Device / Queue で別の `HeadlessCanvas` を作り、別スレッドで `Player` → `encode_frame` → `snapshot` を1フレームずつ回す。読み戻した RGBA8(幅×高さ)を ffmpeg(`-f rawvideo -pix_fmt rgba` → libx264 / yuv420p / crf 18)の stdin へ書く。再生が終わってから `TAIL_FRAMES`(2 秒)だけ入力なしで撮り続ける
@@ -366,6 +377,7 @@ paint:
 | [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) | SimParams の Rust 定義と common.wgsl の struct のフィールド名・順序・型の一致 |
 | [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / 同梱ストロークの再生 / アクティブタイルの不変条件を判定。線画は `line_stroke`(ライブ描画と同じ経路)/ `redraw_lines`(Undo と同じ経路)で引き、足跡の範囲と全面の dispatch の一致・レンダ格子 1.5 倍でのインク量と透水率を確かめる。レンダ格子の書き出しは、寸法・比 1 でスナップショットと一致・乾かす前後と下地への統合で見た目が変わらない(比 1.5 でも)・比 1.5 をリニア光で面積平均してシミュ格子へ縮小すると比 1 と一致(色の有無が一様な領域はテクセルごと、縁をまたぐ 8×8 窓は平均色)・作品の往復(比 1.5、下地あり)・A4 縦の寸法と pHYs を見る(A4 の絵を `target/tmp/e2e/a4_export.png` に残す) |
 | [tests/e2e_video.rs](../tests/e2e_video.rs) | 記録を MP4 に書き出し、フレーム数と最後のフレームに絵があることを確かめる / 取り消しで書きかけが残らない。ffmpeg が起動できなければ何もせず通す |
+| [tests/e2e_journal.rs](../tests/e2e_journal.rs) | 同じストロークを流した2枚の `HeadlessCanvas` が、湿レイヤー・乾いた層・筆の中身までビット単位で一致することを確かめる(制作過程の記録の流し直しの前提。アプリの記録を流し直して実際のキャンバスと比べる検査は e2e_ui にある) |
 | [tests/e2e_ui.rs](../tests/e2e_ui.rs) | egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧付き Touch)・ツールボタン・モーダル・乾かすを実入力で送って描画結果と UI 状態を判定 |
 | [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。`cargo test --test perf_bench -- --ignored --nocapture` |
 

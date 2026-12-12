@@ -77,7 +77,17 @@ impl GpuCanvas {
         frame: &CanvasCallback,
     ) -> bool {
         let canvas = self;
-        queue.write_buffer(&canvas.params_buffer, 0, bytemuck::bytes_of(&frame.params));
+        canvas.rec(|j| {
+            let splats = &frame.splats[..frame.splats.len().min(MAX_SPLATS)];
+            j.frame(
+                &frame.params,
+                splats,
+                frame.sim_steps,
+                frame.line_target,
+                &frame.brush,
+            );
+        });
+        canvas.write_params(queue, &frame.params);
         // M6: パン/ズームの変換を display 用 uniform へ(compute には影響しない)
         queue.write_buffer(&canvas.view_buffer, 0, bytemuck::bytes_of(&frame.view));
         // 筆の中身の置き換えはこのフレームの splat より前に効く

@@ -63,6 +63,19 @@ impl PaintApp {
                 if ui.button("画像を書き出す (PNG)").clicked() {
                     self.save_snapshot();
                 }
+                // 制作過程の動画: 描いている間ずっと取っている記録を、早回しの動画にする
+                if ui
+                    .add_enabled(
+                        self.replay_ui.video.is_none(),
+                        egui::Button::new("制作過程の動画を書き出す (MP4)…"),
+                    )
+                    .on_hover_text(
+                        "描き始めてからの操作の記録を別のキャンバスで流し直して、早回しの動画にする(ffmpeg を使う)",
+                    )
+                    .clicked()
+                {
+                    self.file_modal = Some(FileModal::Timelapse);
+                }
                 ui.separator();
                 // 全部消す(破壊操作): モーダル内で確認
                 if ui.button("全部消す…").clicked() {
@@ -90,6 +103,7 @@ impl PaintApp {
             Some(FileModal::Clear) => self.clear_modal(ctx),
             Some(FileModal::About) => self.about_modal(ctx),
             Some(FileModal::BackupRestore) => self.backup_restore_modal(ctx),
+            Some(FileModal::Timelapse) => self.timelapse_modal(ctx),
             None => {}
         }
     }
@@ -295,6 +309,68 @@ impl PaintApp {
             if ok {
                 self.restore_backup(&info);
             }
+        }
+    }
+
+    /// 制作過程の動画の書き出し: 記録の長さを見せ、動画の長さを選んで始める
+    fn timelapse_modal(&mut self, ctx: &egui::Context) {
+        let steps = self.journal_steps();
+        let mut start = false;
+        let response = egui::Modal::new(egui::Id::new("file_modal_timelapse")).show(ctx, |ui| {
+            ui.heading("制作過程の動画");
+            match steps {
+                Some(steps) => {
+                    let secs = steps / 60;
+                    ui.label(format!(
+                        "記録の長さ: {}分{:02}秒",
+                        secs / 60,
+                        secs % 60
+                    ));
+                }
+                None => {
+                    ui.label("この絵は制作過程を記録していません");
+                }
+            }
+            if self.journal_base.is_some() {
+                ui.label(
+                    egui::RichText::new(
+                        "記録を持たない作品を開いて描き足した絵なので、動画は開いた時点の絵から始まります",
+                    )
+                    .weak()
+                    .small(),
+                );
+            }
+            ui.horizontal(|ui| {
+                ui.label("動画の長さ");
+                for (secs, label) in [(30, "30秒"), (60, "1分"), (120, "2分"), (300, "5分")] {
+                    ui.selectable_value(&mut self.timelapse_secs, secs, label);
+                }
+            });
+            ui.label(
+                egui::RichText::new(
+                    "描いたときの計算をやり直すので、長く描いた絵ほど書き出しに時間がかかります。\
+                     書き出しの間も描き続けられます(進み具合は左下に出ます)",
+                )
+                .weak()
+                .small(),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(steps.is_some(), egui::Button::new("書き出す"))
+                    .clicked()
+                {
+                    start = true;
+                }
+                if ui.button("キャンセル").clicked() {
+                    self.file_modal = None;
+                }
+            });
+        });
+        if start {
+            self.start_timelapse_export();
+            self.file_modal = None;
+        } else if response.should_close() {
+            self.file_modal = None;
         }
     }
 

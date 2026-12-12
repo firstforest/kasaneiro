@@ -82,6 +82,7 @@ impl PaintApp {
         if self.tool == Tool::Wet(WetTool::Paint) && !splats.is_empty() {
             brush.drag(&mut splats, &self.params);
             brush.dt = self.brush_clock.take();
+            self.brush_external = true;
         }
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,

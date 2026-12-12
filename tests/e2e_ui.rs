@@ -1275,9 +1275,351 @@ fn ctrl_s_overwrites_and_backup_restores() {
     harness.get_by_label("破棄して復元する").click();
     frames(&mut harness, 5);
     std::fs::remove_file(&backup).unwrap();
+    remove_work_files(name);
     let restored = canvas_color(&mut harness, "restore", &[(0.5, 0.5)])[0];
     assert!(
         hsv(restored).1 > 0.15,
         "バックアップから絵が戻っていない: {restored:?}"
     );
+}
+
+/// アプリのキャンバスの全テクスチャが、制作過程の記録を headless で流し直した結果とビット単位で一致する
+fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str) {
+    let kasaneiro::app::JournalDebug {
+        textures: actual,
+        journal,
+        base,
+    } = harness.state().debug_journal().expect("記録");
+    let state = render_state();
+    let (mut replay, mut canvas) = kasaneiro::journal::Replay::start(
+        &journal,
+        state.device.clone(),
+        state.queue.clone(),
+        state.target_format,
+        base.as_deref(),
+    )
+    .expect("再生の準備");
+    replay.run(&mut canvas).expect("再生");
+    save(&canvas.snapshot().unwrap(), &format!("journal-{name}"));
+    let replayed = canvas.export_state().unwrap();
+    let diff = |a: &[f32], b: &[f32]| {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b)
+            .filter(|(x, y)| x.to_bits() != y.to_bits())
+            .count()
+    };
+    for (kind, label) in ["水", "浮遊顔料", "沈着顔料"].iter().enumerate() {
+        let n = diff(&actual.wet[kind], &replayed.wet[kind]);
+        assert_eq!(n, 0, "{name}: 湿レイヤー({label})が {n} 個の値で違う");
+    }
+    assert_eq!(
+        actual.dried.len(),
+        replayed.dried.len(),
+        "{name}: 乾いた層の枚数"
+    );
+    for (i, (a, b)) in actual.dried.iter().zip(&replayed.dried).enumerate() {
+        assert_eq!(diff(a, b), 0, "{name}: 乾いた層 {i} が違う");
+    }
+    for (i, label) in ["鉛筆", "ペン", "ハイライト"].iter().enumerate() {
+        let n = diff(&actual.lines[i], &replayed.lines[i]);
+        assert_eq!(n, 0, "{name}: 線画({label})が {n} 個の値で違う");
+    }
+    assert_eq!(
+        diff(&actual.latents, &replayed.latents),
+        0,
+        "{name}: latent"
+    );
+    assert!(actual.base == replayed.base, "{name}: 下地が違う");
+}
+
+/// 水彩・混色皿・乾燥・線画・元に戻す・レイヤーのクリアを混ぜて描いた絵を、制作過程の記録から
+/// そのまま再現できる
+#[test]
+fn journal_replay_matches_canvas() {
+    let mut harness = app();
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 20);
+    // 混色皿で筆の中身を変えてから本体へ(皿の操作は記録の外で筆を変える)
+    let pad = mixpad_rect(&harness);
+    harness.get_by_label_contains("塗る色 1:").click();
+    frames(&mut harness, 2);
+    mouse_drag_in(&mut harness, pad, 0.2, 0.8, 0.5);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.45);
+    frames(&mut harness, 20);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 5);
+    // 乾いた層の上に重ね、元に戻してから塗り直し、にじみを止める
+    harness
+        .get_by_label_contains("塗る色 3:")
+        .click_modifiers(egui::Modifiers::SHIFT);
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.4, 0.8, 0.55);
+    frames(&mut harness, 5);
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    mouse_drag(&mut harness, 0.35, 0.75, 0.6);
+    frames(&mut harness, 10);
+    harness.get_by_label("にじみを止める").click();
+    frames(&mut harness, 5);
+    // 線画: ペンで2本引いて1本を元に戻し、鉛筆を引いてクリアして元に戻す
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.3), (0.8, 0.35)], 0.6);
+    pen_path(&mut harness, &[(0.2, 0.7), (0.8, 0.65)], 0.4);
+    frames(&mut harness, 2);
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.3, 0.2), (0.6, 0.8)], 0.5);
+    click_in_panel(&mut harness, "このレイヤーをクリア");
+    frames(&mut harness, 3);
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    // 線が水を止める状態で、水彩へ戻ってもう一度塗る
+    click_in_panel(&mut harness, "水彩(乾く前)");
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.25, 0.75, 0.4);
+    frames(&mut harness, 40);
+
+    let shot = canvas_color(&mut harness, "journal-app", &[(0.5, 0.5)])[0];
+    assert!(lightness(shot) < 0.95, "そもそも描けていない: {shot:?}");
+    assert_journal_reproduces_canvas(&harness, "mixed");
+}
+
+/// Ctrl+S を押す
+fn press_ctrl_s(harness: &mut Harness<'_, PaintApp>) {
+    for pressed in [true, false] {
+        harness.event(egui::Event::Key {
+            key: egui::Key::S,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+    }
+    frames(harness, 3);
+}
+
+/// いまの絵を作品 `name` として保存する(Ctrl+S → 名前を入れて保存 → 作品の画面を閉じる)
+fn save_work_as(harness: &mut Harness<'_, PaintApp>, name: &str) {
+    press_ctrl_s(harness);
+    let field = harness.get_by_label("作品名");
+    field.focus();
+    field.type_text(name);
+    frames(harness, 2);
+    let row = harness.get_by_label("作品名").rect().center().y;
+    harness
+        .get_all_by_label("保存")
+        .min_by(|a, b| {
+            let d = |n: &egui_kittest::Node<'_>| (n.rect().center().y - row).abs();
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap()
+        .click();
+    frames(harness, 3);
+    harness.key_press(egui::Key::Escape);
+    frames(harness, 3);
+}
+
+/// 作品 `name` を開く(描きかけを破棄する確認が出たら進める)
+fn open_work(harness: &mut Harness<'_, PaintApp>, name: &str) {
+    harness.get_by_label("ファイル").click();
+    frames(harness, 3);
+    harness.get_by_label("作品…").click();
+    frames(harness, 3);
+    let row = harness.get_by_label(name).rect().center().y;
+    harness
+        .get_all_by_label("読込")
+        .min_by(|a, b| {
+            let d = |n: &egui_kittest::Node<'_>| (n.rect().center().y - row).abs();
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap()
+        .click();
+    frames(harness, 3);
+    if let Some(confirm) = harness.query_by_label("破棄して開く") {
+        confirm.click();
+        frames(harness, 3);
+    }
+}
+
+fn work_files(name: &str) -> [PathBuf; 3] {
+    let works = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("works");
+    [
+        works.join(format!("{name}.kasane")),
+        works.join("rec").join(format!("{name}.rec")),
+        works.join("rec").join(format!("{name}.base")),
+    ]
+}
+
+fn remove_work_files(name: &str) {
+    for path in work_files(name) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// 保存した作品を開き直して描き足しても、記録は白紙からの続きになり、流し直すと同じ絵になる
+#[test]
+fn journal_continues_across_save_and_load() {
+    let name = "e2e-journal-resume";
+    remove_work_files(name);
+    let mut harness = app();
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 10);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 3);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.4);
+    frames(&mut harness, 10);
+    save_work_as(&mut harness, name);
+    let [work, rec, base] = work_files(name);
+    assert!(
+        work.is_file() && rec.is_file(),
+        "作品か記録が保存されていない"
+    );
+    assert!(!base.exists(), "白紙から描いた絵に起点ができた");
+
+    // 保存した後の描き足しは捨てて開き直し、別の描き足しをする
+    mouse_drag(&mut harness, 0.2, 0.8, 0.7);
+    frames(&mut harness, 5);
+    open_work(&mut harness, name);
+    harness.get_by_label_contains("塗る色 3:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.6);
+    frames(&mut harness, 20);
+    let kasaneiro::app::JournalDebug {
+        journal,
+        base: base_bytes,
+        ..
+    } = harness.state().debug_journal().unwrap();
+    assert!(base_bytes.is_none(), "記録の続きなのに起点がある");
+    let (header, _) = kasaneiro::journal::read(&journal).unwrap();
+    assert!(!header.base);
+    assert_journal_reproduces_canvas(&harness, "resume");
+    remove_work_files(name);
+}
+
+/// 記録を持たない作品を開いて描き足すと、開いた作品を起点にした記録になる。上書き保存しても
+/// 起点は上書き前の絵のまま残り、開き直した続きも同じ絵に流し直せる
+#[test]
+fn journal_starts_from_opened_work_without_record() {
+    let name = "e2e-journal-base";
+    remove_work_files(name);
+    let mut harness = app();
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 10);
+    save_work_as(&mut harness, name);
+    let [work, rec, base] = work_files(name);
+    // 記録を消して、記録のない作品にする
+    std::fs::remove_file(&rec).unwrap();
+
+    open_work(&mut harness, name);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.4);
+    frames(&mut harness, 10);
+    let kasaneiro::app::JournalDebug {
+        journal,
+        base: base_bytes,
+        ..
+    } = harness.state().debug_journal().unwrap();
+    assert!(kasaneiro::journal::read(&journal).unwrap().0.base);
+    assert_eq!(
+        base_bytes.as_deref(),
+        Some(std::fs::read(&work).unwrap().as_slice()),
+        "起点が開いた作品と違う"
+    );
+    assert_journal_reproduces_canvas(&harness, "base");
+
+    // 上書き保存: 起点は上書き前の絵のまま、作品の名前で残る
+    let before = std::fs::read(&work).unwrap();
+    press_ctrl_s(&mut harness);
+    assert!(rec.is_file(), "記録が保存されていない");
+    assert_eq!(std::fs::read(&base).unwrap(), before, "起点が上書きされた");
+    assert_ne!(
+        std::fs::read(&work).unwrap(),
+        before,
+        "作品が上書きされていない"
+    );
+
+    open_work(&mut harness, name);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.6);
+    frames(&mut harness, 10);
+    assert_journal_reproduces_canvas(&harness, "base-resume");
+    remove_work_files(name);
+}
+
+/// 何もしていない間の記録は増えない(入力のないフレームは1つにまとまる)
+#[test]
+fn journal_does_not_grow_while_idle() {
+    let mut harness = app();
+    frames(&mut harness, 10);
+    let before = harness.state().debug_journal().unwrap().journal.len();
+    frames(&mut harness, 300);
+    let after = harness.state().debug_journal().unwrap().journal.len();
+    assert!(
+        after <= before + 64,
+        "何もしていないのに記録が増えた: {before} → {after} バイト"
+    );
+}
+
+/// 「ファイル → 制作過程の動画を書き出す」で、描いた絵の制作過程が MP4 になる。
+/// ffmpeg が起動できない環境では何もせず通す
+#[test]
+fn timelapse_export_from_menu() {
+    let ffmpeg = std::process::Command::new(kasaneiro::video::ffmpeg_path())
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ffmpeg {
+        eprintln!("ffmpeg が見つからないので動画書き出しのテストを飛ばします");
+        return;
+    }
+    let videos = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("videos");
+    let list = || -> Vec<PathBuf> {
+        std::fs::read_dir(&videos)
+            .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
+            .unwrap_or_default()
+    };
+    let before = list();
+
+    let mut harness = app();
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 30);
+    harness.get_by_label("ファイル").click();
+    frames(&mut harness, 3);
+    harness
+        .get_by_label("制作過程の動画を書き出す (MP4)…")
+        .click();
+    frames(&mut harness, 3);
+    harness.get_by_label("30秒").click();
+    harness.get_by_label("書き出す").click();
+    // 書き出しは別スレッド。終わると進み具合の表示が消え、保存先がステータスに出る
+    let mut saved = false;
+    for _ in 0..600 {
+        frames(&mut harness, 2);
+        if harness.query_by_label_contains("動画を保存").is_some() {
+            saved = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(saved, "動画の書き出しが終わらない");
+    let made: Vec<PathBuf> = list().into_iter().filter(|p| !before.contains(p)).collect();
+    assert_eq!(made.len(), 1, "動画が1本できていない: {made:?}");
+    assert!(std::fs::metadata(&made[0]).unwrap().len() > 0);
+    std::fs::remove_file(&made[0]).unwrap();
 }

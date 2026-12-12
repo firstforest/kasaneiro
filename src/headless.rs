@@ -44,8 +44,19 @@ impl HeadlessCanvas {
     /// 既定パレット・既定パラメータの白紙キャンバスを作る。WGSL は assets/shaders/ から読む
     /// `spec` は [`CanvasSpec::validate`] を通らなければ Err を返す
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, spec: CanvasSpec) -> Result<Self, String> {
+        Self::with_format(device, queue, spec, TARGET_FORMAT)
+    }
+
+    /// 表示先フォーマットを指定して作る。スナップショットの見た目(sRGB かどうか)がこれで決まるので、
+    /// アプリの画面と同じ色で焼きたいときはアプリの表示先フォーマットを渡す
+    pub fn with_format(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        spec: CanvasSpec,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
         spec.validate()?;
-        let mut canvas = GpuCanvas::new(&device, &queue, TARGET_FORMAT, shader_dir(), spec);
+        let mut canvas = GpuCanvas::new(&device, &queue, format, shader_dir(), spec);
         canvas.rebuild_pipelines(&device)?;
         let palette = Palette::default_palette();
         canvas.set_palette(&queue, &palette);
@@ -95,6 +106,35 @@ impl HeadlessCanvas {
         self.canvas.encode_frame(&self.queue, &mut encoder, &frame);
         self.queue.submit([encoder.finish()]);
         self.canvas.poll_brush(&self.device);
+    }
+
+    /// いまの状態を起点に、制作過程の記録([`crate::journal`])を始める
+    pub fn start_journal(&mut self) -> Result<(), String> {
+        let brush = self.brush_load()?;
+        self.canvas.start_journal(&self.palette, brush, false);
+        Ok(())
+    }
+
+    /// ここまでの制作過程の記録。記録していなければ None
+    pub fn journal_bytes(&self) -> Option<Vec<u8>> {
+        self.canvas.journal_bytes()
+    }
+
+    /// 組み立て済みの1フレームをそのまま流す(制作過程の記録の再生)
+    pub(crate) fn raw_frame(&mut self, frame: &CanvasCallback) {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("headless_raw_frame"),
+            });
+        self.canvas.encode_frame(&self.queue, &mut encoder, frame);
+        self.queue.submit([encoder.finish()]);
+        self.canvas.poll_brush(&self.device);
+    }
+
+    /// GPU のキャンバスと、その Device / Queue(制作過程の記録の再生が操作を直接流す)
+    pub(crate) fn parts(&mut self) -> (&mut GpuCanvas, &wgpu::Device, &wgpu::Queue) {
+        (&mut self.canvas, &self.device, &self.queue)
     }
 
     /// 線画ツールで1ストローク引く(アプリのライブ描画と同じ経路)。ペンは描き始めに下地を複製し、
