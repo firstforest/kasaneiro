@@ -1,4 +1,4 @@
-//! 乾燥・筆圧・味付けスライダー・診断表示・シミュ制御(H6)をまとめた調整セクション。
+//! 調整パラメータ(乾燥・筆・筆圧・味付け。既定で畳む)・診断表示・シミュ制御(H6)をまとめた開発モードのセクション。
 
 use crate::app::PaintApp;
 use eframe::egui;
@@ -20,82 +20,19 @@ impl PaintApp {
     /// 通常ユーザーが使う PNG 書き出し・新規キャンバス・全部消すは上部ファイルメニュー(file_menu)にある。
     /// 見出しは開発者が見るので M2/M1.5 等の対応はコメント側に残す
     pub(in crate::app) fn tuning_dev_panel(&mut self, ui: &mut egui::Ui) {
-        // 乾燥 (M2)
         ui.separator();
-        ui.heading("乾燥");
-        ui.add(
-            egui::Slider::new(&mut self.params.dry_shift, 0.0..=1.5)
-                .text("乾燥シフト(<1で乾くと薄く)"),
-        );
-        ui.add(egui::Slider::new(&mut self.params.rewet_water, 0.0..=2.0).text("再湿潤の水量"));
-
-        // 筆の濃さの基準量。普段の濃淡は色を取る長さと水で作るので、通常 UI には出さない
-        ui.separator();
-        ui.heading("筆");
-        ui.add(
-            egui::Slider::new(&mut self.params.brush_pigment, 0.0..=1.0).text("色1回分の顔料量"),
-        )
-        .on_hover_text("色スウォッチを1回押したときに筆へ入る顔料の基準量(濃さ ×1.0 の濃さ)");
-        ui.add(
-            egui::Slider::new(&mut self.params.brush_refill_time, 0.0..=2.0)
-                .text("腹から穂先へ送る時間")
-                .suffix(" 秒"),
-        )
-        .on_hover_text(
-            "腹が穂先より濡れていれば、濡れ具合の差をこの時間で約 6 割詰める(腹 → 穂先の一方向)。\
-             短いほど速く描いても穂先が乾きにくく、吸った色は腹へは戻らない。0 = 送らない",
-        );
-        ui.add(
-            egui::Slider::new(&mut self.params.brush_exchange, 0.0..=1.0).text("受け渡しの速さ"),
-        )
-        .on_hover_text(
-            "1回の筆跡で、筆と紙の濡れ具合の差のこの割合だけ水が動く(筆が濡れていれば紙へ出て、\
-                 紙が濡れていれば筆が吸う)。上げるほど1回なぞるだけで紙が筆の濡れ具合に近づく",
-        );
-        ui.add(egui::Slider::new(&mut self.params.brush_contact, 0.0..=3.0).text("濡れた所へのにじみ込み"))
-            .on_hover_text(
-                "濡れた紙に触れている間、筆の色水が紙の色水より濃ければ、水と別に顔料が紙へ移る強さ。\
-                 水の少ない濃い筆を濡れた所に置いても色がにじみ込む(たらし込み)。乾いた紙には効かない。0 = 移らない",
-            );
-
-        // 筆圧 (M1.5)
-        ui.separator();
-        ui.heading("筆圧");
-        match self.pen.last_pressure() {
-            Some(p) => {
-                ui.colored_label(
-                    egui::Color32::from_rgb(64, 160, 64),
-                    format!("ペン接地中(筆圧 {p:.2})"),
-                );
-            }
-            None => {
-                ui.label("ペンでキャンバスに触れると筆圧が表示されます(マウスは 1.0 固定)");
-            }
-        }
-        ui.add(
-            egui::Slider::new(&mut self.params.pressure_radius, 0.0..=1.0).text("筆圧→半径の効き"),
-        );
-        ui.add(
-            egui::Slider::new(&mut self.params.pressure_water, 0.0..=1.0).text("筆圧→水量の効き"),
-        );
-        ui.add(
-            egui::Slider::new(&mut self.params.pressure_pigment, 0.0..=1.0)
-                .text("筆圧→顔料量の効き"),
-        );
-        ui.add(
-            egui::Slider::new(&mut self.params.pressure_gamma, 0.25..=4.0)
-                .logarithmic(true)
-                .text("応答カーブ γ(>1で軽いタッチが細く)"),
-        );
-
-        ui.separator();
-        // 以降は物理シミュの内部係数と診断表示=制作者の味付け用ノブ。通常の描画では触らないため
-        // 既定で畳んでおく(CLAUDE.md: パラメータ調整は制作者側の作業。普段はプリセットに封じ込める)。
-        // 「乾燥の細部」もここへ移し、上の「乾燥 (M2)」は主ノブ(シフト・再湿潤)だけ残した
+        // 乾燥・筆・筆圧・物理シミュの内部係数は制作者の味付け用ノブ。通常の描画では触らないため
+        // 既定で畳んでおく(パラメータ調整は制作者側の作業。普段はプリセットに封じ込める)
         egui::CollapsingHeader::new("調整パラメータ(味付け)")
             .default_open(false)
             .show(ui, |ui| {
-                ui.label("乾燥の細部 (M2)");
+                // 乾燥 (M2)
+                ui.heading("乾燥");
+                ui.add(
+                    egui::Slider::new(&mut self.params.dry_shift, 0.0..=1.5)
+                        .text("乾燥シフト(<1で乾くと薄く)"),
+                );
+                ui.add(egui::Slider::new(&mut self.params.rewet_water, 0.0..=2.0).text("再湿潤の水量"));
                 ui.add(
                     egui::Slider::new(&mut self.params.dry_gran, 0.0..=1.0)
                         .text("焼き込み粒状感ゲート(凹部に濃く)"),
@@ -103,6 +40,65 @@ impl PaintApp {
                 ui.add(
                     egui::Slider::new(&mut self.params.dry_edge, 0.0..=2.0)
                         .text("焼き込みエッジダークニング(縁バンド幅は M1d の値を共用)"),
+                );
+
+                // 筆の濃さの基準量。普段の濃淡は色を取る長さと水で作るので、通常 UI には出さない
+                ui.separator();
+                ui.heading("筆");
+                ui.add(
+                    egui::Slider::new(&mut self.params.brush_pigment, 0.0..=1.0).text("色1回分の顔料量"),
+                )
+                .on_hover_text("色スウォッチを1回押したときに筆へ入る顔料の基準量(濃さ ×1.0 の濃さ)");
+                ui.add(
+                    egui::Slider::new(&mut self.params.brush_refill_time, 0.0..=2.0)
+                        .text("腹から穂先へ送る時間")
+                        .suffix(" 秒"),
+                )
+                .on_hover_text(
+                    "腹が穂先より濡れていれば、濡れ具合の差をこの時間で約 6 割詰める(腹 → 穂先の一方向)。\
+                     短いほど速く描いても穂先が乾きにくく、吸った色は腹へは戻らない。0 = 送らない",
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.brush_exchange, 0.0..=1.0).text("受け渡しの速さ"),
+                )
+                .on_hover_text(
+                    "1回の筆跡で、筆と紙の濡れ具合の差のこの割合だけ水が動く(筆が濡れていれば紙へ出て、\
+                         紙が濡れていれば筆が吸う)。上げるほど1回なぞるだけで紙が筆の濡れ具合に近づく",
+                );
+                ui.add(egui::Slider::new(&mut self.params.brush_contact, 0.0..=3.0).text("濡れた所へのにじみ込み"))
+                    .on_hover_text(
+                        "濡れた紙に触れている間、筆の色水が紙の色水より濃ければ、水と別に顔料が紙へ移る強さ。\
+                         水の少ない濃い筆を濡れた所に置いても色がにじみ込む(たらし込み)。乾いた紙には効かない。0 = 移らない",
+                    );
+
+                // 筆圧 (M1.5)
+                ui.separator();
+                ui.heading("筆圧");
+                match self.pen.last_pressure() {
+                    Some(p) => {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(64, 160, 64),
+                            format!("ペン接地中(筆圧 {p:.2})"),
+                        );
+                    }
+                    None => {
+                        ui.label("ペンでキャンバスに触れると筆圧が表示されます(マウスは 1.0 固定)");
+                    }
+                }
+                ui.add(
+                    egui::Slider::new(&mut self.params.pressure_radius, 0.0..=1.0).text("筆圧→半径の効き"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.pressure_water, 0.0..=1.0).text("筆圧→水量の効き"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.pressure_pigment, 0.0..=1.0)
+                        .text("筆圧→顔料量の効き"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.pressure_gamma, 0.25..=4.0)
+                        .logarithmic(true)
+                        .text("応答カーブ γ(>1で軽いタッチが細く)"),
                 );
 
                 ui.separator();
