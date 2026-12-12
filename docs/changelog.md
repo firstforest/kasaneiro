@@ -4,6 +4,8 @@
 
 ## エントリ
 
+**Release の添付を zip にする(2026-12-12)**: ユーザーの報告「Chrome に DL がブロックされますね」から。署名のない exe を直接添付すると Chrome の Safe Browsing がダウンロードを止めるので、対処を3案(zip で配る / コード署名 / 何もしない)で出し、ユーザーが zip を選んだ。exe とサードパーティのライセンス一覧を `kasaneiro-<タグ>/` フォルダごと zip にして添付する。あわせて mise-action を v2 → v5 に上げた(v2 は Windows のランナーで unzip が無く mise の導入に失敗した)。起動時の SmartScreen の警告は残る
+
 **mixbox の差し替えのきっかけを「商用化するとき」にする(2026-12-12)**: GitHub Release での exe 配布にあわせ、ユーザーの指示「商用の時に考えるに直しておいて」から。CC BY-NC 4.0 は非商用の無料配布を認めるので、mixbox のままツールを配る。描いた絵そのものにライセンスは及ばないと読めるが、商用の制作に使うことは作者の公式見解がなくグレーなので、README では絵の商用利用を保証しないと書いた。差し替え先は単定数スペクトラル WGM に限らず、二定数 K-M(ML で作った顔料データ)も候補として design.md §4 に挙げた
 
 **GitHub Release に Windows 用 exe を添付する(2026-12-12)**: ユーザーの要望「github の release に windows 用の exe を作るようにしたい」から。`.github/workflows/release.yml` を足し、`v*` タグの push で windows-latest 上の mise から `mise run release`(embed-assets の配布ビルド)を回して、`kasaneiro-<タグ>-windows-x64.exe` を添付した Release を `gh release create --generate-notes` で作る。手動実行は artifact だけ。要確認: 最初のタグでワークフローが通るか、Actions の exe が手元と同じく単体で起動するか
