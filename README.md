@@ -70,4 +70,4 @@ workspace は `km`(Kubelka-Munk 純関数)・`pigment`(mixbox 混色)・`paint-c
 
 ## ライセンスについて
 
-混色に [mixbox](https://github.com/scrtwpns/mixbox)(CC BY-NC)を使用しているため、**非商用**。個人の道具として開発しており、配布・商用化は当面しない(商用化する場合は自作スペクトラル WGM へ差し替える計画 — docs/design.md §4)。
+混色に [mixbox](https://github.com/scrtwpns/mixbox)(CC BY-NC)を使用しているため、**非商用**。ツールは非商用の無料ツールとして配布する。描いた絵の商用利用は mixbox のライセンス上保証しない。商用化(ツールの有償化・描いた絵の商用利用)を考えるときに、ライセンスフリーの混色へ差し替える(docs/design.md §4)。
