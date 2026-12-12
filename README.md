@@ -42,6 +42,17 @@ mise run release      # 配布用リリースビルド(アセット埋め込み)
 
 `mise tasks` で一覧が出る。中身は `mise.toml` の `[tasks]` を参照。
 
+### リリース
+
+`v*` のタグを push すると GitHub Actions が配布ビルドを作り、Windows 用の exe を添付した GitHub Release を作る(`.github/workflows/release.yml`)。
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+exe は単体で動き、初回起動時に既定のパレット・プリセットなどを exe の隣に書き出す。
+
 workspace は `km`(Kubelka-Munk 純関数)・`pigment`(mixbox 混色)・`paint-core` の3クレート+ルートのバイナリクレートで構成。シェーダー(WGSL)は `assets/shaders/` から実行時ロードされ、保存すると即座にホットリロードされる。
 
 ## ドキュメント

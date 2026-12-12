@@ -1,0 +1,47 @@
+name: release
+
+# v* タグの push で Windows 用の配布ビルド(embed-assets)を作り、GitHub Release に exe を添付する。
+# 手動実行(workflow_dispatch)はビルドして Actions の artifact に置くだけで、Release は作らない。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v2
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 配布ビルド
+        run: mise run release
+
+      - name: exe に名前を付ける
+        id: name
+        shell: bash
+        run: |
+          ref="${GITHUB_REF_NAME//\//-}"
+          out="kasaneiro-${ref}-windows-x64.exe"
+          cp target/release/kasaneiro.exe "$out"
+          echo "file=$out" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.name.outputs.file }}
+          path: ${{ steps.name.outputs.file }}
+
+      - name: Release を作って exe を添付
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "${{ steps.name.outputs.file }}" \
+            --title "$GITHUB_REF_NAME" --generate-notes
