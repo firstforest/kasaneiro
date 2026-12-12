@@ -111,7 +111,8 @@ impl PaintApp {
     pub(in crate::app) fn undo_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let can_undo = !self.painting && !self.undo_stack.is_empty();
+            let can_undo =
+                !self.painting && (!self.undo_stack.is_empty() || self.line_select_changed());
             let can_redo = !self.painting && !self.line_history.redo.is_empty();
             if ui
                 .add_enabled(can_undo, egui::Button::new("元に戻す"))
@@ -435,14 +436,33 @@ impl PaintApp {
     /// スライダーはいま使っている方(SimParams::line_radius_mut)を動かす
     fn raster_tool_header(&mut self, ui: &mut egui::Ui, kind: RasterTool) {
         ui.label(egui::RichText::new(kind.hint()).weak());
-        let mut eraser = matches!(self.tool, Tool::Raster { eraser: true, .. });
-        ui.checkbox(&mut eraser, "消しゴム")
+        let mut eraser = self.params.line_eraser == 1;
+        if let Tool::Raster { eraser: e, .. } = self.tool {
+            eraser = e;
+        }
+        let mut selecting = matches!(self.tool, Tool::Select { .. });
+        if ui
+            .checkbox(&mut eraser, "消しゴム")
             .on_hover_text(
                 "このレイヤーの線を削る(splat を減算に反転)。消しゴムの太さは描く太さとは別に覚えておく。\nE キーを押している間だけ一時的に消しゴムにもできます(ペンタブレットのキーに E を割り当て)",
-            );
-        self.tool = Tool::Raster { kind, eraser };
+            )
+            .changed()
+        {
+            selecting = false;
+        }
+        ui.toggle_value(&mut selecting, "範囲選択").on_hover_text(
+            "ドラッグで囲んだ範囲の線を、四隅で拡大縮小・内側のドラッグで移動します(このレイヤーだけ)",
+        );
+        self.tool = if selecting {
+            Tool::Select { kind }
+        } else {
+            Tool::Raster { kind, eraser }
+        };
         self.params.line_mode = kind.line_mode();
         self.params.line_eraser = eraser as u32;
+        if selecting {
+            self.line_select_controls(ui);
+        }
         let label = if eraser {
             "消しゴムの太さ"
         } else {
@@ -456,6 +476,31 @@ impl PaintApp {
             .text(label)
             .suffix(" px"),
         );
+    }
+
+    /// 範囲選択ツールの案内と、確定・取り消しのボタン(キーボードなしでも終えられるように)
+    fn line_select_controls(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            egui::RichText::new(
+                "ドラッグで範囲を囲む → 四隅で拡大縮小 / 内側で移動。\nEnter か範囲の外を押すと確定、Esc で取り消し",
+            )
+            .weak(),
+        );
+        ui.horizontal(|ui| {
+            let selected = self.has_line_select();
+            if ui
+                .add_enabled(selected, egui::Button::new("確定"))
+                .clicked()
+            {
+                self.commit_line_select();
+            }
+            if ui
+                .add_enabled(selected, egui::Button::new("取り消し"))
+                .clicked()
+            {
+                self.cancel_line_select();
+            }
+        });
     }
 
     /// 下書き鉛筆レイヤーのツール(M4.5a)。太さ・濃さは水ブラシの brush_radius とは独立

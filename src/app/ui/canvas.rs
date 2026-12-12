@@ -17,6 +17,10 @@ impl PaintApp {
         let fit = (available / canvas).min_elem();
         let size = canvas * fit.max(64.0 / canvas.min_elem());
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::drag());
+        // 範囲選択: 別のツール・レイヤーへ移っていたら確定して外す。Enter / Esc は確定 / 取り消し
+        self.sync_line_select();
+        self.line_select_keys(ui.ctx());
+        let select_target = self.select_target();
         // 支援技術向けの名前(e2e テストもこの名前でキャンバスの位置を引く)
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "キャンバス"));
@@ -90,7 +94,7 @@ impl PaintApp {
         // 横ドラッグ量(画面px)を現ツール半径(テクセル)へ加算する。画面px = テクセル×scale なので
         // px/scale 加算にすると「リングの縁がカーソルにぴたり追従」= 拡大率やキャンバスの寸法に依らず
         // 一定の手応えになる。このジェスチャ中は描画を抑止し、リングと数値でサイズを見せる
-        let resizing = ctrl && alt && primary_down && over_canvas;
+        let resizing = ctrl && alt && primary_down && over_canvas && select_target.is_none();
         if resizing && ptr_delta.x != 0.0 {
             let scale = rect.width() / self.canvas.width as f32 * self.view_zoom;
             self.adjust_active_radius(ptr_delta.x / scale.max(1e-3));
@@ -142,9 +146,15 @@ impl PaintApp {
         } else if !panning && !resizing {
             // M6: パン中(中ボタンドラッグ)は描画イベントを流さない(ビュー操作専念)。
             // F18: Ctrl+Alt+ドラッグでの半径調整中も同様に描かない
-            self.apply_pointer_events(&events, rect, &mut splats);
-            // 塗る筆を置いたまま動かないフレームでも、筆と紙の受け渡しを続ける(色水が流れ出続ける)
-            self.hold_still(&mut splats);
+            match select_target {
+                // 範囲選択ツールは描かず、選択と変形だけを行う
+                Some(target) => self.line_select_input(target, &events, rect),
+                None => {
+                    self.apply_pointer_events(&events, rect, &mut splats);
+                    // 塗る筆を置いたまま動かないフレームでも、筆と紙の受け渡しを続ける(色水が流れ出続ける)
+                    self.hold_still(&mut splats);
+                }
+            }
         }
 
         let ticks = self.frame_ticks;
@@ -204,12 +214,23 @@ impl PaintApp {
             egui::StrokeKind::Outside,
         );
 
+        // 範囲選択の枠とハンドル、つかめる所に応じたカーソル
+        self.draw_line_select(ui, rect);
+        if select_target.is_some()
+            && over_canvas
+            && !panning
+            && let Some(pos) = hover
+        {
+            ui.ctx().set_cursor_icon(self.line_select_cursor(pos, rect));
+        }
+
         // F18: ブラシサイズのカーソルリング。カーソル位置に実際の描画半径の輪郭を重ね、
         // 「今どのくらいの太さで描くか」を描く前・描いてる最中に見えるようにする。
         // 半径はテクセル単位(active_base_radius)なので画面 px へ = ×(枠の幅/キャンバス幅)×zoom。
         // 明暗どちらの下地でも見えるよう黒→白の二重リングにする。パン中・スポイト待機・
-        // 乾燥レイヤー(描画不可)では出さない
+        // 乾燥レイヤー(描画不可)・範囲選択(描かない)では出さない
         let show_cursor = over_canvas
+            && select_target.is_none()
             && (resizing
                 || (!panning && self.palette_ui.eyedropper.is_none() && !self.drawing_locked()));
         if show_cursor && let Some(pos) = hover {

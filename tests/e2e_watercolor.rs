@@ -13,7 +13,7 @@ use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, Image};
 use paint_core::load::BrushLoad;
 use paint_core::replay::RecordedStroke;
-use paint_core::sim::{CanvasSpec, SimParams, Splat};
+use paint_core::sim::{CanvasSpec, LineTransform, SimParams, Splat};
 use paint_core::tool::WetTool;
 
 const YELLOW: u32 = 0;
@@ -1619,6 +1619,157 @@ fn line_strokes(base: &SimParams) -> Vec<(LineTarget, SimParams, Vec<Splat>)> {
             line_splats(&highlight, &[[60.0, 300.0], [200.0, 330.0]], 0.7),
         ),
     ]
+}
+
+/// 線画の範囲の変形: 動かさなければ元の絵のまま、移動は中身をそのまま(画素の整数だけ)ずらし、
+/// 縮小は範囲の中身を行き先の中へ収める。範囲の外の線は動かず、行き先に元からあった線は残る。
+/// 比 1 と 1.5 で
+#[test]
+fn line_transform_moves_and_scales_selection() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        let pencil = line_params(&c.params, LineTarget::Pencil);
+        let target = LineTarget::Pencil;
+        // 選ぶ線(y = 100)と、範囲の外に残る線(y = 300)
+        c.line_stroke(
+            target,
+            &pencil,
+            &line_splats(&pencil, &[[60.0, 100.0], [180.0, 100.0]], 1.0),
+        );
+        c.line_stroke(
+            target,
+            &pencil,
+            &line_splats(&pencil, &[[60.0, 300.0], [180.0, 300.0]], 1.0),
+        );
+        let before = c.read_line(target).unwrap();
+        let all = |line: &[f32]| ink_in(line, spec, [0, 0, spec.width, spec.height]);
+        let src = [40.0, 80.0, 200.0, 120.0];
+        let src_ink = ink_in(&before, spec, [40, 80, 200, 120]);
+        assert!(src_ink > 100.0, "{spec:?} 選ぶ線が描けていない: {src_ink}");
+
+        // 動かさない変形は元の絵と一致する
+        c.transform_line(target, &LineTransform { src, dst: src })
+            .unwrap();
+        assert_eq!(
+            max_diff(&before, &c.read_line(target).unwrap()),
+            0.0,
+            "{spec:?}"
+        );
+
+        // 下へ 100 動かす: 元の所は空になり、行き先に同じ量のインクが移る。外の線はそのまま
+        let moved = LineTransform {
+            src,
+            dst: [40.0, 180.0, 200.0, 220.0],
+        };
+        c.transform_line(target, &moved).unwrap();
+        let after = c.read_line(target).unwrap();
+        assert_eq!(
+            ink_in(&after, spec, [40, 80, 200, 120]),
+            0.0,
+            "{spec:?} 元の所に線が残っている"
+        );
+        let dst_ink = ink_in(&after, spec, [40, 180, 200, 220]);
+        assert!(
+            (dst_ink - src_ink).abs() < src_ink * 1e-4,
+            "{spec:?} 移動でインクの量が変わった: {src_ink} → {dst_ink}"
+        );
+        assert!(
+            (all(&after) - all(&before)).abs() < all(&before) * 1e-4,
+            "{spec:?} 範囲の外の線が変わった"
+        );
+
+        // 左上を止めて半分に縮める: 線は行き先の中に収まり、長さが半分になる(インクはおよそ 1/4)
+        let shrunk = LineTransform {
+            src: [40.0, 180.0, 200.0, 220.0],
+            dst: [40.0, 180.0, 120.0, 200.0],
+        };
+        c.transform_line(target, &shrunk).unwrap();
+        let after = c.read_line(target).unwrap();
+        let small = ink_in(&after, spec, [40, 180, 120, 200]);
+        assert!(
+            (small / src_ink - 0.25).abs() < 0.05,
+            "{spec:?} 半分に縮めたインクの量: {src_ink} → {small}"
+        );
+        assert_eq!(
+            ink_in(&after, spec, [120, 180, 200, 220]),
+            0.0,
+            "{spec:?} 縮めた範囲の外に線が残っている"
+        );
+
+        // 行き先に元からあった線(y = 300)は、上に重ねても消えない
+        let onto = LineTransform {
+            src: [40.0, 180.0, 120.0, 200.0],
+            dst: [40.0, 290.0, 120.0, 310.0],
+        };
+        let kept_before = ink_in(&after, spec, [40, 280, 200, 320]);
+        c.transform_line(target, &onto).unwrap();
+        let after = c.read_line(target).unwrap();
+        let kept = ink_in(&after, spec, [40, 280, 200, 320]);
+        assert!(
+            kept >= kept_before,
+            "{spec:?} 重ねた先の線が減った: {kept_before} → {kept}"
+        );
+    }
+}
+
+/// 範囲選択のプレビュー: ドラッグの途中経過を何度掛け直しても、最後の行き先を1回掛けたのと同じ絵になり、
+/// 取り消すと元の絵へ戻る。Undo の引き直し(ゼロから線 → 変形 → 線)も描いたときと同じ絵になる
+#[test]
+fn line_transform_preview_and_redraw_match() {
+    let spec = PORTRAIT_X15;
+    let mut c = canvas_with(spec);
+    let pen = line_params(&c.params, LineTarget::Pen);
+    let target = LineTarget::Pen;
+    let first = line_splats(&pen, &[[60.0, 100.0], [180.0, 140.0]], 1.0);
+    let second = line_splats(&pen, &[[100.0, 60.0], [110.0, 400.0]], 0.7);
+    let last = LineTransform {
+        src: [40.0, 80.0, 200.0, 160.0],
+        dst: [90.0, 200.0, 330.0, 320.0],
+    };
+    let steps = [
+        LineTransform {
+            dst: [50.0, 90.0, 210.0, 170.0],
+            ..last
+        },
+        LineTransform {
+            dst: [60.0, 150.0, 140.0, 190.0],
+            ..last
+        },
+        last,
+    ];
+
+    c.line_stroke(target, &pen, &first);
+    let original = c.read_line(target).unwrap();
+    c.preview_line_transform(target, &steps).unwrap();
+    let previewed = c.read_line(target).unwrap();
+    assert!(
+        max_diff(&original, &previewed) > 0.5,
+        "プレビューで絵が変わっていない"
+    );
+    c.cancel_line_transform(target);
+    assert_eq!(
+        max_diff(&original, &c.read_line(target).unwrap()),
+        0.0,
+        "取り消しで戻らない"
+    );
+
+    c.transform_line(target, &last).unwrap();
+    assert_eq!(
+        max_diff(&previewed, &c.read_line(target).unwrap()),
+        0.0,
+        "プレビューと1回の変形が違う"
+    );
+    c.line_stroke(target, &pen, &second);
+    let live = c.read_line(target).unwrap();
+
+    c.redraw_lines(target, &[(pen, first)]).unwrap();
+    c.transform_line(target, &last).unwrap();
+    c.line_stroke(target, &pen, &second);
+    assert_eq!(
+        max_diff(&live, &c.read_line(target).unwrap()),
+        0.0,
+        "引き直しで絵が変わった"
+    );
 }
 
 /// 3枚の線画をまとめて読む([鉛筆, ペン, ハイライト])

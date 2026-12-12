@@ -217,6 +217,26 @@ impl GpuCanvas {
         Ok(())
     }
 
+    /// 線画1枚を `data`(レンダ格子、行連続)で置き換える(線画の Undo で履歴の起点の絵へ戻す)
+    pub fn write_line(
+        &self,
+        queue: &wgpu::Queue,
+        target: super::LineTarget,
+        data: &[f32],
+    ) -> Result<(), String> {
+        if data.len() != self.spec.render_texels() {
+            return Err("線画のサイズが不正です".to_owned());
+        }
+        self.write_texture(
+            queue,
+            &self.line_textures[target.index()],
+            0,
+            R32,
+            bytemuck::cast_slice(data),
+        );
+        Ok(())
+    }
+
     /// [`WorkTextures`] をキャンバスへ書き戻す(M7 読込)。全テクスチャを parity 0 側へ書き、
     /// `current = 0` に正規化する。レイヤー構成 / パレットは呼び出し側(app)が別途復元する。
     pub fn import_state(&mut self, queue: &wgpu::Queue, work: &WorkTextures) -> Result<(), String> {

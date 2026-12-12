@@ -1007,3 +1007,109 @@ fn pen_eraser_keeps_own_radius() {
         assert!(d < 0.02, "{:?} で引き直しが違う: {b:?} → {a:?}", at[i]);
     }
 }
+
+/// 線画の範囲選択: 囲んだ線だけが、内側のドラッグで移動し、隅のドラッグで縦横比を保って縮む。
+/// 取り消しは動かす前の絵へ戻し、確定した変形は元に戻す / やり直しで行き来できる
+fn check_line_select_moves_scales_and_undoes(mut harness: Harness<'_, PaintApp>, name: &str) {
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.3, 0.3), (0.5, 0.3)], 1.0);
+    pen_path(&mut harness, &[(0.3, 0.8), (0.5, 0.8)], 1.0);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 2);
+
+    // [選ぶ線の元の位置, 移動先, 縮めた先, 縮めると線がなくなる所, 範囲の外の線, 紙]
+    let at = [
+        (0.4, 0.3),
+        (0.45, 0.5),
+        (0.3, 0.45),
+        (0.3, 0.3),
+        (0.4, 0.8),
+        (0.9, 0.1),
+    ];
+    let mut shot = 0;
+    let mut ink = |h: &mut Harness<'_, PaintApp>| -> Vec<bool> {
+        shot += 1;
+        let c = canvas_color(h, &format!("{name}-{shot}"), &at);
+        let paper = luma(c[5]);
+        c[..5].iter().map(|&x| paper - luma(x) > 0.05).collect()
+    };
+    let original = [true, false, false, true, true];
+    let moved = [false, true, false, false, true];
+    let shrunk = [false, false, true, false, true];
+    assert_eq!(ink(&mut harness), original);
+
+    // 選ぶ線を囲み、内側をつかんで下へ動かす
+    let select_and_move = |h: &mut Harness<'_, PaintApp>| {
+        pen_path(h, &[(0.2, 0.2), (0.6, 0.4)], 1.0);
+        pen_path(h, &[(0.4, 0.3), (0.4, 0.5)], 1.0);
+        frames(h, 2);
+    };
+    select_and_move(&mut harness);
+    assert_eq!(ink(&mut harness), moved, "囲んだ線だけが動いていない");
+
+    harness.get_by_label("取り消し").click();
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), original, "取り消しで戻っていない");
+
+    select_and_move(&mut harness);
+    harness.key_press(egui::Key::Enter);
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), moved, "確定で絵が変わった");
+
+    // 動かした線を囲み直し、右下の隅をつかんで半分に縮める(左上が動かない)
+    pen_path(&mut harness, &[(0.2, 0.4), (0.6, 0.6)], 1.0);
+    pen_path(&mut harness, &[(0.6, 0.6), (0.4, 0.5)], 1.0);
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), shrunk, "隅のドラッグで縮んでいない");
+    harness.get_by_label("確定").click();
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), shrunk);
+
+    for (label, expect) in [
+        ("元に戻す", moved),
+        ("元に戻す", original),
+        ("やり直し", moved),
+        ("やり直し", shrunk),
+    ] {
+        harness.get_by_label(label).click();
+        frames(&mut harness, 2);
+        assert_eq!(ink(&mut harness), expect, "{label} で違う絵になった");
+    }
+
+    // 選択の途中で描くツールへ戻ると、動かした分はそのまま確定する
+    pen_path(&mut harness, &[(0.2, 0.4), (0.4, 0.5)], 1.0);
+    pen_path(&mut harness, &[(0.3, 0.45), (0.4, 0.25)], 1.0);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 2);
+    let c = canvas_color(
+        &mut harness,
+        &format!("{name}-left"),
+        &[(0.4, 0.25), (0.3, 0.45), (0.9, 0.1)],
+    );
+    assert!(
+        luma(c[2]) - luma(c[0]) > 0.05,
+        "ツールを替えたら変形が消えた: {c:?}"
+    );
+    assert!(
+        luma(c[2]) - luma(c[1]) < 0.05,
+        "ツールを替えたら元の線が戻った: {c:?}"
+    );
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 2);
+    assert_eq!(
+        ink(&mut harness),
+        shrunk,
+        "ツールを替えて確定した変形を元に戻せない"
+    );
+}
+
+#[test]
+fn line_select_moves_scales_and_undoes() {
+    check_line_select_moves_scales_and_undoes(app(), "line-select");
+}
+
+#[test]
+fn line_select_moves_scales_and_undoes_a6() {
+    check_line_select_moves_scales_and_undoes(app_with_canvas(A6), "line-select-a6");
+}

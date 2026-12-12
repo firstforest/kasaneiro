@@ -65,7 +65,9 @@ const _: () = assert!(LINE_REDRAW_CHUNK <= MAX_SPLATS);
 use prelude::{LIVE_PALETTE, PALETTE_SLOTS, shader_prelude, tile_counts};
 
 use eframe::egui_wgpu::wgpu;
-use paint_core::sim::{CanvasSpec, LineDispatch, MAX_SPLATS, SimParams, Splat, SplatHeader};
+use paint_core::sim::{
+    CanvasSpec, LineDispatch, LineTransform, MAX_SPLATS, SimParams, Splat, SplatHeader,
+};
 use shader_error::remap_shader_error_lines;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -114,7 +116,8 @@ pub enum LineTarget {
 }
 
 impl LineTarget {
-    fn index(self) -> usize {
+    /// [鉛筆, ペン, ハイライト] の並びでの添字
+    pub(crate) fn index(self) -> usize {
         match self {
             LineTarget::Pencil => 0,
             LineTarget::Pen => 1,
@@ -163,6 +166,7 @@ const COMPUTE_SHADERS: &[(&str, ComputeLayout, WetWrites)] = &[
     ("fastdry.wgsl", ComputeLayout::Common, WRITES_ALL),
     ("rewet.wgsl", ComputeLayout::Common, WRITES_ALL),
     ("linesplat.wgsl", ComputeLayout::Raster, WRITES_NONE),
+    ("linexform.wgsl", ComputeLayout::Raster, WRITES_NONE),
     // アクティブタイル: シミュ本体より前にタイル有効フラグを作る2パス
     ("tilescan.wgsl", ComputeLayout::TileScan, WRITES_NONE),
     ("tiledilate.wgsl", ComputeLayout::TileDilate, WRITES_NONE),
@@ -346,8 +350,10 @@ pub struct GpuCanvas {
     /// 線画(M4.5a/c): [鉛筆, ペン, ハイライト] の r32float テクスチャ(レンダ格子。read_write。
     /// ping-pong しない)。clear() / clear_line() でゼロに戻すため実体を保持する
     line_textures: [wgpu::Texture; 3],
-    /// 清書ペンの下地: ストロークを描き始めたときのペン層の複製。linesplat.wgsl は描いている1本を
-    /// これに重ねるので、1本の中は均一な濃さのまま、別のストロークと重なった所だけ濃くなる
+    /// 線画1枚の複製の置き場。清書ペンのストロークを描き始めたときのペン層を置き(linesplat.wgsl は
+    /// 描いている1本をこれに重ねるので、1本の中は均一な濃さのまま、別のストロークと重なった所だけ
+    /// 濃くなる)、範囲の変形では変形を始めたときの対象の層を置く(linexform.wgsl の元の絵)。
+    /// ストロークと変形は同時に進まないので1枚で足りる
     pen_base: wgpu::Texture,
     /// 線画パスを splat の足跡の範囲でなく全面で回す(検査・計測用。false が通常)
     pub(crate) line_full_dispatch: bool,
@@ -574,6 +580,52 @@ impl GpuCanvas {
 
     /// 清書ペンのストロークを描き始める前に、今のペン層を下地へ複製する
     pub fn snapshot_pen_base(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.snapshot_line_base(device, queue, LineTarget::Pen);
+    }
+
+    /// 線画1枚を pen_base へ複製する(範囲の変形の元の絵。変形を始める前に呼ぶ)
+    pub fn snapshot_line_base(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: LineTarget,
+    ) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("snapshot_line_base"),
+        });
+        self.copy_line(
+            &mut encoder,
+            &self.line_textures[target.index()],
+            &self.pen_base,
+        );
+        queue.submit([encoder.finish()]);
+    }
+
+    /// 線画1枚を pen_base の複製へ戻す(範囲の変形の取り消し)
+    pub fn restore_line_base(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: LineTarget,
+    ) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("restore_line_base"),
+        });
+        self.copy_line(
+            &mut encoder,
+            &self.pen_base,
+            &self.line_textures[target.index()],
+        );
+        queue.submit([encoder.finish()]);
+    }
+
+    /// 線画のテクスチャ1枚を別の1枚へ丸ごと写す
+    fn copy_line(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        from: &wgpu::Texture,
+        to: &wgpu::Texture,
+    ) {
         fn at(texture: &wgpu::Texture) -> wgpu::TexelCopyTextureInfo<'_> {
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -582,15 +634,52 @@ impl GpuCanvas {
                 aspect: wgpu::TextureAspect::All,
             }
         }
+        encoder.copy_texture_to_texture(at(from), at(to), self.render_extent());
+    }
+
+    /// pen_base の複製(元の絵)に範囲の変形を掛けた結果で、線画1枚を作り直す。
+    /// 元の絵は変えないので、同じ複製に対して何度でも掛け直せる(ドラッグ中のプレビュー)。
+    /// フレーム外の即時実行(splat バッファの先頭は次の線画・流体のパスが上書きする)
+    pub fn apply_line_transform(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: LineTarget,
+        transform: &LineTransform,
+    ) -> Result<(), String> {
+        let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("snapshot_pen_base"),
+            label: Some("line_transform_encoder"),
         });
-        encoder.copy_texture_to_texture(
-            at(&self.line_textures[LineTarget::Pen.index()]),
-            at(&self.pen_base),
-            self.pen_base.size(),
+        self.copy_line(
+            &mut encoder,
+            &self.pen_base,
+            &self.line_textures[target.index()],
         );
+        if let Some((header, range)) = transform.dispatch(&self.spec) {
+            queue.write_buffer(&self.splat_buffer, 0, bytemuck::bytes_of(&header));
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("line_transform_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipelines.compute("linexform.wgsl"));
+            pass.set_bind_group(0, &self.raster_bind_groups[target.index()], &[]);
+            pass.dispatch_workgroups(range.groups[0], range.groups[1], 1);
+        }
         queue.submit([encoder.finish()]);
+        Ok(())
+    }
+
+    /// いまの線画1枚に範囲の変形を掛ける(Undo/Redo の引き直し)
+    pub fn transform_line(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: LineTarget,
+        transform: &LineTransform,
+    ) -> Result<(), String> {
+        self.snapshot_line_base(device, queue, target);
+        self.apply_line_transform(device, queue, target, transform)
     }
 
     /// 1ストロークを対象の線画テクスチャへ引き直す(M4.5d の Undo/Redo 再ラスタライズ)。

@@ -12,7 +12,7 @@ use crate::replay::{Player, Recording};
 use crate::work;
 use eframe::egui_wgpu::wgpu;
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
-use paint_core::sim::{CanvasSpec, SimParams, Splat};
+use paint_core::sim::{CanvasSpec, LineTransform, SimParams, Splat};
 use paint_core::tool::WetTool;
 use pigment::Palette;
 use std::path::Path;
@@ -135,6 +135,38 @@ impl HeadlessCanvas {
                 .rasterize_line(&self.device, &self.queue, target, params, splats)?;
         }
         Ok(())
+    }
+
+    /// 線画1枚に範囲の変形を掛ける(アプリの線画の Undo/Redo の引き直しと同じ経路)
+    pub fn transform_line(
+        &mut self,
+        target: LineTarget,
+        transform: &LineTransform,
+    ) -> Result<(), String> {
+        self.canvas
+            .transform_line(&self.device, &self.queue, target, transform)
+    }
+
+    /// 範囲をドラッグで動かす途中経過 `steps` を順にプレビューする(アプリの範囲選択と同じ経路:
+    /// 元の絵を1回だけ複製し、行き先が変わるたびに複製から作り直す)
+    pub fn preview_line_transform(
+        &mut self,
+        target: LineTarget,
+        steps: &[LineTransform],
+    ) -> Result<(), String> {
+        self.canvas
+            .snapshot_line_base(&self.device, &self.queue, target);
+        for step in steps {
+            self.canvas
+                .apply_line_transform(&self.device, &self.queue, target, step)?;
+        }
+        Ok(())
+    }
+
+    /// 範囲の変形のプレビューを捨てて、複製した元の絵へ戻す(アプリの取り消しと同じ経路)
+    pub fn cancel_line_transform(&mut self, target: LineTarget) {
+        self.canvas
+            .restore_line_base(&self.device, &self.queue, target);
     }
 
     /// 線画パスを splat の足跡の範囲でなく全面で回す(範囲を絞っても同じ線になるかの検査・計測用)

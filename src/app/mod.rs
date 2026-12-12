@@ -8,6 +8,7 @@
 //! - キャンバスとエラーオーバーレイ(`canvas_ui` / `error_overlay`)
 
 mod linehist;
+mod lineselect;
 mod ui;
 
 use crate::capture::{self, Capture, Closing};
@@ -24,7 +25,8 @@ use crate::replay::{self, Player, Recording};
 use crate::work;
 use eframe::egui;
 use eframe::egui_wgpu;
-use linehist::{LineHistory, line_smoother, stroke_splats};
+use linehist::{LineHistory, LineOp, line_smoother, stroke_splats};
+use lineselect::LineSelect;
 use paint_core::brush::{LineSmoother, StrokeState};
 use paint_core::clock::SimClock;
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
@@ -87,7 +89,7 @@ fn install_japanese_font(ctx: &egui::Context) {
 
 /// 統一 Undo 履歴(M6)の1操作の種別。Ctrl+Z を「最後の操作の種別」で振り分けるため、
 /// 線画(多段、`line_history`)と湿レイヤー(1段、GPU 退避)の操作順だけを時系列で持つ。
-/// - `Line`: ラスタ線画1本。実データと Redo は `LineHistory` 側が多段で持つ
+/// - `Line`: 線画の操作1件(線・レイヤーのクリア・範囲の変形)。実データと Redo は `LineHistory` 側が多段で持つ
 /// - `Wet`: 水彩ストローク1本。退避は GPU テクスチャ1組だけ=**最新の1本のみ**戻せる
 ///   (新しい水彩ストロークで退避が上書きされ、古い `Wet` マーカーは無効化される)
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -205,6 +207,9 @@ pub struct PaintApp {
     /// M4.5d: 線画(鉛筆・ペン・ハイライト)の多段 Undo/Redo 履歴。
     /// 流体を通らないラスタ線画をストローク単位で決定論的に引き直す(湿レイヤーは対象外)
     line_history: LineHistory,
+    /// 線画の範囲選択(選択ツールで範囲を囲んでから、確定か取り消しまで)。動かした分は
+    /// 線画テクスチャへプレビューとして書いてあり、確定で line_history に載る
+    line_select: Option<LineSelect>,
     /// M6: 統一 Undo 履歴。線画(多段)と湿レイヤー(1段)の操作順を時系列で持ち、
     /// Ctrl+Z を末尾の種別で振り分ける。湿レイヤーの退避実体は GpuCanvas::wet_backup
     undo_stack: Vec<UndoKind>,
@@ -456,6 +461,7 @@ impl PaintApp {
             status_msg: None,
             file_modal: None,
             line_history: LineHistory::default(),
+            line_select: None,
             undo_stack: Vec::new(),
             wet_cleared: false,
             // 前回終了時のパレットで開始(上で復元済み。GPU 側も set_palette で同期済み)
@@ -535,6 +541,7 @@ impl PaintApp {
         // 旧キャンバス由来の状態は全て無効: 履歴・ストローク・ビューを初期化し、
         // 消えた乾燥レイヤーを選択していたら水彩へ戻す
         self.line_history.clear();
+        self.drop_line_select();
         self.undo_stack.clear();
         self.wet_cleared = false;
         self.stroke.end();
@@ -621,6 +628,17 @@ impl PaintApp {
         let d = screen_uv(pos, rect) - egui::vec2(0.5, 0.5);
         let cuv = self.view_center + self.view_rotate(d) * (1.0 / self.view_zoom);
         cuv * egui::vec2(self.canvas.width as f32, self.canvas.height as f32)
+    }
+
+    /// キャンバスのテクセル座標 → 画面座標(screen_to_texel の逆。キャンバスに重ねる枠の位置に使う)
+    fn texel_to_screen(&self, texel: egui::Pos2, rect: egui::Rect) -> egui::Pos2 {
+        let cuv = texel.to_vec2() / egui::vec2(self.canvas.width as f32, self.canvas.height as f32);
+        let d = rotate_uv(
+            (cuv - self.view_center) * self.view_zoom,
+            -self.view_angle,
+            self.canvas_aspect(),
+        );
+        rect.min + (d + egui::vec2(0.5, 0.5)) * rect.size()
     }
 
     /// レイヤー選択(右のレイヤーパネル)。レイヤーごとにツール系統が決まっているため、
@@ -736,6 +754,7 @@ impl PaintApp {
         }
         // 線画テクスチャは canvas.clear() がゼロにする。履歴も破棄する(M4.5d)
         self.line_history.clear();
+        self.drop_line_select();
         // 統一 Undo 履歴も破棄(退避テクスチャは次の水彩ストロークで上書きされるので消さなくてよい)
         self.undo_stack.clear();
         self.wet_cleared = false;
@@ -747,6 +766,7 @@ impl PaintApp {
         if self.painting {
             return;
         }
+        self.commit_line_select();
         let (target, name) = match self.active_layer {
             ActiveLayer::Pencil => (LineTarget::Pencil, "下書き(鉛筆)"),
             ActiveLayer::Pen => (LineTarget::Pen, "清書(ペン)"),
@@ -793,9 +813,13 @@ impl PaintApp {
 
     /// 統一 Undo(M6): 末尾の操作種別で振り分ける(Ctrl+Z)。線を描いた直後は線が、
     /// 水彩ストロークの直後は湿レイヤーが戻る。ボタン・キーの両方からここを通す。
-    /// ストローク中は履歴とテクスチャが食い違うので何もしない
+    /// ストローク中は履歴とテクスチャが食い違うので何もしない。範囲選択で動かしている途中なら、
+    /// その変形を取り消す(まだ履歴に載っていない最後の操作なので)
     fn undo(&mut self) {
         if self.painting {
+            return;
+        }
+        if self.cancel_line_select() {
             return;
         }
         match self.undo_stack.last().copied() {
@@ -813,6 +837,7 @@ impl PaintApp {
         if self.painting {
             return;
         }
+        self.commit_line_select();
         self.line_redo();
     }
 
@@ -881,25 +906,34 @@ impl PaintApp {
         self.undo_stack.retain(|k| *k != UndoKind::Wet);
     }
 
-    /// 線画の Undo(M4.5d): 末尾のストロークを Redo へ移し、その target テクスチャを
-    /// クリアして残りのストロークを保存済みパラメータで引き直す(他の線種は無傷)。
-    /// 実際に1本戻したら true(統一スタックの Line マーカーも1つ外す。M6)
+    /// 線画の Undo(M4.5d): 末尾の操作を Redo へ移し、その target テクスチャを履歴の起点の絵
+    /// (無ければゼロ)へ戻して、残りの操作を保存済みパラメータで引き直す(他の線種は無傷)。
+    /// 実際に1件戻したら true(統一スタックの Line マーカーも1つ外す。M6)
     fn line_undo(&mut self) -> bool {
         let Some(stroke) = self.line_history.done.pop() else {
             return false;
         };
         let target = stroke.target;
         self.line_history.redo.push(stroke);
-        // 対象 target の残りストロークを (params, splats) に確定させてから GPU へ流す
-        let strokes: Vec<(SimParams, Vec<Splat>)> = self
+        // 対象 target の残りの操作を (種類, params, splats) に確定させてから GPU へ流す
+        let base = self.line_history.redraw_base(target);
+        let ops: Vec<(LineOp, SimParams, Vec<Splat>)> = self
             .line_history
             .live_strokes(target)
-            .map(|s| (s.params, stroke_splats(s)))
+            .map(|s| (s.op, s.params, stroke_splats(s)))
             .collect();
         self.run_canvas_action(move |c, d, q| {
-            c.clear_line(d, q, target);
-            for (params, splats) in &strokes {
-                c.rasterize_line(d, q, target, params, splats)?;
+            match &base {
+                Some(lines) => c.write_line(q, target, lines)?,
+                None => c.clear_line(d, q, target),
+            }
+            for (op, params, splats) in &ops {
+                match op {
+                    LineOp::Stroke => c.rasterize_line(d, q, target, params, splats)?,
+                    LineOp::Transform(transform) => c.transform_line(d, q, target, transform)?,
+                    // live_strokes は最後のクリアより後だけを返す
+                    LineOp::Clear => {}
+                }
             }
             Ok(())
         });
@@ -909,22 +943,30 @@ impl PaintApp {
         true
     }
 
-    /// 線画の Redo(M4.5d): 取り消した末尾のストロークを対象テクスチャへ再適用する。
-    /// 実際に1本復元したら true(統一スタックへ Line マーカーを積む。M6)
+    /// 線画の Redo(M4.5d): 取り消した末尾の操作を対象テクスチャへ再適用する。
+    /// 実際に1件復元したら true(統一スタックへ Line マーカーを積む。M6)
     fn line_redo(&mut self) -> bool {
         let Some(stroke) = self.line_history.redo.pop() else {
             return false;
         };
         let target = stroke.target;
-        if stroke.clear {
-            self.run_canvas_action(move |c, d, q| {
-                c.clear_line(d, q, target);
-                Ok(())
-            });
-        } else {
-            let params = stroke.params;
-            let splats = stroke_splats(&stroke);
-            self.run_canvas_action(move |c, d, q| c.rasterize_line(d, q, target, &params, &splats));
+        match stroke.op {
+            LineOp::Clear => {
+                self.run_canvas_action(move |c, d, q| {
+                    c.clear_line(d, q, target);
+                    Ok(())
+                });
+            }
+            LineOp::Transform(transform) => {
+                self.run_canvas_action(move |c, d, q| c.transform_line(d, q, target, &transform));
+            }
+            LineOp::Stroke => {
+                let params = stroke.params;
+                let splats = stroke_splats(&stroke);
+                self.run_canvas_action(move |c, d, q| {
+                    c.rasterize_line(d, q, target, &params, &splats)
+                });
+            }
         }
         self.line_history.done.push(stroke);
         self.undo_stack.push(UndoKind::Line);
@@ -1687,7 +1729,9 @@ impl PaintApp {
         // 作品のパレットは保存済みパレット(assets/palettes)とは別物なので名前追跡をリセット
         // (残すと「変更あり」表示が旧パレット名基準で誤誘導する)
         self.palette_ui.store.name.clear();
-        self.line_history.clear();
+        // 読み込んだ線画を履歴の起点にする(このあと引いた線を元に戻しても、読み込んだ線は残る)
+        self.line_history.reset_with_base(file.textures.lines);
+        self.drop_line_select();
         self.undo_stack.clear();
         self.wet_cleared = false;
         self.stroke.end();
