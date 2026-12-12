@@ -55,7 +55,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     ├─ mod.rs        UI 状態(PresetUi / WorkUi / PaletteUi / ReplayUi)+ 共通部品 NamedStore
 │  │     ├─ tools.rs      乾燥ボタン・開発モード切替と、アクティブレイヤーごとのツールパネル
 │  │     ├─ palette.rs    色ライブラリ+パレット、「色をつくる」モーダル
-│  │     ├─ layers.rs     右パネルのレイヤースタック(選択・可視性・並べ替え・合成方式)
+│  │     ├─ layers.rs     左パネル上部のレイヤースタック(選択・可視性・並べ替え・合成方式)
 │  │     ├─ tuning.rs     調整・診断・シミュ制御(開発モード時のみ)
 │  │     ├─ panels.rs     表示 / 記録再生 / シェーダー状態 / ステータスバー
 │  │     ├─ file_menu.rs  メニューバー(ファイル・ヘルプ)とそのモーダル

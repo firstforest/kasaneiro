@@ -43,7 +43,7 @@ fn canvas_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
     harness.get_by_label("キャンバス").rect()
 }
 
-/// 右パネルの項目(レイヤー・折りたたみの見出し)を押す。パレット・混色皿の下にある項目は窓の外に出うるので、
+/// パネルの項目(レイヤー・折りたたみの見出し・ツール欄の末尾のボタン)を押す。スクロール域の下のほうの項目は窓の外に出うるので、
 /// 見える所まで送ってから押す
 fn click_in_panel(harness: &mut Harness<'_, PaintApp>, name: &str) {
     harness.get_by_label(name).scroll_to_me();
@@ -619,9 +619,9 @@ fn wet_layer_clear_and_undo() {
     );
 
     // 続けて2回押しても、2回目は空の状態で退避を上書きしない
-    harness.get_by_label("このレイヤーをクリア").click();
+    click_in_panel(&mut harness, "このレイヤーをクリア");
     frames(&mut harness, 3);
-    harness.get_by_label("このレイヤーをクリア").click();
+    click_in_panel(&mut harness, "このレイヤーをクリア");
     frames(&mut harness, 3);
     let cleared = canvas_color(&mut harness, "wet-clear-after", &[(0.5, 0.5)])[0];
     assert!(
@@ -918,7 +918,7 @@ fn line_layer_clear_undo_redo() {
     };
     assert_eq!(ink(&mut harness, "line-clear-0"), [true, true, false]);
 
-    harness.get_by_label("このレイヤーをクリア").click();
+    click_in_panel(&mut harness, "このレイヤーをクリア");
     frames(&mut harness, 2);
     assert_eq!(
         ink(&mut harness, "line-clear-1"),

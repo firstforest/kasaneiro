@@ -3,7 +3,7 @@
 //!
 //! 各パネルの描画は [`ui`] 配下のサブモジュールに `impl PaintApp` として分割してある:
 //! - [`ui::tools`] 相当 — 乾燥ボタン・元に戻す・水ブラシ・右パネルの色まわり(`dry_controls` / `undo_controls` / `brush_panel` / `wet_palette_panel`)
-//! - レイヤー(`layer_panel` / `layers_panel`)・調整(`tuning_panel`)
+//! - レイヤー(`layer_stack_panel`)・調整(`tuning_panel`)
 //! - プリセット/記録再生/シェーダー状態(`preset_panel` / `replay_panel` / `shader_status`)
 //! - キャンバスとエラーオーバーレイ(`canvas_ui` / `error_overlay`)
 
@@ -143,7 +143,7 @@ pub struct PaintApp {
     /// `WetTool::gpu_id()` を `params.tool` へ同期して GPU の splat 分岐に渡す。
     /// ラスタツール(M4.5)は流体経路に流れない
     tool: Tool,
-    /// 選択中のレイヤー(UI)。右のレイヤーパネルで選び、左パネルはこのレイヤーの
+    /// 選択中のレイヤー(UI)。左パネル上部のレイヤースタックで選び、その下にはこのレイヤーの
     /// ツールだけを出す。ツールとの同期は `select_layer` が担う
     active_layer: ActiveLayer,
     /// 水彩レイヤーで最後に使っていたツール。別レイヤーへ移って戻ったときに復元する
@@ -1761,8 +1761,8 @@ impl PaintApp {
 
     /// 左パネルのスクロール内容。セクションごとのメソッドへ振り分けるだけ。
     /// 各セクションの実装は ui サブモジュール。先頭はアクティブレイヤーのツール群
-    /// (active_tools_panel が選択中レイヤーで出し分ける)。レイヤー関連は右パネル
-    /// (layer_stack_panel)へ分離した
+    /// (active_tools_panel が選択中レイヤーで出し分ける)。レイヤースタックはスクロール外の上部
+    /// (layer_stack_panel)
     /// フレーム頭: 時計を進めて、このフレームの刻み数とシミュレーションのステップ数を決める。
     /// 本体のキャンバスと混色皿は同じ時間を進む
     fn advance_clock(&mut self, ctx: &egui::Context) {
@@ -1796,7 +1796,7 @@ impl PaintApp {
 
     fn tool_panel(&mut self, ui: &mut egui::Ui) {
         // 通常ユーザー向けは塗るツールだけ。作品保存・設定プリセット・PNG・新規/全消去は
-        // 上部「ファイル」メニュー(file_menu)、表示(ズーム・回転)は右パネル最上段にある
+        // 上部「ファイル」メニュー(file_menu)、表示(ズーム・回転)は右パネルにある
         self.active_tools_panel(ui);
         // F8: 制作者向けは開発モードのときだけ露出(削除でなく退避)。
         // 味付け・診断・シミュ制御・UIスクショ / 記録再生 / シェーダー状態
@@ -1870,14 +1870,16 @@ impl eframe::App for PaintApp {
                 if self.status_msg.is_some() {
                     egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
                 }
-                // 元に戻す/やり直しはスクロールの外に置き、常に見える位置に固定する
+                // 元に戻す/やり直しとレイヤースタックはスクロールの外に置き、常に見える位置に固定する。
+                // レイヤーの選択がその下のツール群を決める
                 self.undo_controls(ui);
+                ui.separator();
+                self.layer_stack_panel(ui);
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| self.tool_panel(ui));
             });
 
-        // 右パネル: 描いている最中に手を伸ばす色まわり(乾燥・パレット)と、表示・レイヤー
-        // (選択中レイヤーが左のツール群を決める)
+        // 右パネル: 描いている最中に手を伸ばす色まわり(乾燥・パレット)と表示
         egui::Panel::right("layers")
             .default_size(290.0)
             .show(ui, |ui| {
@@ -1888,7 +1890,6 @@ impl eframe::App for PaintApp {
                     self.wet_palette_panel(ui);
                     ui.separator();
                     self.view_panel(ui);
-                    self.layer_stack_panel(ui);
                 });
             });
 

@@ -1,6 +1,6 @@
 //! 乾燥ボタン・元に戻す(常時表示)と、アクティブレイヤーごとのツールパネル。
 //!
-//! レイヤーごとに使うツールが決まっているため、左パネルのツール群は右のレイヤーパネルで
+//! レイヤーごとに使うツールが決まっているため、左パネルのツール群はその上のレイヤースタックで
 //! 選択中のレイヤーに関係するものだけを出す([`PaintApp::active_tools_panel`] が出し分ける):
 //! 水彩 → 筆の状態とブラシスライダー / 鉛筆・ペン・ハイライト → 各線画ツール / 乾燥 → 編集不可の案内。
 //!
@@ -14,7 +14,7 @@ use paint_core::load::{self, BrushLoad};
 use paint_core::tool::{RasterTool, Tool, ToolInfo, WetTool};
 
 impl PaintApp {
-    /// 選択中レイヤーのツールパネル(左パネル先頭)。右のレイヤーパネルの選択で出し分ける。
+    /// 選択中レイヤーのツールパネル(左パネルのスクロール域の先頭)。上のレイヤースタックの選択で出し分ける。
     /// F12: 「今のツール」のブロックを Frame::group で囲み、下の設定セクションと視覚的に分離する
     pub(in crate::app) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
         egui::Frame::group(ui.style()).show(ui, |ui| {
