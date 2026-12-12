@@ -124,7 +124,7 @@ pub fn stroke_splats(stroke: &RasterStroke) -> Vec<Splat> {
     let mut out = Vec::new();
     let mut points = Vec::new();
     for &(pos, pressure) in &stroke.points {
-        // ライブ描画と同じ補間。GPU へ流すときは rasterize_line が MAX_SPLATS 単位に分割する
+        // ライブ描画と同じ補間。GPU へ流すときは rasterize_line が連続する splat の塊ごとに分けて dispatch する
         match &mut smoother {
             Some(smoother) => smoother.push(pos, pressure, &mut points),
             None => points.push((pos, pressure)),

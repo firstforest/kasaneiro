@@ -7,7 +7,7 @@
 
 use super::{GpuCanvas, LineTarget, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, MixCanvas, ViewUniform};
 use eframe::egui_wgpu::{self, wgpu};
-use paint_core::load::BrushFrame;
+use paint_core::load::{BrushFrame, MAX_BRUSH_CHUNKS};
 use paint_core::sim::{MAX_SPLATS, SimParams, Splat, SplatHeader};
 use paint_core::tool::WetTool;
 use std::sync::atomic::Ordering;
@@ -91,6 +91,12 @@ impl GpuCanvas {
             );
         }
         let splat_count = frame.splats.len().min(MAX_SPLATS);
+        let splats = &frame.splats[..splat_count];
+        // 線画ツールのフレームは splat の足跡を覆うレンダ格子の範囲だけ回す
+        let line_range = frame
+            .line_target
+            .filter(|_| splat_count > 0)
+            .and_then(|_| canvas.line_dispatch(&frame.params, splats));
         // ヘッダは splat 0 個のフレームでも毎回書く(tilescan が前フレームの count・位置で
         // タイルを立て続けないように)。線画ツールのフレームは流体側に splat を見せない
         let header = SplatHeader {
@@ -101,20 +107,31 @@ impl GpuCanvas {
                 0
             },
             brush_dt: frame.brush.dt,
-            _pad: 0,
+            line_origin: line_range.map_or(0, |r| r.packed_origin()),
         };
         let mut bytes = Vec::with_capacity(
             std::mem::size_of::<SplatHeader>() + splat_count * std::mem::size_of::<Splat>(),
         );
         bytes.extend_from_slice(bytemuck::bytes_of(&header));
-        bytes.extend_from_slice(bytemuck::cast_slice(&frame.splats[..splat_count]));
+        bytes.extend_from_slice(bytemuck::cast_slice(splats));
         queue.write_buffer(&canvas.splat_buffer, 0, &bytes);
+        let run_splat = splat_count > 0 && frame.line_target.is_none();
+        let paint = frame.params.tool == WetTool::Paint.gpu_id();
+        // 塗る筆の受け渡しの塊(splat の chunk 印で切る)。2つ以上なら、塊ごとのヘッダ + splat 列を
+        // splat_chunks に並べ、塊ごとに splat_buffer の先頭へコピーして splat → brush パスを回す。
+        // 補充の時間は塊に等分する。tilescan は上で書いたフレーム全体のヘッダを読む
+        let chunk_copies = if run_splat && paint {
+            canvas.write_brush_chunks(queue, splats, frame.brush.dt)
+        } else {
+            Vec::new()
+        };
 
         // 乾燥レイヤーの合成キャッシュ: レイヤー側が変わったか、キャッシュに効く SimParams が
         // 変わったフレームだけ焼き直す(display はこのフレームの paint でキャッシュを読む)
         let cache_key = (
             frame.params.pigment_density.to_bits(),
             frame.params.compose_mode,
+            frame.params.edge_aa.to_bits(),
         );
         if let Some(pipelines) = &canvas.pipelines
             && (canvas.dried_cache_dirty.load(Ordering::Relaxed)
@@ -128,14 +145,15 @@ impl GpuCanvas {
         let mut current = canvas.current;
         let mut brush_ran = false;
         if let Some(pipelines) = &canvas.pipelines {
-            let workgroups = canvas.size.div_ceil(8);
+            let [wx, wy] = canvas.sim_workgroups();
 
-            // ラスタ線画(M4.5a/c): 対象の線画テクスチャ(read_write)へ直描きする。
+            // ラスタ線画(M4.5a/c): 対象の線画テクスチャ(read_write、レンダ格子)へ、splat の足跡を
+            // 覆う範囲だけ直描きする。
             // 流体パスが清書ペンの線を sampled で読む(M4.5b の透水率)ため、同一 compute パスに
             // 混ぜると同じテクスチャが read_write と sampled を兼ねて使用範囲が衝突する。別パスに分ける。
             // ブラシ入力は一時停止中でも反映する(ping-pong しないので current は反転しない)。
-            if splat_count > 0
-                && let Some(target) = frame.line_target
+            if let Some(target) = frame.line_target
+                && let Some(range) = line_range
             {
                 let mut line_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("line_pass"),
@@ -143,11 +161,10 @@ impl GpuCanvas {
                 });
                 line_pass.set_pipeline(pipelines.compute("linesplat.wgsl"));
                 line_pass.set_bind_group(0, canvas.raster_bind_group(target), &[]);
-                line_pass.dispatch_workgroups(workgroups, workgroups, 1);
+                line_pass.dispatch_workgroups(range.groups[0], range.groups[1], 1);
             }
 
             let bind_groups = &canvas.compute_bind_groups;
-            let run_splat = splat_count > 0 && frame.line_target.is_none();
             // ping-pong するパスが1つもないフレーム(一時停止中で筆も流体へ流さない)は
             // タイル判定ごと積まない。tiledilate の dirty 更新は「このフレームに少なくとも1パス進む」
             // ことを前提にしているため(tiledilate.wgsl)。active は前フレームの値が残る
@@ -165,32 +182,50 @@ impl GpuCanvas {
             // 以降の splat / sim 各パスは active を読み、ACTIVE だけ計算・COPY はコピー・COLD は何もしない。
             // active_tiles=0 のときは tilescan が全タイルを有効化するので全面計算に戻る。
             // 同一パス内の storage RAW ハザードは wgpu が自動バリアで解決する(テクスチャ ping-pong と同様)
-            let tile_workgroups = canvas.tiles_per_side.div_ceil(8);
+            let [tx, ty] = canvas.tiles.map(|n| n.div_ceil(8));
             pass.set_pipeline(pipelines.compute("tilescan.wgsl"));
             pass.set_bind_group(0, &canvas.tilescan_bind_groups[current], &[]);
-            pass.dispatch_workgroups(tile_workgroups, tile_workgroups, 1);
+            pass.dispatch_workgroups(tx, ty, 1);
             pass.set_pipeline(pipelines.compute("tiledilate.wgsl"));
             pass.set_bind_group(0, &canvas.tiledilate_bind_group, &[]);
-            pass.dispatch_workgroups(tile_workgroups, tile_workgroups, 1);
+            pass.dispatch_workgroups(tx, ty, 1);
 
             // 1 dispatch = current を読み、もう片方へ書き、反転(ping-pong)
             let mut run = |pass: &mut wgpu::ComputePass, pipeline: &wgpu::ComputePipeline| {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &bind_groups[current], &[]);
-                pass.dispatch_workgroups(workgroups, workgroups, 1);
+                pass.dispatch_workgroups(wx, wy, 1);
                 current ^= 1;
             };
 
             // 流体ツールのときだけ splat を流す(ラスタツールは上の line_pass で処理済み)
             if run_splat {
-                run(&mut pass, pipelines.compute("splat.wgsl"));
-                // 塗る筆: 受け渡しの集計を穂先へ反映し、腹から補充する。テクスチャは読み書き
-                // しない(ping-pong しない)ので、筆のバッファが同じならどちらの bind group でもよい
-                if frame.params.tool == WetTool::Paint.gpu_id() {
-                    pass.set_pipeline(pipelines.compute("brush.wgsl"));
-                    pass.set_bind_group(0, &bind_groups[0], &[]);
-                    pass.dispatch_workgroups(1, 1, 1);
-                    brush_ran = true;
+                let rounds = chunk_copies.len().max(1);
+                for i in 0..rounds {
+                    // 塊ごとの splat 列は splat_buffer の先頭へコピーしてから置く(コピーはパスの外で積む)
+                    if let Some(&(offset, size)) = chunk_copies.get(i) {
+                        drop(pass);
+                        encoder.copy_buffer_to_buffer(
+                            &canvas.splat_chunks,
+                            offset,
+                            &canvas.splat_buffer,
+                            0,
+                            size,
+                        );
+                        pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                            label: Some("sim_pass"),
+                            timestamp_writes: None,
+                        });
+                    }
+                    run(&mut pass, pipelines.compute("splat.wgsl"));
+                    // 塗る筆: 受け渡しの集計を穂先へ反映し、腹から補充する。テクスチャは読み書き
+                    // しない(ping-pong しない)ので、筆のバッファが同じならどちらの bind group でもよい
+                    if paint {
+                        pass.set_pipeline(pipelines.compute("brush.wgsl"));
+                        pass.set_bind_group(0, &bind_groups[0], &[]);
+                        pass.dispatch_workgroups(1, 1, 1);
+                        brush_ran = true;
+                    }
                 }
             }
             // 1 ステップ = 速度更新 → 発散緩和 × N → FlowOutward → 移流
@@ -219,6 +254,48 @@ impl GpuCanvas {
         }
         canvas.brush.encode_readback(encoder);
         brush_ran
+    }
+}
+
+impl GpuCanvas {
+    /// 塗る筆の splat 列を受け渡しの塊(先頭と `Splat::chunk` = 1 の splat から始まる区間)に切り、
+    /// 塊ごとの「ヘッダ + splat 列」を splat_chunks に書く。返すのは塊ごとの (オフセット, バイト数)。
+    /// 塊が1つなら何も書かず空を返す(フレーム全体のヘッダのまま1回で置く)。塊の数は
+    /// MAX_BRUSH_CHUNKS までで、それを超える印は前の塊に含める
+    fn write_brush_chunks(
+        &self,
+        queue: &wgpu::Queue,
+        splats: &[Splat],
+        brush_dt: f32,
+    ) -> Vec<(u64, u64)> {
+        let mut starts: Vec<usize> = std::iter::once(0)
+            .chain((1..splats.len()).filter(|&i| splats[i].chunk > 0.5))
+            .collect();
+        starts.truncate(MAX_BRUSH_CHUNKS as usize);
+        if starts.len() < 2 {
+            return Vec::new();
+        }
+        let dt = brush_dt / starts.len() as f32;
+        let mut bytes = Vec::with_capacity(
+            starts.len() * std::mem::size_of::<SplatHeader>() + std::mem::size_of_val(splats),
+        );
+        let mut copies = Vec::with_capacity(starts.len());
+        for (k, &start) in starts.iter().enumerate() {
+            let end = starts.get(k + 1).copied().unwrap_or(splats.len());
+            let chunk = &splats[start..end];
+            let header = SplatHeader {
+                count: chunk.len() as u32,
+                fluid_count: chunk.len() as u32,
+                brush_dt: dt,
+                line_origin: 0,
+            };
+            let offset = bytes.len() as u64;
+            bytes.extend_from_slice(bytemuck::bytes_of(&header));
+            bytes.extend_from_slice(bytemuck::cast_slice(chunk));
+            copies.push((offset, bytes.len() as u64 - offset));
+        }
+        queue.write_buffer(&self.splat_chunks, 0, &bytes);
+        copies
     }
 }
 

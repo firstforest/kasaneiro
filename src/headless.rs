@@ -2,15 +2,17 @@
 //!
 //! アプリの「ストローク再生」(H5)と同じ経路をたどる: [`Player`] が記録時のテンポで splat を出し、
 //! [`GpuCanvas::encode_frame`] がフレームごとに splat 注入とシミュレーションを積む。
-//! 結果は [`GpuCanvas::snapshot`](display.wgsl で焼いた見た目)として読み戻す。
+//! 結果は [`GpuCanvas::snapshot`](display.wgsl で焼いた見た目、シミュ格子)か、アプリの PNG 書き出しと
+//! 同じ [`GpuCanvas::export_image`](レンダ格子)として読み戻す。
 //! wgpu の Device / Queue は呼び出し側が用意する(テストでは egui_kittest の render state を借りる)。
 
 use crate::gpu::hot_reload::shader_dir;
-use crate::gpu::{CanvasCallback, GpuCanvas, ViewUniform};
+use crate::gpu::{CanvasCallback, DriedLayer, GpuCanvas, LineTarget, ViewUniform, WorkTextures};
 use crate::replay::{Player, Recording};
+use crate::work;
 use eframe::egui_wgpu::wgpu;
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
-use paint_core::sim::{SimParams, Splat};
+use paint_core::sim::{CanvasSpec, SimParams, Splat};
 use paint_core::tool::WetTool;
 use pigment::Palette;
 use std::path::Path;
@@ -20,6 +22,9 @@ pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSr
 
 /// 再生が終わらない記録(壊れたフレーム番号など)でテストが止まらないための上限
 const MAX_REPLAY_FRAMES: u32 = 100_000;
+
+/// [`HeadlessCanvas::line_stroke`] が1フレームに渡す splat 数(ペンを速めに動かしたときの1フレーム分)
+pub const LINE_FRAME_SPLATS: usize = 32;
 
 pub struct HeadlessCanvas {
     device: wgpu::Device,
@@ -37,8 +42,10 @@ pub struct HeadlessCanvas {
 
 impl HeadlessCanvas {
     /// 既定パレット・既定パラメータの白紙キャンバスを作る。WGSL は assets/shaders/ から読む
-    pub fn new(device: wgpu::Device, queue: wgpu::Queue, size: u32) -> Result<Self, String> {
-        let mut canvas = GpuCanvas::new(&device, &queue, TARGET_FORMAT, shader_dir(), size);
+    /// `spec` は [`CanvasSpec::validate`] を通らなければ Err を返す
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, spec: CanvasSpec) -> Result<Self, String> {
+        spec.validate()?;
+        let mut canvas = GpuCanvas::new(&device, &queue, TARGET_FORMAT, shader_dir(), spec);
         canvas.rebuild_pipelines(&device)?;
         let palette = Palette::default_palette();
         canvas.set_palette(&queue, &palette);
@@ -53,8 +60,8 @@ impl HeadlessCanvas {
         })
     }
 
-    pub fn size(&self) -> u32 {
-        self.canvas.size()
+    pub fn spec(&self) -> CanvasSpec {
+        self.canvas.spec()
     }
 
     pub fn palette(&self) -> &Palette {
@@ -88,6 +95,56 @@ impl HeadlessCanvas {
         self.canvas.encode_frame(&self.queue, &mut encoder, &frame);
         self.queue.submit([encoder.finish()]);
         self.canvas.poll_brush(&self.device);
+    }
+
+    /// 線画ツールで1ストローク引く(アプリのライブ描画と同じ経路)。ペンは描き始めに下地を複製し、
+    /// `splats` を [`LINE_FRAME_SPLATS`] 個ずつのフレームに分けて `params` で線画パスへ流す。
+    /// シミュは進めない(sim_steps = 0)
+    pub fn line_stroke(&mut self, target: LineTarget, params: &SimParams, splats: &[Splat]) {
+        if target == LineTarget::Pen {
+            self.canvas.snapshot_pen_base(&self.device, &self.queue);
+        }
+        for chunk in splats.chunks(LINE_FRAME_SPLATS) {
+            let frame = CanvasCallback {
+                params: *params,
+                splats: chunk.to_vec(),
+                sim_steps: 0,
+                line_target: Some(target),
+                view: ViewUniform::default(),
+                brush: BrushFrame::default(),
+            };
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("headless_line_frame"),
+                });
+            self.canvas.encode_frame(&self.queue, &mut encoder, &frame);
+            self.queue.submit([encoder.finish()]);
+        }
+    }
+
+    /// 線画テクスチャ1枚を消して、ストローク群を引き直す(アプリの線画の Undo と同じ経路)
+    pub fn redraw_lines(
+        &mut self,
+        target: LineTarget,
+        strokes: &[(SimParams, Vec<Splat>)],
+    ) -> Result<(), String> {
+        self.canvas.clear_line(&self.device, &self.queue, target);
+        for (params, splats) in strokes {
+            self.canvas
+                .rasterize_line(&self.device, &self.queue, target, params, splats)?;
+        }
+        Ok(())
+    }
+
+    /// 線画パスを splat の足跡の範囲でなく全面で回す(範囲を絞っても同じ線になるかの検査・計測用)
+    pub fn set_line_full_dispatch(&mut self, on: bool) {
+        self.canvas.line_full_dispatch = on;
+    }
+
+    /// 線画テクスチャ1枚(レンダ格子、行連続)
+    pub fn read_line(&self, target: LineTarget) -> Result<Vec<f32>, String> {
+        self.canvas.read_line(&self.device, &self.queue, target)
     }
 
     /// 塗る筆の中身(GPU の完了を待った最新の値)
@@ -145,10 +202,71 @@ impl HeadlessCanvas {
         self.canvas.layers.len()
     }
 
+    /// 全テクスチャの読み戻し(作品保存と同じ中身)
+    pub fn export_state(&self) -> Result<WorkTextures, String> {
+        self.canvas.export_state(&self.device, &self.queue)
+    }
+
+    /// 作品ファイル(works/*.kasane と同じ形式)のバイト列へ書き出す。アプリの作品保存と同じ中身
+    pub fn encode_work(&self) -> Result<Vec<u8>, String> {
+        let file = work::WorkFile {
+            canvas: self.canvas.spec(),
+            params: self.params,
+            palette: self.palette.clone(),
+            layers: self
+                .canvas
+                .layers
+                .iter()
+                .map(|l| work::StoredLayer {
+                    slot: l.slot,
+                    visible: l.visible,
+                    density: l.density,
+                })
+                .collect(),
+            layer_palettes: self.canvas.layer_palettes.clone(),
+            textures: self.export_state()?,
+        };
+        work::encode(&file)
+    }
+
+    /// 作品ファイルのバイト列を読み込んで状態を差し替える(アプリの作品読込と同じ復元)。
+    /// 作品の仕様がこのキャンバスと違えば Err
+    pub fn load_work(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let file = work::decode(bytes)?;
+        if file.canvas != self.canvas.spec() {
+            return Err(format!(
+                "作品の仕様 {} がキャンバス {} と違います",
+                file.canvas.label(),
+                self.canvas.spec().label()
+            ));
+        }
+        self.canvas.import_state(&self.queue, &file.textures)?;
+        self.canvas.layers = file
+            .layers
+            .iter()
+            .map(|l| DriedLayer {
+                slot: l.slot,
+                visible: l.visible,
+                density: l.density,
+            })
+            .collect();
+        self.canvas.layer_palettes = file.layer_palettes;
+        self.canvas.sync_layers(&self.queue);
+        self.set_palette(file.palette);
+        self.params = file.params;
+        Ok(())
+    }
+
     /// display と同じシェーダーでキャンバス全体をオフスクリーンに1回描く(読み戻しなし)。
     /// 表示コストの計測用。完了を待つなら [`Self::wait_idle`]
     pub fn render_display(&self) -> Result<(), String> {
         self.canvas.render_offscreen(&self.device, &self.queue)
+    }
+
+    /// 乾燥レイヤーの合成キャッシュを1回焼く(読み戻しなし)。焼き直しコストの計測用。
+    /// 完了を待つなら [`Self::wait_idle`]
+    pub fn render_dried_cache(&self) -> Result<(), String> {
+        self.canvas.render_dried_cache(&self.device, &self.queue)
     }
 
     /// ping-pong の2枚が食い違っているテクセル数([水, 浮遊, 沈着])
@@ -174,14 +292,29 @@ impl HeadlessCanvas {
         self.canvas.import_wet(&self.queue, wet)
     }
 
-    /// 現在の見た目を読み戻す
+    /// アプリの PNG 書き出しと同じ画像(レンダ格子の解像度、全体・無回転)を読み戻す
+    pub fn export_image(&self) -> Result<Image, String> {
+        let rgba = self
+            .canvas
+            .export_image(&self.device, &self.queue, &ViewUniform::default())?;
+        let spec = self.canvas.spec();
+        Ok(Image {
+            width: spec.render_width,
+            height: spec.render_height,
+            rgba,
+        })
+    }
+
+    /// 現在の見た目をシミュ格子の解像度で読み戻す
     pub fn snapshot(&self) -> Result<Image, String> {
         // ビュー変換なし(キャンバス全体・無回転)で焼く
         let rgba = self
             .canvas
             .snapshot(&self.device, &self.queue, &ViewUniform::default())?;
+        let spec = self.canvas.spec();
         Ok(Image {
-            size: self.canvas.size(),
+            width: spec.width,
+            height: spec.height,
             rgba,
         })
     }
@@ -196,17 +329,18 @@ impl Drop for HeadlessCanvas {
     }
 }
 
-/// キャンバスの見た目(sRGB の RGBA8、行連続、size × size)
+/// キャンバスの見た目(sRGB の RGBA8、行連続、width × height)
 #[derive(Clone)]
 pub struct Image {
-    pub size: u32,
+    pub width: u32,
+    pub height: u32,
     pub rgba: Vec<u8>,
 }
 
 impl Image {
     /// 画素 (x, y) の RGB(0..1、sRGB のまま)
     pub fn rgb(&self, x: u32, y: u32) -> [f32; 3] {
-        let i = ((y * self.size + x) * 4) as usize;
+        let i = ((y * self.width + x) * 4) as usize;
         [0, 1, 2].map(|c| self.rgba[i + c] as f32 / 255.0)
     }
 
@@ -228,17 +362,15 @@ impl Image {
 
     /// PNG として書き出す(テスト失敗時に目で確かめる用)
     pub fn save_png(&self, path: &Path) -> Result<(), String> {
+        self.save_png_at(path, None)
+    }
+
+    /// PNG として書き出し、`pixels_per_meter` があれば印刷の解像度(pHYs)も書く(アプリの書き出しと同じ形)
+    pub fn save_png_at(&self, path: &Path, pixels_per_meter: Option<u32>) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
         }
-        image::save_buffer(
-            path,
-            &self.rgba,
-            self.size,
-            self.size,
-            image::ExtendedColorType::Rgba8,
-        )
-        .map_err(|e| format!("{} に書けません: {e}", path.display()))
+        crate::export::save_png(path, self.width, self.height, &self.rgba, pixels_per_meter)
     }
 }

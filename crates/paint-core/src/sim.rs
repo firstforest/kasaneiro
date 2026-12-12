@@ -17,17 +17,177 @@
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
-/// 選択できるキャンバス(=シミュレーション)1辺(M8)。正方形のみ。
-/// いずれも 64 の倍数(readback の行バイト数が 256B 整列になる = パディング計算が不要)かつ
-/// タイルサイズ 16 の倍数(アクティブタイル M6 の格子に割り切れる)。
-/// 実行時の値は GpuCanvas が持ち、ここは選択肢と既定値だけを定義する
-pub const CANVAS_SIZES: [u32; 3] = [512, 1024, 2048];
+/// キャンバスの格子寸法。シミュ格子(水・顔料・紙・乾燥レイヤー。アプリ側の座標・Splat の位置と半径は
+/// すべてこの単位)と、レンダ格子(線画・書き出しの解像度)の2つを持つ。
+/// レンダ格子はシミュ格子を両軸同じ比で拡大したもので、比 1 ならシミュ格子と同じ。
+/// 実行時の値は GpuCanvas が持ち、作品ファイル(work.rs)とキャプチャ(capture.rs)にも書く
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasSpec {
+    pub width: u32,
+    pub height: u32,
+    pub render_width: u32,
+    pub render_height: u32,
+}
 
-/// 起動時のキャンバス1辺。試行錯誤は軽い 512² で回す(2048² は「広い紙」用。反復速度の原則 = docs/design.md §1)
-pub const DEFAULT_CANVAS_SIZE: u32 = 512;
+/// キャンバス寸法(シミュ格子・レンダ格子とも)の上限
+pub const CANVAS_MAX_SIDE: u32 = 8192;
+
+impl CanvasSpec {
+    /// レンダ格子 = シミュ格子(比 1)の仕様
+    pub const fn same_grid(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            render_width: width,
+            render_height: height,
+        }
+    }
+
+    /// 正方形・比 1 の仕様
+    pub const fn square(size: u32) -> Self {
+        Self::same_grid(size, size)
+    }
+
+    /// GPU 資源を作れる仕様かを検査する。
+    /// - シミュ幅は 64 の倍数(シミュ解像度の rgba8 スナップショット・r32float 線画の読み戻し行
+    ///   = 幅×4 バイトが copy の 256B 整列を満たす)、シミュ高さは 16 の倍数(アクティブタイルの格子)
+    /// - レンダ幅は 64 の倍数(レンダ解像度の読み戻し行の整列)
+    /// - レンダ格子はシミュ格子を両軸同じ比(1 以上)で拡大したもの
+    /// - どの辺も [`CANVAS_MAX_SIDE`] 以下
+    pub fn validate(&self) -> Result<(), String> {
+        let Self {
+            width,
+            height,
+            render_width,
+            render_height,
+        } = *self;
+        let label = self.label();
+        if width == 0 || height == 0 {
+            return Err(format!("キャンバス寸法が 0 です({label})"));
+        }
+        if [width, height, render_width, render_height]
+            .iter()
+            .any(|&v| v > CANVAS_MAX_SIDE)
+        {
+            return Err(format!(
+                "キャンバス寸法が上限 {CANVAS_MAX_SIDE} を超えています({label})"
+            ));
+        }
+        if !width.is_multiple_of(64) || !height.is_multiple_of(16) {
+            return Err(format!(
+                "シミュ格子の幅は 64・高さは 16 の倍数に限ります({label})"
+            ));
+        }
+        if !render_width.is_multiple_of(64) {
+            return Err(format!("レンダ格子の幅は 64 の倍数に限ります({label})"));
+        }
+        if render_width < width || render_height < height {
+            return Err(format!(
+                "レンダ格子はシミュ格子以上の寸法に限ります({label})"
+            ));
+        }
+        if u64::from(render_width) * u64::from(height)
+            != u64::from(render_height) * u64::from(width)
+        {
+            return Err(format!(
+                "レンダ格子とシミュ格子の縦横比が一致しません({label})"
+            ));
+        }
+        Ok(())
+    }
+
+    /// シミュ格子のテクセル数
+    pub fn texels(&self) -> usize {
+        self.width as usize * self.height as usize
+    }
+
+    /// レンダ格子の画素数(線画テクスチャ1枚分)
+    pub fn render_texels(&self) -> usize {
+        self.render_width as usize * self.render_height as usize
+    }
+
+    /// レンダ格子 ÷ シミュ格子の比(両軸で等しい)
+    pub fn render_scale(&self) -> f32 {
+        self.render_width as f32 / self.width as f32
+    }
+
+    /// 表示用の寸法表記(比 1 は「幅×高さ」、比が 1 でなければレンダ格子も添える)
+    pub fn label(&self) -> String {
+        if self.render_width == self.width && self.render_height == self.height {
+            format!("{}×{}", self.width, self.height)
+        } else {
+            format!(
+                "{}×{} → {}×{}",
+                self.width, self.height, self.render_width, self.render_height
+            )
+        }
+    }
+}
+
+/// 新規キャンバスで選べる名前つきの仕様
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasPreset {
+    pub name: &'static str,
+    pub spec: CanvasSpec,
+    /// 紙の判の横幅(mm)。書き出しの解像度(PNG の pHYs)をレンダ格子の幅 ÷ これで決める。
+    /// 判に対応しない試行錯誤用の正方形は None
+    pub paper_width_mm: Option<f32>,
+}
+
+/// 新規キャンバスの選択肢。正方形は試行錯誤用(512² が既定)と「広い紙」用。
+/// A6 縦(シミュ 768×1088 → レンダ 1152×1632)と A4 縦(シミュ 1664×2352 → レンダ 2496×3528、
+/// 書き出し約 302dpi)はレンダ格子が比 1.5 で、縦横比を 1:√2 に寄せている(シミュ格子はタイルの 16 の倍数)
+pub const CANVAS_PRESETS: [CanvasPreset; 5] = [
+    CanvasPreset {
+        name: "正方形 512",
+        spec: CanvasSpec::square(512),
+        paper_width_mm: None,
+    },
+    CanvasPreset {
+        name: "正方形 1024",
+        spec: CanvasSpec::square(1024),
+        paper_width_mm: None,
+    },
+    CanvasPreset {
+        name: "正方形 2048",
+        spec: CanvasSpec::square(2048),
+        paper_width_mm: None,
+    },
+    CanvasPreset {
+        name: "A6 縦",
+        spec: CanvasSpec {
+            width: 768,
+            height: 1088,
+            render_width: 1152,
+            render_height: 1632,
+        },
+        paper_width_mm: Some(105.0),
+    },
+    CanvasPreset {
+        name: "A4 縦",
+        spec: CanvasSpec {
+            width: 1664,
+            height: 2352,
+            render_width: 2496,
+            render_height: 3528,
+        },
+        paper_width_mm: Some(210.0),
+    },
+];
+
+/// 書き出し画像の解像度(1 メートルあたりの画素数、両軸共通)。仕様が判のある選択肢と一致すれば
+/// レンダ格子の幅 ÷ 紙の横幅、そうでなければ None(解像度を書かない)
+pub fn print_pixels_per_meter(spec: &CanvasSpec) -> Option<u32> {
+    let preset = CANVAS_PRESETS.iter().find(|p| p.spec == *spec)?;
+    let width_mm = preset.paper_width_mm?;
+    Some((spec.render_width as f32 * 1000.0 / width_mm).round() as u32)
+}
+
+/// 起動時のキャンバス。試行錯誤は軽い 512² で回す(反復速度の原則 = docs/design.md §1)
+pub const DEFAULT_CANVAS: CanvasSpec = CANVAS_PRESETS[0].spec;
 
 /// 1フレームで GPU に送る splat の上限(storage buffer の固定長。32B × 8192 = 256KB)。
-/// 1回のポインタ移動の補間数はキャンバス対角 / 最小間隔 0.5(2048² で約 5800)以下なので、
+/// 1回のポインタ移動の補間数はキャンバス対角 / 最小間隔 0.5(2048² で約 5800、A4 縦で約 5800)以下なので、
 /// 通常の描画では届かない。超えた分は gpu/callback.rs が警告ログを出して切り捨てる
 pub const MAX_SPLATS: usize = 8192;
 
@@ -46,6 +206,16 @@ pub const FOOTPRINT_RATIO: f32 = 1.25;
 /// 塗る筆の穂先が触れる範囲を中心を通る直線に沿って積分した長さ ÷ r(= 1回なぞって濡れる帯の幅 ÷ r)
 pub const CROSS_RATIO: f32 = 2.0;
 
+/// 塗る筆の容量の基準半径(テクセル): この半径の筆は brush_hold / brush_tip の長さ塗ると半分になる。
+/// 半径 r の筆の容量はこれに (r / BRUSH_REF_RADIUS)^brush_size_hold を掛けた長さで決まる
+pub const BRUSH_REF_RADIUS: f32 = 16.0;
+
+/// 水ブラシ(brush_radius)の太さの上限(テクセル)。スライダーと Ctrl+Alt+ドラッグが共有する
+pub const BRUSH_RADIUS_MAX: f32 = 256.0;
+
+/// ラスタ線画(鉛筆・ペン・ハイライトと各消しゴム)の太さの上限(テクセル)
+pub const LINE_RADIUS_MAX: f32 = 64.0;
+
 /// 紙が満タンに濡れた水位 = brush_water × これ。満タンの筆で乾いた紙を1回なぞり、
 /// 筆跡の幅の中で均された後の水位の計測値(docs/memo/2026-11-01-brush-exchange.md §6)
 pub const SAT_RATIO: f32 = 4.3;
@@ -54,7 +224,7 @@ pub const SAT_RATIO: f32 = 4.3;
 /// フィールドを足したら: ①ここに1行 ②src/app/ui/ の該当パネルにスライダー1行 ③common.wgsl の struct に1行
 /// (名前・順序・型の一致は tests/sim_params_layout.rs が検査する)。
 /// メモリレイアウトは WGSL の uniform 規則(16 バイト整列)に合わせること。
-/// 全体サイズは 16 の倍数を保つ(69 フィールド + 末尾の #[serde(skip)] な _pad: [f32; 3] = 288B。
+/// 全体サイズは 16 の倍数を保つ(71 フィールド + 末尾の #[serde(skip)] な _pad: [f32; 1] = 288B。
 /// 次に足すときは _pad を1つずつ実フィールドへ置き換え、使い切ったら末尾に _pad: [f32; 3] を置き直して
 /// 16B 境界を保つ。_pad は WGSL 側には書かない。手順は docs/parameters.md §11)。
 /// serde(default): プリセット(H3)にないフィールドは Default 値で埋める
@@ -208,8 +378,9 @@ pub struct SimParams {
     /// (coverage×筆圧で変調)。浮遊顔料は水に乗っているだけなので水と同率で取れ、
     /// ω(染みつき)は関与しない。沈着顔料は紙に付いているので残る(剥がすのはリフト)
     pub absorb_rate: f32,
-    /// 筆の腹の大きさ(px): 満タンの腹だけで乾いた紙をこの長さ塗ると中身が半分になる。
-    /// 腹の容量 = brush_hold × CROSS_RATIO × brush_radius × 満タン水位 ÷ ln2(紙のセルの量の単位)。
+    /// 筆の腹の大きさ(px): 半径 BRUSH_REF_RADIUS の筆の満タンの腹だけで乾いた紙をこの長さ塗ると中身が半分になる。
+    /// 腹の容量 = brush_hold × (r / BRUSH_REF_RADIUS)^brush_size_hold × CROSS_RATIO × r × 満タン水位 ÷ ln2
+    /// (r = brush_radius、紙のセルの量の単位。SimParams::brush_length)。
     /// 腹は紙と直接は受け渡さず、穂先へ水を送る。0=減らない筆(紙から吸いもしない)
     pub brush_hold: f32,
     /// 削り(tool=1)の吸い取り: 1 splat で、浮かせた色ごと水を取り去る割合(coverage×筆圧で変調)。
@@ -241,7 +412,7 @@ pub struct SimParams {
     pub wick_ref: f32,
     /// 色の縁のアンチエイリアス: 濡れマスクが二値で1テクセルの階段になる顔料の縁を、縁のテクセルに
     /// 覆いの割合を入れてなめらかにする強さ(0 = 階段のまま / 1 = 全量)。湿レイヤーは表示で、
-    /// 乾いた層は焼き込みで掛ける(display.wgsl / bake.wgsl、式は common.wgsl の edge_aa_conc)。
+    /// 乾いた層は合成キャッシュを焼くときに掛ける(display.wgsl、式は common.wgsl の edge_aa_conc)。
     /// シミュレーションの水と顔料には触れない
     pub edge_aa: f32,
     /// 清書ペンの手ぶれ補正(0〜1): ゆっくり描くときにペン先の位置と筆圧を遅れて追う平滑化の強さ。
@@ -262,9 +433,18 @@ pub struct SimParams {
     /// 0 = 細らせない / 1 = 終点で太さ 0。速く払うほど追いつき区間が長く、抜きも長い。
     /// CPU 側(LineSmoother)だけが使う
     pub pen_tail: f32,
+    /// 塗る筆の顔料が接触で紙へ移る強さ(0〜)。濡れた紙に触れている間、穂先の色水が紙の色水より濃ければ、
+    /// 濃さの差 × min(穂先, 紙の濡れ具合) × 満タン水位 × brush_exchange × これ だけ顔料が水と別に移る。
+    /// 水の少ない濃い筆を濡れた所に置いても色がにじみ込む(たらし込み)。乾いた紙(濡れ具合 0)では 0
+    pub brush_contact: f32,
+    /// 太い筆ほど多く含み長く塗れる度合い(0〜)。穂先・腹の塗れる長さが
+    /// brush_tip / brush_hold × (brush_radius / BRUSH_REF_RADIUS)^これ になる。
+    /// 1 = 長さが半径に比例(容量 ∝ r²)。大きいキャンバスで画面上の太さを揃えた筆は画面上で同じ長さ塗れる。
+    /// 0 = 太さによらず同じ長さ(容量 ∝ r)
+    pub brush_size_hold: f32,
     /// uniform を 16 バイト境界に揃える詰め物(WGSL 側には書かない)
     #[serde(skip)]
-    pub _pad: [f32; 3],
+    pub _pad: [f32; 1],
 }
 
 impl SimParams {
@@ -317,6 +497,19 @@ impl SimParams {
         (water / w_sat).clamp(0.0, 1.0)
     }
 
+    /// 線画ツール(line_mode / line_eraser)の基準半径(linesplat.wgsl と同じ選び方)
+    pub fn line_base_radius(&self) -> f32 {
+        self.line_radius(self.line_mode, self.line_eraser == 1)
+    }
+
+    /// 線画の1 splat がインクを置きうる splat 中心からの距離の上限(シミュのテクセル単位)。
+    /// linesplat.wgsl は筆圧の効きを [0, 1] に丸めないので、効きが負でも半径が基準を超える分を含め、
+    /// ペンの最小半径と縁の遷移帯(どちらもレンダ画素で 1 未満)の分として 1 を足す
+    pub fn line_reach(&self) -> f32 {
+        let factor = (1.0 - self.pressure_radius).max(1.0);
+        (self.line_base_radius() * factor).max(1.0) + 1.0
+    }
+
     /// 水ブラシの実効半径
     pub fn radius_at(&self, pressure: f32) -> f32 {
         self.radius_at_base(self.brush_radius, pressure)
@@ -326,6 +519,13 @@ impl SimParams {
     /// 乾いた紙(s_p = 0)では出る水が穂先の濡れ具合に比例するので、濡れ具合に依らない割合になる。
     /// 実際は先に置いた splat で紙が濡れている分と、腹からの補充の分だけ少ない。
     /// BrushFrame::drag がフレーム内の残りの予測に使う
+    /// 半径 BRUSH_REF_RADIUS で測った室の大きさ(brush_tip / brush_hold)を、今のブラシ半径の筆が
+    /// 満タンで乾いた紙を塗って半分になる長さ(テクセル)に直す(brush.wgsl の capacity と同じ式)
+    pub fn brush_length(&self, half_length: f32) -> f32 {
+        let base = self.brush_radius.max(0.5);
+        half_length * (base / BRUSH_REF_RADIUS).powf(self.brush_size_hold.max(0.0))
+    }
+
     pub fn brush_release_max(&self, pressure: f32) -> f32 {
         if self.brush_hold <= 0.0 || self.brush_tip <= 0.0 {
             return 0.0;
@@ -334,9 +534,9 @@ impl SimParams {
         let rate = self.brush_exchange * (1.0 + (p - 1.0) * self.pressure_water.clamp(0.0, 1.0));
         let r = self.radius_at(pressure);
         let base = self.brush_radius.max(0.5);
-        // 出る水 = rate × s_t × 満タン水位 × 被覆の面積、穂先の容量 = tip × 幅 × 満タン水位 ÷ ln2
+        // 出る水 = rate × s_t × 満タン水位 × 被覆の面積、穂先の容量 = 塗れる長さ × 幅 × 満タン水位 ÷ ln2
         let frac = rate * FOOTPRINT_RATIO * std::f32::consts::PI * r * r * std::f32::consts::LN_2
-            / (self.brush_tip * CROSS_RATIO * base);
+            / (self.brush_length(self.brush_tip) * CROSS_RATIO * base);
         frac.clamp(0.0, 1.0)
     }
 }
@@ -428,7 +628,9 @@ impl Default for SimParams {
             highlight_eraser_radius: 12.0,
             pen_smooth_speed: 0.3,
             pen_tail: 0.5,
-            _pad: [0.0; 3],
+            brush_contact: 1.0,
+            brush_size_hold: 1.0,
+            _pad: [0.0; 1],
         }
     }
 }
@@ -446,10 +648,12 @@ pub struct Splat {
     /// 置いたまま(feed)フラグ: 1 = 塗る筆を置いたまま動かない間に毎フレーム積む splat。
     /// 筆と紙の受け渡しは同じ式で、初速は与えず、色の溶かし戻しを弱める(splat.wgsl)
     pub feed: f32,
-    /// 塗る筆の中身のうち、この splat を置く時点で残っている割合の予測(フレーム頭の中身に対する比)。
+    /// 塗る筆の中身のうち、この splat を置く時点で残っている割合の予測(受け渡しの塊の頭の中身に対する比)。
     /// 乾いた紙に置いた場合 = 最も減った場合で見積もる(load.rs の BrushFrame::drag)。塗る筆以外は使わない
     pub scale: f32,
-    pub _pad: f32,
+    /// 受け渡しの塊の頭の印: 1 = この splat から新しい塊(GPU はその前までの受け渡しを穂先へ集計してから置く。
+    /// BrushFrame::drag が付け、GpuCanvas::encode_frame が読む)。シェーダーは読まない
+    pub chunk: f32,
 }
 
 impl Splat {
@@ -460,7 +664,7 @@ impl Splat {
             pressure,
             feed: 0.0,
             scale: 1.0,
-            _pad: 0.0,
+            chunk: 0.0,
         }
     }
 
@@ -484,7 +688,73 @@ pub struct SplatHeader {
     pub fluid_count: u32,
     /// brush.wgsl が腹から穂先へ補充する時間(秒。前回の brush パスからの経過)
     pub brush_dt: f32,
-    pub _pad: u32,
+    /// 線画パスの dispatch 原点(レンダ格子の 8×8 workgroup 単位。下位 16bit = x / 上位 16bit = y)。
+    /// linesplat.wgsl が global_invocation_id に足す。[`LineDispatch::packed_origin`]
+    pub line_origin: u32,
+}
+
+/// 線画パス(linesplat.wgsl)の dispatch 範囲。レンダ格子を 8×8 の workgroup で数える
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineDispatch {
+    /// 左上の workgroup(x, y)
+    pub origin: [u32; 2],
+    /// 横・縦の workgroup 数
+    pub groups: [u32; 2],
+}
+
+impl LineDispatch {
+    /// linesplat.wgsl の @workgroup_size の1辺
+    pub const WORKGROUP: u32 = 8;
+
+    /// レンダ格子の全面
+    pub fn full(spec: &CanvasSpec) -> Self {
+        Self {
+            origin: [0, 0],
+            groups: [
+                spec.render_width.div_ceil(Self::WORKGROUP),
+                spec.render_height.div_ceil(Self::WORKGROUP),
+            ],
+        }
+    }
+
+    /// `splats` の足跡(位置 ± [`SimParams::line_reach`])を覆うレンダ格子の範囲。
+    /// 足跡の外の画素は linesplat.wgsl で値が変わらないので、この範囲だけ回せば全面と同じ線になる。
+    /// splat が無いか足跡がキャンバスの外なら None
+    pub fn covering(spec: &CanvasSpec, params: &SimParams, splats: &[Splat]) -> Option<Self> {
+        let reach = params.line_reach();
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for s in splats {
+            for a in 0..2 {
+                lo[a] = lo[a].min(s.pos[a] - reach);
+                hi[a] = hi[a].max(s.pos[a] + reach);
+            }
+        }
+        if splats.is_empty() || !(lo[0] <= hi[0] && lo[1] <= hi[1]) {
+            return None;
+        }
+        let scale = spec.render_scale();
+        let size = [spec.render_width, spec.render_height];
+        let mut origin = [0; 2];
+        let mut groups = [0; 2];
+        for a in 0..2 {
+            // 画素 i の中心はシミュ座標 (i + 0.5) / scale。1画素の余白を足して端の丸めを吸収する
+            let first = ((lo[a] * scale).floor() - 1.0).max(0.0);
+            let last = ((hi[a] * scale).ceil() + 1.0).min(size[a] as f32);
+            if first >= last {
+                return None;
+            }
+            let g0 = first as u32 / Self::WORKGROUP;
+            let g1 = (last as u32).div_ceil(Self::WORKGROUP);
+            origin[a] = g0;
+            groups[a] = g1 - g0;
+        }
+        Some(Self { origin, groups })
+    }
+
+    /// [`SplatHeader::line_origin`] に書く値
+    pub fn packed_origin(&self) -> u32 {
+        self.origin[0] | (self.origin[1] << 16)
+    }
 }
 
 #[cfg(test)]
@@ -518,5 +788,115 @@ mod tests {
     fn splat_layout() {
         assert_eq!(std::mem::size_of::<Splat>(), 32);
         assert_eq!(std::mem::offset_of!(Splat, scale), 24);
+    }
+
+    /// 選択肢はすべて GPU 資源を作れる仕様
+    #[test]
+    fn canvas_presets_are_valid() {
+        for preset in CANVAS_PRESETS {
+            assert_eq!(preset.spec.validate(), Ok(()), "{}", preset.name);
+        }
+        assert_eq!(DEFAULT_CANVAS, CanvasSpec::square(512));
+    }
+
+    /// A4 縦の書き出しは約 302dpi、判のない正方形は解像度を書かない
+    #[test]
+    fn print_resolution_follows_paper_width() {
+        let a4 = CANVAS_PRESETS.iter().find(|p| p.name == "A4 縦").unwrap();
+        assert_eq!([a4.spec.render_width, a4.spec.render_height], [2496, 3528]);
+        assert_eq!(a4.spec.render_scale(), 1.5);
+        let ppm = print_pixels_per_meter(&a4.spec).unwrap();
+        let dpi = ppm as f32 * 0.0254;
+        assert!((301.0..303.0).contains(&dpi), "{dpi}");
+        assert_eq!(print_pixels_per_meter(&CanvasSpec::square(512)), None);
+        // 選択肢にない仕様(作品から読んだ寸法など)も書かない
+        assert_eq!(
+            print_pixels_per_meter(&CanvasSpec::same_grid(1664, 2352)),
+            None
+        );
+    }
+
+    /// ヘッダは WGSL の SplatBuffer の先頭 16 バイトと同じ並び
+    #[test]
+    fn splat_header_layout() {
+        assert_eq!(std::mem::size_of::<SplatHeader>(), 16);
+        assert_eq!(std::mem::offset_of!(SplatHeader, line_origin), 12);
+    }
+
+    /// 線画の dispatch 範囲は splat の足跡を覆い、レンダ格子に収まる
+    #[test]
+    fn line_dispatch_covers_footprint() {
+        let spec = CanvasSpec {
+            width: 768,
+            height: 1088,
+            render_width: 1152,
+            render_height: 1632,
+        };
+        let params = SimParams {
+            line_mode: 1,
+            pen_radius: 4.0,
+            ..SimParams::default()
+        };
+        let splats = [
+            Splat::new([100.0, 200.0], [1.0, 0.0], 1.0),
+            Splat::new([140.0, 210.0], [1.0, 0.0], 1.0),
+        ];
+        let d = LineDispatch::covering(&spec, &params, &splats).unwrap();
+        let w = LineDispatch::WORKGROUP;
+        let reach = params.line_reach();
+        let (x0, y0) = (d.origin[0] * w, d.origin[1] * w);
+        let (x1, y1) = (x0 + d.groups[0] * w, y0 + d.groups[1] * w);
+        assert!(x0 as f32 <= (100.0 - reach) * 1.5 && x1 as f32 >= (140.0 + reach) * 1.5);
+        assert!(y0 as f32 <= (200.0 - reach) * 1.5 && y1 as f32 >= (210.0 + reach) * 1.5);
+        assert_eq!(d.packed_origin(), d.origin[0] | d.origin[1] << 16);
+
+        // 端では格子に丸め、外なら回さない
+        let edge = LineDispatch::covering(&spec, &params, &[Splat::new([0.0, 0.0], [0.0; 2], 1.0)])
+            .unwrap();
+        assert_eq!(edge.origin, [0, 0]);
+        let outside = Splat::new([-50.0, 10.0], [0.0; 2], 1.0);
+        assert_eq!(LineDispatch::covering(&spec, &params, &[outside]), None);
+        assert_eq!(LineDispatch::covering(&spec, &params, &[]), None);
+        let full = LineDispatch::full(&spec);
+        assert_eq!(full.groups, [144, 204]);
+    }
+
+    /// 読み戻しの整列・タイル格子・縦横比・上限を満たさない仕様は拒む
+    #[test]
+    fn canvas_spec_rejects_invalid() {
+        let ok = CanvasSpec {
+            width: 768,
+            height: 1088,
+            render_width: 1152,
+            render_height: 1632,
+        };
+        assert_eq!(ok.validate(), Ok(()));
+        assert_eq!(ok.render_scale(), 1.5);
+        let bad = [
+            CanvasSpec::same_grid(0, 512),
+            CanvasSpec::same_grid(520, 512),
+            CanvasSpec::same_grid(512, 520),
+            CanvasSpec::same_grid(8256, 512),
+            // レンダ幅が 64 の倍数でない
+            CanvasSpec {
+                render_width: 1184,
+                render_height: 1184 * 1088 / 768,
+                ..ok
+            },
+            // 縦横比が違う
+            CanvasSpec {
+                render_height: 1600,
+                ..ok
+            },
+            // レンダ格子がシミュ格子より小さい
+            CanvasSpec {
+                render_width: 384,
+                render_height: 544,
+                ..ok
+            },
+        ];
+        for spec in bad {
+            assert!(spec.validate().is_err(), "{spec:?} を受け付けました");
+        }
     }
 }

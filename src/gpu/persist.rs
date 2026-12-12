@@ -13,18 +13,18 @@ use eframe::egui_wgpu::wgpu;
 use std::sync::atomic::Ordering;
 
 /// エクスポート時に読み戻した全テクスチャ / latent の生データ(f32)。GPU 非依存の中間表現。
-/// 各ブロブは行連続(パディングなし)。キャンバス1辺²(M8 で可変)を単位に並ぶ。
+/// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
 #[derive(Clone, PartialEq)]
 pub struct WorkTextures {
-    /// [水, 浮遊, 沈着] 各 CANVAS²·4 f32(rgba32float、現在表示中の parity)
+    /// [水, 浮遊, 沈着] 各 シミュ格子·4 f32(rgba32float、現在表示中の parity)
     pub wet: [Vec<f32>; TEX_KINDS],
-    /// 乾燥レイヤー(使用スロットのみ、slot 昇順)。各 CANVAS²·4 f32
+    /// 乾燥レイヤー(使用スロットのみ、slot 昇順)。各 シミュ格子·4 f32
     pub dried: Vec<Vec<f32>>,
-    /// [鉛筆, ペン, ハイライト] 各 CANVAS²·1 f32(r32float)
+    /// [鉛筆, ペン, ハイライト] 各 レンダ格子·1 f32(r32float)
     pub lines: [Vec<f32>; 3],
     /// 顔料 + 光学 latent(M1c/M5c)。LATENT_TOTAL·4 f32
     pub latents: Vec<f32>,
-    /// 下地(焼き固めた乾燥レイヤーの合成結果)。BASE_SLICES·CANVAS²·4 個の f16 の生ビット
+    /// 下地(焼き固めた乾燥レイヤーの合成結果)。BASE_SLICES·レンダ格子·4 個の f16 の生ビット
     /// (rgba16float をそのまま)。下地がなければ None
     pub base: Option<Vec<u16>>,
 }
@@ -114,6 +114,28 @@ impl GpuCanvas {
         })
     }
 
+    /// 線画テクスチャ1枚を読み戻す(レンダ格子、行連続。検査用)
+    pub fn read_line(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: super::LineTarget,
+    ) -> Result<Vec<f32>, String> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("line_readback_encoder"),
+        });
+        let staging = self.copy_texture(
+            device,
+            &mut encoder,
+            &self.line_textures[target.index()],
+            0,
+            R32,
+        );
+        queue.submit([encoder.finish()]);
+        let blob = map_read_all(device, &[&staging])?.pop().expect("線画1枚");
+        Ok(bytemuck::pod_collect_to_vec(&blob))
+    }
+
     /// ping-pong の2枚が食い違っているテクセル数を [水, 浮遊, 沈着] ごとに数える(検査用)。
     /// アクティブタイルが書き込みを省くタイルでは2枚が一致している前提なので、
     /// シミュが止まった(全部乾いた)状態では全種類 0 になるはず
@@ -185,7 +207,7 @@ impl GpuCanvas {
         queue: &wgpu::Queue,
         wet: &[Vec<f32>; TEX_KINDS],
     ) -> Result<(), String> {
-        let expected = (self.size * self.size) as usize * 4;
+        let expected = self.spec.texels() * 4;
         if let Some(bad) = wet.iter().find(|v| v.len() != expected) {
             return Err(format!(
                 "湿レイヤーのサイズが不正です({} ≠ {expected})",
@@ -216,7 +238,7 @@ impl GpuCanvas {
                 work.dried.len()
             ));
         }
-        let texels = (self.size * self.size) as usize;
+        let texels = self.spec.texels();
         self.import_wet(queue, &work.wet)?;
 
         // 乾燥レイヤー: slot 昇順に書き戻す(export と同順)
@@ -233,9 +255,9 @@ impl GpuCanvas {
             );
         }
 
-        // 線画(r32float)
+        // 線画(r32float、レンダ格子)
         for i in 0..3 {
-            if work.lines[i].len() != texels {
+            if work.lines[i].len() != self.spec.render_texels() {
                 return Err("作品データの線画のサイズが不正です".to_owned());
             }
             self.write_texture(
@@ -247,12 +269,13 @@ impl GpuCanvas {
             );
         }
 
-        // 下地(rgba16float の生ビット)。なければ合成は紙から始まる
+        // 下地(rgba16float の生ビット、レンダ格子)。なければ合成は紙から始まる
         if let Some(base) = &work.base {
-            if base.len() != BASE_SLICES * texels * 4 {
+            let slice_len = self.spec.render_texels() * 4;
+            if base.len() != BASE_SLICES * slice_len {
                 return Err("作品データの下地のサイズが不正です".to_owned());
             }
-            for (slice, data) in base.chunks_exact(texels * 4).enumerate() {
+            for (slice, data) in base.chunks_exact(slice_len).enumerate() {
                 self.write_texture(
                     queue,
                     &self.base_texture,
@@ -274,8 +297,9 @@ impl GpuCanvas {
     }
 
     /// 2D テクスチャ(または array の1スライス)を staging バッファへコピーするコマンドを積む。
-    /// `texel_bytes` = テクセルあたりのバイト数(RGBA32 / R32 / RGBA16)。
-    /// CANVAS_SIZES(64 の倍数)では行バイト数が 256 の倍数なのでパディングは生じない
+    /// `texel_bytes` = テクセルあたりのバイト数(RGBA32 / R32 / RGBA16)。寸法はテクスチャの1スライス分
+    /// (線画・下地はレンダ格子、それ以外はシミュ格子)。シミュ幅・レンダ幅とも 64 の倍数(CanvasSpec::validate)
+    /// なので行バイト数が 256 の倍数になり、パディングは生じない
     fn copy_texture(
         &self,
         device: &wgpu::Device,
@@ -284,10 +308,11 @@ impl GpuCanvas {
         base_layer: u32,
         texel_bytes: u32,
     ) -> wgpu::Buffer {
-        let bytes_per_row = self.size * texel_bytes;
+        let extent = slice_extent(texture);
+        let bytes_per_row = extent.width * texel_bytes;
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("work_texture_readback"),
-            size: (bytes_per_row * self.size) as u64,
+            size: (bytes_per_row * extent.height) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -310,11 +335,7 @@ impl GpuCanvas {
                     rows_per_image: None,
                 },
             },
-            wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
-                depth_or_array_layers: 1,
-            },
+            extent,
         );
         staging
     }
@@ -328,7 +349,8 @@ impl GpuCanvas {
         texel_bytes: u32,
         data: &[u8],
     ) {
-        let bytes_per_row = self.size * texel_bytes;
+        let extent = slice_extent(texture);
+        let bytes_per_row = extent.width * texel_bytes;
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -346,12 +368,16 @@ impl GpuCanvas {
                 bytes_per_row: Some(bytes_per_row),
                 rows_per_image: None,
             },
-            wgpu::Extent3d {
-                width: self.size,
-                height: self.size,
-                depth_or_array_layers: 1,
-            },
+            extent,
         );
+    }
+}
+
+/// テクスチャ(または array)の1スライス分のコピー寸法
+fn slice_extent(texture: &wgpu::Texture) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        depth_or_array_layers: 1,
+        ..texture.size()
     }
 }
 

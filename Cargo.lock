@@ -1841,6 +1841,7 @@ dependencies = [
  "notify",
  "paint-core",
  "pigment",
+ "png",
  "pollster",
  "serde",
  "serde_json",

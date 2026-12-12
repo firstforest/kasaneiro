@@ -24,7 +24,7 @@
 //
 // 乾燥レイヤーの合成は湿レイヤーと無関係で、乾かす・レイヤーの並びや可視性・濃度倍率を変える・
 // compose_mode / pigment_density を変えるときにしか変わらない。そこで compute の入口
-// dried_cache_main がキャンバス解像度の合成結果(multiply = 透過率の積 / KM = 紙+乾燥層のリニア反射率)を
+// dried_cache_main がレンダ格子の合成結果(multiply = 透過率の積 / KM = 紙+乾燥層のリニア反射率)を
 // dried_cache へ焼き、fs_main はそれを読むだけにする(作り直す時機は gpu/callback.rs の encode_frame)。
 
 struct VsOut {
@@ -74,10 +74,10 @@ struct LayerUniform {
     density: array<vec4f, LAYER_ORDER_VEC4S>,
 };
 @group(0) @binding(7) var<uniform> layers: LayerUniform;
-// 下地(rgba16float の2スライス): 下の乾燥レイヤーを焼き固めた合成結果。
+// 下地(rgba16float の2スライス、レンダ格子): 下の乾燥レイヤーを焼き固めた合成結果。
 // スライス 0 = 乗算の透過率の積 / 1 = 紙+焼いた層の KM 反射率(リニア)。dried_cache_main だけが読む
 @group(0) @binding(15) var base_tex: texture_2d_array<f32>;
-// 乾燥レイヤーの合成キャッシュ(rgba16float、キャンバス解像度。rgb のみ使う)。
+// 乾燥レイヤーの合成キャッシュ(rgba16float、レンダ格子。rgb のみ使う)。
 // compose_mode=0 は可視な乾燥レイヤーの multiply 係数、1 は紙+乾燥層の KM 反射率(リニア)。
 // fs_main は 13 で読み、dried_cache_main は 14 へ書く(別の bind group)
 @group(0) @binding(13) var dried_cache: texture_2d<f32>;
@@ -88,19 +88,20 @@ struct LayerUniform {
 // ハイライト(M4.5c): r32float 1枚。r = 不透明度 0..1。合成の最後に白として重ねる(最上段)
 @group(0) @binding(10) var highlight_tex: texture_2d<f32>;
 // ビューポート変換(M6): 画面 uv → キャンバス uv。
-//   canvas_uv = center + R(θ)·(uv − 0.5)·span。
+//   canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span、S = diag(aspect, 1)。
 //   center = 画面中心に来るキャンバス uv、span = 1/zoom(1.0=全体、<1.0=拡大)、
-//   R(θ) = 表示中心まわりの回転(cos_t/sin_t)。回転で窓の隅がキャンバス外に
+//   R(θ) = 表示中心まわりの回転(cos_t/sin_t)。aspect = キャンバスの横 ÷ 縦で、uv を縦横同じ尺度の
+//   空間へ写してから回す(長方形のキャンバスで回転がせん断にならない)。回転で窓の隅がキャンバス外に
 //   出るぶん(canvas_uv が [0,1] の外)は BG_COLOR で塗る(下の fs_main 末尾)。
 struct ViewUniform {
     center: vec2f,
     span: f32,
     cos_t: f32,
     sin_t: f32,
-    // f32 スカラーで詰める(vec3f は align 16 で 48B に膨らみ Rust 側 32B と食い違う)
+    aspect: f32,
+    // f32 スカラーで詰める(Rust 側の _pad: [f32; 2] と同じ 32B)
     _pad0: f32,
     _pad1: f32,
-    _pad2: f32,
 };
 // キャンバス外(回転・パンではみ出した領域)を塗る背景色(紙の周りの机)
 const BG_COLOR: vec3f = vec3f(0.16, 0.16, 0.17);
@@ -200,9 +201,9 @@ fn render_paper(water: f32, conc: vec4f) -> vec3f {
     return color;
 }
 
-// 可視な乾燥レイヤー(M2)の multiply 係数(キャッシュから)。顔料なしのテクセルは白(=1)
+// 可視な乾燥レイヤー(M2)の multiply 係数(キャッシュ = レンダ格子から。p はシミュ座標)。顔料なしのテクセルは白(=1)
 fn dried_factor(p: vec2f) -> vec3f {
-    return load_bilinear(dried_cache, p).rgb;
+    return load_bilinear(dried_cache, p * RENDER_SCALE).rgb;
 }
 
 // ---- KM 合成(M3): 層間の光学スタック。計算はリニア色空間 ----
@@ -232,9 +233,9 @@ fn km_over_conc(conc: vec4f, r_below: vec3f, pal: u32) -> vec3f {
 }
 
 // 紙(最下層)→ 乾燥レイヤー(下から)→ 湿レイヤー(最上)を KM で光学合成した最終色(sRGB)。
-// 紙+乾燥レイヤーまでの反射率はキャッシュ(dried_cache_main)から読む
+// 紙+乾燥レイヤーまでの反射率はキャッシュ(dried_cache_main、レンダ格子)から読む
 fn km_composite(water: f32, conc: vec4f, p: vec2f) -> vec3f {
-    var r = load_bilinear(dried_cache, p).rgb;
+    var r = load_bilinear(dried_cache, p * RENDER_SCALE).rgb;
     // 湿レイヤーを最上に重ねる(現行パレット)
     r = km_over_conc(conc, r, LIVE_PALETTE);
     var color = linear_to_srgb(r);
@@ -251,22 +252,21 @@ fn compose(water: f32, conc: vec4f, p: vec2f) -> vec3f {
     return render_paper(water, conc) * dried_factor(p);
 }
 
-// 湿レイヤーの顔料濃度(浮遊+沈着)を、縁のアンチエイリアス(edge_aa_conc)を掛けてからバイリニア補間する。
-// 補間する4テクセルそれぞれに3×3近傍が要るので、4×4 ブロックを1回だけ読んで使い回す
-fn wet_conc_aa(p: vec2f) -> vec4f {
-    if (params.edge_aa <= 0.0) {
-        return load_bilinear(susp_tex, p) + load_bilinear(dep_tex, p);
+// 縁の再構成(湿レイヤー・乾燥スライス共通): 4×4 ブロック blk(左上 = 補間する左上テクセルの左上隣)から、
+// 補間する4テクセルそれぞれに縁のアンチエイリアス(edge_aa_conc)を掛け、端数 f でバイリニア補間する。
+// f = 0 ならテクセル blk[5] の edge_aa_conc そのもの。
+// ブロック全体で「色がある」が揃っていれば edge_aa_conc はどの角でも中心を返すので、判定だけで済ませる
+fn aa_bilinear(blk: array<vec4f, 16>, f: vec2f) -> vec4f {
+    let first = params.pigment_density * dot(max(blk[0], vec4f(0.0)), vec4f(1.0)) > EDGE_AA_PRESENCE;
+    var uniform = true;
+    for (var i = 1; i < 16; i++) {
+        let p = params.pigment_density * dot(max(blk[i], vec4f(0.0)), vec4f(1.0)) > EDGE_AA_PRESENCE;
+        uniform = uniform && (p == first);
     }
-    let q = p - 0.5;
-    let base = floor(q);
-    let f = q - base;
-    let i0 = vec2i(base) - vec2i(1);
-    var blk: array<vec4f, 16>;
-    for (var y = 0; y < 4; y++) {
-        for (var x = 0; x < 4; x++) {
-            let ip = i0 + vec2i(x, y);
-            blk[y * 4 + x] = load_clamped(susp_tex, ip) + load_clamped(dep_tex, ip);
-        }
+    if (uniform) {
+        let c = array<vec4f, 4>(max(blk[5], vec4f(0.0)), max(blk[6], vec4f(0.0)),
+                                max(blk[9], vec4f(0.0)), max(blk[10], vec4f(0.0)));
+        return mix(mix(c[0], c[1], f.x), mix(c[2], c[3], f.x), f.y);
     }
     var corner: array<vec4f, 4>;
     for (var k = 0; k < 4; k++) {
@@ -283,24 +283,81 @@ fn wet_conc_aa(p: vec2f) -> vec4f {
     return mix(mix(corner[0], corner[1], f.x), mix(corner[2], corner[3], f.x), f.y);
 }
 
+// 湿レイヤーの顔料濃度(浮遊+沈着)を、縁のアンチエイリアスを掛けてからバイリニア補間する(p = シミュ座標)
+fn wet_conc_aa(p: vec2f) -> vec4f {
+    if (params.edge_aa <= 0.0) {
+        return load_bilinear(susp_tex, p) + load_bilinear(dep_tex, p);
+    }
+    let q = p - 0.5;
+    let base = floor(q);
+    let i0 = vec2i(base) - vec2i(1);
+    var blk: array<vec4f, 16>;
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let ip = i0 + vec2i(x, y);
+            blk[y * 4 + x] = load_clamped(susp_tex, ip) + load_clamped(dep_tex, ip);
+        }
+    }
+    return aa_bilinear(blk, q - base);
+}
+
 // 線画(M4.5a)を色の上に重ねる。docs/design.md §3.5 の合成順(紙→乾燥→湿→線画→ハイライト)に従い、
 // 下書き(鉛筆=グレー)→ 清書(ペン=濃色)の順にアルファ合成する。インク濃度 r がアルファ。
 // 表示切替(show_pencil / show_pen)で各レイヤーを消せる
 fn apply_lines(color_in: vec3f, p: vec2f) -> vec3f {
     var color = color_in;
-    let pencil = load_bilinear(pencil_tex, p).r;
-    let pen = load_bilinear(pen_tex, p).r;
+    // 線画はレンダ格子(p はシミュのテクセル座標)
+    let q = p * RENDER_SCALE;
+    let pencil = load_bilinear(pencil_tex, q).r;
+    let pen = load_bilinear(pen_tex, q).r;
     color = mix(color, vec3f(0.42, 0.42, 0.44), pencil * f32(params.show_pencil));
     color = mix(color, vec3f(0.08, 0.08, 0.10), pen * f32(params.show_pen));
     // ハイライト(M4.5c): 不透明白を最上段に重ねる(合成順 紙→乾燥→湿→線画→ハイライト)
-    let hi = load_bilinear(highlight_tex, p).r;
+    let hi = load_bilinear(highlight_tex, q).r;
     color = mix(color, vec3f(1.0), clamp(hi, 0.0, 1.0) * f32(params.show_highlight));
     return color;
 }
 
-// 乾燥レイヤーの合成キャッシュを焼く(1 invocation = 1 テクセル)。
+// 乾燥レイヤー slot の濃度を、縁のアンチエイリアスを掛けてからバイリニア補間する。
+// cell = 補間の左上テクセル、f = 端数(シミュ座標 p に対し cell + f = p − 0.5)。
+// 「色がある」の判定は層の濃度倍率を掛ける前の濃度で行う(edge_aa_conc は判定を固定すれば濃度に線形なので、
+// 倍率は後から掛けても同じ。倍率で縁の位置が動かない)。
+// f = 0(比 1 ではレンダ画素中心がシミュのテクセル中心に重なる)は cell の 3×3 だけ読む
+fn dried_conc_aa(cell: vec2i, f: vec2f, slot: u32) -> vec4f {
+    let hi = vec2i(textureDimensions(dried_tex)) - 1;
+    if (params.edge_aa <= 0.0) {
+        let c00 = max(textureLoad(dried_tex, clamp(cell, vec2i(0), hi), slot, 0), vec4f(0.0));
+        let c10 = max(textureLoad(dried_tex, clamp(cell + vec2i(1, 0), vec2i(0), hi), slot, 0), vec4f(0.0));
+        let c01 = max(textureLoad(dried_tex, clamp(cell + vec2i(0, 1), vec2i(0), hi), slot, 0), vec4f(0.0));
+        let c11 = max(textureLoad(dried_tex, clamp(cell + vec2i(1, 1), vec2i(0), hi), slot, 0), vec4f(0.0));
+        return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+    }
+    if (all(f == vec2f(0.0))) {
+        var nb: array<vec4f, 9>;
+        for (var dy = -1; dy <= 1; dy++) {
+            for (var dx = -1; dx <= 1; dx++) {
+                let q = clamp(cell + vec2i(dx, dy), vec2i(0), hi);
+                nb[(dy + 1) * 3 + dx + 1] = textureLoad(dried_tex, q, slot, 0);
+            }
+        }
+        return edge_aa_conc(nb, params.pigment_density, params.edge_aa);
+    }
+    let i0 = cell - vec2i(1);
+    var blk: array<vec4f, 16>;
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            blk[y * 4 + x] = textureLoad(dried_tex, clamp(i0 + vec2i(x, y), vec2i(0), hi), slot, 0);
+        }
+    }
+    return aa_bilinear(blk, f);
+}
+
+// 乾燥レイヤーの合成キャッシュを焼く(1 invocation = レンダ格子の 1 画素)。
+// 乾燥スライスはシミュ格子なので、画素中心のシミュ座標 (画素 + 0.5) / RENDER_SCALE で評価する。
 // compose_mode=0: 可視な各レイヤーを白地に置いた透過率の積(色はレイヤーの記録スロットの顔料)。
-// compose_mode=1: 紙の反射率(リニア)から下の層順に KM で重ねた反射率
+// compose_mode=1: 紙の反射率(リニア)から下の層順に KM で重ねた反射率。
+// 各層に縁のアンチエイリアスを掛けてから重ねる(乾いた層のデータは縁を階段のまま持つ)。
+// 下地(base_tex)はこのキャッシュを焼き固めたもの(同じレンダ格子)なので、AA 済みとしてそのまま使う
 @compute @workgroup_size(8, 8)
 fn dried_cache_main(@builtin(global_invocation_id) gid: vec3u) {
     let dims = textureDimensions(dried_cache_out);
@@ -308,6 +365,9 @@ fn dried_cache_main(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let ip = vec2i(gid.xy);
+    let q = (vec2f(gid.xy) + 0.5) / RENDER_SCALE - 0.5;
+    let cell = vec2i(floor(q));
+    let f = q - floor(q);
     let km = select(params.compose_mode == 1u, layers.force_mode == 2u, layers.force_mode != 0u);
     // 合成の出発点: 下地があればそれ、なければ紙(KM は紙の反射率。render_conc(0,紙) は紙色そのもの
     // で pal は濃度0なので不問 / 乗算は白=1)
@@ -322,7 +382,7 @@ fn dried_cache_main(@builtin(global_invocation_id) gid: vec3u) {
             continue;
         }
         let slot = layers.order[k >> 2u][k & 3u];
-        let conc = textureLoad(dried_tex, ip, slot, 0) * layers.density[k >> 2u][k & 3u];
+        let conc = dried_conc_aa(cell, f, slot) * layers.density[k >> 2u][k & 3u];
         if (km) {
             acc = km_over_conc(conc, acc, slot);
         } else {
@@ -338,10 +398,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     let dims = vec2f(textureDimensions(water_tex));
     // M6: 画面 uv をビューポート変換(パン/ズーム/回転)でキャンバス uv に写してから
     // テクセル座標へ。以降の全サンプル(水/浮遊/沈着/紙/乾燥/線画)がこの p を共有する。
-    //   canvas_uv = center + R(θ)·(uv − 0.5)·span
-    let d = in.uv - vec2f(0.5);
+    //   canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span
+    let d = (in.uv - vec2f(0.5)) * vec2f(view.aspect, 1.0);
     let dr = vec2f(d.x * view.cos_t - d.y * view.sin_t,
-                   d.x * view.sin_t + d.y * view.cos_t);
+                   d.x * view.sin_t + d.y * view.cos_t) / vec2f(view.aspect, 1.0);
     let cuv = view.center + dr * view.span;
     // 回転・パンでキャンバス外に出たテクセルは背景色(紙の周りの机)で塗る
     let outside = any(cuv < vec2f(0.0)) || any(cuv > vec2f(1.0));

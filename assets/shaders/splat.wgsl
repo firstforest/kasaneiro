@@ -163,7 +163,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
             let w_sat = params.brush_water * SAT_RATIO;
             if (w_sat > 0.0 && contact > 0.0) {
                 let rate = clamp(params.brush_exchange * touch * mix(1.0, press, params.pressure_water), 0.0, 1.0);
-                let f = rate * (s_b - water / w_sat) * w_sat;
+                // 接触で移る顔料(たらし込み): 濡れた紙に触れている間は、水の向きに依らず、穂先の色水が紙の色水より
+                // 濃い分だけ顔料が拡散で紙へ移る。触れ合う水の量は穂先と紙の濡れ具合の小さい方で決まるので、
+                // 乾いた紙(s_p = 0)や空の筆では 0。紙の水より多くは混ぜない(紙の色水が穂先より濃くならない)。
+                // 水の少ない濃い筆を濡れた所に置いたとき、紙の水を吸いながらも色がにじみ込む
+                let s_p = water / w_sat;
+                if (params.brush_contact > 0.0 && !empty && water > 0.0) {
+                    let tip_conc = brush.tip_pigment * (params.brush_pigment / (params.brush_water * brush.tip_water));
+                    let paper_conc = susp / water;
+                    let mixed = min(rate * params.brush_contact * min(s_b, s_p) * w_sat, water);
+                    let moved = mixed * max(tip_conc - paper_conc, vec4f(0.0)) * mix(1.0, press, params.pressure_pigment);
+                    susp += moved;
+                    flow_pigment -= moved;
+                }
+                let f = rate * (s_b - s_p) * w_sat;
                 if (f > 0.0) {
                     // 穂先 → 紙: 顔料は穂先の濃さ(顔料 ÷ 水を紙の単位へ直したもの)で一緒に出る。
                     // 筆圧(pressure_pigment)が弱いほど顔料を控えめに出す(出した分だけ穂先から引くので量は釣り合う)

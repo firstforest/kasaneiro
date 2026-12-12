@@ -109,7 +109,7 @@ impl PaintApp {
         // status_msg の表示は status_bar(常時可視・スクロール外)へ移した(F3)
     }
 
-    /// 保存済みストロークを動画に書き出し始める。キャンバスサイズ・パラメータは今の値、
+    /// 保存済みストロークを動画に書き出し始める。キャンバスの寸法・パラメータは今の値、
     /// パレットは記録時のもの(画面の再生と同じ条件)。書き出しは別スレッドの別キャンバスで行う
     fn start_video_export(&mut self, name: String) {
         let stored = match replay::load(&name) {
@@ -120,7 +120,7 @@ impl PaintApp {
             }
         };
         let settings = VideoSettings {
-            size: self.canvas_size,
+            canvas: self.canvas,
             params: self.params,
             steps_per_frame: self.steps_per_tick,
             fps: video::VIDEO_FPS,
@@ -188,10 +188,10 @@ impl PaintApp {
                         self.clamp_view();
                     }
                     if ui.small_button("−15°").clicked() {
-                        self.rotate_view(-std::f32::consts::FRAC_PI_8 * 1.5);
+                        self.rotate_view(-crate::app::VIEW_ROTATE_STEP);
                     }
                     if ui.small_button("+15°").clicked() {
-                        self.rotate_view(std::f32::consts::FRAC_PI_8 * 1.5);
+                        self.rotate_view(crate::app::VIEW_ROTATE_STEP);
                     }
                     if ui.small_button("0°").clicked() {
                         self.view_angle = 0.0;
