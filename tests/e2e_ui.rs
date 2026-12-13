@@ -43,6 +43,20 @@ fn canvas_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
     harness.get_by_label("キャンバス").rect()
 }
 
+/// パネルの項目(レイヤー・折りたたみの見出し・ツール欄の末尾のボタン)を押す。スクロール域の下のほうの項目は窓の外に出うるので、
+/// 見える所まで送ってから押す
+fn click_in_panel(harness: &mut Harness<'_, PaintApp>, name: &str) {
+    harness.get_by_label(name).scroll_to_me();
+    // スクロールはアニメーションするので、止まってから位置を引き直して押す
+    frames(harness, 30);
+    harness.get_by_label(name).click();
+}
+
+/// 混色皿の画面上の矩形(論理座標)
+fn mixpad_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
+    harness.get_by_label("混色皿の紙").rect()
+}
+
 /// 画面を描画して、キャンバス矩形内の点(0..1 の相対位置)の色を読む
 fn canvas_color(
     harness: &mut Harness<'_, PaintApp>,
@@ -50,6 +64,16 @@ fn canvas_color(
     at: &[(f32, f32)],
 ) -> Vec<[f32; 3]> {
     let rect = canvas_rect(harness);
+    rect_color(harness, rect, name, at)
+}
+
+/// 画面を描画して、矩形内の点(0..1 の相対位置)の色を読む
+fn rect_color(
+    harness: &mut Harness<'_, PaintApp>,
+    rect: egui::Rect,
+    name: &str,
+    at: &[(f32, f32)],
+) -> Vec<[f32; 3]> {
     let ppp = harness.ctx.pixels_per_point();
     let shot = harness.render().expect("描画");
     let png = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -69,6 +93,11 @@ fn canvas_color(
 /// マウスでキャンバス上を (u0,v)→(u1,v) へドラッグする(相対位置)
 fn mouse_drag(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32) {
     let rect = canvas_rect(harness);
+    mouse_drag_in(harness, rect, u0, u1, v);
+}
+
+/// マウスで矩形内を (u0,v)→(u1,v) へドラッグする(相対位置)
+fn mouse_drag_in(harness: &mut Harness<'_, PaintApp>, rect: egui::Rect, u0: f32, u1: f32, v: f32) {
     let at = |u: f32| rect.lerp_inside(egui::vec2(u, v));
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,
@@ -144,11 +173,12 @@ fn mouse_drag_paints_on_canvas() {
     );
 }
 
-/// 筆の中身で濃さを描き分けられる: 青を取った線 > 水に浸して薄めた線 > 洗って水だけにした筆の線(ほぼ紙の白)。
-/// 自動補充(既定 on)は最後に作った中身へ戻すので、取り直した直後の線はその濃さで引ける
+/// 筆の中身で濃さを描き分けられる: 水に浸してから青を取った線 > 水に浸して薄めた線 > 洗って水だけにした筆の線(ほぼ紙の白)。
+/// 色を取っても水は変わらないので、起動時の空の筆はまず水に浸す
 #[test]
 fn brush_load_controls_density() {
     let mut harness = app();
+    harness.get_by_label("水").click();
     harness.get_by_label_contains("塗る色 2:").click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.2);
@@ -184,18 +214,19 @@ fn brush_load_controls_density() {
     );
 }
 
-/// 色スウォッチの押下は持ち替え(筆を洗ってその色だけにする)、Shift+押下は今の色に足す(筆の中で混ざる)。
-/// 黄 → 青と押した筆の線は青のまま、そこへ Shift+黄を足した筆の線は緑寄りになる
+/// 色スウォッチの押下は今の色に足す(筆の中で混ざる)、Shift+押下は持ち替え(筆の顔料を捨ててその色だけにする)。
+/// 黄 → Shift+青と押した筆の線は青のまま、そこへ黄を足した筆の線は緑寄りになる
 #[test]
-fn swatch_switches_color_and_shift_mixes() {
+fn swatch_mixes_and_shift_switches() {
     let mut harness = app();
+    harness.get_by_label("水").click();
     harness.get_by_label_contains("塗る色 1:").click(); // ハンザイエロー
-    harness.get_by_label_contains("塗る色 2:").click(); // フタロブルー
+    harness
+        .get_by_label_contains("塗る色 2:")
+        .click_modifiers(egui::Modifiers::SHIFT); // フタロブルーに持ち替え
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.3);
-    harness
-        .get_by_label_contains("塗る色 1:")
-        .click_modifiers(egui::Modifiers::SHIFT);
+    harness.get_by_label_contains("塗る色 1:").click(); // 黄を足す
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.7);
     frames(&mut harness, 60);
@@ -211,19 +242,17 @@ fn swatch_switches_color_and_shift_mixes() {
     );
     assert!(
         mixed.0 < switched.0 - 15.0 && mixed.1 > 0.15,
-        "Shift で足した黄が混ざっていない: {ctx}"
+        "足した黄が混ざっていない: {ctx}"
     );
 }
 
 /// スポイトは筆に顔料を取る: 黄+青で塗った緑の所を拾うと、洗った筆が同じ緑で塗れる。
-/// パレットは変わらない(拾った後に押した黄スウォッチの線は黄のまま)
+/// パレットは変わらない(拾った後に Shift で持ち替えた黄スウォッチの線は黄のまま)
 #[test]
 fn eyedropper_copies_pigment_to_brush() {
     let mut harness = app();
     harness.get_by_label_contains("塗る色 1:").click(); // ハンザイエロー
-    harness
-        .get_by_label_contains("塗る色 2:")
-        .click_modifiers(egui::Modifiers::SHIFT); // フタロブルーを足す
+    harness.get_by_label_contains("塗る色 2:").click(); // フタロブルーを足す
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.2);
     frames(&mut harness, 30);
@@ -245,7 +274,9 @@ fn eyedropper_copies_pigment_to_brush() {
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.5);
 
-    harness.get_by_label_contains("塗る色 1:").click();
+    harness
+        .get_by_label_contains("塗る色 1:")
+        .click_modifiers(egui::Modifiers::SHIFT);
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.8);
     frames(&mut harness, 60);
@@ -268,6 +299,66 @@ fn eyedropper_copies_pigment_to_brush() {
     assert!(
         (30.0..75.0).contains(&yellow.0) && yellow.1 > 0.15,
         "スポイトの後に黄スウォッチが黄で塗れない(パレットが変わった?): {ctx}"
+    );
+}
+
+/// 混色皿で混ぜた色をスポイトで拾ってキャンバスに塗れる。皿で黄を塗った上へ濡れているうちに青を重ねると
+/// 皿の中で黄より緑寄りに混ざり、そこを拾った筆の線は皿と同じ色相になる。皿に塗ってもキャンバスには何も乗らない
+#[test]
+fn mixpad_mixes_and_eyedropper_picks() {
+    let mut harness = app();
+    let pad = mixpad_rect(&harness);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains("塗る色 1:").click(); // ハンザイエロー
+    frames(&mut harness, 2);
+    mouse_drag_in(&mut harness, pad, 0.2, 0.8, 0.5);
+    harness.get_by_label("水").click();
+    harness
+        .get_by_label_contains("塗る色 2:")
+        .click_modifiers(egui::Modifiers::SHIFT); // フタロブルーに持ち替え
+    frames(&mut harness, 2);
+    mouse_drag_in(&mut harness, pad, 0.2, 0.8, 0.5);
+    frames(&mut harness, 30);
+    let blank = canvas_color(&mut harness, "mixpad-canvas-blank", &[(0.5, 0.5)]);
+    assert!(
+        hsv(blank[0]).1 < 0.1,
+        "皿に塗った色がキャンバスに乗った: {:?}",
+        blank[0]
+    );
+    let dish = rect_color(&mut harness, pad, "mixpad", &[(0.5, 0.5)]);
+
+    harness.get_by_label("洗う").click();
+    harness.get_by_label("💧 スポイト").click();
+    frames(&mut harness, 2);
+    let at = mixpad_rect(&harness).lerp_inside(egui::vec2(0.5, 0.5));
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(at));
+    harness.event(button(true));
+    frame(&mut harness);
+    harness.event(button(false));
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.5);
+    frames(&mut harness, 60);
+
+    let colors = canvas_color(&mut harness, "mixpad-picked", &[(0.5, 0.5)]);
+    let (dish_hsv, picked) = (hsv(dish[0]), hsv(colors[0]));
+    let ctx = format!(
+        "皿 {:?} {dish_hsv:?} / 拾った筆 {:?} {picked:?}",
+        dish[0], colors[0]
+    );
+    assert!(
+        (55.0..190.0).contains(&dish_hsv.0) && dish_hsv.1 > 0.15,
+        "皿の中で黄と青が緑に混ざっていない: {ctx}"
+    );
+    assert!(picked.1 > 0.15, "皿から拾った筆で色が乗らない: {ctx}");
+    assert!(
+        (picked.0 - dish_hsv.0).abs() < 25.0,
+        "皿から拾った筆の色相が皿と違う: {ctx}"
     );
 }
 
@@ -468,6 +559,7 @@ fn portrait_canvas_paints_where_dragged() {
         "キャンバス枠が A4 縦の比でない: {rect:?}"
     );
 
+    harness.get_by_label("水").click();
     harness.get_by_label_contains("塗る色 2:").click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.3);
@@ -482,14 +574,15 @@ fn portrait_canvas_paints_where_dragged() {
     assert!(lightness(away) > 0.9, "離れた位置に色が付いた: {away:?}");
 
     // 表示を +90° 回してから画面の横方向へドラッグする(キャンバス上では縦の線になる)
-    harness.get_by_label("表示の詳細").click();
+    click_in_panel(&mut harness, "表示の詳細");
     frames(&mut harness, 2);
     for _ in 0..6 {
         harness.get_by_label("+15°").click_accesskit();
         frames(&mut harness, 2);
     }
     frames(&mut harness, 2);
-    // 1本目で穂先が減った筆を取り直す
+    // 1本目で減った筆を水に浸して青を足す(パレットは表示の詳細へ送ったときに窓の外へ出ている)
+    click_in_panel(&mut harness, "水");
     harness.get_by_label_contains("塗る色 2:").click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
@@ -509,6 +602,69 @@ fn portrait_canvas_paints_where_dragged() {
         lightness(colors[3]) > 0.9,
         "回転後に線から離れた位置に色が付いた: {colors:?}"
     );
+}
+
+/// 水彩(乾く前)の「このレイヤーをクリア」で紙の白に戻り、続けて押しても元に戻すで色が戻る
+#[test]
+fn wet_layer_clear_and_undo() {
+    let mut harness = app();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 30);
+    let painted = canvas_color(&mut harness, "wet-clear-before", &[(0.5, 0.5)])[0];
+    assert!(
+        lightness(painted) < 0.9,
+        "そもそも描けていない: {painted:?}"
+    );
+
+    // 続けて2回押しても、2回目は空の状態で退避を上書きしない
+    click_in_panel(&mut harness, "このレイヤーをクリア");
+    frames(&mut harness, 3);
+    click_in_panel(&mut harness, "このレイヤーをクリア");
+    frames(&mut harness, 3);
+    let cleared = canvas_color(&mut harness, "wet-clear-after", &[(0.5, 0.5)])[0];
+    assert!(
+        lightness(cleared) > 0.9,
+        "クリアしても色が残った: {cleared:?}"
+    );
+
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    let undone = canvas_color(&mut harness, "wet-clear-undo", &[(0.5, 0.5)])[0];
+    assert!(
+        lightness(undone) < 0.9,
+        "元に戻しても色が戻らない: {undone:?}"
+    );
+}
+
+/// 乾いた層の「この層を削除…」→「削除する」で、その層が消えて紙の白に戻る
+#[test]
+fn dried_layer_delete() {
+    let mut harness = app();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 30);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 5);
+    let dried = canvas_color(&mut harness, "dried-delete-before", &[(0.5, 0.5)])[0];
+    assert!(lightness(dried) < 0.9, "乾いた層に色がない: {dried:?}");
+
+    click_in_panel(&mut harness, "乾いた層 1");
+    frames(&mut harness, 2);
+    harness.get_by_label("この層を削除…").scroll_to_me();
+    frames(&mut harness, 30);
+    harness.get_by_label("この層を削除…").click();
+    frames(&mut harness, 2);
+    harness.get_by_label("削除する").click();
+    frames(&mut harness, 3);
+    let deleted = canvas_color(&mut harness, "dried-delete-after", &[(0.5, 0.5)])[0];
+    assert!(
+        lightness(deleted) > 0.9,
+        "削除しても色が残った: {deleted:?}"
+    );
+    assert_eq!(harness.query_all_by_label("乾いた層 1").count(), 0);
 }
 
 /// 解析用キャプチャ: 描いてウィンドウを閉じようとすると、閉じる前に記録一式を書き出してから閉じる
@@ -633,7 +789,7 @@ const A6: &str = "A6 縦(768×1088 → 1152×1632)";
 
 /// 清書ペン: 別のストロークを重ねた所は濃くなり、1本の中で往復した所は濃くならない
 fn check_pen_overlapping_strokes_darken(mut harness: Harness<'_, PaintApp>, name: &str) {
-    harness.get_by_label("清書(ペン)").click();
+    click_in_panel(&mut harness, "清書(ペン)");
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
     pen_path(&mut harness, &[(0.5, 0.3), (0.5, 0.7)], 1.0);
@@ -671,7 +827,7 @@ fn pen_overlapping_strokes_darken_a6() {
 
 /// 清書ペン: 弱い筆圧の細い線が点線に欠けず、薄く連続して描ける
 fn check_pen_light_pressure_line_is_continuous(mut harness: Harness<'_, PaintApp>, name: &str) {
-    harness.get_by_label("清書(ペン)").click();
+    click_in_panel(&mut harness, "清書(ペン)");
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 0.15);
     frames(&mut harness, 2);
@@ -703,7 +859,7 @@ fn pen_light_pressure_line_is_continuous_a6() {
 
 /// 清書ペン: 元に戻す → やり直しで、重なりの濃さも手ぶれ補正した線の形も描いたときと同じに戻る
 fn check_pen_undo_redo_restores_same_lines(mut harness: Harness<'_, PaintApp>, name: &str) {
-    harness.get_by_label("清書(ペン)").click();
+    click_in_panel(&mut harness, "清書(ペン)");
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
     pen_path(
@@ -738,4 +894,277 @@ fn pen_undo_redo_restores_same_lines() {
 #[test]
 fn pen_undo_redo_restores_same_lines_a6() {
     check_pen_undo_redo_restores_same_lines(app_with_canvas(A6), "pen-undo-a6");
+}
+
+/// 線画の「このレイヤーをクリア」は選んだレイヤーだけを消し、元に戻す / やり直しで行き来できる。
+/// クリアの後に描いた線を元に戻しても、クリア前の線は戻らない
+#[test]
+fn line_layer_clear_undo_redo() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.7), (0.8, 0.7)], 1.0);
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
+    frames(&mut harness, 2);
+
+    // [ペン線, 鉛筆線, 後で描くペン線, 紙]
+    let at = [(0.5, 0.5), (0.5, 0.7), (0.5, 0.3), (0.1, 0.1)];
+    let ink = |h: &mut Harness<'_, PaintApp>, name: &str| -> Vec<bool> {
+        let c = canvas_color(h, name, &at);
+        let paper = luma(c[3]);
+        c[..3].iter().map(|&x| paper - luma(x) > 0.05).collect()
+    };
+    assert_eq!(ink(&mut harness, "line-clear-0"), [true, true, false]);
+
+    click_in_panel(&mut harness, "このレイヤーをクリア");
+    frames(&mut harness, 2);
+    assert_eq!(
+        ink(&mut harness, "line-clear-1"),
+        [false, true, false],
+        "ペンだけが消えていない"
+    );
+
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness, "line-clear-2"), [true, true, false]);
+    harness.get_by_label("やり直し").click();
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness, "line-clear-3"), [false, true, false]);
+
+    pen_path(&mut harness, &[(0.2, 0.3), (0.8, 0.3)], 1.0);
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness, "line-clear-4"), [false, true, true]);
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 2);
+    assert_eq!(
+        ink(&mut harness, "line-clear-5"),
+        [false, true, false],
+        "クリア後の線を戻したらクリア前の線まで戻った"
+    );
+}
+
+/// 清書ペンの消しゴムは描く太さとは別の太さを持つ: 細いペン線を既定の太い消しゴムで横切ると、
+/// ペン幅より外まで消える。消しゴムを外すと細いペンに戻り、Undo → Redo でも消し跡の幅が変わらない
+#[test]
+fn pen_eraser_keeps_own_radius() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    // 太さはスライダーと数値欄の2ノードに同じ名前が付く
+    let eraser_slider =
+        |h: &Harness<'_, PaintApp>| h.query_all_by_label("消しゴムの太さ").count() > 0;
+    assert!(!eraser_slider(&harness));
+    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
+
+    harness.get_by_label("消しゴム").click();
+    frames(&mut harness, 2);
+    assert!(
+        eraser_slider(&harness),
+        "消しゴム中に消しゴムの太さのスライダーが出ていない"
+    );
+    pen_path(&mut harness, &[(0.5, 0.3), (0.5, 0.7)], 1.0);
+    harness.get_by_label("消しゴム").click();
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.7), (0.8, 0.7)], 1.0);
+    frames(&mut harness, 2);
+
+    // 512 テクセルのキャンバスで 7 テクセル = ペン(半径 4)の外・消しゴム(半径 10)の内、
+    // 20 テクセル = 両方の外
+    let near = 7.0 / 512.0;
+    let far = 20.0 / 512.0;
+    let at = [
+        (0.5 + near, 0.5),
+        (0.5 - near, 0.5),
+        (0.5 + far, 0.5),
+        (0.4, 0.7 + near),
+        (0.1, 0.1),
+    ];
+    let before = canvas_color(&mut harness, "pen-eraser", &at);
+    // 紙の地色(何も描いていない点)からの暗さ
+    let ink = |c: [f32; 3]| luma(before[4]) - luma(c);
+    assert!(
+        ink(before[0]) < 0.03 && ink(before[1]) < 0.03,
+        "消しゴムがペン幅より外まで消していない: {before:?}"
+    );
+    assert!(
+        ink(before[2]) > 0.3,
+        "消しゴムの外の線まで消えている: {before:?}"
+    );
+    assert!(
+        ink(before[3]) < 0.03,
+        "消しゴムを外したペンが太い: {before:?}"
+    );
+
+    for label in ["元に戻す", "元に戻す", "やり直し", "やり直し"] {
+        harness.get_by_label(label).click();
+        frames(&mut harness, 2);
+    }
+    let after = canvas_color(&mut harness, "pen-eraser-redo", &at);
+    for (i, (b, a)) in before.iter().zip(&after).enumerate() {
+        let d = (0..3).map(|c| (b[c] - a[c]).abs()).fold(0.0, f32::max);
+        assert!(d < 0.02, "{:?} で引き直しが違う: {b:?} → {a:?}", at[i]);
+    }
+}
+
+/// 線画の範囲選択: 囲んだ線だけが、内側のドラッグで移動し、隅のドラッグで縦横比を保って縮む。
+/// 取り消しは動かす前の絵へ戻し、確定した変形は元に戻す / やり直しで行き来できる
+fn check_line_select_moves_scales_and_undoes(mut harness: Harness<'_, PaintApp>, name: &str) {
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.3, 0.3), (0.5, 0.3)], 1.0);
+    pen_path(&mut harness, &[(0.3, 0.8), (0.5, 0.8)], 1.0);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 2);
+
+    // [選ぶ線の元の位置, 移動先, 縮めた先, 縮めると線がなくなる所, 範囲の外の線, 紙]
+    let at = [
+        (0.4, 0.3),
+        (0.45, 0.5),
+        (0.3, 0.45),
+        (0.3, 0.3),
+        (0.4, 0.8),
+        (0.9, 0.1),
+    ];
+    let mut shot = 0;
+    let mut ink = |h: &mut Harness<'_, PaintApp>| -> Vec<bool> {
+        shot += 1;
+        let c = canvas_color(h, &format!("{name}-{shot}"), &at);
+        let paper = luma(c[5]);
+        c[..5].iter().map(|&x| paper - luma(x) > 0.05).collect()
+    };
+    let original = [true, false, false, true, true];
+    let moved = [false, true, false, false, true];
+    let shrunk = [false, false, true, false, true];
+    assert_eq!(ink(&mut harness), original);
+
+    // 選ぶ線を囲み、内側をつかんで下へ動かす
+    let select_and_move = |h: &mut Harness<'_, PaintApp>| {
+        pen_path(h, &[(0.2, 0.2), (0.6, 0.4)], 1.0);
+        pen_path(h, &[(0.4, 0.3), (0.4, 0.5)], 1.0);
+        frames(h, 2);
+    };
+    select_and_move(&mut harness);
+    assert_eq!(ink(&mut harness), moved, "囲んだ線だけが動いていない");
+
+    harness.get_by_label("取り消し").click();
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), original, "取り消しで戻っていない");
+
+    select_and_move(&mut harness);
+    harness.key_press(egui::Key::Enter);
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), moved, "確定で絵が変わった");
+
+    // 動かした線を囲み直し、右下の隅をつかんで半分に縮める(左上が動かない)
+    pen_path(&mut harness, &[(0.2, 0.4), (0.6, 0.6)], 1.0);
+    pen_path(&mut harness, &[(0.6, 0.6), (0.4, 0.5)], 1.0);
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), shrunk, "隅のドラッグで縮んでいない");
+    harness.get_by_label("確定").click();
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), shrunk);
+
+    for (label, expect) in [
+        ("元に戻す", moved),
+        ("元に戻す", original),
+        ("やり直し", moved),
+        ("やり直し", shrunk),
+    ] {
+        harness.get_by_label(label).click();
+        frames(&mut harness, 2);
+        assert_eq!(ink(&mut harness), expect, "{label} で違う絵になった");
+    }
+
+    // 選択の途中で描くツールへ戻ると、動かした分はそのまま確定する
+    pen_path(&mut harness, &[(0.2, 0.4), (0.4, 0.5)], 1.0);
+    pen_path(&mut harness, &[(0.3, 0.45), (0.4, 0.25)], 1.0);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 2);
+    let c = canvas_color(
+        &mut harness,
+        &format!("{name}-left"),
+        &[(0.4, 0.25), (0.3, 0.45), (0.9, 0.1)],
+    );
+    assert!(
+        luma(c[2]) - luma(c[0]) > 0.05,
+        "ツールを替えたら変形が消えた: {c:?}"
+    );
+    assert!(
+        luma(c[2]) - luma(c[1]) < 0.05,
+        "ツールを替えたら元の線が戻った: {c:?}"
+    );
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 2);
+    assert_eq!(
+        ink(&mut harness),
+        shrunk,
+        "ツールを替えて確定した変形を元に戻せない"
+    );
+}
+
+#[test]
+fn line_select_moves_scales_and_undoes() {
+    check_line_select_moves_scales_and_undoes(app(), "line-select");
+}
+
+#[test]
+fn line_select_moves_scales_and_undoes_a6() {
+    check_line_select_moves_scales_and_undoes(app_with_canvas(A6), "line-select-a6");
+}
+
+/// 線画の範囲選択の回転: 枠の上の丸いハンドルを枠の右まで回すと、横の線が縦になる。
+/// 確定した回転は元に戻す / やり直しで行き来できる
+fn check_line_select_rotates(mut harness: Harness<'_, PaintApp>, name: &str) {
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.3, 0.3), (0.5, 0.3)], 1.0);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 2);
+
+    // [縦になった線の上端寄り, 下端寄り, 横の線の左寄り, 右寄り, 紙]
+    let at = [
+        (0.4, 0.24),
+        (0.4, 0.36),
+        (0.32, 0.3),
+        (0.48, 0.3),
+        (0.9, 0.1),
+    ];
+    let mut shot = 0;
+    let mut ink = |h: &mut Harness<'_, PaintApp>| -> Vec<bool> {
+        shot += 1;
+        let c = canvas_color(h, &format!("{name}-{shot}"), &at);
+        let paper = luma(c[4]);
+        c[..4].iter().map(|&x| paper - luma(x) > 0.05).collect()
+    };
+    let flat = [false, false, true, true];
+    let upright = [true, true, false, false];
+    assert_eq!(ink(&mut harness), flat);
+
+    // 線を囲み、上辺の中点の 24px 上にある丸いハンドルを、枠の中心の真横まで回す(90°)
+    pen_path(&mut harness, &[(0.2, 0.2), (0.6, 0.4)], 1.0);
+    let knob = 0.2 - 24.0 / canvas_rect(&harness).height();
+    pen_path(&mut harness, &[(0.4, knob), (0.5, 0.22), (0.58, 0.3)], 1.0);
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), upright, "丸いハンドルで回っていない");
+
+    harness.key_press(egui::Key::Enter);
+    frames(&mut harness, 2);
+    assert_eq!(ink(&mut harness), upright, "確定で絵が変わった");
+    for (label, expect) in [("元に戻す", flat), ("やり直し", upright)] {
+        harness.get_by_label(label).click();
+        frames(&mut harness, 2);
+        assert_eq!(ink(&mut harness), expect, "{label} で違う絵になった");
+    }
+}
+
+#[test]
+fn line_select_rotates() {
+    check_line_select_rotates(app(), "line-rotate");
+}
+
+#[test]
+fn line_select_rotates_a6() {
+    check_line_select_rotates(app_with_canvas(A6), "line-rotate-a6");
 }

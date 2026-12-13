@@ -12,8 +12,9 @@ impl PaintApp {
     /// 常時可視の位置で呼ぶので、開発モードの記録再生パネルに埋めず、どの操作でも同じ場所に出る
     pub(in crate::app) fn status_bar(&mut self, ui: &mut egui::Ui) {
         if let Some(msg) = &self.status_msg {
-            ui.separator();
-            ui.label(msg.clone());
+            ui.add_space(2.0);
+            ui.add(egui::Label::new(msg.clone()).wrap());
+            ui.add_space(2.0);
         }
     }
 
@@ -156,7 +157,7 @@ impl PaintApp {
     /// ビュー(M6): 拡大率の表示・全体表示に戻す・操作ヒント。
     /// 拡大/パンの実操作はキャンバス上のホイール・中ボタンドラッグで行う(canvas.rs)
     pub(in crate::app) fn view_panel(&mut self, ui: &mut egui::Ui) {
-        // 右パネル最上段(レイヤーの上)に置くので、先頭の区切り線は付けない
+        // 右パネルのパレットの下に置き、直前に区切り線があるので、先頭の区切り線は付けない
         ui.add_space(4.0);
         ui.heading("表示(ズーム・回転)");
         // 通常時はこの1行だけ: 拡大率と「全体表示に戻す」(拡大中に迷子から復帰する用)

@@ -206,6 +206,16 @@ pub const FOOTPRINT_RATIO: f32 = 1.25;
 /// 塗る筆の穂先が触れる範囲を中心を通る直線に沿って積分した長さ ÷ r(= 1回なぞって濡れる帯の幅 ÷ r)
 pub const CROSS_RATIO: f32 = 2.0;
 
+/// 塗る筆の容量の基準半径(テクセル): この半径の筆は brush_hold / brush_tip の長さ塗ると半分になる。
+/// 半径 r の筆の容量はこれに (r / BRUSH_REF_RADIUS)^brush_size_hold を掛けた長さで決まる
+pub const BRUSH_REF_RADIUS: f32 = 16.0;
+
+/// 水ブラシ(brush_radius)の太さの上限(テクセル)。スライダーと Ctrl+Alt+ドラッグが共有する
+pub const BRUSH_RADIUS_MAX: f32 = 256.0;
+
+/// ラスタ線画(鉛筆・ペン・ハイライトと各消しゴム)の太さの上限(テクセル)
+pub const LINE_RADIUS_MAX: f32 = 64.0;
+
 /// 紙が満タンに濡れた水位 = brush_water × これ。満タンの筆で乾いた紙を1回なぞり、
 /// 筆跡の幅の中で均された後の水位の計測値(docs/memo/2026-11-01-brush-exchange.md §6)
 pub const SAT_RATIO: f32 = 4.3;
@@ -214,9 +224,9 @@ pub const SAT_RATIO: f32 = 4.3;
 /// フィールドを足したら: ①ここに1行 ②src/app/ui/ の該当パネルにスライダー1行 ③common.wgsl の struct に1行
 /// (名前・順序・型の一致は tests/sim_params_layout.rs が検査する)。
 /// メモリレイアウトは WGSL の uniform 規則(16 バイト整列)に合わせること。
-/// 全体サイズは 16 の倍数を保つ(64 フィールド = 256B。次に足すときは末尾に #[serde(skip)] の
-/// _pad: [f32; 3] を置き、以降はそれを1つずつ実フィールドへ置き換えて 16B 境界を保つ。
-/// _pad は WGSL 側には書かない。手順は docs/parameters.md §11)。
+/// 全体サイズは 16 の倍数を保つ(71 フィールド + 末尾の #[serde(skip)] な _pad: [f32; 1] = 288B。
+/// 次に足すときは _pad を1つずつ実フィールドへ置き換え、使い切ったら末尾に _pad: [f32; 3] を置き直して
+/// 16B 境界を保つ。_pad は WGSL 側には書かない。手順は docs/parameters.md §11)。
 /// serde(default): プリセット(H3)にないフィールドは Default 値で埋める
 /// (パラメータを増やしても古い JSON が読めるように)。
 #[repr(C)]
@@ -368,8 +378,9 @@ pub struct SimParams {
     /// (coverage×筆圧で変調)。浮遊顔料は水に乗っているだけなので水と同率で取れ、
     /// ω(染みつき)は関与しない。沈着顔料は紙に付いているので残る(剥がすのはリフト)
     pub absorb_rate: f32,
-    /// 筆の腹の大きさ(px): 満タンの腹だけで乾いた紙をこの長さ塗ると中身が半分になる。
-    /// 腹の容量 = brush_hold × CROSS_RATIO × brush_radius × 満タン水位 ÷ ln2(紙のセルの量の単位)。
+    /// 筆の腹の大きさ(px): 半径 BRUSH_REF_RADIUS の筆の満タンの腹だけで乾いた紙をこの長さ塗ると中身が半分になる。
+    /// 腹の容量 = brush_hold × (r / BRUSH_REF_RADIUS)^brush_size_hold × CROSS_RATIO × r × 満タン水位 ÷ ln2
+    /// (r = brush_radius、紙のセルの量の単位。SimParams::brush_length)。
     /// 腹は紙と直接は受け渡さず、穂先へ水を送る。0=減らない筆(紙から吸いもしない)
     pub brush_hold: f32,
     /// 削り(tool=1)の吸い取り: 1 splat で、浮かせた色ごと水を取り去る割合(coverage×筆圧で変調)。
@@ -404,10 +415,36 @@ pub struct SimParams {
     /// 乾いた層は合成キャッシュを焼くときに掛ける(display.wgsl、式は common.wgsl の edge_aa_conc)。
     /// シミュレーションの水と顔料には触れない
     pub edge_aa: f32,
-    /// 清書ペンの手ぶれ補正(0〜1): ペン先の位置を遅れて追う平滑化の強さ。0 = 入力点をそのまま
-    /// 曲線でつなぐだけ / 1 = 強く均す(線が遅れてついてくる)。ペンを離すと終点まで追いつく。
-    /// 生ポインタ点から CPU で計算するので(paint_core::brush::LineSmoother)シェーダーは読まない
+    /// 清書ペンの手ぶれ補正(0〜1): ゆっくり描くときにペン先の位置と筆圧を遅れて追う平滑化の強さ。
+    /// 0 = 入力点をそのまま曲線でつなぐだけ / 1 = 強く均す(線が遅れてついてくる)。
+    /// ペンを離すと終点まで追いつく。生ポインタ点から CPU で計算するので
+    /// (paint_core::brush::LineSmoother)シェーダーは読まない
     pub pen_smooth: f32,
+    /// 鉛筆レイヤーの消しゴムの半径(テクセル)。描く太さ(pencil_radius)とは別に持つ。筆圧で締められる
+    pub pencil_eraser_radius: f32,
+    /// 清書ペンレイヤーの消しゴムの半径(テクセル)。描く太さ(pen_radius)とは別に持つ
+    pub pen_eraser_radius: f32,
+    /// ハイライトレイヤーの消しゴムの半径(テクセル)。描く太さ(highlight_radius)とは別に持つ
+    pub highlight_eraser_radius: f32,
+    /// 清書ペンの手ぶれ補正を速く描くほど弱める強さ(0〜1。1€ フィルタの beta)。
+    /// 0 = 速さによらず pen_smooth のまま。CPU 側(LineSmoother)だけが使う
+    pub pen_smooth_speed: f32,
+    /// 清書ペンの抜き(0〜1): ペンを離したあと遅れたペン先が終点へ追いつく区間で細らせる量。
+    /// 0 = 細らせない / 1 = 終点で太さ 0。速く払うほど追いつき区間が長く、抜きも長い。
+    /// CPU 側(LineSmoother)だけが使う
+    pub pen_tail: f32,
+    /// 塗る筆の顔料が接触で紙へ移る強さ(0〜)。濡れた紙に触れている間、穂先の色水が紙の色水より濃ければ、
+    /// 濃さの差 × min(穂先, 紙の濡れ具合) × 満タン水位 × brush_exchange × これ だけ顔料が水と別に移る。
+    /// 水の少ない濃い筆を濡れた所に置いても色がにじみ込む(たらし込み)。乾いた紙(濡れ具合 0)では 0
+    pub brush_contact: f32,
+    /// 太い筆ほど多く含み長く塗れる度合い(0〜)。穂先・腹の塗れる長さが
+    /// brush_tip / brush_hold × (brush_radius / BRUSH_REF_RADIUS)^これ になる。
+    /// 1 = 長さが半径に比例(容量 ∝ r²)。大きいキャンバスで画面上の太さを揃えた筆は画面上で同じ長さ塗れる。
+    /// 0 = 太さによらず同じ長さ(容量 ∝ r)
+    pub brush_size_hold: f32,
+    /// uniform を 16 バイト境界に揃える詰め物(WGSL 側には書かない)
+    #[serde(skip)]
+    pub _pad: [f32; 1],
 }
 
 impl SimParams {
@@ -426,13 +463,43 @@ impl SimParams {
         (self.radius_at_base(base, pressure) * SPLAT_SPACING).max(0.25)
     }
 
-    /// 線画ツール(line_mode)の基準半径(linesplat.wgsl と同じ選び方)
-    pub fn line_base_radius(&self) -> f32 {
-        match self.line_mode {
-            1 => self.pen_radius,
-            2 => self.highlight_radius,
-            _ => self.pencil_radius,
+    /// ラスタ線画の基準半径(筆圧前)。`mode` は line_mode(0=鉛筆 / 1=ペン / 2=ハイライト)、
+    /// `eraser` なら同じレイヤーの消しゴムの半径。linesplat.wgsl の半径の選び方と同じ対応
+    pub fn line_radius(&self, mode: u32, eraser: bool) -> f32 {
+        match (mode, eraser) {
+            (1, false) => self.pen_radius,
+            (1, true) => self.pen_eraser_radius,
+            (2, false) => self.highlight_radius,
+            (2, true) => self.highlight_eraser_radius,
+            (_, false) => self.pencil_radius,
+            (_, true) => self.pencil_eraser_radius,
         }
+    }
+
+    /// line_radius と同じ対応で書き込み先を返す(太さのスライダー・Ctrl+Alt+ドラッグ用)
+    pub fn line_radius_mut(&mut self, mode: u32, eraser: bool) -> &mut f32 {
+        match (mode, eraser) {
+            (1, false) => &mut self.pen_radius,
+            (1, true) => &mut self.pen_eraser_radius,
+            (2, false) => &mut self.highlight_radius,
+            (2, true) => &mut self.highlight_eraser_radius,
+            (_, false) => &mut self.pencil_radius,
+            (_, true) => &mut self.pencil_eraser_radius,
+        }
+    }
+
+    /// 紙の濡れ具合(0〜1) = 水位 ÷ 満タン水位(brush_water × SAT_RATIO)。splat.wgsl の s_p と同じ式
+    pub fn paper_wetness(&self, water: f32) -> f32 {
+        let w_sat = self.brush_water * SAT_RATIO;
+        if w_sat <= 0.0 {
+            return 0.0;
+        }
+        (water / w_sat).clamp(0.0, 1.0)
+    }
+
+    /// 線画ツール(line_mode / line_eraser)の基準半径(linesplat.wgsl と同じ選び方)
+    pub fn line_base_radius(&self) -> f32 {
+        self.line_radius(self.line_mode, self.line_eraser == 1)
     }
 
     /// 線画の1 splat がインクを置きうる splat 中心からの距離の上限(シミュのテクセル単位)。
@@ -452,6 +519,13 @@ impl SimParams {
     /// 乾いた紙(s_p = 0)では出る水が穂先の濡れ具合に比例するので、濡れ具合に依らない割合になる。
     /// 実際は先に置いた splat で紙が濡れている分と、腹からの補充の分だけ少ない。
     /// BrushFrame::drag がフレーム内の残りの予測に使う
+    /// 半径 BRUSH_REF_RADIUS で測った室の大きさ(brush_tip / brush_hold)を、今のブラシ半径の筆が
+    /// 満タンで乾いた紙を塗って半分になる長さ(テクセル)に直す(brush.wgsl の capacity と同じ式)
+    pub fn brush_length(&self, half_length: f32) -> f32 {
+        let base = self.brush_radius.max(0.5);
+        half_length * (base / BRUSH_REF_RADIUS).powf(self.brush_size_hold.max(0.0))
+    }
+
     pub fn brush_release_max(&self, pressure: f32) -> f32 {
         if self.brush_hold <= 0.0 || self.brush_tip <= 0.0 {
             return 0.0;
@@ -460,9 +534,9 @@ impl SimParams {
         let rate = self.brush_exchange * (1.0 + (p - 1.0) * self.pressure_water.clamp(0.0, 1.0));
         let r = self.radius_at(pressure);
         let base = self.brush_radius.max(0.5);
-        // 出る水 = rate × s_t × 満タン水位 × 被覆の面積、穂先の容量 = tip × 幅 × 満タン水位 ÷ ln2
+        // 出る水 = rate × s_t × 満タン水位 × 被覆の面積、穂先の容量 = 塗れる長さ × 幅 × 満タン水位 ÷ ln2
         let frac = rate * FOOTPRINT_RATIO * std::f32::consts::PI * r * r * std::f32::consts::LN_2
-            / (self.brush_tip * CROSS_RATIO * base);
+            / (self.brush_length(self.brush_tip) * CROSS_RATIO * base);
         frac.clamp(0.0, 1.0)
     }
 }
@@ -548,7 +622,15 @@ impl Default for SimParams {
             // 薄塗り(被覆率 5% 程度)でも十分に染みる量
             wick_ref: 0.05,
             edge_aa: 1.0,
-            pen_smooth: 0.3,
+            pen_smooth: 0.5,
+            pencil_eraser_radius: 16.0,
+            pen_eraser_radius: 10.0,
+            highlight_eraser_radius: 12.0,
+            pen_smooth_speed: 0.3,
+            pen_tail: 0.5,
+            brush_contact: 1.0,
+            brush_size_hold: 1.0,
+            _pad: [0.0; 1],
         }
     }
 }
@@ -566,10 +648,12 @@ pub struct Splat {
     /// 置いたまま(feed)フラグ: 1 = 塗る筆を置いたまま動かない間に毎フレーム積む splat。
     /// 筆と紙の受け渡しは同じ式で、初速は与えず、色の溶かし戻しを弱める(splat.wgsl)
     pub feed: f32,
-    /// 塗る筆の中身のうち、この splat を置く時点で残っている割合の予測(フレーム頭の中身に対する比)。
+    /// 塗る筆の中身のうち、この splat を置く時点で残っている割合の予測(受け渡しの塊の頭の中身に対する比)。
     /// 乾いた紙に置いた場合 = 最も減った場合で見積もる(load.rs の BrushFrame::drag)。塗る筆以外は使わない
     pub scale: f32,
-    pub _pad: f32,
+    /// 受け渡しの塊の頭の印: 1 = この splat から新しい塊(GPU はその前までの受け渡しを穂先へ集計してから置く。
+    /// BrushFrame::drag が付け、GpuCanvas::encode_frame が読む)。シェーダーは読まない
+    pub chunk: f32,
 }
 
 impl Splat {
@@ -580,7 +664,7 @@ impl Splat {
             pressure,
             feed: 0.0,
             scale: 1.0,
-            _pad: 0.0,
+            chunk: 0.0,
         }
     }
 
@@ -671,11 +755,208 @@ impl LineDispatch {
     pub fn packed_origin(&self) -> u32 {
         self.origin[0] | (self.origin[1] << 16)
     }
+
+    /// レンダ格子の画素の範囲 `lo..hi`(軸ごと)を覆う範囲。キャンバスの外なら None
+    fn covering_pixels(spec: &CanvasSpec, lo: [f32; 2], hi: [f32; 2]) -> Option<Self> {
+        let size = [spec.render_width, spec.render_height];
+        let mut origin = [0; 2];
+        let mut groups = [0; 2];
+        for a in 0..2 {
+            let first = lo[a].floor().max(0.0);
+            let last = hi[a].ceil().min(size[a] as f32);
+            if first >= last {
+                return None;
+            }
+            let g0 = first as u32 / Self::WORKGROUP;
+            let g1 = (last as u32).div_ceil(Self::WORKGROUP);
+            origin[a] = g0;
+            groups[a] = g1 - g0;
+        }
+        Some(Self { origin, groups })
+    }
+}
+
+/// 線画の範囲の変形(拡大縮小・移動・回転): 矩形 `src` の中身を切り取り、矩形 `dst` へ引き伸ばして、
+/// `dst` の中心まわりに `angle` だけ回して置く。矩形は [min_x, min_y, max_x, max_y](シミュのテクセル座標)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineTransform {
+    pub src: [f32; 4],
+    pub dst: [f32; 4],
+    /// 回転角(ラジアン)。点 (x, y) を (x·cos − y·sin, x·sin + y·cos) へ写す向き
+    /// (y が下向きの座標なので、画面では正が時計回り)
+    pub angle: f32,
+}
+
+/// linexform.wgsl の storage buffer(48 バイト)。矩形はレンダ格子の画素の座標
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct LineTransformHeader {
+    pub src: [f32; 4],
+    pub dst: [f32; 4],
+    /// dispatch の左上の画素。linexform.wgsl が global_invocation_id に足す
+    pub origin: [u32; 2],
+    /// 回転角の (cos, sin)
+    pub rot: [f32; 2],
+}
+
+impl LineTransform {
+    /// 移動だけ(大きさを変えない)とみなす大きさの差(レンダ格子の画素)
+    const MOVE_EPS: f32 = 1e-3;
+
+    /// レンダ格子の画素の座標に直した (src, dst)。src は画素の境界に丸め(切り口が画素に揃い、
+    /// 動かさない変形が元の絵と一致する)、dst は丸めた src を同じ写像で写す。
+    /// 大きさを変えない移動は移動量も画素の整数にして、線を補間でぼかさない
+    pub fn pixel_rects(&self, spec: &CanvasSpec) -> ([f32; 4], [f32; 4]) {
+        let scale = spec.render_scale();
+        let raw_src = self.src.map(|v| v * scale);
+        let raw_dst = self.dst.map(|v| v * scale);
+        let src = raw_src.map(f32::round);
+        let mut dst = [0.0; 4];
+        for a in 0..2 {
+            let (s0, s1, d0, d1) = (raw_src[a], raw_src[a + 2], raw_dst[a], raw_dst[a + 2]);
+            if ((d1 - d0) - (s1 - s0)).abs() < Self::MOVE_EPS {
+                let shift = (d0 - s0).round();
+                dst[a] = src[a] + shift;
+                dst[a + 2] = src[a + 2] + shift;
+            } else {
+                let k = (d1 - d0) / (s1 - s0);
+                dst[a] = d0 + (src[a] - s0) * k;
+                dst[a + 2] = d1 + (src[a + 2] - s1) * k;
+            }
+        }
+        (src, dst)
+    }
+
+    /// 回した dst の四隅(レンダ格子の画素の座標)
+    fn rotated_corners(dst: &[f32; 4], rot: [f32; 2]) -> [[f32; 2]; 4] {
+        let center = [(dst[0] + dst[2]) * 0.5, (dst[1] + dst[3]) * 0.5];
+        let half = [(dst[2] - dst[0]) * 0.5, (dst[3] - dst[1]) * 0.5];
+        [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[sx, sy]: [f32; 2]| {
+            let (x, y) = (sx * half[0], sy * half[1]);
+            [
+                center[0] + x * rot[0] - y * rot[1],
+                center[1] + x * rot[1] + y * rot[0],
+            ]
+        })
+    }
+
+    /// linexform.wgsl に渡すヘッダと dispatch 範囲(src と、回した dst を覆う範囲)。
+    /// どちらかの矩形が潰れているか、範囲がキャンバスの外なら None(絵は変わらない)
+    pub fn dispatch(&self, spec: &CanvasSpec) -> Option<(LineTransformHeader, LineDispatch)> {
+        let (src, dst) = self.pixel_rects(spec);
+        let valid = |r: &[f32; 4]| r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1];
+        if !valid(&src) || !valid(&dst) {
+            return None;
+        }
+        if !self.angle.is_finite() {
+            return None;
+        }
+        // 回さない変形は cos = 1・sin = 0 ちょうどにして、画素の座標を誤差なく写す
+        let rot = if self.angle == 0.0 {
+            [1.0, 0.0]
+        } else {
+            [self.angle.cos(), self.angle.sin()]
+        };
+        let (mut lo, mut hi) = ([src[0], src[1]], [src[2], src[3]]);
+        for corner in Self::rotated_corners(&dst, rot) {
+            for a in 0..2 {
+                lo[a] = lo[a].min(corner[a]);
+                hi[a] = hi[a].max(corner[a]);
+            }
+        }
+        let range = LineDispatch::covering_pixels(spec, lo, hi)?;
+        let header = LineTransformHeader {
+            src,
+            dst,
+            origin: range.origin.map(|g| g * LineDispatch::WORKGROUP),
+            rot,
+        };
+        Some((header, range))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 範囲の変形の画素座標: 動かさない変形は src と dst が一致し、移動は画素の整数だけずれ、
+    /// 拡大縮小は丸めた src を同じ写像で写す
+    #[test]
+    fn line_transform_pixel_rects() {
+        let a6 = CanvasSpec {
+            width: 768,
+            height: 1088,
+            render_width: 1152,
+            render_height: 1632,
+        };
+        let src = [10.3, 20.2, 50.9, 61.1];
+        let same = LineTransform {
+            src,
+            dst: src,
+            angle: 0.0,
+        };
+        let (s, d) = same.pixel_rects(&a6);
+        assert_eq!(s, [15.0, 30.0, 76.0, 92.0]);
+        assert_eq!(s, d);
+
+        let moved = LineTransform {
+            src,
+            dst: [13.5, 20.2, 54.1, 61.1],
+            angle: 0.0,
+        };
+        let (s, d) = moved.pixel_rects(&a6);
+        assert_eq!(d, [s[0] + 5.0, s[1], s[2] + 5.0, s[3]]);
+
+        // 左上を止めて半分に縮める: 丸めた src の左上が dst の左上に写り、大きさは半分
+        let half = LineTransform {
+            src: [10.0, 20.0, 50.0, 60.0],
+            dst: [10.0, 20.0, 30.0, 40.0],
+            angle: 0.0,
+        };
+        let (s, d) = half.pixel_rects(&a6);
+        assert_eq!(s, [15.0, 30.0, 75.0, 90.0]);
+        assert_eq!(d, [15.0, 30.0, 45.0, 60.0]);
+    }
+
+    /// 範囲の変形の dispatch は src と dst の両方を覆い、潰れた矩形・キャンバスの外は回さない
+    #[test]
+    fn line_transform_dispatch() {
+        let spec = CanvasSpec::square(512);
+        let t = LineTransform {
+            src: [100.0, 100.0, 140.0, 140.0],
+            dst: [300.0, 20.0, 380.0, 100.0],
+            angle: 0.0,
+        };
+        let (header, range) = t.dispatch(&spec).unwrap();
+        assert_eq!(range.origin, [12, 2]);
+        assert_eq!(range.groups, [36, 16]);
+        assert_eq!(header.origin, [96, 16]);
+        assert_eq!(header.src, t.src);
+        assert_eq!(header.dst, t.dst);
+        assert_eq!(header.rot, [1.0, 0.0]);
+
+        // 45° 回すと dst の対角(80√2 ≒ 113)の幅まで広がる
+        let turned = LineTransform {
+            angle: std::f32::consts::FRAC_PI_4,
+            ..t
+        };
+        let (header, range) = turned.dispatch(&spec).unwrap();
+        assert!((header.rot[0] - header.rot[1]).abs() < 1e-6);
+        assert_eq!(range.origin, [12, 0]);
+        assert_eq!(range.groups, [38, 18]);
+
+        let flat = LineTransform {
+            src: [100.0, 100.0, 100.2, 140.0],
+            ..t
+        };
+        assert_eq!(flat.dispatch(&spec), None);
+        let outside = LineTransform {
+            src: [600.0, 600.0, 640.0, 640.0],
+            dst: [700.0, 600.0, 740.0, 640.0],
+            angle: 0.0,
+        };
+        assert_eq!(outside.dispatch(&spec), None);
+    }
 
     /// 筆圧→半径マッピング(M1.5): 筆圧 1.0(マウス)は常に基準半径、
     /// 効き 1.0 + γ=1 で完全比例、効き 0 で筆圧を無視

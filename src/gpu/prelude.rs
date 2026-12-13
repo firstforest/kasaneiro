@@ -64,6 +64,7 @@ pub fn shader_prelude(spec: &CanvasSpec) -> String {
          const PIGMENT_MAX: f32 = {pigment_max:?};\n\
          const FOOTPRINT_RATIO: f32 = {footprint:?};\n\
          const CROSS_RATIO: f32 = {cross:?};\n\
+         const BRUSH_REF_RADIUS: f32 = {brush_ref:?};\n\
          const SAT_RATIO: f32 = {sat:?};\n\
          const CHORD_MAX: f32 = {chord:?};\n",
         render_scale = spec.render_scale(),
@@ -73,6 +74,7 @@ pub fn shader_prelude(spec: &CanvasSpec) -> String {
         pigment_max = paint_core::load::PIGMENT_MAX,
         footprint = paint_core::sim::FOOTPRINT_RATIO,
         cross = paint_core::sim::CROSS_RATIO,
+        brush_ref = paint_core::sim::BRUSH_REF_RADIUS,
         sat = paint_core::sim::SAT_RATIO,
         chord = paint_core::sim::CHORD_MAX,
     )

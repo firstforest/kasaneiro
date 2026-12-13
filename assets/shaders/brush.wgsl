@@ -15,11 +15,15 @@
 
 const LN2: f32 = 0.6931472;
 
-// 「満タンの室だけで乾いた紙をこの長さ塗ると半分になる」長さ(px)から室の容量(紙のセルの量)を出す。
+// 「半径 BRUSH_REF_RADIUS の筆の満タンの室だけで乾いた紙をこの長さ塗ると半分になる」長さ(px)から
+// 室の容量(紙のセルの量)を出す。今の半径 r の筆が半分になる長さは
+// half_length × (r / BRUSH_REF_RADIUS)^brush_size_hold(SimParams::brush_length と同じ式)。
 // 乾いた紙を塗ると、幅 CROSS_RATIO × r の帯が室の濡れ具合 × w_sat まで濡れるので、
 // 中身は塗った長さに対して指数で減り、その長さで半分になる
 fn capacity(half_length: f32, w_sat: f32) -> f32 {
-    return half_length * CROSS_RATIO * max(params.brush_radius, 0.5) * w_sat / LN2;
+    let r = max(params.brush_radius, 0.5);
+    let length = half_length * pow(r / BRUSH_REF_RADIUS, max(params.brush_size_hold, 0.0));
+    return length * CROSS_RATIO * r * w_sat / LN2;
 }
 
 // 室の中身を 0..満タンに収める(顔料は合計 PIGMENT_MAX で頭打ち)

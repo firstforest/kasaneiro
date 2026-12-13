@@ -9,9 +9,10 @@
 //! RGB でなく顔料濃度のまま持つので、表示(multiply)は毎フレーム mixbox latent で発色でき、
 //! KM 合成(M3)への置換もレイヤーデータを作り直さずに済む。合成順・可視性は LayerUniform。
 //!
-//! ping-pong は 3 テクスチャまとめて単一の `current` で管理する。各 compute パスは
-//! 3 枚の src を読み、3 枚の dst を必ず全テクセル書いて(変更しない分は素通し)反転する。
-//! パスごとに別の index を持つより素通しコストを払う方が単純で、512² では十分軽い。
+//! ping-pong の反転はテクスチャごと。`current` が 3 枚それぞれの最新の面を 1 ビットずつ持ち
+//! ([`WetWrites`] と同じビット)、各 compute パスは 3 枚の最新の面を読んで、自分が変える
+//! テクスチャだけをもう片方の面へ書き、その分だけ反転する。どのパスがどれを書くかは
+//! `COMPUTE_SHADERS` が正典。
 //!
 //! GpuCanvas は egui-wgpu の callback_resources に置かれ、次の2経路から触られる:
 //! - フレームごとの描画は [`CanvasCallback`](callback)(prepare で compute、paint で表示)。
@@ -38,12 +39,23 @@ mod prelude;
 mod shader_error;
 mod snapshot;
 
-pub use callback::CanvasCallback;
+pub use callback::{CanvasCallback, MixCallback};
 pub use persist::WorkTextures;
 pub use prelude::{LATENT_TOTAL, MAX_LAYERS};
 
 /// 下地テクスチャのスライス数(0 = 乗算 / 1 = KM)
 pub const BASE_SLICES: usize = 2;
+
+/// 混色皿のキャンバス1辺(テクセル)。右パネルの幅に 1 テクセル ≒ 1 画面 px で収まる大きさ
+pub const MIX_CANVAS_SIZE: u32 = 256;
+
+/// 混色皿の格子寸法(正方形・比 1)
+pub const MIX_CANVAS: CanvasSpec = CanvasSpec::square(MIX_CANVAS_SIZE);
+
+/// 混色皿: 右パネルに置く小さな湿レイヤー。本体と同じシミュレーションを回し、筆の中身のバッファを
+/// 本体と共有する(どちらで塗っても同じ筆が減り、吸う)。egui の callback_resources に
+/// 本体の [`GpuCanvas`] と別の型で置くための包み
+pub struct MixCanvas(pub GpuCanvas);
 
 /// 線画の引き直し(rasterize_line)で1回の dispatch に渡す連続 splat の数。
 /// 塊ごとに足跡の範囲だけ回すので、小さいほど範囲が狭く、大きいほど dispatch が減る
@@ -53,7 +65,9 @@ const _: () = assert!(LINE_REDRAW_CHUNK <= MAX_SPLATS);
 use prelude::{LIVE_PALETTE, PALETTE_SLOTS, shader_prelude, tile_counts};
 
 use eframe::egui_wgpu::wgpu;
-use paint_core::sim::{CanvasSpec, LineDispatch, MAX_SPLATS, SimParams, Splat, SplatHeader};
+use paint_core::sim::{
+    CanvasSpec, LineDispatch, LineTransform, MAX_SPLATS, SimParams, Splat, SplatHeader,
+};
 use shader_error::remap_shader_error_lines;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -102,7 +116,8 @@ pub enum LineTarget {
 }
 
 impl LineTarget {
-    fn index(self) -> usize {
+    /// [鉛筆, ペン, ハイライト] の並びでの添字
+    pub(crate) fn index(self) -> usize {
         match self {
             LineTarget::Pencil => 0,
             LineTarget::Pen => 1,
@@ -111,27 +126,60 @@ impl LineTarget {
     }
 }
 
+/// 湿レイヤー3枚([水, 浮遊, 沈着])のうち、パスが dst へ書くものの集合(ビット = テクスチャの種類)。
+/// `GpuCanvas::current` も同じビットで「最新の面」を持ち、パスを積むたびに書いた分を反転する
+type WetWrites = usize;
+const WRITES_NONE: WetWrites = 0;
+const WRITES_WATER: WetWrites = 1 << 0;
+const WRITES_SUSP: WetWrites = 1 << 1;
+const WRITES_DEP: WetWrites = 1 << 2;
+const WRITES_ALL: WetWrites = WRITES_WATER | WRITES_SUSP | WRITES_DEP;
+/// `current` の取りうる値の数(bind group をこの数だけ作る)
+const PARITIES: usize = 1 << TEX_KINDS;
+
 /// compute パイプラインの定義表。**シェーダー追加 = ここに1行**。
 /// キーは WGSL ファイル名で、`Pipelines::compute()` の名前引きと prepare() の
 /// パス実行順(ハードコード)が同じ名前を参照する。ここが持つのは「どのファイルを
-/// どのレイアウトでビルドするか」だけで、実行順は心臓部なので prepare() 側に残す。
-const COMPUTE_SHADERS: &[(&str, ComputeLayout)] = &[
-    ("splat.wgsl", ComputeLayout::Common),
-    ("brush.wgsl", ComputeLayout::Common),
-    ("velocity.wgsl", ComputeLayout::Common),
-    ("relax.wgsl", ComputeLayout::Common),
-    ("flowout.wgsl", ComputeLayout::Common),
-    ("advect.wgsl", ComputeLayout::Common),
-    ("diffuse.wgsl", ComputeLayout::Common),
-    ("transfer.wgsl", ComputeLayout::Common),
-    ("bake.wgsl", ComputeLayout::Bake),
-    ("fastdry.wgsl", ComputeLayout::Common),
-    ("rewet.wgsl", ComputeLayout::Common),
-    ("linesplat.wgsl", ComputeLayout::Raster),
-    // アクティブタイル(M6): シミュ本体より前にタイル有効フラグを作る2パス
-    ("tilescan.wgsl", ComputeLayout::TileScan),
-    ("tiledilate.wgsl", ComputeLayout::TileDilate),
+/// どのレイアウトでビルドするか」と「湿レイヤーのどのテクスチャを書くか」で、実行順は
+/// 心臓部なので prepare() 側に残す。書くテクスチャはシェーダーの `textureStore` と揃える
+/// (ずれると古い面が最新扱いになる。`wet_writes_match_shaders` が検査する)。
+/// アクティブタイルの COPY が1フレームで3枚とも揃うのは、シミュが進むフレームに必ず
+/// 3枚とも書くパス(splat か transfer)が入るため
+const COMPUTE_SHADERS: &[(&str, ComputeLayout, WetWrites)] = &[
+    ("splat.wgsl", ComputeLayout::Common, WRITES_ALL),
+    ("brush.wgsl", ComputeLayout::Common, WRITES_NONE),
+    ("velocity.wgsl", ComputeLayout::Common, WRITES_WATER),
+    ("relax.wgsl", ComputeLayout::Common, WRITES_WATER),
+    ("flowout.wgsl", ComputeLayout::Common, WRITES_WATER),
+    (
+        "advect.wgsl",
+        ComputeLayout::Common,
+        WRITES_WATER | WRITES_SUSP,
+    ),
+    (
+        "diffuse.wgsl",
+        ComputeLayout::Common,
+        WRITES_WATER | WRITES_SUSP,
+    ),
+    ("transfer.wgsl", ComputeLayout::Common, WRITES_ALL),
+    ("bake.wgsl", ComputeLayout::Bake, WRITES_ALL),
+    ("fastdry.wgsl", ComputeLayout::Common, WRITES_ALL),
+    ("rewet.wgsl", ComputeLayout::Common, WRITES_ALL),
+    ("linesplat.wgsl", ComputeLayout::Raster, WRITES_NONE),
+    ("linexform.wgsl", ComputeLayout::Raster, WRITES_NONE),
+    // アクティブタイル: シミュ本体より前にタイル有効フラグを作る2パス
+    ("tilescan.wgsl", ComputeLayout::TileScan, WRITES_NONE),
+    ("tiledilate.wgsl", ComputeLayout::TileDilate, WRITES_NONE),
 ];
+
+/// `name` のパスが書く湿レイヤーのテクスチャ(COMPUTE_SHADERS の3列目)
+fn wet_writes(name: &str) -> WetWrites {
+    COMPUTE_SHADERS
+        .iter()
+        .find(|(n, ..)| *n == name)
+        .map(|&(_, _, writes)| writes)
+        .unwrap_or_else(|| panic!("compute シェーダー {name} が未登録です(COMPUTE_SHADERS を確認)"))
+}
 
 struct Pipelines {
     /// COMPUTE_SHADERS を WGSL ファイル名で引く compute パイプライン群
@@ -256,10 +304,15 @@ pub struct GpuCanvas {
     /// GPU 間コピー専用(bind しない)。restore_wet で current へ書き戻す
     wet_backup: [wgpu::Texture; TEX_KINDS],
     paper_view: wgpu::TextureView,
-    compute_bind_groups: [wgpu::BindGroup; 2],
-    display_bind_groups: [wgpu::BindGroup; 2],
+    /// 添字 = `current`(3枚それぞれの最新の面を src、もう片方を dst に束ねたもの)
+    compute_bind_groups: [wgpu::BindGroup; PARITIES],
+    /// 添字 = `current`(3枚それぞれの最新の面)
+    display_bind_groups: [wgpu::BindGroup; PARITIES],
     params_buffer: wgpu::Buffer,
     splat_buffer: wgpu::Buffer,
+    /// 塗る筆の受け渡しの塊([`paint_core::load::BrushFrame::drag`])ごとの「ヘッダ + splat 列」を
+    /// 並べて置く所。encode_frame が塊ごとに splat_buffer の先頭へコピーして splat → brush パスを回す
+    splat_chunks: wgpu::Buffer,
     /// 顔料+光学 latent(M1c/M5c)。display の binding 4。set_palette / bake_dry が書き替える。
     /// レイアウト = グローバル光学 6 vec4 + パレット PALETTE_SLOTS 個 × PIGMENT_LATENTS vec4
     latents_buffer: wgpu::Buffer,
@@ -297,8 +350,10 @@ pub struct GpuCanvas {
     /// 線画(M4.5a/c): [鉛筆, ペン, ハイライト] の r32float テクスチャ(レンダ格子。read_write。
     /// ping-pong しない)。clear() / clear_line() でゼロに戻すため実体を保持する
     line_textures: [wgpu::Texture; 3],
-    /// 清書ペンの下地: ストロークを描き始めたときのペン層の複製。linesplat.wgsl は描いている1本を
-    /// これに重ねるので、1本の中は均一な濃さのまま、別のストロークと重なった所だけ濃くなる
+    /// 線画1枚の複製の置き場。清書ペンのストロークを描き始めたときのペン層を置き(linesplat.wgsl は
+    /// 描いている1本をこれに重ねるので、1本の中は均一な濃さのまま、別のストロークと重なった所だけ
+    /// 濃くなる)、範囲の変形では変形を始めたときの対象の層を置く(linexform.wgsl の元の絵)。
+    /// ストロークと変形は同時に進まないので1枚で足りる
     pen_base: wgpu::Texture,
     /// 線画パスを splat の足跡の範囲でなく全面で回す(検査・計測用。false が通常)
     pub(crate) line_full_dispatch: bool,
@@ -307,8 +362,8 @@ pub struct GpuCanvas {
     raster_layout: wgpu::PipelineLayout,
     /// アクティブタイル(M6): タイル走査/膨張の bind group。実体のバッファ
     /// (raw_active / active、array<u32, NUM_TILES>)は bind group が保持する。
-    /// tilescan の bind group は current テクスチャを読むので ping-pong parity 別に2つ
-    tilescan_bind_groups: [wgpu::BindGroup; 2],
+    /// tilescan の bind group は水・浮遊顔料の最新の面を読むので `current` で引く
+    tilescan_bind_groups: [wgpu::BindGroup; PARITIES],
     /// tiledilate の bind group(raw→active。バッファ固定なので1つ)
     tiledilate_bind_group: wgpu::BindGroup,
     /// ping-pong の2枚が食い違いうるタイルのフラグ(u32 × num_tiles)。
@@ -332,7 +387,8 @@ pub struct GpuCanvas {
     brush: brush::GpuBrush,
     /// シェーダーが一度も通っていない/壊れている間は None(描画をスキップして継続)
     pipelines: Option<Pipelines>,
-    /// 表示中のテクスチャ番号。各 compute パスは current を読み 1-current へ書いてから反転する
+    /// 湿レイヤー3枚それぞれの最新の面(ビット = テクスチャの種類、[`WetWrites`] と同じ並び)。
+    /// 各 compute パスは最新の面を読み、書いたテクスチャだけ反転する
     current: usize,
     /// PNG スナップショット(H6)用: オフスクリーンターゲットと読み戻しバッファ
     snapshot_format: wgpu::TextureFormat,
@@ -404,6 +460,13 @@ impl GpuCanvas {
         self.sync_layers(queue);
     }
 
+    /// 湿レイヤー(水・浮遊・沈着、ping-pong の両方)だけをゼロに戻す。乾いた層・線画には触れない
+    pub fn clear_wet(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let textures: Vec<&wgpu::Texture> = self.textures.iter().flatten().collect();
+        self.zero_textures(device, queue, &textures);
+        self.mark_tiles_dirty(queue);
+    }
+
     /// 2D テクスチャ(1 スライス・1 mip)群をゼロにする。`CLEAR_TEXTURE` が使えるデバイス
     /// (main.rs がアダプタ対応時に要求する)では GPU 上の clear_texture、使えなければ
     /// ゼロ埋めのバイト列を write_texture する(sim は rgba32float=16B、線画は r32float=4B。
@@ -453,7 +516,7 @@ impl GpuCanvas {
 
     /// 乾燥レイヤー slot の記録時パレット(M5h)。UI のパレット抽出が読む。
     /// 不変条件(len == layers.len())が保たれていれば使用スロットでは常に Some だが、
-    /// 将来の変更(レイヤー個別削除など)で崩れたときの破綻検知を兼ねて Option のまま返す
+    /// 崩れたときの破綻検知を兼ねて Option のまま返す
     pub fn layer_palette(&self, slot: usize) -> Option<&pigment::Palette> {
         self.layer_palettes.get(slot)
     }
@@ -472,6 +535,16 @@ impl GpuCanvas {
         self.mark_tiles_dirty(queue);
     }
 
+    /// 湿レイヤーの `kind`([水, 浮遊, 沈着])の最新の面が ping-pong のどちらか
+    fn live_side(&self, kind: usize) -> usize {
+        (self.current >> kind) & 1
+    }
+
+    /// 湿レイヤーの `kind` の最新の面のテクスチャ(読み戻し・退避の対象)
+    fn live_texture(&self, kind: usize) -> &wgpu::Texture {
+        &self.textures[kind][self.live_side(kind)]
+    }
+
     /// backup(current→退避)/ restore(退避→current)の共通実装。`backup=true` で退避方向。
     fn copy_wet(&self, device: &wgpu::Device, queue: &wgpu::Queue, label: &str, backup: bool) {
         let extent = self.extent();
@@ -486,7 +559,7 @@ impl GpuCanvas {
         let mut encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
         for kind in 0..TEX_KINDS {
-            let live = &self.textures[kind][self.current];
+            let live = self.live_texture(kind);
             let saved = &self.wet_backup[kind];
             let (src, dst) = if backup { (live, saved) } else { (saved, live) };
             encoder.copy_texture_to_texture(at(src), at(dst), extent);
@@ -507,6 +580,52 @@ impl GpuCanvas {
 
     /// 清書ペンのストロークを描き始める前に、今のペン層を下地へ複製する
     pub fn snapshot_pen_base(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.snapshot_line_base(device, queue, LineTarget::Pen);
+    }
+
+    /// 線画1枚を pen_base へ複製する(範囲の変形の元の絵。変形を始める前に呼ぶ)
+    pub fn snapshot_line_base(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: LineTarget,
+    ) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("snapshot_line_base"),
+        });
+        self.copy_line(
+            &mut encoder,
+            &self.line_textures[target.index()],
+            &self.pen_base,
+        );
+        queue.submit([encoder.finish()]);
+    }
+
+    /// 線画1枚を pen_base の複製へ戻す(範囲の変形の取り消し)
+    pub fn restore_line_base(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: LineTarget,
+    ) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("restore_line_base"),
+        });
+        self.copy_line(
+            &mut encoder,
+            &self.pen_base,
+            &self.line_textures[target.index()],
+        );
+        queue.submit([encoder.finish()]);
+    }
+
+    /// 線画のテクスチャ1枚を別の1枚へ丸ごと写す
+    fn copy_line(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        from: &wgpu::Texture,
+        to: &wgpu::Texture,
+    ) {
         fn at(texture: &wgpu::Texture) -> wgpu::TexelCopyTextureInfo<'_> {
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -515,15 +634,52 @@ impl GpuCanvas {
                 aspect: wgpu::TextureAspect::All,
             }
         }
+        encoder.copy_texture_to_texture(at(from), at(to), self.render_extent());
+    }
+
+    /// pen_base の複製(元の絵)に範囲の変形を掛けた結果で、線画1枚を作り直す。
+    /// 元の絵は変えないので、同じ複製に対して何度でも掛け直せる(ドラッグ中のプレビュー)。
+    /// フレーム外の即時実行(splat バッファの先頭は次の線画・流体のパスが上書きする)
+    pub fn apply_line_transform(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: LineTarget,
+        transform: &LineTransform,
+    ) -> Result<(), String> {
+        let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("snapshot_pen_base"),
+            label: Some("line_transform_encoder"),
         });
-        encoder.copy_texture_to_texture(
-            at(&self.line_textures[LineTarget::Pen.index()]),
-            at(&self.pen_base),
-            self.pen_base.size(),
+        self.copy_line(
+            &mut encoder,
+            &self.pen_base,
+            &self.line_textures[target.index()],
         );
+        if let Some((header, range)) = transform.dispatch(&self.spec) {
+            queue.write_buffer(&self.splat_buffer, 0, bytemuck::bytes_of(&header));
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("line_transform_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipelines.compute("linexform.wgsl"));
+            pass.set_bind_group(0, &self.raster_bind_groups[target.index()], &[]);
+            pass.dispatch_workgroups(range.groups[0], range.groups[1], 1);
+        }
         queue.submit([encoder.finish()]);
+        Ok(())
+    }
+
+    /// いまの線画1枚に範囲の変形を掛ける(Undo/Redo の引き直し)
+    pub fn transform_line(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: LineTarget,
+        transform: &LineTransform,
+    ) -> Result<(), String> {
+        self.snapshot_line_base(device, queue, target);
+        self.apply_line_transform(device, queue, target, transform)
     }
 
     /// 1ストロークを対象の線画テクスチャへ引き直す(M4.5d の Undo/Redo 再ラスタライズ)。
@@ -596,6 +752,18 @@ impl GpuCanvas {
         }
         queue.submit([encoder.finish()]);
         Ok(())
+    }
+
+    /// 筆の中身のバッファ。別のキャンバスを [`GpuCanvas::with_brush`] で作るときに渡すと同じ筆を使う
+    pub fn brush_buffer(&self) -> wgpu::Buffer {
+        self.brush.state.clone()
+    }
+
+    /// 同じ筆のバッファを使う別のキャンバス(混色皿)が筆の中身を書き換えうるパスを積んだ後に呼ぶ。
+    /// 版を進めるだけで、読み戻しのコピーはこのキャンバスの encode_frame が積む。ここで積むと、
+    /// 同じフレームの後で poll_brush が staging の map を始め、map 待ちのバッファを submit してしまう
+    pub(crate) fn brush_touched_elsewhere(&mut self) {
+        self.brush.touched();
     }
 
     /// 塗る筆の中身のうち最後に分かっている値(描いている間は数フレーム遅れる。表示用)
@@ -702,8 +870,34 @@ impl GpuCanvas {
             queue.submit([encoder.finish()]);
         }
         self.has_base = true;
+        self.compact_layers(device, queue, self.layers[count..].to_vec());
+        Ok(())
+    }
 
-        let remaining: Vec<DriedLayer> = self.layers[count..].to_vec();
+    /// 乾燥レイヤー `index`(`layers` の添字)を消してスロットを空ける。元に戻せない
+    pub fn delete_dried_layer(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        index: usize,
+    ) -> Result<(), String> {
+        if index >= self.layers.len() {
+            return Err(format!("消す乾いた層がありません({index})"));
+        }
+        let mut remaining = self.layers.clone();
+        remaining.remove(index);
+        self.compact_layers(device, queue, remaining);
+        Ok(())
+    }
+
+    /// 残す層(重ね順)をスロット 0.. へ詰め直し、記録パレットも同じ順に並べ替える
+    /// (layer_palettes の添字 = slot を保つ)
+    fn compact_layers(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        remaining: Vec<DriedLayer>,
+    ) {
         let old_palettes = std::mem::take(&mut self.layer_palettes);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("compact_layers_encoder"),
@@ -729,7 +923,6 @@ impl GpuCanvas {
             self.write_layer_latents(queue, slot, &palette.pigment_latents());
         }
         self.sync_layers(queue);
-        Ok(())
     }
 
     /// 乾燥テクスチャのスライス `from` を `to` へ写すコマンドを積む
@@ -824,10 +1017,10 @@ impl GpuCanvas {
         // M5c: 現行パレットの色をこのレイヤー専用スロットへ焼き込む(以降の顔料編集で不変)
         self.record_layer_palette(queue, slot);
 
-        let src = self.current;
-        let dst = 1 - src;
         let mut entries = Vec::new();
         for (kind, pair) in self.sim_views.iter().enumerate() {
+            let src = self.live_side(kind);
+            let dst = 1 - src;
             entries.push(wgpu::BindGroupEntry {
                 binding: (kind * 2) as u32,
                 resource: wgpu::BindingResource::TextureView(&pair[src]),
@@ -869,7 +1062,7 @@ impl GpuCanvas {
             pass.dispatch_workgroups(wx, wy, 1);
         }
         queue.submit([encoder.finish()]);
-        self.current = dst;
+        self.current ^= wet_writes("bake.wgsl");
         self.mark_tiles_dirty(queue);
 
         self.layers.push(DriedLayer::new(slot as u32));
@@ -881,12 +1074,12 @@ impl GpuCanvas {
 
     /// Fast Dry(M2): 水だけ除去(浮遊顔料はその場で沈着)。焼き込みはしない
     pub fn fast_dry(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), String> {
-        self.run_oneshot(device, queue, "fastdry_pass", |p| p.compute("fastdry.wgsl"))
+        self.run_oneshot(device, queue, "fastdry_pass", "fastdry.wgsl")
     }
 
     /// Wet the Layer(M2): キャンバス全面を再湿潤(水 += rewet_water、マスク=1)
     pub fn rewet(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), String> {
-        self.run_oneshot(device, queue, "rewet_pass", |p| p.compute("rewet.wgsl"))
+        self.run_oneshot(device, queue, "rewet_pass", "rewet.wgsl")
     }
 
     /// 共通レイアウトの compute パスを1回だけ即時実行する(M2 の手動ボタン用)
@@ -895,7 +1088,7 @@ impl GpuCanvas {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         label: &str,
-        pick: impl Fn(&Pipelines) -> &wgpu::ComputePipeline,
+        shader: &str,
     ) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let mut encoder =
@@ -906,12 +1099,12 @@ impl GpuCanvas {
                 timestamp_writes: None,
             });
             let [wx, wy] = self.sim_workgroups();
-            pass.set_pipeline(pick(pipelines));
+            pass.set_pipeline(pipelines.compute(shader));
             pass.set_bind_group(0, &self.compute_bind_groups[self.current], &[]);
             pass.dispatch_workgroups(wx, wy, 1);
         }
         queue.submit([encoder.finish()]);
-        self.current ^= 1;
+        self.current ^= wet_writes(shader);
         self.mark_tiles_dirty(queue);
         Ok(())
     }
@@ -949,7 +1142,7 @@ impl GpuCanvas {
         // 読込失敗で早期 return してもエラースコープを pop し損ねないよう、
         // スコープを push する前に全シェーダーを読み切る
         let mut compute_sources = Vec::with_capacity(COMPUTE_SHADERS.len());
-        for &(name, layout) in COMPUTE_SHADERS {
+        for &(name, layout, _) in COMPUTE_SHADERS {
             compute_sources.push((name, layout, load(name)?));
         }
         let display_source = load("display.wgsl")?;
@@ -1046,7 +1239,7 @@ impl GpuCanvas {
 
 /// スロット詰め直しのコピー手順。`slots[j]` = 残す層 j の今のスロットで、層 j をスロット j へ
 /// 動かす (from, to) の列を返す。同じテクスチャ内のコピーなので、行き先にまだ動かしていない層が
-/// いれば先に空きスロットへ逃がす(統合で1枚以上空くので空きは必ずある)
+/// いれば先に空きスロットへ逃がす(統合・削除で1枚以上空くので空きは必ずある)
 fn compaction_moves(slots: impl Iterator<Item = usize>) -> Vec<(usize, usize)> {
     let mut at: Vec<usize> = slots.collect();
     let mut holder: [Option<usize>; MAX_LAYERS] = [None; MAX_LAYERS];
@@ -1062,7 +1255,7 @@ fn compaction_moves(slots: impl Iterator<Item = usize>) -> Vec<(usize, usize)> {
         if let Some(i) = holder[j] {
             let free = (j + 1..MAX_LAYERS)
                 .find(|&f| holder[f].is_none())
-                .expect("統合でスロットが空いている");
+                .expect("統合・削除でスロットが空いている");
             moves.push((j, free));
             holder[free] = Some(i);
             at[i] = free;
@@ -1078,6 +1271,23 @@ fn compaction_moves(slots: impl Iterator<Item = usize>) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// COMPUTE_SHADERS の「書くテクスチャ」が、シェーダーの textureStore の書き先と一致する。
+    /// 表にあるのに書かないテクスチャは古い面が最新扱いになり、表にないのに書くテクスチャは
+    /// 最新の面を上書きできずに結果が捨てられる(どちらもコンパイルは通る)
+    #[test]
+    fn wet_writes_match_shaders() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/shaders");
+        for &(name, _, writes) in COMPUTE_SHADERS {
+            let source = std::fs::read_to_string(dir.join(name)).unwrap();
+            let stored = ["dst_water", "dst_susp", "dst_dep"]
+                .iter()
+                .enumerate()
+                .filter(|(_, dst)| source.contains(&format!("textureStore({dst},")))
+                .fold(WRITES_NONE, |acc, (kind, _)| acc | (1 << kind));
+            assert_eq!(stored, writes, "{name}");
+        }
+    }
 
     /// 手順どおりに写すと、どの並びでも層 j がスロット j に来る
     #[test]

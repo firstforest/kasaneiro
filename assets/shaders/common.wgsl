@@ -19,8 +19,10 @@
 //   12 = 塗る筆の中身(Brush、穂先と腹の2室、read_write)。splat が穂先を読んで受け渡しを決め、
 //        brush.wgsl がフレームの最後に更新する
 //   13 = 穂先と紙が受け渡した量の集計(BrushFlow、atomic)。splat が足し、brush.wgsl が穂先へ移して 0 に戻す
-// dst は計算するタイル(TILE_ACTIVE)とコピーするタイル(TILE_COPY)の全テクセルを書くこと
-// (変更しないテクスチャも素通しで write する。ping-pong のため)。TILE_COLD のタイルは2枚が一致しているので書かない
+// ping-pong の反転はテクスチャごと。パスは自分が変えるテクスチャだけを dst に書き、Rust 側がその分だけ反転する
+// (どのパスがどれを書くかは src/gpu/mod.rs の COMPUTE_SHADERS が正典。シェーダーの textureStore と揃える)。
+// 書くテクスチャは、計算するタイル(TILE_ACTIVE)とコピーするタイル(TILE_COPY)の全テクセルを書くこと。
+// TILE_COLD のタイルは2枚が一致しているので書かない
 // 乾燥レイヤー(M2): rgba32float の texture array(1 スライス = 1 乾燥レイヤー、rgba = 4顔料濃度)。
 // bake.wgsl だけが binding 9 に書き込みスライスを持つ(splats は持たない)。表示側の合成は display.wgsl 参照
 
@@ -79,9 +81,9 @@ struct SimParams {
     paint_pickup: f32,      // 色の溶かし戻し: 筆が触れた沈着顔料を浮遊層へ戻す割合(0=無効)
     brush_exchange: f32,    // 筆と紙の受け渡しの速さ: 1 splat で濡れ具合の差 × 満タン水位のこの割合だけ水が動く
     absorb_rate: f32,       // 吸い取り(tool=3): 1 splat で自由水+浮遊顔料を取り除く割合(沈着は残る)
-    brush_hold: f32,        // 筆の腹の大きさ(px): 満タンの腹だけで乾いた紙をこの長さ塗ると半分になる(0=減らない筆)
+    brush_hold: f32,        // 筆の腹の大きさ(px): 半径 BRUSH_REF_RADIUS の筆の満タンの腹だけで乾いた紙をこの長さ塗ると半分になる(0=減らない筆)
     lift_blot: f32,         // 削り(tool=1)の吸い取り: 浮かせた色ごと水を取り去る割合(0=浮かせるだけ)
-    brush_tip: f32,         // 筆の穂先の大きさ(px): 満タンの穂先だけで乾いた紙をこの長さ塗ると半分になる
+    brush_tip: f32,         // 筆の穂先の大きさ(px): 半径 BRUSH_REF_RADIUS の筆の満タンの穂先だけで乾いた紙をこの長さ塗ると半分になる
     brush_refill_time: f32, // 腹から穂先へ送る時定数(秒)。一方向
     paper_drift: f32,       // 紙の谷への寄り: 浮遊顔料が紙の谷へ集まる強さ(顔料の γ と乗算)
     mix_mottle: f32,        // 混ざりムラ: 浮遊顔料が数十 px 規模の斑へ集まる強さ(全顔料)
@@ -90,12 +92,19 @@ struct SimParams {
     wick_ref: f32,          // にじみ拡張が wet_expand そのままになる沈着量(4ch の和)
     edge_aa: f32,           // 色の縁のアンチエイリアスの強さ(0=階段のまま。edge_aa_conc)
     pen_smooth: f32,        // 清書ペンの手ぶれ補正(CPU 側で使う。シェーダーは読まない)
+    pencil_eraser_radius: f32,    // 鉛筆レイヤーの消しゴムの半径(描く太さとは別)
+    pen_eraser_radius: f32,       // 清書ペンレイヤーの消しゴムの半径
+    highlight_eraser_radius: f32, // ハイライトレイヤーの消しゴムの半径
+    pen_smooth_speed: f32,  // 清書ペンの手ぶれ補正を速さで弱める強さ(CPU 側で使う)
+    pen_tail: f32,          // 清書ペンの抜き(CPU 側で使う)
+    brush_contact: f32,     // 塗る筆の顔料が濡れた紙へ接触で移る強さ(濃さの差 × min(穂先, 紙の濡れ具合) に掛ける)
+    brush_size_hold: f32,   // 太い筆ほど長く塗れる度合い: 塗れる長さ × (brush_radius / BRUSH_REF_RADIUS)^これ
 };
 
 // アクティブタイル(M6): シミュレーションを「濡れているタイル+ブラシ近傍」だけに絞る土台。
 // tilescan がタイルごとに濡れ/ブラシ有無を判定し、tiledilate が1タイル分ふくらませて
 // タイルの状態(binding 11 = array<u32>。TILE_COLD / TILE_COPY / TILE_ACTIVE)を作る。
-// 各シミュパスは ACTIVE だけ計算し、COPY は素通しでコピー、COLD は何も書かない。
+// 各シミュパスは ACTIVE だけ計算し、COPY は自分が書くテクスチャを素通しでコピー、COLD は何も書かない。
 // TILE_SIZE(1タイルの1辺テクセル数)・TILES_X / TILES_Y(キャンバスの横・縦のタイル数。キャンバスの
 // 仕様に依存)・RENDER_SCALE(レンダ格子 ÷ シミュ格子)をはじめ Rust と共有する定数(MAX_LAYERS / LATENT_TOTAL など)は、
 // このファイルではなく Rust 側(src/gpu/prelude.rs の shader_prelude)が const として生成し、
@@ -137,8 +146,8 @@ struct Splat {
     vel: vec2f,      // ストローク方向の単位ベクトル(初速の向き)
     pressure: f32,   // 筆圧(マウスは 1.0)
     feed: f32,       // 置いたまま(feed)フラグ: 1 = 塗る筆を置いたまま動かない間に毎フレーム積む splat(splat.wgsl 参照)
-    scale: f32,      // 穂先の中身のうち、この splat を置く時点で残っている割合の予測(フレーム頭の中身に対する比。乾いた紙に置き補充も無い場合 = 最も減った場合)
-    _pad: f32,
+    scale: f32,      // 穂先の中身のうち、この splat を置く時点で残っている割合の予測(受け渡しの塊の頭の中身に対する比。乾いた紙に置き補充も無い場合 = 最も減った場合)
+    chunk: f32,      // 受け渡しの塊の頭の印(CPU の GpuCanvas::encode_frame が読む。シェーダーは読まない)
 };
 
 struct SplatBuffer {

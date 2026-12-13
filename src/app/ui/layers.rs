@@ -1,9 +1,9 @@
-//! 右パネルのレイヤースタック(M2/M4.5)と合成方式(M3)。
+//! 左パネル上部(スクロール外)のレイヤースタック(M2/M4.5)と合成方式(M3)。
 //!
 //! 上から合成順(手前 → 奥)に、ハイライト → 清書ペン → 下書き鉛筆 → 水彩(湿)→
 //! 乾燥レイヤー → 紙、を1列に並べる。各行 = 表示チェック + 選択ラベル。
 //! **選択中のレイヤーがそのままツール系統の切替**([`PaintApp::select_layer`])で、
-//! 左パネルにはそのレイヤーのツールだけが出る(active_tools_panel)。
+//! その下のスクロール域にはそのレイヤーのツールだけが出る(active_tools_panel)。
 //! 乾燥レイヤーは焼き込み済みで編集不可(選択はできるが描画はブロックし、並べ替えと
 //! 下地への統合のみ)。
 
@@ -56,16 +56,13 @@ fn layer_row(
 }
 
 impl PaintApp {
-    /// 右パネル: レイヤースタック。選択中レイヤーをハイライトし、選択がツール系統を切り替える。
+    /// 左パネル上部: レイヤースタック。選択中レイヤーをハイライトし、選択がツール系統を切り替える。
     /// 乾燥レイヤーの可視性・並べ替え(M2)と合成方式(M3)もここに集約する
     pub(in crate::app) fn layer_stack_panel(&mut self, ui: &mut egui::Ui) {
-        // 上段の「表示」パネルと視覚的に分ける区切り線
-        ui.separator();
-        ui.add_space(4.0);
         ui.heading("レイヤー");
-        // レイヤー構造の初回ガイド。右パネル幅で読みやすいよう短い2行に手動で分け、
+        // レイヤー構造の初回ガイド。パネル幅で読みやすいよう短い2行に手動で分け、
         // .small() は使わず通常サイズの .weak() で表示する(小さすぎると読めないため)
-        ui.label(egui::RichText::new("上=手前。選んだレイヤーのツールが左パネルに出ます").weak());
+        ui.label(egui::RichText::new("上=手前。選んだレイヤーのツールが下に出ます").weak());
         ui.label(egui::RichText::new("おすすめ: 下書き→彩色の順").weak());
         ui.separator();
 
@@ -243,8 +240,9 @@ impl PaintApp {
         });
 
         ui.separator();
-        // レイヤー合成方式(M3): multiply(M2)⇔ KM の R/T 合成を切替。H5 再生で A/B 比較
-        ui.horizontal(|ui| {
+        // レイヤー合成方式(M3): multiply(M2)⇔ KM の R/T 合成を切替。H5 再生で A/B 比較。
+        // 1行に並べると左パネルが広がってキャンバスが狭まるので、パネル幅で折り返す
+        ui.horizontal_wrapped(|ui| {
             ui.label("合成:");
             for (value, label, hover) in COMPOSE_MODES {
                 ui.selectable_value(&mut self.params.compose_mode, value, label)

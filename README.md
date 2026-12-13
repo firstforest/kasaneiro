@@ -12,16 +12,20 @@
 - **重ね塗り** — 乾いた色の上に塗ると、下の色が透けて見えます
 - **削り** — 塗った色を水で浮かせて抜いたり、完全に消したりできます
 
-ほかにも、下書き → ペン入れ → 色塗りの流れ、レイヤー、筆圧対応ペン、紙の質感、絵の具を乾かす操作、元に戻す/やり直しなどに対応しています。描きかけの絵は濡れた状態のまま保存でき、翌日に続きを描けます。PNG 画像としても書き出せます。
+ほかにも、下書き → ペン入れ → 色塗りの流れ、線画の移動・拡大縮小・回転、レイヤー、筆圧対応ペン、紙の質感、絵の具を乾かす操作、元に戻す/やり直しなどに対応しています。描きかけの絵は濡れた状態のまま保存でき、翌日に続きを描けます。PNG 画像としても書き出せます。
 
-## 動作環境
+## 使い方
 
 Windows で、ペンタブレット(Windows Ink 対応)での利用を想定しています。
 
+1. [Releases](https://github.com/firstforest/kasaneiro/releases) から最新の zip をダウンロードして展開します
+2. フォルダの中の `kasaneiro.exe` を起動します
+3. 初回に「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します
+
 ## ライセンス
 
-混色に [mixbox](https://github.com/scrtwpns/mixbox)(CC BY-NC)を使っているため、非商用です。
+無料で使えます。ただし混色に [mixbox](https://github.com/scrtwpns/mixbox)(CC BY-NC)を使っているため非商用で、描いた絵の商用利用は保証しません。
 
 ## 開発者向け
 
-[mise](https://mise.jdx.dev/) を入れて `mise run run` で起動します(タスク一覧は `mise tasks`)。実装状況や設計は [docs/status.md](docs/status.md) から辿れます。
+[mise](https://mise.jdx.dev/) を入れて `mise run run` で起動します(タスク一覧は `mise tasks`)。`v*` のタグを push すると、配布用の zip を添付した GitHub Release が作られます。実装状況や設計は [docs/status.md](docs/status.md) から辿れます。

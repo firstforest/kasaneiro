@@ -1,6 +1,6 @@
 //! 乾燥ボタン・元に戻す(常時表示)と、アクティブレイヤーごとのツールパネル。
 //!
-//! レイヤーごとに使うツールが決まっているため、左パネルのツール群は右のレイヤーパネルで
+//! レイヤーごとに使うツールが決まっているため、左パネルのツール群はその上のレイヤースタックで
 //! 選択中のレイヤーに関係するものだけを出す([`PaintApp::active_tools_panel`] が出し分ける):
 //! 水彩 → 筆の状態とブラシスライダー / 鉛筆・ペン・ハイライト → 各線画ツール / 乾燥 → 編集不可の案内。
 //!
@@ -14,16 +14,52 @@ use paint_core::load::{self, BrushLoad};
 use paint_core::tool::{RasterTool, Tool, ToolInfo, WetTool};
 
 impl PaintApp {
-    /// 選択中レイヤーのツールパネル(左パネル先頭)。右のレイヤーパネルの選択で出し分ける。
+    /// 選択中レイヤーのツールパネル(左パネルのスクロール域の先頭)。上のレイヤースタックの選択で出し分ける。
     /// F12: 「今のツール」のブロックを Frame::group で囲み、下の設定セクションと視覚的に分離する
     pub(in crate::app) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::group(ui.style()).show(ui, |ui| match self.active_layer {
-            ActiveLayer::Wet => self.brush_panel(ui),
-            ActiveLayer::Pencil => self.pencil_panel(ui),
-            ActiveLayer::Pen => self.pen_panel(ui),
-            ActiveLayer::Highlight => self.highlight_panel(ui),
-            ActiveLayer::Dried(index) => self.dried_info_panel(ui, index),
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            match self.active_layer {
+                ActiveLayer::Wet => self.brush_panel(ui),
+                ActiveLayer::Pencil => self.pencil_panel(ui),
+                ActiveLayer::Pen => self.pen_panel(ui),
+                ActiveLayer::Highlight => self.highlight_panel(ui),
+                ActiveLayer::Dried(index) => self.dried_info_panel(ui, index),
+            }
+            ui.separator();
+            self.layer_clear_control(ui);
         });
+    }
+
+    /// 選択中レイヤーを空にするボタン。線画・水彩は確認なしで消して Ctrl+Z で戻せる。
+    /// 乾いた層は戻せないので、サブメニューの確認ボタンを押して層ごと消す
+    fn layer_clear_control(&mut self, ui: &mut egui::Ui) {
+        match self.active_layer {
+            ActiveLayer::Dried(index) => {
+                ui.menu_button("この層を削除…", |ui| {
+                    ui.label("この乾いた層を消して枠を空けます。元に戻せません");
+                    if ui.button("削除する").clicked() {
+                        self.delete_dried_layer(index);
+                        ui.close();
+                    }
+                });
+            }
+            layer => {
+                let emptied = layer == ActiveLayer::Wet && self.wet_cleared;
+                if ui
+                    .add_enabled(
+                        !self.painting && !emptied,
+                        egui::Button::new("このレイヤーをクリア"),
+                    )
+                    .on_hover_text("このレイヤーの中身を全部消す。元に戻す (Ctrl+Z) で戻せる")
+                    .on_disabled_hover_text(
+                        "クリア済みです。もう一度押すと、元に戻すで消した絵が戻らなくなるため押せません",
+                    )
+                    .clicked()
+                {
+                    self.clear_active_layer();
+                }
+            }
+        }
     }
 
     /// M2: 乾燥操作は「にじみを止めたい瞬間」に間に合う必要がある(Fresco の UX 教訓)ため、
@@ -65,8 +101,14 @@ impl PaintApp {
                 }
             {
                 self.invalidate_wet_undo();
+                self.wet_cleared = false;
             }
         });
+        // 早送りはキーだけの操作なので、乾かす操作のそばで在りかを知らせる
+        ui.weak(format!(
+            "F を押している間は時間が{}倍速で進みます",
+            paint_core::clock::FAST_FORWARD_SPEED
+        ));
     }
 
     /// M6: 統一 Undo/Redo(水彩=1段 / 線画=多段)。スクロールの外=左パネル最上部に常時表示する。
@@ -74,7 +116,8 @@ impl PaintApp {
     pub(in crate::app) fn undo_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let can_undo = !self.painting && !self.undo_stack.is_empty();
+            let can_undo =
+                !self.painting && (!self.undo_stack.is_empty() || self.line_select_changed());
             let can_redo = !self.painting && !self.line_history.redo.is_empty();
             if ui
                 .add_enabled(can_undo, egui::Button::new("元に戻す"))
@@ -119,6 +162,8 @@ impl PaintApp {
                 self.color_edit_button(ui);
                 self.eyedropper_control(ui);
             });
+            // スポイト待機の案内は皿の下に出す(皿の上に出すと待機の間だけ皿がずれる)
+            self.mixpad_panel(ui);
             self.eyedropper_status(ui);
             self.palette_panel(ui);
         });
@@ -138,8 +183,8 @@ impl PaintApp {
                 (
                     egui::Color32::from_rgb(p.rgb[0], p.rgb[1], p.rgb[2]),
                     format!(
-                        "{}に持ち替える(筆を洗ってからこの色を取る。押している間、取り続けて濃くなる)\n\
-                         Shift+押す: 今の筆の色に足す(筆の中で混ざる)\n\
+                        "{}を今の筆の色に足す(筆の中で混ざる。水の量はそのまま。押している間、取り続けて濃くなる)\n\
+                         Shift+押す: この色に持ち替える(筆の色を捨ててこの色だけにする)\n\
                          沈みやすさ {:.2} / 染みつき {:.2} / 粒状感 {:.2} / 粒の細かさ {:.2}\n\
                          右クリック: 色をつくる・ライブラリ保存",
                         p.name, p.density, p.staining, p.granulation, p.mobility
@@ -150,7 +195,7 @@ impl PaintApp {
         let dt = ui.input(|i| i.stable_dt);
         let painting_tool = self.tool == Tool::Wet(WetTool::Paint);
         ui.horizontal_wrapped(|ui| {
-            // 色スウォッチ: 押した瞬間に筆を洗ってその色を1回分(Shift なら洗わずに足す)、押している間も取り続ける。
+            // 色スウォッチ: 押した瞬間にその色を1回分足す(Shift なら筆の顔料を捨ててから取る持ち替え)、押している間も取り続ける。水は変えない。
             // F17: 筆に入っている色はアクセント色の太枠で明示(角丸のスウォッチ)
             for (i, (color, hover)) in swatches.iter().enumerate() {
                 let selected = painting_tool && self.brush_load.pigment[i] > 0.0;
@@ -168,10 +213,10 @@ impl PaintApp {
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
                 match self.swatch_press(i, resp.is_pointer_button_down_on()) {
                     Some(true) => {
-                        let mix = ui.input(|inp| inp.modifiers.shift);
+                        let switch = ui.input(|inp| inp.modifiers.shift);
                         self.edit_brush(|b| {
-                            if !mix {
-                                b.wash();
+                            if switch {
+                                b.clear_pigment();
                             }
                             b.take_pigment(i as u32, load::TAKE_DOSE)
                         });
@@ -305,9 +350,13 @@ impl PaintApp {
         }
         // 共通スライダー(どのツールでも使う)
         ui.add(
-            egui::Slider::new(&mut self.params.brush_radius, 1.0..=64.0)
-                .text("太さ")
-                .suffix(" px"),
+            egui::Slider::new(
+                &mut self.params.brush_radius,
+                1.0..=paint_core::sim::BRUSH_RADIUS_MAX,
+            )
+            .logarithmic(true)
+            .text("太さ")
+            .suffix(" px"),
         );
         ui.add(egui::Slider::new(&mut self.params.brush_water, 0.0..=2.0).text("水量"));
         ui.add(egui::Slider::new(&mut self.params.brush_velocity, 0.0..=2.0).text("筆の勢い"))
@@ -327,8 +376,18 @@ impl PaintApp {
                         .suffix(" px"),
                 )
                 .on_hover_text(
-                    "筆の腹の大きさ。満タンの腹だけで乾いた紙をこの長さ塗ると、腹の水と色が半分になる。\
+                    "筆の腹の大きさ。ブラシ半径 16 の筆の満タンの腹だけで乾いた紙をこの長さ塗ると、\
+                     腹の水と色が半分になる(太い筆ほど長く塗れる度合いは「太さと含み」)。\
                      腹は穂先へ水を送り続けるので、大きいほど長く塗り続けられる。0=減らない(吸いもしない)",
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.brush_size_hold, 0.0..=2.0)
+                        .text("太さと含み"),
+                )
+                .on_hover_text(
+                    "太い筆ほど多く含み、長く塗れる度合い。塗れる長さ = 筆の大きさ × (ブラシ半径 ÷ 16)^これ。\
+                     1 = 半径に比例(大きいキャンバスで画面上の太さを揃えた筆は、画面上で同じ長さ塗れる)/\
+                     0 = 太さによらず同じ長さ",
                 );
                 ui.add(
                     egui::Slider::new(&mut self.params.brush_tip, 10.0..=1000.0)
@@ -336,7 +395,7 @@ impl PaintApp {
                         .suffix(" px"),
                 )
                 .on_hover_text(
-                    "紙に触れる穂先の大きさ。穂先が濡れていれば紙へ色水が出て、紙のほうが濡れていれば\
+                    "紙に触れる穂先の大きさ(長さの測り方は筆の大きさと同じ)。穂先が濡れていれば紙へ色水が出て、紙のほうが濡れていれば\
                      穂先が水と色を吸う。小さいほど吸った色ですぐ満ち、その色を短く運ぶ。\
                      置いたまま動かさなくても、紙と釣り合うまで色水が流れ出る",
                 );
@@ -376,34 +435,68 @@ impl PaintApp {
         }
     }
 
-    /// 線画レイヤー共通のヘッダ(M4.5a): 説明・消しゴムトグル。ツール状態を
+    /// 線画レイヤー共通のヘッダ(M4.5a): 説明・消しゴムトグル・太さ。ツール状態を
     /// params.line_mode / line_eraser へ同期し linesplat.wgsl の分岐に渡す
-    /// (描画先テクスチャの選択は CanvasCallback 経由)
+    /// (描画先テクスチャの選択は CanvasCallback 経由)。太さは描くときと消しゴムで別に持つので、
+    /// スライダーはいま使っている方(SimParams::line_radius_mut)を動かす
     fn raster_tool_header(&mut self, ui: &mut egui::Ui, kind: RasterTool) {
         ui.label(egui::RichText::new(kind.hint()).weak());
-        let mut eraser = matches!(self.tool, Tool::Raster { eraser: true, .. });
-        ui.checkbox(&mut eraser, "消しゴム")
+        let mut eraser = self.params.line_eraser == 1;
+        if let Tool::Raster { eraser: e, .. } = self.tool {
+            eraser = e;
+        }
+        let mut selecting = matches!(self.tool, Tool::Select { .. });
+        if ui
+            .checkbox(&mut eraser, "消しゴム")
             .on_hover_text(
-                "このレイヤーの線を削る(splat を減算に反転)。\nE キーを押している間だけ一時的に消しゴムにもできます(ペンタブレットのキーに E を割り当て)",
-            );
-        self.tool = Tool::Raster { kind, eraser };
-        self.params.line_mode = match kind {
-            RasterTool::Pencil => 0,
-            RasterTool::Pen => 1,
-            RasterTool::Highlight => 2,
+                "このレイヤーの線を削る(splat を減算に反転)。消しゴムの太さは描く太さとは別に覚えておく。\nE キーを押している間だけ一時的に消しゴムにもできます(ペンタブレットのキーに E を割り当て)",
+            )
+            .changed()
+        {
+            selecting = false;
+        }
+        ui.toggle_value(&mut selecting, "範囲選択").on_hover_text(
+            "ドラッグで囲んだ範囲の線を、四隅で拡大縮小・丸いつまみで回転・内側のドラッグで移動します(このレイヤーだけ)",
+        );
+        self.tool = if selecting {
+            Tool::Select { kind }
+        } else {
+            Tool::Raster { kind, eraser }
         };
+        self.params.line_mode = kind.line_mode();
         self.params.line_eraser = eraser as u32;
+        if selecting {
+            self.line_select_controls(ui);
+        }
+        let label = if eraser {
+            "消しゴムの太さ"
+        } else {
+            "太さ"
+        };
+        ui.add(
+            egui::Slider::new(
+                self.params.line_radius_mut(kind.line_mode(), eraser),
+                1.0..=paint_core::sim::LINE_RADIUS_MAX,
+            )
+            .text(label)
+            .suffix(" px"),
+        );
+    }
+
+    /// 範囲選択ツールの案内(確定・取り消しのボタンは選択の枠のそばに出す。lineselect.rs)
+    fn line_select_controls(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            egui::RichText::new(
+                "ドラッグで範囲を囲む → 四隅で拡大縮小 / 丸いつまみで回転(Shift で 15° 刻み)/ 内側で移動。\n枠の下の「確定」か Enter、範囲の外を押すと確定。「取り消し」か Esc で元に戻す",
+            )
+            .weak(),
+        );
     }
 
     /// 下書き鉛筆レイヤーのツール(M4.5a)。太さ・濃さは水ブラシの brush_radius とは独立
     pub(in crate::app) fn pencil_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("下書き鉛筆");
         self.raster_tool_header(ui, RasterTool::Pencil);
-        ui.add(
-            egui::Slider::new(&mut self.params.pencil_radius, 1.0..=64.0)
-                .text("太さ")
-                .suffix(" px"),
-        );
         ui.add(egui::Slider::new(&mut self.params.pencil_strength, 0.0..=1.0).text("濃さ"));
         ui.add(egui::Slider::new(&mut self.params.pencil_gran, 0.0..=1.0).text("粒状感"));
         self.raster_tool_footer(ui);
@@ -413,16 +506,22 @@ impl PaintApp {
     pub(in crate::app) fn pen_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("清書ペン");
         self.raster_tool_header(ui, RasterTool::Pen);
-        ui.add(
-            egui::Slider::new(&mut self.params.pen_radius, 1.0..=64.0)
-                .text("太さ")
-                .suffix(" px"),
-        );
         ui.add(egui::Slider::new(&mut self.params.pen_strength, 0.0..=1.0).text("濃さ"))
             .on_hover_text("1本の線の濃さ。別のストロークを重ねた所はさらに濃くなる");
         ui.add(egui::Slider::new(&mut self.params.pen_smooth, 0.0..=1.0).text("手ぶれ補正"))
             .on_hover_text(
-                "ペン先の震えを均す強さ。上げるほど線がなめらかになるが、ペン先から少し遅れてついてくる(離すと終点まで追いつく)。0 でも入力点の間は曲線でつなぐ",
+                "ゆっくり描くときにペン先の震えを均す強さ。上げるほど線がなめらかになるが、ペン先から少し遅れてついてくる(離すと終点まで追いつく)。0 でも入力点の間は曲線でつなぐ",
+            );
+        ui.add(
+            egui::Slider::new(&mut self.params.pen_smooth_speed, 0.0..=1.0)
+                .text("速さで補正を弱める"),
+        )
+        .on_hover_text(
+            "速く描くほど手ぶれ補正を弱めて、線の遅れを減らす。0 = 速さによらず同じ強さ。上げすぎると細かい震えも速さとみなして残る",
+        );
+        ui.add(egui::Slider::new(&mut self.params.pen_tail, 0.0..=1.0).text("抜き"))
+            .on_hover_text(
+                "ペンを離したあと、遅れていたペン先が終点へ追いつく区間を細らせる量。速く払うほど長く抜ける。0 = 細らせない(手ぶれ補正 0 だと抜きは出ない)",
             );
         ui.add(
             egui::Slider::new(&mut self.params.line_block, 0.0..=1.0)
@@ -438,11 +537,6 @@ impl PaintApp {
     pub(in crate::app) fn highlight_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("ハイライト");
         self.raster_tool_header(ui, RasterTool::Highlight);
-        ui.add(
-            egui::Slider::new(&mut self.params.highlight_radius, 1.0..=64.0)
-                .text("太さ")
-                .suffix(" px"),
-        );
         ui.add(egui::Slider::new(&mut self.params.highlight_strength, 0.0..=1.0).text("不透明度"));
         self.raster_tool_footer(ui);
     }
@@ -489,7 +583,7 @@ impl PaintApp {
 
         // M5h: 記録時パレットからの取り込み。スウォッチクリック=1色だけ同番スロットへ、
         // ボタン=4色丸ごと。読込時正規化(load_work)により通常 recorded は常に Some だが、
-        // 将来の変更(レイヤー個別削除など)で崩れたときの破綻検知を兼ねて None も明示する
+        // 不変条件が崩れたときの破綻検知を兼ねて None も明示する
         ui.separator();
         let Some(rec) = recorded else {
             ui.label(egui::RichText::new("この層のパレット記録はありません").weak());
@@ -568,7 +662,7 @@ impl PaintApp {
     /// 「元に戻す / やり直し」(dry_controls)と Ctrl+Z / Ctrl+Shift+Z が担う
     fn line_history_status(&self, ui: &mut egui::Ui) {
         ui.label(format!(
-            "線画履歴: {} 本(やり直し {} 本)",
+            "線画履歴: {} 件(やり直し {} 件)",
             self.line_history.done.len(),
             self.line_history.redo.len()
         ));

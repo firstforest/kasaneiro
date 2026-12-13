@@ -9,3 +9,5 @@
 /videos
 # UI スクショ(AI レビュー用)の出力先。使い捨てなのでコミットしない
 /screenshots
+# Claude Code のワークツリー。未追跡の .rs として rustfmt の hook に拾われないよう除外する
+/.claude/worktrees/

@@ -10,6 +10,7 @@ use super::{
     TEX_KINDS, ViewUniform, tile_counts,
 };
 use eframe::egui_wgpu::wgpu;
+use paint_core::load::MAX_BRUSH_CHUNKS;
 use paint_core::paper;
 use paint_core::sim::{CanvasSpec, MAX_SPLATS, SimParams, Splat, SplatHeader};
 use std::path::PathBuf;
@@ -24,6 +25,21 @@ impl GpuCanvas {
         target_format: wgpu::TextureFormat,
         shader_dir: PathBuf,
         spec: CanvasSpec,
+    ) -> Self {
+        Self::with_brush(device, queue, target_format, shader_dir, spec, None, true)
+    }
+
+    /// `brush_state` = 筆の中身のバッファ([`GpuCanvas::brush_buffer`])。Some なら別のキャンバスと
+    /// 同じ筆を使い、None なら自前で作る。`readback` = このキャンバスが筆の中身を CPU へ読み戻すか
+    /// (同じバッファを使うキャンバスのうち1つだけが読み戻し、置き換えもそのキャンバスから行う)
+    pub fn with_brush(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_format: wgpu::TextureFormat,
+        shader_dir: PathBuf,
+        spec: CanvasSpec,
+        brush_state: Option<wgpu::Buffer>,
+        readback: bool,
     ) -> Self {
         // 読み戻し行の 256B 整列・タイル格子への割り切れが前提(呼び出し側で検査済みのはず)
         if let Err(e) = spec.validate() {
@@ -285,6 +301,13 @@ impl GpuCanvas {
             size: (std::mem::size_of::<SplatHeader>() + MAX_SPLATS * std::mem::size_of::<Splat>())
                 as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let splat_chunks = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("splat_chunks"),
+            size: (MAX_BRUSH_CHUNKS as usize * std::mem::size_of::<SplatHeader>()
+                + MAX_SPLATS * std::mem::size_of::<Splat>()) as u64,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         // 顔料+紙色の mixbox latent(M1c/M5c)。レイアウト = グローバル光学(紙/白/黒)+
@@ -594,7 +617,7 @@ impl GpuCanvas {
         });
 
         // アクティブタイル走査(M6、tilescan): 水・浮遊顔料(read)+ params + splats + raw_active(write)。
-        // current テクスチャを src として読むので bind group は parity 別
+        // 水・浮遊顔料の最新の面を src として読むので bind group は current の値ごと
         let tilescan_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tilescan_bgl"),
             entries: &[
@@ -646,11 +669,13 @@ impl GpuCanvas {
             ],
         });
 
-        let brush = super::brush::GpuBrush::new(device);
-        // src=current / dst=もう片方 の2方向分
-        let make_compute_bg = |src: usize, dst: usize| {
+        let brush = super::brush::GpuBrush::new(device, brush_state, readback);
+        // current の値ごと: 3枚それぞれ src = 最新の面 / dst = もう片方
+        let make_compute_bg = |current: usize| {
             let mut entries = Vec::new();
             for (kind, pair) in sim_views.iter().enumerate() {
+                let src = (current >> kind) & 1;
+                let dst = 1 - src;
                 entries.push(wgpu::BindGroupEntry {
                     binding: (kind * 2) as u32,
                     resource: wgpu::BindingResource::TextureView(&pair[src]),
@@ -702,14 +727,14 @@ impl GpuCanvas {
                 entries: &entries,
             })
         };
-        let compute_bind_groups = [make_compute_bg(0, 1), make_compute_bg(1, 0)];
+        let compute_bind_groups = std::array::from_fn(make_compute_bg);
 
-        let make_display_bg = |i: usize| {
+        let make_display_bg = |current: usize| {
             let mut entries = Vec::new();
             for (kind, pair) in sim_views.iter().enumerate() {
                 entries.push(wgpu::BindGroupEntry {
                     binding: kind as u32,
-                    resource: wgpu::BindingResource::TextureView(&pair[i]),
+                    resource: wgpu::BindingResource::TextureView(&pair[(current >> kind) & 1]),
                 });
             }
             entries.push(wgpu::BindGroupEntry {
@@ -757,7 +782,7 @@ impl GpuCanvas {
                 entries: &entries,
             })
         };
-        let display_bind_groups = [make_display_bg(0), make_display_bg(1)];
+        let display_bind_groups = std::array::from_fn(make_display_bg);
 
         let dried_cache_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dried_cache_bg"),
@@ -826,20 +851,22 @@ impl GpuCanvas {
             make_raster_bg(2, "raster_highlight_bg"),
         ];
 
-        // アクティブタイル走査(M6): current テクスチャ(parity 別)を読んで raw_active を書く。
-        // 水・浮遊顔料の parity ビューを 0/2 に、params/splats/raw を 3/4/5 に
-        let make_tilescan_bg = |i: usize| {
+        // アクティブタイル走査: 水・浮遊顔料の最新の面(current の値ごと)を読んで raw_active を書く。
+        // 水・浮遊顔料のビューを 0/2 に、params/splats/raw を 3/4/5 に
+        let make_tilescan_bg = |current: usize| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("tilescan_bg"),
                 layout: &tilescan_bgl,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&sim_views[0][i]),
+                        resource: wgpu::BindingResource::TextureView(&sim_views[0][current & 1]),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&sim_views[1][i]),
+                        resource: wgpu::BindingResource::TextureView(
+                            &sim_views[1][(current >> 1) & 1],
+                        ),
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
@@ -856,7 +883,7 @@ impl GpuCanvas {
                 ],
             })
         };
-        let tilescan_bind_groups = [make_tilescan_bg(0), make_tilescan_bg(1)];
+        let tilescan_bind_groups = std::array::from_fn(make_tilescan_bg);
 
         // アクティブタイル膨張(M6): raw_active → active(バッファ固定なので1つ)
         let tiledilate_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -931,6 +958,7 @@ impl GpuCanvas {
             display_bind_groups,
             params_buffer,
             splat_buffer,
+            splat_chunks,
             latents_buffer,
             physics_buffer,
             view_buffer,

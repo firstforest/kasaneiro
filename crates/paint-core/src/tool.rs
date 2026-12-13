@@ -5,6 +5,7 @@
 //!   [`SimParams::tool`](crate::sim::SimParams::tool) は [`WetTool::gpu_id`] だけが持つ。
 //! - [`Tool::Raster`] は線画テクスチャへの直描き(M4.5。流体を通らない)。GPU の
 //!   splat 経路に流れないことが型レベルで保証される。
+//! - [`Tool::Select`] は線画レイヤーの範囲選択。何も描かず、選んだ範囲の変形だけを行う。
 //!
 //! enum(直和型)= 閉じた集合の分岐、trait([`ToolInfo`])= UI 表示の共通化、と役割を分ける。
 //! ツール追加時の処理漏れは `match` の網羅性チェックがコンパイルエラーで拾う。
@@ -18,6 +19,8 @@ pub enum Tool {
     Wet(WetTool),
     /// 線画テクスチャ直描き(M4.5。流体を通らない)。`eraser` はトグルで splat を減算に反転
     Raster { kind: RasterTool, eraser: bool },
+    /// 線画レイヤーの範囲選択(選んだ範囲の拡大縮小・移動)。描かないので splat を出さない
+    Select { kind: RasterTool },
 }
 
 impl Tool {
@@ -26,7 +29,7 @@ impl Tool {
     pub fn wet(self) -> Option<WetTool> {
         match self {
             Tool::Wet(w) => Some(w),
-            Tool::Raster { .. } => None,
+            Tool::Raster { .. } | Tool::Select { .. } => None,
         }
     }
 }
@@ -100,6 +103,17 @@ pub enum RasterTool {
     Pen,
     /// 白ハイライト(不透明、最上段、流体なし)
     Highlight,
+}
+
+impl RasterTool {
+    /// linesplat.wgsl の視覚分岐に渡す `SimParams::line_mode`(0=鉛筆 / 1=ペン / 2=ハイライト)
+    pub fn line_mode(self) -> u32 {
+        match self {
+            RasterTool::Pencil => 0,
+            RasterTool::Pen => 1,
+            RasterTool::Highlight => 2,
+        }
+    }
 }
 
 /// UI 表示用メタ情報。WetTool / RasterTool 両方に実装し、ツールバー描画は

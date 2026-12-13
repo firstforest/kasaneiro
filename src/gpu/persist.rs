@@ -46,11 +46,8 @@ impl GpuCanvas {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("work_readback_encoder"),
         });
-        let cur = self.current;
         let wet: Vec<wgpu::Buffer> = (0..TEX_KINDS)
-            .map(|kind| {
-                self.copy_texture(device, &mut encoder, &self.textures[kind][cur], 0, RGBA32)
-            })
+            .map(|kind| self.copy_texture(device, &mut encoder, self.live_texture(kind), 0, RGBA32))
             .collect();
         // 乾燥レイヤーはスロット 0..len を焼き込み順(= slot 昇順)に読む。
         // bake は slot = layers.len() で採番し解放しないので使用スロットは常に連続 0..len
@@ -171,6 +168,75 @@ impl GpuCanvas {
         }))
     }
 
+    /// 湿レイヤーの [水, 浮遊, 沈着] だけを読み戻す(混色皿の保存)。乾燥レイヤー・線画は読まない
+    pub fn export_wet(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<[Vec<f32>; TEX_KINDS], String> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("wet_readback_encoder"),
+        });
+        let buffers: Vec<wgpu::Buffer> = (0..TEX_KINDS)
+            .map(|kind| self.copy_texture(device, &mut encoder, self.live_texture(kind), 0, RGBA32))
+            .collect();
+        queue.submit([encoder.finish()]);
+        let all: Vec<&wgpu::Buffer> = buffers.iter().collect();
+        let wet: Vec<Vec<f32>> = map_read_all(device, &all)?
+            .into_iter()
+            .map(|v| bytemuck::pod_collect_to_vec(&v))
+            .collect();
+        Ok(wet.try_into().expect("湿レイヤー3枚"))
+    }
+
+    /// 湿レイヤーの [水, 浮遊, 沈着] を parity 0 側へ書き、`current = 0` に正規化する
+    /// (作品読込と混色皿の復元)。書き始める前に3枚とも寸法を検査する
+    pub fn import_wet(
+        &mut self,
+        queue: &wgpu::Queue,
+        wet: &[Vec<f32>; TEX_KINDS],
+    ) -> Result<(), String> {
+        let expected = self.spec.texels() * 4;
+        if let Some(bad) = wet.iter().find(|v| v.len() != expected) {
+            return Err(format!(
+                "湿レイヤーのサイズが不正です({} ≠ {expected})",
+                bad.len()
+            ));
+        }
+        for (kind, data) in wet.iter().enumerate() {
+            self.write_texture(
+                queue,
+                &self.textures[kind][0],
+                0,
+                RGBA32,
+                bytemuck::cast_slice(data),
+            );
+        }
+        self.current = 0;
+        self.mark_tiles_dirty(queue);
+        Ok(())
+    }
+
+    /// 線画1枚を `data`(レンダ格子、行連続)で置き換える(線画の Undo で履歴の起点の絵へ戻す)
+    pub fn write_line(
+        &self,
+        queue: &wgpu::Queue,
+        target: super::LineTarget,
+        data: &[f32],
+    ) -> Result<(), String> {
+        if data.len() != self.spec.render_texels() {
+            return Err("線画のサイズが不正です".to_owned());
+        }
+        self.write_texture(
+            queue,
+            &self.line_textures[target.index()],
+            0,
+            R32,
+            bytemuck::cast_slice(data),
+        );
+        Ok(())
+    }
+
     /// [`WorkTextures`] をキャンバスへ書き戻す(M7 読込)。全テクスチャを parity 0 側へ書き、
     /// `current = 0` に正規化する。レイヤー構成 / パレットは呼び出し側(app)が別途復元する。
     pub fn import_state(&mut self, queue: &wgpu::Queue, work: &WorkTextures) -> Result<(), String> {
@@ -182,21 +248,7 @@ impl GpuCanvas {
             ));
         }
         let texels = self.spec.texels();
-        // 湿レイヤー(rgba32float)を parity 0 へ
-        for kind in 0..TEX_KINDS {
-            if work.wet[kind].len() != texels * 4 {
-                return Err("作品データの湿レイヤーのサイズが不正です".to_owned());
-            }
-            self.write_texture(
-                queue,
-                &self.textures[kind][0],
-                0,
-                RGBA32,
-                bytemuck::cast_slice(&work.wet[kind]),
-            );
-        }
-        self.current = 0;
-        self.mark_tiles_dirty(queue);
+        self.import_wet(queue, &work.wet)?;
 
         // 乾燥レイヤー: slot 昇順に書き戻す(export と同順)
         for (slot, data) in work.dried.iter().enumerate() {

@@ -10,14 +10,16 @@
 //! 読み戻した中身を表示と次の操作の起点に使う。
 //!
 //! 中身を変えるのはツールバーのスウォッチとスポイト:
-//! - 色: 押した瞬間に洗ってその色を1回分(Shift なら洗わずに足す)、押している間も少しずつ足す(濃くなる)
+//! - 色: 押した瞬間にその色を1回分足す(筆の中で混ざる。Shift なら顔料を捨ててから取る持ち替え)、押している間も少しずつ足す(濃くなる)。
+//!   水は変えない(水の量は水と拭うで決める)。水が TAKE_MIN_WATER より少なければそこまでは入れる
 //! - 水: 押した瞬間に顔料を半分、押している間も水と入れ替わって抜けていく(薄くなる・洗える)
 //! - 拭う: 押した瞬間に水を半分、押している間も水だけ抜けていく(顔料は残るので濃く、紙を濡らす量が減る)
 //! - 洗う: 水も顔料も 0(空の筆。紙に何も置かず、濡れた所では色水を吸う)。続けて水に浸せば水だけの筆になる
-//! - スポイト: 洗ってから、拾った点の湿レイヤーの顔料構成の比で合計1回分を取る([`BrushLoad::take_mix`])
+//! - スポイト: 顔料を捨ててから、拾った点の湿レイヤーの顔料構成の比で合計1回分を取る([`BrushLoad::take_mix`])。
+//!   水は拾った所の紙の濡れ具合まで増やす([`BrushLoad::fill_water_to`])
 //!
 //! 筆は穂先(紙と受け渡す。小さい)と腹(穂先へ水を送る。大きい)の2室。乾いた紙に描くと穂先から出て、
-//! 腹が補充するので全体が減っていく(腹 `brush_hold` px で半分)。出るときは穂先の濃さのまま出るので濃さは
+//! 腹が補充するので全体が減っていく(半径 16 の筆なら腹 `brush_hold` px で半分。太い筆ほど長い: `SimParams::brush_length`)。出るときは穂先の濃さのまま出るので濃さは
 //! 変わらない。紙のほうが濡れている所では穂先が水と浮いている色を吸うので、乾きかけの筆で濡れた色を
 //! なでると穂先がその色で満ち、その色を運んで置ける。
 
@@ -29,6 +31,8 @@ use serde::{Deserialize, Serialize};
 pub const TAKE_DOSE: f32 = 1.0;
 /// 色スウォッチを押し続けている間に足す顔料(1秒あたり)
 pub const TAKE_RATE: f32 = 1.0;
+/// 色を取ったときに入れる水の下限(拭い切った筆と同じ量)。水 0 の筆は乾いた紙に色を出せないので、空の筆に色を取ってもここまでは入れる
+pub const TAKE_MIN_WATER: f32 = WIPE_MIN_WATER;
 /// 筆が含める顔料の上限(標準の4回分)
 pub const PIGMENT_MAX: f32 = 4.0;
 /// 水スウォッチを押した瞬間に残る顔料の割合
@@ -73,8 +77,17 @@ impl Chamber {
     }
 
     fn take_pigment(&mut self, channel: u32, amount: f32) {
-        self.pigment[channel.min(3) as usize] += amount.max(0.0);
-        self.water = 1.0;
+        let mut add = [0.0; 4];
+        add[channel.min(3) as usize] = amount.max(0.0);
+        self.add_pigment(add);
+    }
+
+    /// 顔料を足す。水は変えず、TAKE_MIN_WATER より少なければそこまで入れる。合計は PIGMENT_MAX で頭打ち(比率を保って縮める)
+    fn add_pigment(&mut self, add: [f32; 4]) {
+        for (p, a) in self.pigment.iter_mut().zip(add) {
+            *p += a;
+        }
+        self.water = self.water.max(TAKE_MIN_WATER);
         let total = self.pigment_total();
         if total > PIGMENT_MAX {
             let k = PIGMENT_MAX / total;
@@ -150,9 +163,9 @@ impl BrushLoad {
         }
     }
 
-    /// 空の筆に色を1回分取った状態(スロット ch の標準の濃さ)
+    /// 水満タンの筆に色を1回分取った状態(スロット ch の標準の濃さ)
     pub fn standard(channel: u32) -> Self {
-        let mut load = Self::empty();
+        let mut load = Self::water_only();
         load.take_pigment(channel, TAKE_DOSE);
         load
     }
@@ -186,7 +199,7 @@ impl BrushLoad {
         *self = Self::from_chambers(tip, belly);
     }
 
-    /// 色を取る: 顔料を amount 足し、水を満たす(絵具皿の色は水に溶けている)。
+    /// 色を取る: 顔料を amount 足す。水は変えない(TAKE_MIN_WATER より少なければそこまで入れる)。
     /// 合計は PIGMENT_MAX で頭打ち(比率を保って縮める)
     pub fn take_pigment(&mut self, channel: u32, amount: f32) {
         self.each(|c| c.take_pigment(channel, amount));
@@ -200,19 +213,19 @@ impl BrushLoad {
             return;
         }
         let total = amount.max(0.0);
-        self.each(|c| {
-            for (p, r) in c.pigment.iter_mut().zip(ratio) {
-                *p += total * r.max(0.0) / sum;
-            }
-            c.water = 1.0;
-            let t = c.pigment_total();
-            if t > PIGMENT_MAX {
-                let k = PIGMENT_MAX / t;
-                for p in &mut c.pigment {
-                    *p *= k;
-                }
-            }
-        });
+        let add = ratio.map(|r| total * r.max(0.0) / sum);
+        self.each(|c| c.add_pigment(add));
+    }
+
+    /// 水を level(0〜1)まで増やす。すでに多ければそのまま
+    pub fn fill_water_to(&mut self, level: f32) {
+        let level = level.clamp(0.0, 1.0);
+        self.each(|c| c.water = c.water.max(level));
+    }
+
+    /// 顔料だけを捨てる(水は残す)。色を持ち替えるときに使う
+    pub fn clear_pigment(&mut self) {
+        self.each(|c| c.pigment = [0.0; 4]);
     }
 
     /// 水に浸す: 水を満たし、顔料を keep の割合だけ残す。しきい値以下は 0 に切る
@@ -282,6 +295,12 @@ impl From<BrushState> for BrushLoad {
     }
 }
 
+/// 受け渡しの塊を切る、穂先の残りの予測の下限。予測がこれを下回る splat から新しい塊にする
+pub const CHUNK_MIN_SCALE: f32 = 0.9;
+
+/// 1フレームの受け渡しの塊の数の上限。使い切ったら残りの splat は最後の塊に入れる(予測はそのまま減っていく)
+pub const MAX_BRUSH_CHUNKS: u32 = 16;
+
 /// 1フレーム分の、GPU の筆の中身への指示。
 /// set はフレーム頭で中身を置き換える。scale は splat ごとの穂先の残りの予測を前から掛けていく途中の値。
 /// dt は brush.wgsl が腹から穂先へ補充する時間(前回の brush パスからの経過。[`BrushClock`])
@@ -289,8 +308,10 @@ impl From<BrushState> for BrushLoad {
 pub struct BrushFrame {
     /// 中身をこれに置き換える(再生のストローク開始)
     pub set: Option<BrushLoad>,
-    /// このフレームでここまでに置いた splat で、穂先が最も減った場合に残る割合
+    /// いまの受け渡しの塊でここまでに置いた splat で、穂先が最も減った場合に残る割合
     pub scale: f32,
+    /// このフレームの受け渡しの塊の数(splat を1つも置いていなければ 0)
+    pub chunks: u32,
     /// 腹から穂先へ補充する時間(秒)
     pub dt: f32,
 }
@@ -300,6 +321,7 @@ impl Default for BrushFrame {
         Self {
             set: None,
             scale: 1.0,
+            chunks: 0,
             dt: 0.0,
         }
     }
@@ -315,11 +337,20 @@ impl BrushFrame {
         };
     }
 
-    /// 塗る筆の splat 列に「置く時点で穂先に残っている割合」の予測を載せる。予測は乾いた紙に置き、
-    /// 腹からの補充も無い場合(= 穂先が最も減る場合)なので、フレームの中で穂先に残っている以上を出すことはない。
-    /// 実際の中身はフレームの最後に GPU が受け渡しの集計と補充から確定する
+    /// 塗る筆の splat 列に「置く時点で穂先に残っている割合」の予測を載せ、受け渡しの塊に切る。
+    /// 予測は乾いた紙に置き、腹からの補充も無い場合(= 穂先が最も減る場合)なので、塊の中で穂先に
+    /// 残っている以上を出すことはない。予測が [`CHUNK_MIN_SCALE`] を下回る splat から新しい塊にして
+    /// (`chunk` = 1)予測を 1 に戻す。GPU は塊ごとに受け渡しを集計して穂先を確定させてから次の塊を置くので、
+    /// 速く・太く描いて1フレームの splat が多いときも、フレームの後ろの splat だけ水が細ることはない
     pub fn drag(&mut self, splats: &mut [Splat], params: &SimParams) {
         for s in splats {
+            if self.chunks == 0 {
+                self.chunks = 1;
+            } else if self.scale < CHUNK_MIN_SCALE && self.chunks < MAX_BRUSH_CHUNKS {
+                self.chunks += 1;
+                self.scale = 1.0;
+                s.chunk = 1.0;
+            }
             s.scale = self.scale;
             self.scale *= 1.0 - params.brush_release_max(s.pressure);
         }
@@ -383,7 +414,7 @@ mod tests {
     /// 配合比で合計1回分を取る(比の合計は問わない)
     #[test]
     fn take_mix_splits_one_dose_by_ratio() {
-        let mut load = BrushLoad::empty();
+        let mut load = BrushLoad::water_only();
         load.take_mix([0.0, 0.3, 0.0, 0.1], TAKE_DOSE);
         assert_eq!(load.water, 1.0);
         assert!((load.pigment[1] - 0.75).abs() < 1e-6);
@@ -394,6 +425,42 @@ mod tests {
         let before = load;
         load.take_mix([0.0; 4], TAKE_DOSE);
         assert_eq!(load, before);
+    }
+
+    /// 色を取っても水は変わらない。拭ってから持ち替えれば濃い色になり、空の筆でも下限までは水が入る
+    #[test]
+    fn take_keeps_water() {
+        let mut load = BrushLoad::standard(1);
+        load.wipe(WIPE_KEEP);
+        load.clear_pigment();
+        load.take_pigment(2, TAKE_DOSE);
+        assert_eq!(load.water, 0.5);
+        assert_eq!(load.pigment, [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(load.concentration(), 2.0);
+
+        let mut empty = BrushLoad::empty();
+        empty.take_pigment(0, TAKE_DOSE);
+        assert_eq!(empty.water, TAKE_MIN_WATER);
+
+        let mut picked = BrushLoad::empty();
+        picked.take_mix([1.0, 1.0, 0.0, 0.0], TAKE_DOSE);
+        assert_eq!(picked.water, TAKE_MIN_WATER);
+        assert_eq!(picked.pigment, [0.5, 0.5, 0.0, 0.0]);
+    }
+
+    /// 水を増やすだけで減らさない(スポイトが拾った所の濡れ具合に使う)
+    #[test]
+    fn fill_water_only_raises() {
+        let mut load = BrushLoad::standard(0);
+        load.wipe(WIPE_KEEP);
+        load.fill_water_to(0.8);
+        assert_eq!(load.water, 0.8);
+        assert_eq!(load.tip().water, 0.8);
+        load.fill_water_to(0.3);
+        assert_eq!(load.water, 0.8);
+        load.fill_water_to(2.0);
+        assert_eq!(load.water, 1.0);
+        assert_eq!(load.pigment, [1.0, 0.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -453,12 +520,15 @@ mod tests {
         let params = SimParams::default();
         let f = params.brush_release_max(1.0);
         assert!(f > 0.0 && f < 0.1, "1 splat の減り {f}");
-        let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); 3];
+        // 2 splat なら予測は CHUNK_MIN_SCALE を下回らず、1つの塊のまま
+        let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); 2];
         let mut frame = BrushFrame::default();
         frame.drag(&mut splats, &params);
         assert_eq!(splats[0].scale, 1.0);
         assert!((splats[1].scale - (1.0 - f)).abs() < 1e-6);
-        assert!((frame.scale - (1.0 - f).powi(3)).abs() < 1e-6);
+        assert!((frame.scale - (1.0 - f).powi(2)).abs() < 1e-6);
+        assert_eq!(frame.chunks, 1);
+        assert!(splats.iter().all(|s| s.chunk == 0.0));
     }
 
     /// 予測は減りの上限なので、乾いた紙を穂先の大きさ(brush_tip)の長さ塗ったときに半分以下になる
@@ -466,11 +536,53 @@ mod tests {
     fn prediction_is_upper_bound_of_tip() {
         let params = SimParams::default();
         let spacing = params.radius_at(1.0) * crate::sim::SPLAT_SPACING;
-        let n = (params.brush_tip / spacing) as usize;
-        let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); n];
+        let n = (params.brush_length(params.brush_tip) / spacing) as i32;
+        let left = (1.0 - params.brush_release_max(1.0)).powi(n);
+        assert!(left < 0.5, "予測 {left}");
+    }
+
+    /// 太い筆の予測は、穂先で塗れる長さが半径に比例して延びる分だけ1 splat あたりの減りが小さい
+    #[test]
+    fn thick_brush_releases_smaller_fraction() {
+        let thin = SimParams::default();
+        let thick = SimParams {
+            brush_radius: thin.brush_radius * 4.0,
+            ..thin
+        };
+        assert!((thick.brush_length(thick.brush_tip) - 4.0 * thin.brush_tip).abs() < 1e-3);
+        // 1 splat の減り ∝ r² / (長さ × r) なので、長さが r に比例すると太さによらない
+        let (a, b) = (thin.brush_release_max(1.0), thick.brush_release_max(1.0));
+        assert!((a - b).abs() < 1e-4, "細い {a} / 太い {b}");
+    }
+
+    /// 予測が CHUNK_MIN_SCALE を下回る splat から新しい塊になり、塊の頭で予測が 1 に戻る。
+    /// 塊の数は MAX_BRUSH_CHUNKS で頭打ちになり、その後は最後の塊の中で予測が減り続ける
+    #[test]
+    fn drag_splits_into_chunks() {
+        let params = SimParams {
+            brush_radius: 62.0,
+            brush_size_hold: 0.0,
+            ..SimParams::default()
+        };
+        let f = params.brush_release_max(1.0);
+        assert!(
+            1.0 - f < CHUNK_MIN_SCALE,
+            "塗れる長さが太さによらない太い筆は1 splat で塊を切る: {f}"
+        );
+        let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); 40];
         let mut frame = BrushFrame::default();
-        frame.drag(&mut splats, &params);
-        assert!(frame.scale < 0.5, "予測 {}", frame.scale);
+        frame.drag(&mut splats[..3], &params);
+        frame.drag(&mut splats[3..], &params);
+        let n = MAX_BRUSH_CHUNKS as usize;
+        assert_eq!(frame.chunks, MAX_BRUSH_CHUNKS);
+        for (i, s) in splats.iter().enumerate() {
+            let head = (1..n).contains(&i);
+            assert_eq!(s.chunk == 1.0, head, "{i}");
+            if i < n {
+                assert_eq!(s.scale, 1.0, "{i}");
+            }
+        }
+        assert!(splats[n].scale < 1.0 && splats[39].scale < splats[n].scale);
     }
 
     #[test]
@@ -516,7 +628,7 @@ mod tests {
         };
         let mut load = BrushLoad::from_chambers(dirty_tip, BrushLoad::standard(1).belly());
         load.take_pigment(1, 1.0);
-        assert_eq!(load.tip().water, 1.0);
+        assert_eq!(load.tip().water, 0.4);
         assert_eq!(load.tip().pigment, [0.3, 1.0, 0.0, 0.0]);
         assert_eq!(load.pigment, [0.0, 2.0, 0.0, 0.0]);
         load.wash();

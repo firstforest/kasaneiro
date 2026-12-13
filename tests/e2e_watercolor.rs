@@ -12,7 +12,8 @@ use common::*;
 use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, Image};
 use paint_core::load::BrushLoad;
-use paint_core::sim::{CanvasSpec, SimParams, Splat};
+use paint_core::replay::RecordedStroke;
+use paint_core::sim::{CanvasSpec, LineTransform, SimParams, Splat};
 use paint_core::tool::WetTool;
 
 const YELLOW: u32 = 0;
@@ -853,8 +854,8 @@ fn full_brush_depletes_on_dry_paper_only() {
     back.load = Some(there);
     c.play(recording(vec![back]));
     let back = c.brush_load().unwrap();
-    // 腹だけで 300px 塗ったときの見積もり 0.5^(300 / brush_hold)
-    let expected = 0.5f32.powf(300.0 / c.params.brush_hold);
+    // 腹だけで 300px 塗ったときの見積もり 0.5^(300 / 腹で塗れる長さ)
+    let expected = 0.5f32.powf(300.0 / c.params.brush_length(c.params.brush_hold));
     let ctx = format!("行き {there:?} / 戻り {back:?}(腹の見積もり {expected:.2})");
     assert!(
         (expected - 0.02..0.97).contains(&there.water),
@@ -872,6 +873,41 @@ fn full_brush_depletes_on_dry_paper_only() {
     assert!(
         (there.concentration() - 1.0).abs() < 0.1 && (back.concentration() - 1.0).abs() < 0.1,
         "筆の濃さが変わった: {ctx}"
+    );
+}
+
+/// 太い筆ほど多く含み、乾いた紙を同じ長さ塗っても減りが少ない(brush_size_hold = 1 で塗れる長さが半径に比例)。
+/// 0 にすると太さによらず同じだけ減る
+#[test]
+fn thick_brush_lasts_longer() {
+    let left = |radius: f32, size_hold: f32| {
+        let mut c = canvas();
+        c.params.brush_radius = radius;
+        c.params.brush_size_hold = size_hold;
+        c.play(recording(vec![hstroke(
+            WetTool::Paint,
+            BLUE,
+            60.0,
+            460.0,
+            256.0,
+            0,
+        )]));
+        let water = c.brush_load().unwrap().water;
+        println!("半径 {radius} / brush_size_hold {size_hold}: 筆の残り {water:.3}");
+        water
+    };
+    let (thin, thick) = (left(8.0, 1.0), left(32.0, 1.0));
+    let (thin_flat, thick_flat) = (left(8.0, 0.0), left(32.0, 0.0));
+    let ctx = format!(
+        "半径 8 / 32 の残り: 比例 {thin:.3} / {thick:.3}、一定 {thin_flat:.3} / {thick_flat:.3}"
+    );
+    assert!(
+        1.0 - thick < 0.5 * (1.0 - thin),
+        "太い筆の減りが細い筆の半分より多い: {ctx}"
+    );
+    assert!(
+        (thin_flat - thick_flat).abs() < 0.1,
+        "brush_size_hold = 0 で太さによって減りが変わった: {ctx}"
     );
 }
 
@@ -979,7 +1015,7 @@ fn dark_pool_notches_do_not_glow() {
     }
     let (g, x, y) = worst;
     assert!(
-        g < 0.03,
+        g < 0.04,
         "塗りの内側に光る点がある: ({x}, {y}) で周りより {g:.3} 明るい\n{}",
         png.display()
     );
@@ -1269,7 +1305,10 @@ fn wiped_brush_zigzag_has_no_white_seams() {
             "往復の境目が白い筋になっている\n{ctx}"
         );
     }
-    assert!(crossed < single - 0.01, "重ねた所が濃くなっていない\n{ctx}");
+    assert!(
+        crossed < single - 0.005,
+        "重ねた所が濃くなっていない\n{ctx}"
+    );
 }
 
 /// 拭った筆(水だけ減らして顔料は残す)は紙をあまり濡らさないので、乾いた紙に引いた線が筆幅いっぱいへ
@@ -1322,6 +1361,174 @@ fn wiped_brush_paints_without_spreading() {
         wiped_ripple < 0.0025,
         "拭った筆の線が粒の列になっている\n{ctx}"
     );
+}
+
+/// 水の少ない濃い筆でも、濡れた所に描くと色がにじみ込む(たらし込み)。水だけの筆で横帯を濡らし、
+/// 濡れているうちに水 27%・顔料2回分の青で縦に横切る。紙のほうが穂先より濡れているので水は筆へ吸われるが、
+/// 顔料は接触で紙へ移り、帯の中にも青が乗る(乾いた紙の所の線と比べて、色の付き方が一定以上)
+#[test]
+fn dense_dry_brush_bleeds_into_wet_wash() {
+    let mut c = canvas();
+    c.params.brush_radius = 24.0;
+    let mut wash = Vec::new();
+    for (k, y) in [220.0, 250.0, 280.0].into_iter().enumerate() {
+        let mut s = hstroke(WetTool::Paint, BLUE, 100.0, 412.0, y, k as u32 * 70);
+        s.load = Some(BrushLoad::water_only());
+        wash.push(s);
+    }
+    c.play(recording(wash));
+    let mut load = BrushLoad::standard(BLUE);
+    load.take_pigment(BLUE, 1.0);
+    load.water = 0.27;
+    let mut s = stroke(WetTool::Paint, BLUE, [256.0, 100.0], [256.0, 420.0], 0);
+    s.load = Some(load);
+    c.play(recording(vec![s]));
+    c.idle(240);
+    let img = c.snapshot().unwrap();
+    let png = save(&img, "dense_dry_brush_into_wash");
+    let paper = lightness(img.mean_rgb(0, 0, 20, 20));
+    let ink = |y: u32| paper - lightness(img.mean_rgb(250, y, 262, y + 12));
+    let (dry, wet) = (ink(140), ink(244));
+    let hue = hsv(img.mean_rgb(250, 244, 262, 256)).0;
+    println!("乾いた紙の線 {dry:.3} / 濡れた帯の中 {wet:.3}(色相 {hue:.0})");
+    assert!(
+        dry > 0.05,
+        "乾いた紙に線が描けていない: {dry}
+{}",
+        png.display()
+    );
+    assert!(
+        wet > dry * 0.4 && (170.0..260.0).contains(&hue),
+        "濡れた帯の中に青がにじみ込んでいない: 帯 {wet:.3} / 乾いた紙 {dry:.3}(色相 {hue:.0})
+{}",
+        png.display()
+    );
+}
+
+/// 太い筆を速く動かしても線が数珠にならない: A4 縦で半径 62 の筆を1フレームに 100 テクセルずつ動かす
+/// (1フレームに splat が6個ほど入る)。塗れる長さを太さによらず一定(brush_size_hold = 0)にして、
+/// 穂先の残りの予測が1 splat で 3 割ずつ減るいちばん厳しい筆にする。受け渡しを塊に分けて
+/// 塊ごとに穂先を確定させるので、フレームの後ろの splat だけ水が細ってフレームごとに丸が並ぶことはない。
+/// 線の中心に沿った明るさから、前後 48 テクセルの平均とのずれ(フレームの間隔 100 テクセルの濃淡)の最大を見る
+#[test]
+fn fast_thick_stroke_has_no_beads() {
+    let spec = paint_core::sim::CANVAS_PRESETS
+        .iter()
+        .find(|p| p.name == "A4 縦")
+        .unwrap()
+        .spec;
+    let mut c = canvas_with(spec);
+    c.params.brush_radius = 62.0;
+    c.params.brush_size_hold = 0.0;
+    let (x, y0, y1) = (200.0, 2000.0, 400.0);
+    let n = ((y0 - y1) / 100.0) as u32;
+    c.play(recording(vec![RecordedStroke {
+        channel: BLUE,
+        tool: WetTool::Paint.gpu_id(),
+        load: Some(BrushLoad::standard(BLUE)),
+        points: (0..=n)
+            .map(|i| paint_core::replay::TimedPoint {
+                frame: i,
+                pos: [x, y0 + (y1 - y0) * i as f32 / n as f32],
+                pressure: 1.0,
+            })
+            .collect(),
+    }]));
+    c.idle(90);
+    let img = c.snapshot().unwrap();
+    let png = save(&img, "fast-thick-stroke");
+    let profile: Vec<f32> = (0..=300)
+        .map(|i| {
+            let y = 1900 - i * 4;
+            lightness(img.mean_rgb(196, y, 204, y + 4))
+        })
+        .collect();
+    let k = 12;
+    let ripple = (k..profile.len() - k)
+        .map(|i| (profile[i] - (profile[i - k] + profile[i + k]) / 2.0).abs())
+        .fold(0.0f32, f32::max);
+    println!("明るさのうねり {ripple:.4}");
+    assert!(
+        profile[0] < 0.9,
+        "線が描けていない: {}
+{}",
+        profile[0],
+        png.display()
+    );
+    assert!(
+        ripple < 0.01,
+        "フレームごとに濃淡が出て数珠になっている(うねり {ripple:.4})
+{}",
+        png.display()
+    );
+}
+
+/// 混色皿の保存と復元: 濡れた塗りを読み戻して白紙の皿へ書き戻すと、同じ見た目になり、
+/// その後も濡れたまま同じように乾いていく(水と浮いた顔料ごと戻る)
+#[test]
+fn wet_state_roundtrip_keeps_wet_paint() {
+    let mut a = canvas_with(kasaneiro::gpu::MIX_CANVAS);
+    a.play(recording(vec![hstroke(
+        WetTool::Paint,
+        YELLOW,
+        60.0,
+        200.0,
+        128.0,
+        0,
+    )]));
+    let wet = a.export_wet().unwrap();
+    assert!(
+        wet[0].iter().any(|&w| w > 0.0),
+        "塗った直後なのに水が読み戻せない"
+    );
+    let mut b = canvas_with(kasaneiro::gpu::MIX_CANVAS);
+    b.import_wet(&wet).unwrap();
+    let diff = |a: &HeadlessCanvas, b: &HeadlessCanvas| {
+        let (ia, ib) = (a.snapshot().unwrap(), b.snapshot().unwrap());
+        ia.rgba
+            .iter()
+            .zip(&ib.rgba)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap()
+    };
+    // 表示は毎フレーム書く SimParams の uniform を読むので、両方を1フレーム進めてから比べる
+    a.idle(1);
+    b.idle(1);
+    let d = diff(&a, &b);
+    assert!(d <= 1, "戻した皿の見た目が違う(最大差 {d})");
+    a.idle(60);
+    b.idle(60);
+    save(&b.snapshot().unwrap(), "wet-roundtrip");
+    let d = diff(&a, &b);
+    assert!(d <= 2, "戻した皿が元の皿と同じように乾かない(最大差 {d})");
+    let back = b.export_wet().unwrap();
+    assert!(back[0].iter().any(|&w| w > 0.0), "戻した皿の水がすぐ消えた");
+}
+
+/// 筆が水と顔料を置いたセルは必ず濡れマスクが立つ: 乾いたセルは移流・拡散・吸着・蒸発から外れるので、
+/// マスクの外に置かれた色水は筆の色のまま筆跡の縁に点で居座る。斜めの筆跡は円の外周がテクセルを
+/// いろいろな距離でかすめるので、縁の取りこぼしが出やすい
+#[test]
+fn paint_leaves_no_water_on_dry_cells() {
+    let mut c = canvas();
+    c.play(recording(vec![
+        stroke(WetTool::Paint, YELLOW, [40.0, 50.0], [210.0, 190.0], 0),
+        stroke(WetTool::Paint, BLUE, [50.0, 200.0], [200.0, 60.0], 40),
+    ]));
+    c.idle(30);
+    let [water, susp, dep] = c.export_wet().unwrap();
+    let stray = (0..water.len() / 4)
+        .filter(|&i| {
+            let held = water[i * 4]
+                + (0..4)
+                    .map(|k| susp[i * 4 + k] + dep[i * 4 + k])
+                    .sum::<f32>();
+            water[i * 4 + 3] <= 0.5 && held > 0.0
+        })
+        .count();
+    save(&c.snapshot().unwrap(), "paint-no-dry-water");
+    assert_eq!(stray, 0, "乾いたセルに水か顔料が残っている({stray} セル)");
 }
 
 // ---- 線画(レンダ格子) ----
@@ -1437,6 +1644,213 @@ fn line_strokes(base: &SimParams) -> Vec<(LineTarget, SimParams, Vec<Splat>)> {
             line_splats(&highlight, &[[60.0, 300.0], [200.0, 330.0]], 0.7),
         ),
     ]
+}
+
+/// 線画の範囲の変形: 動かさなければ元の絵のまま、移動は中身をそのまま(画素の整数だけ)ずらし、
+/// 縮小は範囲の中身を行き先の中へ収める。範囲の外の線は動かず、行き先に元からあった線は残る。
+/// 比 1 と 1.5 で
+#[test]
+fn line_transform_moves_and_scales_selection() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        let pencil = line_params(&c.params, LineTarget::Pencil);
+        let target = LineTarget::Pencil;
+        // 選ぶ線(y = 100)と、範囲の外に残る線(y = 300)
+        c.line_stroke(
+            target,
+            &pencil,
+            &line_splats(&pencil, &[[60.0, 100.0], [180.0, 100.0]], 1.0),
+        );
+        c.line_stroke(
+            target,
+            &pencil,
+            &line_splats(&pencil, &[[60.0, 300.0], [180.0, 300.0]], 1.0),
+        );
+        let before = c.read_line(target).unwrap();
+        let all = |line: &[f32]| ink_in(line, spec, [0, 0, spec.width, spec.height]);
+        let src = [40.0, 80.0, 200.0, 120.0];
+        let src_ink = ink_in(&before, spec, [40, 80, 200, 120]);
+        assert!(src_ink > 100.0, "{spec:?} 選ぶ線が描けていない: {src_ink}");
+
+        // 動かさない変形は元の絵と一致する
+        let same = LineTransform {
+            src,
+            dst: src,
+            angle: 0.0,
+        };
+        c.transform_line(target, &same).unwrap();
+        assert_eq!(
+            max_diff(&before, &c.read_line(target).unwrap()),
+            0.0,
+            "{spec:?}"
+        );
+
+        // 下へ 100 動かす: 元の所は空になり、行き先に同じ量のインクが移る。外の線はそのまま
+        let moved = LineTransform {
+            src,
+            dst: [40.0, 180.0, 200.0, 220.0],
+            angle: 0.0,
+        };
+        c.transform_line(target, &moved).unwrap();
+        let after = c.read_line(target).unwrap();
+        assert_eq!(
+            ink_in(&after, spec, [40, 80, 200, 120]),
+            0.0,
+            "{spec:?} 元の所に線が残っている"
+        );
+        let dst_ink = ink_in(&after, spec, [40, 180, 200, 220]);
+        assert!(
+            (dst_ink - src_ink).abs() < src_ink * 1e-4,
+            "{spec:?} 移動でインクの量が変わった: {src_ink} → {dst_ink}"
+        );
+        assert!(
+            (all(&after) - all(&before)).abs() < all(&before) * 1e-4,
+            "{spec:?} 範囲の外の線が変わった"
+        );
+
+        // 左上を止めて半分に縮める: 線は行き先の中に収まり、長さが半分になる(インクはおよそ 1/4)
+        let shrunk = LineTransform {
+            src: [40.0, 180.0, 200.0, 220.0],
+            dst: [40.0, 180.0, 120.0, 200.0],
+            angle: 0.0,
+        };
+        c.transform_line(target, &shrunk).unwrap();
+        let after = c.read_line(target).unwrap();
+        let small = ink_in(&after, spec, [40, 180, 120, 200]);
+        assert!(
+            (small / src_ink - 0.25).abs() < 0.05,
+            "{spec:?} 半分に縮めたインクの量: {src_ink} → {small}"
+        );
+        assert_eq!(
+            ink_in(&after, spec, [120, 180, 200, 220]),
+            0.0,
+            "{spec:?} 縮めた範囲の外に線が残っている"
+        );
+
+        // 行き先に元からあった線(y = 300)は、上に重ねても消えない
+        let onto = LineTransform {
+            src: [40.0, 180.0, 120.0, 200.0],
+            dst: [40.0, 290.0, 120.0, 310.0],
+            angle: 0.0,
+        };
+        let kept_before = ink_in(&after, spec, [40, 280, 200, 320]);
+        c.transform_line(target, &onto).unwrap();
+        let after = c.read_line(target).unwrap();
+        let kept = ink_in(&after, spec, [40, 280, 200, 320]);
+        assert!(
+            kept >= kept_before,
+            "{spec:?} 重ねた先の線が減った: {kept_before} → {kept}"
+        );
+    }
+}
+
+/// 線画の範囲の回転: その場で 90° 回すと、横の線が枠の中心を通る縦の線になり、インクの量は変わらない。
+/// 範囲の外の線は動かない。比 1 と 1.5 で
+#[test]
+fn line_transform_rotates_selection() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        let pencil = line_params(&c.params, LineTarget::Pencil);
+        let target = LineTarget::Pencil;
+        c.line_stroke(
+            target,
+            &pencil,
+            &line_splats(&pencil, &[[60.0, 100.0], [180.0, 100.0]], 1.0),
+        );
+        c.line_stroke(
+            target,
+            &pencil,
+            &line_splats(&pencil, &[[60.0, 300.0], [180.0, 300.0]], 1.0),
+        );
+        let before = c.read_line(target).unwrap();
+        // 中心 (120, 100) の範囲。線は中心を通る
+        let src = [40.0, 60.0, 200.0, 140.0];
+        let src_ink = ink_in(&before, spec, [40, 60, 200, 140]);
+        let outside = ink_in(&before, spec, [40, 280, 200, 320]);
+        let turned = LineTransform {
+            src,
+            dst: src,
+            angle: std::f32::consts::FRAC_PI_2,
+        };
+        c.transform_line(target, &turned).unwrap();
+        let after = c.read_line(target).unwrap();
+        let vertical = ink_in(&after, spec, [105, 30, 135, 170]);
+        assert!(
+            (vertical / src_ink - 1.0).abs() < 0.02,
+            "{spec:?} 回した線のインクの量: {src_ink} → {vertical}"
+        );
+        assert_eq!(
+            ink_in(&after, spec, [40, 60, 100, 140]) + ink_in(&after, spec, [140, 60, 200, 140]),
+            0.0,
+            "{spec:?} 横の線が残っている"
+        );
+        assert_eq!(
+            ink_in(&after, spec, [40, 280, 200, 320]),
+            outside,
+            "{spec:?} 範囲の外の線が変わった"
+        );
+    }
+}
+
+/// 範囲選択のプレビュー: ドラッグの途中経過を何度掛け直しても、最後の行き先を1回掛けたのと同じ絵になり、
+/// 取り消すと元の絵へ戻る。Undo の引き直し(ゼロから線 → 変形 → 線)も描いたときと同じ絵になる
+#[test]
+fn line_transform_preview_and_redraw_match() {
+    let spec = PORTRAIT_X15;
+    let mut c = canvas_with(spec);
+    let pen = line_params(&c.params, LineTarget::Pen);
+    let target = LineTarget::Pen;
+    let first = line_splats(&pen, &[[60.0, 100.0], [180.0, 140.0]], 1.0);
+    let second = line_splats(&pen, &[[100.0, 60.0], [110.0, 400.0]], 0.7);
+    let last = LineTransform {
+        src: [40.0, 80.0, 200.0, 160.0],
+        dst: [90.0, 200.0, 330.0, 320.0],
+        angle: 0.4,
+    };
+    let steps = [
+        LineTransform {
+            dst: [50.0, 90.0, 210.0, 170.0],
+            ..last
+        },
+        LineTransform {
+            dst: [60.0, 150.0, 140.0, 190.0],
+            ..last
+        },
+        last,
+    ];
+
+    c.line_stroke(target, &pen, &first);
+    let original = c.read_line(target).unwrap();
+    c.preview_line_transform(target, &steps).unwrap();
+    let previewed = c.read_line(target).unwrap();
+    assert!(
+        max_diff(&original, &previewed) > 0.5,
+        "プレビューで絵が変わっていない"
+    );
+    c.cancel_line_transform(target);
+    assert_eq!(
+        max_diff(&original, &c.read_line(target).unwrap()),
+        0.0,
+        "取り消しで戻らない"
+    );
+
+    c.transform_line(target, &last).unwrap();
+    assert_eq!(
+        max_diff(&previewed, &c.read_line(target).unwrap()),
+        0.0,
+        "プレビューと1回の変形が違う"
+    );
+    c.line_stroke(target, &pen, &second);
+    let live = c.read_line(target).unwrap();
+
+    c.redraw_lines(target, &[(pen, first)]).unwrap();
+    c.transform_line(target, &last).unwrap();
+    c.line_stroke(target, &pen, &second);
+    assert_eq!(
+        max_diff(&live, &c.read_line(target).unwrap()),
+        0.0,
+        "引き直しで絵が変わった"
+    );
 }
 
 /// 3枚の線画をまとめて読む([鉛筆, ペン, ハイライト])

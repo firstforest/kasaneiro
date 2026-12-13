@@ -1,7 +1,7 @@
 //! 中央のキャンバス描画(ポインタ入力の取り込み・記録再生の合流・シミュステップ数の決定)と
 //! シェーダーエラーのオーバーレイ。
 
-use crate::app::PaintApp;
+use crate::app::{PaintApp, Surface};
 use crate::gpu::CanvasCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
 use eframe::egui;
@@ -17,6 +17,10 @@ impl PaintApp {
         let fit = (available / canvas).min_elem();
         let size = canvas * fit.max(64.0 / canvas.min_elem());
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::drag());
+        // 範囲選択: 別のツール・レイヤーへ移っていたら確定して外す。Enter / Esc は確定 / 取り消し
+        self.sync_line_select();
+        self.line_select_keys(ui.ctx());
+        let select_target = self.select_target();
         // 支援技術向けの名前(e2e テストもこの名前でキャンバスの位置を引く)
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "キャンバス"));
@@ -61,8 +65,8 @@ impl PaintApp {
         });
         let over_canvas = hover.is_some_and(|p| rect.contains(p));
         if over_canvas && shift && wheel_notch != 0.0 {
-            // Shift+ホイール: 1ノッチ 15°(上=反時計回り / 下=時計回り)
-            self.rotate_view(wheel_notch.signum() * crate::app::VIEW_ROTATE_STEP);
+            // Shift+ホイール: 1ノッチ 15°(上=時計回り / 下=反時計回り)
+            self.rotate_view(-wheel_notch.signum() * crate::app::VIEW_ROTATE_STEP);
         } else if over_canvas
             && scroll_y != 0.0
             && let Some(cursor) = hover
@@ -90,7 +94,7 @@ impl PaintApp {
         // 横ドラッグ量(画面px)を現ツール半径(テクセル)へ加算する。画面px = テクセル×scale なので
         // px/scale 加算にすると「リングの縁がカーソルにぴたり追従」= 拡大率やキャンバスの寸法に依らず
         // 一定の手応えになる。このジェスチャ中は描画を抑止し、リングと数値でサイズを見せる
-        let resizing = ctrl && alt && primary_down && over_canvas;
+        let resizing = ctrl && alt && primary_down && over_canvas && select_target.is_none();
         if resizing && ptr_delta.x != 0.0 {
             let scale = rect.width() / self.canvas.width as f32 * self.view_zoom;
             self.adjust_active_radius(ptr_delta.x / scale.max(1e-3));
@@ -128,7 +132,7 @@ impl PaintApp {
                 && rect.contains(pos)
             {
                 self.palette_ui.eyedropper = None;
-                self.pick(target, pos, rect);
+                self.pick(target, Surface::Canvas, pos, rect);
             }
         } else if self.drawing_locked() {
             // 乾燥レイヤー選択中は描画不可(焼き込みは一方通行)。クリックされたら案内を出す
@@ -142,15 +146,18 @@ impl PaintApp {
         } else if !panning && !resizing {
             // M6: パン中(中ボタンドラッグ)は描画イベントを流さない(ビュー操作専念)。
             // F18: Ctrl+Alt+ドラッグでの半径調整中も同様に描かない
-            self.apply_pointer_events(&events, rect, &mut splats);
-            // 塗る筆を置いたまま動かないフレームでも、筆と紙の受け渡しを続ける(色水が流れ出続ける)
-            self.hold_still(&mut splats);
+            match select_target {
+                // 範囲選択ツールは描かず、選択と変形だけを行う
+                Some(target) => self.line_select_input(target, &events, rect, shift),
+                None => {
+                    self.apply_pointer_events(&events, rect, &mut splats);
+                    // 塗る筆を置いたまま動かないフレームでも、筆と紙の受け渡しを続ける(色水が流れ出続ける)
+                    self.hold_still(&mut splats);
+                }
+            }
         }
 
-        // 時間は固定刻み(1/60 秒)で数える。リフレッシュレートに依らず同じ実時間で同じだけ乾き、
-        // 記録再生も刻み単位なので別のモニタで再生しても同じテンポになる
-        let dt = ui.input(|i| i.stable_dt);
-        let ticks = self.sim_clock.advance(dt);
+        let ticks = self.frame_ticks;
 
         // H5: 記録は刻み基準(ストローク間の待ちも再現される)
         if let Some(recorder) = &mut self.replay_ui.recorder {
@@ -180,7 +187,6 @@ impl PaintApp {
 
         // 腹から穂先へ補充する時間: brush パスが走る(塗るツールで流体へ splat を流す)フレームで
         // 前回からの経過をまとめて渡す
-        self.brush_clock.tick(ticks);
         if self.params.tool == WetTool::Paint.gpu_id()
             && self.line_target().is_none()
             && !splats.is_empty()
@@ -188,16 +194,7 @@ impl PaintApp {
             self.brush_frame.dt = self.brush_clock.take();
         }
 
-        // H6: 一時停止中は 0 ステップ(1ステップボタンが押されていれば 1)
-        let sim_steps = if self.paused {
-            if std::mem::take(&mut self.step_once) {
-                1
-            } else {
-                0
-            }
-        } else {
-            ticks * self.steps_per_tick
-        };
+        let sim_steps = self.frame_sim_steps;
 
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
@@ -217,12 +214,24 @@ impl PaintApp {
             egui::StrokeKind::Outside,
         );
 
+        // 範囲選択の枠とハンドル、確定・取り消しのボタン、つかめる所に応じたカーソル
+        self.draw_line_select(ui, rect);
+        self.line_select_bar(ui, rect);
+        if select_target.is_some()
+            && over_canvas
+            && !panning
+            && let Some(pos) = hover
+        {
+            ui.ctx().set_cursor_icon(self.line_select_cursor(pos, rect));
+        }
+
         // F18: ブラシサイズのカーソルリング。カーソル位置に実際の描画半径の輪郭を重ね、
         // 「今どのくらいの太さで描くか」を描く前・描いてる最中に見えるようにする。
         // 半径はテクセル単位(active_base_radius)なので画面 px へ = ×(枠の幅/キャンバス幅)×zoom。
         // 明暗どちらの下地でも見えるよう黒→白の二重リングにする。パン中・スポイト待機・
-        // 乾燥レイヤー(描画不可)では出さない
+        // 乾燥レイヤー(描画不可)・範囲選択(描かない)では出さない
         let show_cursor = over_canvas
+            && select_target.is_none()
             && (resizing
                 || (!panning && self.palette_ui.eyedropper.is_none() && !self.drawing_locked()));
         if show_cursor && let Some(pos) = hover {
@@ -250,6 +259,24 @@ impl PaintApp {
                     );
                 }
             }
+        }
+
+        // 早送り中(F を押している間)は枠の左上に札を出す。時間が速まっていることを描きながら見失わないように
+        if self.fast_forward {
+            let text = format!("⏩ 早送り ×{}", paint_core::clock::FAST_FORWARD_SPEED);
+            let painter = ui.painter();
+            let galley = painter.layout_no_wrap(
+                text,
+                egui::FontId::proportional(15.0),
+                egui::Color32::WHITE,
+            );
+            let pad = egui::vec2(8.0, 4.0);
+            let badge = egui::Rect::from_min_size(
+                rect.left_top() + egui::vec2(8.0, 8.0),
+                galley.size() + pad * 2.0,
+            );
+            painter.rect_filled(badge, 4.0, egui::Color32::from_black_alpha(170));
+            painter.galley(badge.min + pad, galley, egui::Color32::WHITE);
         }
 
         // F15: 初回ガイド。まだ一度も描いていない間だけ、空キャンバス中央に淡いヒントを出す。

@@ -3,19 +3,21 @@
 //!
 //! 各パネルの描画は [`ui`] 配下のサブモジュールに `impl PaintApp` として分割してある:
 //! - [`ui::tools`] 相当 — 乾燥ボタン・元に戻す・水ブラシ・右パネルの色まわり(`dry_controls` / `undo_controls` / `brush_panel` / `wet_palette_panel`)
-//! - レイヤー(`layer_panel` / `layers_panel`)・調整(`tuning_panel`)
+//! - レイヤー(`layer_stack_panel`)・調整(`tuning_panel`)
 //! - プリセット/記録再生/シェーダー状態(`preset_panel` / `replay_panel` / `shader_status`)
 //! - キャンバスとエラーオーバーレイ(`canvas_ui` / `error_overlay`)
 
 mod linehist;
+mod lineselect;
 mod ui;
 
 use crate::capture::{self, Capture, Closing};
 use crate::gpu::DriedLayer;
-use crate::gpu::GpuCanvas;
 use crate::gpu::LineTarget;
 use crate::gpu::hot_reload::{ScreenshotWatcher, ShaderWatcher, screenshots_dir, shader_dir};
+use crate::gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, MixCanvas, ViewUniform};
 use crate::input::{MouseSource, PenSource, PointerEvent, PointerPhase};
+use crate::mixpad_store::{self, MixpadState};
 use crate::palette_store;
 use crate::pigment_store;
 use crate::preset;
@@ -23,9 +25,10 @@ use crate::replay::{self, Player, Recording};
 use crate::work;
 use eframe::egui;
 use eframe::egui_wgpu;
-use linehist::{LineHistory, line_smoother, stroke_splats};
+use linehist::{LineHistory, LineOp, line_smoother, stroke_splats};
+use lineselect::LineSelect;
 use paint_core::brush::{LineSmoother, StrokeState};
-use paint_core::clock::SimClock;
+use paint_core::clock::{FAST_FORWARD_SPEED, SimClock};
 use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
 use paint_core::sim::{CanvasSpec, DEFAULT_CANVAS, SimParams, Splat};
 use paint_core::tool::{RasterTool, Tool, WetTool};
@@ -86,7 +89,7 @@ fn install_japanese_font(ctx: &egui::Context) {
 
 /// 統一 Undo 履歴(M6)の1操作の種別。Ctrl+Z を「最後の操作の種別」で振り分けるため、
 /// 線画(多段、`line_history`)と湿レイヤー(1段、GPU 退避)の操作順だけを時系列で持つ。
-/// - `Line`: ラスタ線画1本。実データと Redo は `LineHistory` 側が多段で持つ
+/// - `Line`: 線画の操作1件(線・レイヤーのクリア・範囲の変形)。実データと Redo は `LineHistory` 側が多段で持つ
 /// - `Wet`: 水彩ストローク1本。退避は GPU テクスチャ1組だけ=**最新の1本のみ**戻せる
 ///   (新しい水彩ストロークで退避が上書きされ、古い `Wet` マーカーは無効化される)
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -140,7 +143,7 @@ pub struct PaintApp {
     /// `WetTool::gpu_id()` を `params.tool` へ同期して GPU の splat 分岐に渡す。
     /// ラスタツール(M4.5)は流体経路に流れない
     tool: Tool,
-    /// 選択中のレイヤー(UI)。右のレイヤーパネルで選び、左パネルはこのレイヤーの
+    /// 選択中のレイヤー(UI)。左パネル上部のレイヤースタックで選び、その下にはこのレイヤーの
     /// ツールだけを出す。ツールとの同期は `select_layer` が担う
     active_layer: ActiveLayer,
     /// 水彩レイヤーで最後に使っていたツール。別レイヤーへ移って戻ったときに復元する
@@ -191,6 +194,8 @@ pub struct PaintApp {
     steps_per_tick: u32,
     /// シミュレーションの固定刻み時計(フレームの経過時間を刻み数に変える)
     sim_clock: SimClock,
+    /// 早送り中(F キーを押している間)。時計を [`FAST_FORWARD_SPEED`] 倍で進める
+    fast_forward: bool,
     /// H3: プリセットの UI 状態(名前入力+一覧)
     preset_ui: PresetUi,
     /// M7: 作品保存の UI 状態(名前入力+一覧)
@@ -204,9 +209,16 @@ pub struct PaintApp {
     /// M4.5d: 線画(鉛筆・ペン・ハイライト)の多段 Undo/Redo 履歴。
     /// 流体を通らないラスタ線画をストローク単位で決定論的に引き直す(湿レイヤーは対象外)
     line_history: LineHistory,
+    /// 線画の範囲選択(選択ツールで範囲を囲んでから、確定か取り消しまで)。動かした分は
+    /// 線画テクスチャへプレビューとして書いてあり、確定で line_history に載る
+    line_select: Option<LineSelect>,
     /// M6: 統一 Undo 履歴。線画(多段)と湿レイヤー(1段)の操作順を時系列で持ち、
     /// Ctrl+Z を末尾の種別で振り分ける。湿レイヤーの退避実体は GpuCanvas::wet_backup
     undo_stack: Vec<UndoKind>,
+    /// 「このレイヤーをクリア」で水彩を空にしてから、水彩に何も載っていない間 true。
+    /// 続けてクリアすると空の状態で1段の退避を上書きし、元に戻すで消した絵が戻らなくなるので、
+    /// この間は水彩のクリアを押せなくする。水彩の筆跡・全体を濡らす・水彩の undo・作品読込・再生で下ろす
+    wet_cleared: bool,
     /// M5: ランタイムパレット(4スロットの色・ρ/ω/γ)。編集したら apply_palette() で GPU へ。
     /// 乾かすと現行パレットの色がそのレイヤー専用スロットへ記録される(M5c、遡って変色しない)
     palette: pigment::Palette,
@@ -242,10 +254,37 @@ pub struct PaintApp {
     /// 記録再生・シェーダー状態を露出。開発機能は削除でなくこのトグルの裏へ退避する。
     /// eframe storage に永続化(前回の状態で起動。初回のみ off)
     dev_mode: bool,
+    /// 混色皿(右パネルの小さな湿レイヤー)のストローク状態
+    mixpad: MixPad,
+    /// 混色皿の中身を前回の終了時から引き継ぐか(eframe の保存先があるときだけ。e2e では false)
+    mixpad_persist: bool,
+    /// このフレームで進める刻み数(フレーム頭に一度だけ時計を進める。本体と混色皿で共有)
+    frame_ticks: u32,
+    /// このフレームで進めるシミュレーションのステップ数(一時停止・1ステップ込み。本体と混色皿で共有)
+    frame_sim_steps: u32,
     /// 初回体験ガイド(F15): まだ一度も描いていない間だけ空キャンバスにヒントを出す。
     /// 最初の一筆(apply_pointer_events の Down)・作品の読込(load_work)・再生開始
     /// (start_replay)で true になり、以降ガイドは消える
     has_painted: bool,
+}
+
+/// 混色皿のストローク状態。本体のキャンバスとは別に持つ(記録・Undo・線画は通さない)
+#[derive(Default)]
+struct MixPad {
+    stroke: StrokeState,
+    /// ストローク中(混色皿の上で Down したときだけ立つ)
+    painting: bool,
+    /// 直近のストローク位置と筆圧(置いたまま動かないフレームの splat 用)
+    feed_pos: Option<([f32; 2], f32)>,
+    pen: PenSource,
+    mouse: MouseSource,
+}
+
+/// スポイトで拾う面
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum Surface {
+    Canvas,
+    MixPad,
 }
 
 /// M6: ビューの最大拡大率(テクセルが潰れない範囲の実用上限)
@@ -260,6 +299,39 @@ const EYEDROPPER_RADIUS: u32 = 3;
 const EYEDROPPER_MIN_PIGMENT: f32 = 0.005;
 /// 筆へのスポイトで拾う色の最小の割合。これ未満の色は落とす
 const EYEDROPPER_MIN_SHARE: f32 = 0.02;
+
+/// スポイトで拾う面の GpuCanvas
+fn surface_canvas(
+    resources: &egui_wgpu::CallbackResources,
+    surface: Surface,
+) -> Option<&GpuCanvas> {
+    match surface {
+        Surface::Canvas => resources.get::<GpuCanvas>(),
+        Surface::MixPad => resources.get::<MixCanvas>().map(|m| &m.0),
+    }
+}
+
+/// 前回保存した混色皿を書き戻す。無ければ白い皿のまま。読めない・大きさが違うときはログに残して白い皿で始める
+fn restore_mixpad(mix: &mut GpuCanvas, queue: &egui_wgpu::wgpu::Queue) {
+    match mixpad_store::load() {
+        Ok(Some(state)) if state.size == MIX_CANVAS_SIZE => {
+            if let Err(e) = mix.import_wet(queue, &state.wet) {
+                log::warn!("混色皿を戻せません: {e}");
+            }
+        }
+        Ok(Some(state)) => log::warn!(
+            "保存した混色皿の大きさ {} が今の皿 {MIX_CANVAS_SIZE} と違うので、白い皿で始めます",
+            state.size
+        ),
+        Ok(None) => {}
+        Err(e) => log::warn!("混色皿を読めません: {e}"),
+    }
+}
+
+/// 混色皿の画面位置 → テクセル(皿は回転・拡大しない)
+pub(in crate::app) fn mixpad_texel(pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
+    (pos - rect.min) / rect.width().max(1.0) * MIX_CANVAS_SIZE as f32
+}
 
 impl PaintApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -321,11 +393,30 @@ impl PaintApp {
         // 書き込んでから挿す
         canvas.set_palette(&render_state.queue, &palette);
         canvas.set_brush(&render_state.queue, brush_refill);
-        render_state
-            .renderer
-            .write()
-            .callback_resources
-            .insert(canvas);
+        // 混色皿は本体と同じ筆のバッファを使う
+        let mut mix = GpuCanvas::with_brush(
+            &render_state.device,
+            &render_state.queue,
+            render_state.target_format,
+            dir.clone(),
+            MIX_CANVAS,
+            Some(canvas.brush_buffer()),
+            false,
+        );
+        if let Err(e) = mix.rebuild_pipelines(&render_state.device) {
+            log::error!("混色皿の WGSL の初回ビルドに失敗: {e}");
+        }
+        mix.set_palette(&render_state.queue, &palette);
+        // 前回終了時の皿へ戻す。保存先を持たない起動(e2e の egui_kittest)では読まず、書きもしない
+        let mixpad_persist = cc.storage.is_some();
+        if mixpad_persist {
+            restore_mixpad(&mut mix, &render_state.queue);
+        }
+        {
+            let resources = &mut render_state.renderer.write().callback_resources;
+            resources.insert(canvas);
+            resources.insert(MixCanvas(mix));
+        }
 
         let mut app = Self {
             render_state,
@@ -354,6 +445,7 @@ impl PaintApp {
             step_once: false,
             steps_per_tick: 1,
             sim_clock: SimClock::default(),
+            fast_forward: false,
             preset_ui: PresetUi {
                 store: NamedStore::new(preset::list()),
             },
@@ -372,7 +464,9 @@ impl PaintApp {
             status_msg: None,
             file_modal: None,
             line_history: LineHistory::default(),
+            line_select: None,
             undo_stack: Vec::new(),
+            wet_cleared: false,
             // 前回終了時のパレットで開始(上で復元済み。GPU 側も set_palette で同期済み)
             palette,
             palette_ui: PaletteUi {
@@ -399,6 +493,10 @@ impl PaintApp {
             shot_watcher: ScreenshotWatcher::new(&screenshots_dir()),
             capture: None,
             dev_mode,
+            mixpad: MixPad::default(),
+            mixpad_persist,
+            frame_ticks: 0,
+            frame_sim_steps: 0,
             has_painted: false,
         };
         if let Some(dir) = capture_dir {
@@ -413,14 +511,24 @@ impl PaintApp {
     /// 生成し直して callback_resources を差し替える(部分的な作り直しより単純で安全。
     /// 旧キャンバスは差し替えで drop され VRAM が返る)。現行パレット・SimParams は引き継ぐ
     fn recreate_canvas(&mut self, spec: CanvasSpec) {
-        // 筆の中身は旧キャンバスの GPU にあるので、確定させてから新キャンバスへ書き直す
+        // 筆の中身は旧キャンバスの GPU にあるので、確定させてから新キャンバスへ書き直す。
+        // 筆のバッファは混色皿と共有しているので、新キャンバスも同じバッファを使う
         self.sync_brush();
-        let mut canvas = GpuCanvas::new(
+        let brush_buffer = self
+            .render_state
+            .renderer
+            .read()
+            .callback_resources
+            .get::<GpuCanvas>()
+            .map(GpuCanvas::brush_buffer);
+        let mut canvas = GpuCanvas::with_brush(
             &self.render_state.device,
             &self.render_state.queue,
             self.render_state.target_format,
             self.shader_dir.clone(),
             spec,
+            brush_buffer,
+            true,
         );
         self.shader_error = canvas.rebuild_pipelines(&self.render_state.device).err();
         // 新キャンバスは既定パレットで生成されるので、現行パレットを書き直して引き継ぐ
@@ -436,7 +544,9 @@ impl PaintApp {
         // 旧キャンバス由来の状態は全て無効: 履歴・ストローク・ビューを初期化し、
         // 消えた乾燥レイヤーを選択していたら水彩へ戻す
         self.line_history.clear();
+        self.drop_line_select();
         self.undo_stack.clear();
+        self.wet_cleared = false;
         self.stroke.end();
         self.painting = false;
         self.reset_view();
@@ -523,6 +633,17 @@ impl PaintApp {
         cuv * egui::vec2(self.canvas.width as f32, self.canvas.height as f32)
     }
 
+    /// キャンバスのテクセル座標 → 画面座標(screen_to_texel の逆。キャンバスに重ねる枠の位置に使う)
+    fn texel_to_screen(&self, texel: egui::Pos2, rect: egui::Rect) -> egui::Pos2 {
+        let cuv = texel.to_vec2() / egui::vec2(self.canvas.width as f32, self.canvas.height as f32);
+        let d = rotate_uv(
+            (cuv - self.view_center) * self.view_zoom,
+            -self.view_angle,
+            self.canvas_aspect(),
+        );
+        rect.min + (d + egui::vec2(0.5, 0.5)) * rect.size()
+    }
+
     /// レイヤー選択(右のレイヤーパネル)。レイヤーごとにツール系統が決まっているため、
     /// 選択に合わせてツールを切り替える(水彩は最後に使っていたツールへ戻し、
     /// 消しゴム状態は線画レイヤー間で引き継ぐ)。乾燥レイヤーはツールなし(描画はブロック)
@@ -570,17 +691,60 @@ impl PaintApp {
 
     /// M5: 現行パレット(self.palette)を GPU へ反映する。色・ρ/ω/γ を編集したあとに呼ぶ。
     /// physics は即時に湿シミュへ効き、色は live パレット枠だけ更新される(乾燥済みは不変=M5c)
+    /// 混色皿も今のパレットで塗る(湿レイヤーと同じく、パレットを替えると皿の色も替わる)
     fn apply_palette(&mut self) {
         let mut renderer = self.render_state.renderer.write();
-        if let Some(canvas) = renderer.callback_resources.get_mut::<GpuCanvas>() {
+        let resources = &mut renderer.callback_resources;
+        if let Some(canvas) = resources.get_mut::<GpuCanvas>() {
             canvas.set_palette(&self.render_state.queue, &self.palette);
+        }
+        if let Some(MixCanvas(mix)) = resources.get_mut::<MixCanvas>() {
+            mix.set_palette(&self.render_state.queue, &self.palette);
         }
     }
 
     fn rebuild_shaders(&mut self) {
         let mut renderer = self.render_state.renderer.write();
-        if let Some(canvas) = renderer.callback_resources.get_mut::<GpuCanvas>() {
+        let resources = &mut renderer.callback_resources;
+        if let Some(canvas) = resources.get_mut::<GpuCanvas>() {
             self.shader_error = canvas.rebuild_pipelines(&self.render_state.device).err();
+        }
+        // エラーは本体と同じ内容になるので、表示は本体のものだけにする
+        if let Some(MixCanvas(mix)) = resources.get_mut::<MixCanvas>()
+            && let Err(e) = mix.rebuild_pipelines(&self.render_state.device)
+        {
+            log::warn!("混色皿のシェーダーの再ビルドに失敗: {e}");
+        }
+    }
+
+    /// 混色皿の中身をファイルへ書く(終了時と eframe の自動保存のたび)。失敗はログだけに残す
+    fn save_mixpad(&self) {
+        let wet = {
+            let renderer = self.render_state.renderer.read();
+            match renderer.callback_resources.get::<MixCanvas>() {
+                Some(MixCanvas(mix)) => {
+                    mix.export_wet(&self.render_state.device, &self.render_state.queue)
+                }
+                None => return,
+            }
+        };
+        let result = wet.and_then(|wet| {
+            mixpad_store::save(&MixpadState {
+                size: MIX_CANVAS_SIZE,
+                wet,
+            })
+        });
+        match result {
+            Ok(path) => log::debug!("混色皿を保存: {}", path.display()),
+            Err(e) => log::warn!("混色皿を保存できません: {e}"),
+        }
+    }
+
+    /// 混色皿を洗う(水も顔料もない白に戻す)
+    fn clear_mixpad(&mut self) {
+        let mut renderer = self.render_state.renderer.write();
+        if let Some(MixCanvas(mix)) = renderer.callback_resources.get_mut::<MixCanvas>() {
+            mix.clear(&self.render_state.device, &self.render_state.queue);
         }
     }
 
@@ -593,15 +757,72 @@ impl PaintApp {
         }
         // 線画テクスチャは canvas.clear() がゼロにする。履歴も破棄する(M4.5d)
         self.line_history.clear();
+        self.drop_line_select();
         // 統一 Undo 履歴も破棄(退避テクスチャは次の水彩ストロークで上書きされるので消さなくてよい)
         self.undo_stack.clear();
+        self.wet_cleared = false;
+    }
+
+    /// 選択中のレイヤーを空にする。線画は線画履歴に、水彩は1段 undo に積むので Ctrl+Z で戻せる。
+    /// 乾いた層はクリアせず [`Self::delete_dried_layer`] で層ごと消す
+    fn clear_active_layer(&mut self) {
+        if self.painting {
+            return;
+        }
+        self.commit_line_select();
+        let (target, name) = match self.active_layer {
+            ActiveLayer::Pencil => (LineTarget::Pencil, "下書き(鉛筆)"),
+            ActiveLayer::Pen => (LineTarget::Pen, "清書(ペン)"),
+            ActiveLayer::Highlight => (LineTarget::Highlight, "ハイライト(白)"),
+            ActiveLayer::Wet => {
+                if self.wet_cleared {
+                    return;
+                }
+                self.backup_wet_layer();
+                if self.run_canvas_action(|c, d, q| {
+                    c.clear_wet(d, q);
+                    Ok(())
+                }) {
+                    log::info!("水彩(乾く前)をクリア");
+                    self.invalidate_wet_undo();
+                    self.undo_stack.push(UndoKind::Wet);
+                    self.line_history.redo.clear();
+                    self.wet_cleared = true;
+                    self.status_msg = Some("水彩(乾く前)をクリアしました".to_owned());
+                }
+                return;
+            }
+            ActiveLayer::Dried(_) => return,
+        };
+        if self.run_canvas_action(move |c, d, q| {
+            c.clear_line(d, q, target);
+            Ok(())
+        }) {
+            log::info!("{name}をクリア");
+            self.line_history.push_clear(target);
+            self.undo_stack.push(UndoKind::Line);
+            self.status_msg = Some(format!("{name}をクリアしました"));
+        }
+    }
+
+    /// 乾いた層 `index` を層ごと消して枠を空ける(元に戻せない)。水彩の 1 段 undo には触れない
+    fn delete_dried_layer(&mut self, index: usize) {
+        if self.run_canvas_action(|c, d, q| c.delete_dried_layer(d, q, index)) {
+            log::info!("乾いた層 {index} を削除");
+            self.select_layer(ActiveLayer::Wet);
+            self.status_msg = Some("乾いた層を削除しました".to_owned());
+        }
     }
 
     /// 統一 Undo(M6): 末尾の操作種別で振り分ける(Ctrl+Z)。線を描いた直後は線が、
     /// 水彩ストロークの直後は湿レイヤーが戻る。ボタン・キーの両方からここを通す。
-    /// ストローク中は履歴とテクスチャが食い違うので何もしない
+    /// ストローク中は履歴とテクスチャが食い違うので何もしない。範囲選択で動かしている途中なら、
+    /// その変形を取り消す(まだ履歴に載っていない最後の操作なので)
     fn undo(&mut self) {
         if self.painting {
+            return;
+        }
+        if self.cancel_line_select() {
             return;
         }
         match self.undo_stack.last().copied() {
@@ -619,6 +840,7 @@ impl PaintApp {
         if self.painting {
             return;
         }
+        self.commit_line_select();
         self.line_redo();
     }
 
@@ -629,6 +851,7 @@ impl PaintApp {
             c.restore_wet(d, q);
             Ok(())
         });
+        self.wet_cleared = false;
         if let Some(pos) = self.undo_stack.iter().rposition(|k| *k == UndoKind::Wet) {
             self.undo_stack.remove(pos);
         }
@@ -686,27 +909,34 @@ impl PaintApp {
         self.undo_stack.retain(|k| *k != UndoKind::Wet);
     }
 
-    /// 線画の Undo(M4.5d): 末尾のストロークを Redo へ移し、その target テクスチャを
-    /// クリアして残りのストロークを保存済みパラメータで引き直す(他の線種は無傷)。
-    /// 実際に1本戻したら true(統一スタックの Line マーカーも1つ外す。M6)
+    /// 線画の Undo(M4.5d): 末尾の操作を Redo へ移し、その target テクスチャを履歴の起点の絵
+    /// (無ければゼロ)へ戻して、残りの操作を保存済みパラメータで引き直す(他の線種は無傷)。
+    /// 実際に1件戻したら true(統一スタックの Line マーカーも1つ外す。M6)
     fn line_undo(&mut self) -> bool {
         let Some(stroke) = self.line_history.done.pop() else {
             return false;
         };
         let target = stroke.target;
         self.line_history.redo.push(stroke);
-        // 対象 target の残りストロークを (params, splats) に確定させてから GPU へ流す
-        let strokes: Vec<(SimParams, Vec<Splat>)> = self
+        // 対象 target の残りの操作を (種類, params, splats) に確定させてから GPU へ流す
+        let base = self.line_history.redraw_base(target);
+        let ops: Vec<(LineOp, SimParams, Vec<Splat>)> = self
             .line_history
-            .done
-            .iter()
-            .filter(|s| s.target == target)
-            .map(|s| (s.params, stroke_splats(s)))
+            .live_strokes(target)
+            .map(|s| (s.op, s.params, stroke_splats(s)))
             .collect();
         self.run_canvas_action(move |c, d, q| {
-            c.clear_line(d, q, target);
-            for (params, splats) in &strokes {
-                c.rasterize_line(d, q, target, params, splats)?;
+            match &base {
+                Some(lines) => c.write_line(q, target, lines)?,
+                None => c.clear_line(d, q, target),
+            }
+            for (op, params, splats) in &ops {
+                match op {
+                    LineOp::Stroke => c.rasterize_line(d, q, target, params, splats)?,
+                    LineOp::Transform(transform) => c.transform_line(d, q, target, transform)?,
+                    // live_strokes は最後のクリアより後だけを返す
+                    LineOp::Clear => {}
+                }
             }
             Ok(())
         });
@@ -716,16 +946,31 @@ impl PaintApp {
         true
     }
 
-    /// 線画の Redo(M4.5d): 取り消した末尾のストロークを対象テクスチャへ再適用する。
-    /// 実際に1本復元したら true(統一スタックへ Line マーカーを積む。M6)
+    /// 線画の Redo(M4.5d): 取り消した末尾の操作を対象テクスチャへ再適用する。
+    /// 実際に1件復元したら true(統一スタックへ Line マーカーを積む。M6)
     fn line_redo(&mut self) -> bool {
         let Some(stroke) = self.line_history.redo.pop() else {
             return false;
         };
         let target = stroke.target;
-        let params = stroke.params;
-        let splats = stroke_splats(&stroke);
-        self.run_canvas_action(move |c, d, q| c.rasterize_line(d, q, target, &params, &splats));
+        match stroke.op {
+            LineOp::Clear => {
+                self.run_canvas_action(move |c, d, q| {
+                    c.clear_line(d, q, target);
+                    Ok(())
+                });
+            }
+            LineOp::Transform(transform) => {
+                self.run_canvas_action(move |c, d, q| c.transform_line(d, q, target, &transform));
+            }
+            LineOp::Stroke => {
+                let params = stroke.params;
+                let splats = stroke_splats(&stroke);
+                self.run_canvas_action(move |c, d, q| {
+                    c.rasterize_line(d, q, target, &params, &splats)
+                });
+            }
+        }
         self.line_history.done.push(stroke);
         self.undo_stack.push(UndoKind::Line);
         true
@@ -982,6 +1227,7 @@ impl PaintApp {
                             self.invalidate_wet_undo();
                             self.undo_stack.push(UndoKind::Wet);
                             self.line_history.redo.clear();
+                            self.wet_cleared = false;
                         }
                     }
                     continue;
@@ -1043,46 +1289,31 @@ impl PaintApp {
         self.brush_frame.drag(&mut splats[start..], &self.params);
     }
 
-    /// 現在のツールが使うブラシ半径の基準値(筆圧前)。ラスタ線画は鉛筆/ペンの
-    /// 独立半径、流体ツールは brush_radius。ストローク補間の間隔算出に使う
+    /// 現在のツールが使うブラシ半径の基準値(筆圧前)。ラスタ線画は鉛筆/ペン/ハイライトごとに
+    /// 描く太さと消しゴムの太さを別に持ち(SimParams::line_radius)、流体ツールは brush_radius。
+    /// ストローク補間の間隔算出とカーソル表示に使う
     fn active_base_radius(&self) -> f32 {
         match self.tool {
-            Tool::Raster {
-                kind: RasterTool::Pencil,
-                ..
-            } => self.params.pencil_radius,
-            Tool::Raster {
-                kind: RasterTool::Pen,
-                ..
-            } => self.params.pen_radius,
-            Tool::Raster {
-                kind: RasterTool::Highlight,
-                ..
-            } => self.params.highlight_radius,
+            Tool::Raster { kind, eraser } => self.params.line_radius(kind.line_mode(), eraser),
             _ => self.params.brush_radius,
         }
     }
 
     /// F18: Ctrl+Alt+ドラッグでのブラシ半径調整。現在のツールの半径(テクセル)へ delta を
-    /// 加算し、各スライダーと同じ 1〜64 にクランプする。ツールごとに独立半径を持つため
-    /// active_base_radius と同じ対応で書き込み先を選ぶ
+    /// 加算し、各スライダーと同じ上限(水ブラシ BRUSH_RADIUS_MAX、線画 LINE_RADIUS_MAX)にクランプする。
+    /// active_base_radius と同じ対応で書き込み先を選ぶ(線画の消しゴム中は消しゴムの太さが変わる)
     fn adjust_active_radius(&mut self, delta: f32) {
-        let r = match self.tool {
-            Tool::Raster {
-                kind: RasterTool::Pencil,
-                ..
-            } => &mut self.params.pencil_radius,
-            Tool::Raster {
-                kind: RasterTool::Pen,
-                ..
-            } => &mut self.params.pen_radius,
-            Tool::Raster {
-                kind: RasterTool::Highlight,
-                ..
-            } => &mut self.params.highlight_radius,
-            _ => &mut self.params.brush_radius,
+        let (r, max) = match self.tool {
+            Tool::Raster { kind, eraser } => (
+                self.params.line_radius_mut(kind.line_mode(), eraser),
+                paint_core::sim::LINE_RADIUS_MAX,
+            ),
+            _ => (
+                &mut self.params.brush_radius,
+                paint_core::sim::BRUSH_RADIUS_MAX,
+            ),
         };
-        *r = (*r + delta).clamp(1.0, 64.0);
+        *r = (*r + delta).clamp(1.0, max);
     }
 
     /// ラスタ線画ツール(M4.5a/c)選択中の描画先。流体ツールのときは None。
@@ -1106,11 +1337,11 @@ impl PaintApp {
     }
 
     /// スポイト待機中のクリック: 待機の種類に応じて筆かスロットへ拾う
-    fn pick(&mut self, target: Eyedropper, pos: egui::Pos2, rect: egui::Rect) {
+    fn pick(&mut self, target: Eyedropper, surface: Surface, pos: egui::Pos2, rect: egui::Rect) {
         match target {
-            Eyedropper::Brush => self.pick_to_brush(pos, rect),
+            Eyedropper::Brush => self.pick_to_brush(surface, pos, rect),
             Eyedropper::Slot => {
-                self.pick_to_slot(pos, rect);
+                self.pick_to_slot(surface, pos, rect);
                 // 「色をつくる」モーダルから来たので、拾った色を見られるよう開き直す
                 self.palette_ui.color_modal = true;
             }
@@ -1118,19 +1349,21 @@ impl PaintApp {
     }
 
     /// 筆へのスポイト: カーソル下の湿レイヤーの顔料構成(浮遊 + 沈着、小さな窓の平均)を拾い、
-    /// 筆を洗ってその比で合計1回分を取る(色スウォッチと同じ濃さ)。パレットは変えない。
+    /// 筆の顔料を捨ててその比で合計1回分を取る。水はその窓の紙の濡れ具合(水位 ÷ 満タン水位)まで
+    /// 増やす(減らさない。乾きかけの所から拾えば今の水のまま)。パレットは変えない。
     /// 乾いた層は乾かした時点のパレットで記録されていて今の4スロットへ写せないので拾わない
-    fn pick_to_brush(&mut self, pos: egui::Pos2, rect: egui::Rect) {
-        let t = self.screen_to_texel(pos, rect);
-        if !(0.0..self.canvas.width as f32).contains(&t.x)
-            || !(0.0..self.canvas.height as f32).contains(&t.y)
-        {
+    fn pick_to_brush(&mut self, surface: Surface, pos: egui::Pos2, rect: egui::Rect) {
+        let (t, spec) = match surface {
+            Surface::Canvas => (self.screen_to_texel(pos, rect), self.canvas),
+            Surface::MixPad => (mixpad_texel(pos, rect), MIX_CANVAS),
+        };
+        if !(0.0..spec.width as f32).contains(&t.x) || !(0.0..spec.height as f32).contains(&t.y) {
             return;
         }
         let read = {
             let renderer = self.render_state.renderer.read();
-            match renderer.callback_resources.get::<GpuCanvas>() {
-                Some(canvas) => canvas.read_wet_pigment(
+            match surface_canvas(&renderer.callback_resources, surface) {
+                Some(canvas) => canvas.read_wet_sample(
                     &self.render_state.device,
                     &self.render_state.queue,
                     t.x as u32,
@@ -1140,13 +1373,15 @@ impl PaintApp {
                 None => Err("キャンバスが初期化されていません".to_owned()),
             }
         };
-        let mut amounts = match read {
+        let sample = match read {
             Ok(a) => a,
             Err(e) => {
                 self.status_msg = Some(e);
                 return;
             }
         };
+        let mut amounts = sample.pigment;
+        let wetness = self.params.paper_wetness(sample.water);
         let total: f32 = amounts.iter().sum();
         if total < EYEDROPPER_MIN_PIGMENT {
             self.status_msg = Some(
@@ -1162,8 +1397,9 @@ impl PaintApp {
             }
         }
         self.edit_brush(|b| {
-            b.wash();
+            b.clear_pigment();
             b.take_mix(amounts, paint_core::load::TAKE_DOSE);
+            b.fill_water_to(wetness);
         });
         self.after_brush_take();
         // 「色をつくる」の対象は拾った中で一番多い色にする
@@ -1188,22 +1424,24 @@ impl PaintApp {
     /// 「色をつくる」のスポイト: カーソル下1px の表示色を拾い、選択中の顔料スロット(brush_channel)へ入れる。
     /// snapshot() の読み戻し(display と同じ発色)から該当テクセルの RGB を取り出す。
     /// 表示色なので「混ざってできた見た目の色」や乾いた層の色がそのまま顔料の基本色になる
-    fn pick_to_slot(&mut self, pos: egui::Pos2, rect: egui::Rect) {
+    fn pick_to_slot(&mut self, surface: Surface, pos: egui::Pos2, rect: egui::Rect) {
         // M6: snapshot を画面と同じビュー変換(パン/ズーム/回転)で焼くので、
         // 画面 uv でそのまま索引する(= カーソル下に見えている画素)。screen_to_texel は
         // キャンバステクセルなので拡大・回転時にはズレる(zoom=1・無回転でのみ一致)
-        let (width, height) = (self.canvas.width, self.canvas.height);
+        let (spec, view) = match surface {
+            Surface::Canvas => (self.canvas, self.view_uniform()),
+            Surface::MixPad => (MIX_CANVAS, ViewUniform::default()),
+        };
+        let (width, height) = (spec.width, spec.height);
         let su = screen_uv(pos, rect);
         let x = ((su.x * width as f32) as i32).clamp(0, width as i32 - 1) as u32;
         let y = ((su.y * height as f32) as i32).clamp(0, height as i32 - 1) as u32;
         let data = {
             let renderer = self.render_state.renderer.read();
-            match renderer.callback_resources.get::<GpuCanvas>() {
-                Some(canvas) => canvas.snapshot(
-                    &self.render_state.device,
-                    &self.render_state.queue,
-                    &self.view_uniform(),
-                ),
+            match surface_canvas(&renderer.callback_resources, surface) {
+                Some(canvas) => {
+                    canvas.snapshot(&self.render_state.device, &self.render_state.queue, &view)
+                }
                 None => Err("キャンバスが初期化されていません".to_owned()),
             }
         };
@@ -1490,11 +1728,15 @@ impl PaintApp {
         // app 側の状態を復元。読込後は履歴を破棄する(退避テクスチャ・線画履歴は旧キャンバスのもの)
         self.params = file.params;
         self.palette = file.palette;
+        self.apply_palette();
         // 作品のパレットは保存済みパレット(assets/palettes)とは別物なので名前追跡をリセット
         // (残すと「変更あり」表示が旧パレット名基準で誤誘導する)
         self.palette_ui.store.name.clear();
-        self.line_history.clear();
+        // 読み込んだ線画を履歴の起点にする(このあと引いた線を元に戻しても、読み込んだ線は残る)
+        self.line_history.reset_with_base(file.textures.lines);
+        self.drop_line_select();
         self.undo_stack.clear();
+        self.wet_cleared = false;
         self.stroke.end();
         self.painting = false;
         // 作品名欄は読み込んだ作品にする(続きを描いてそのまま上書き保存できる)
@@ -1519,11 +1761,42 @@ impl PaintApp {
 
     /// 左パネルのスクロール内容。セクションごとのメソッドへ振り分けるだけ。
     /// 各セクションの実装は ui サブモジュール。先頭はアクティブレイヤーのツール群
-    /// (active_tools_panel が選択中レイヤーで出し分ける)。レイヤー関連は右パネル
-    /// (layer_stack_panel)へ分離した
+    /// (active_tools_panel が選択中レイヤーで出し分ける)。レイヤースタックはスクロール外の上部
+    /// (layer_stack_panel)
+    /// フレーム頭: 時計を進めて、このフレームの刻み数とシミュレーションのステップ数を決める。
+    /// 本体のキャンバスと混色皿は同じ時間を進む
+    fn advance_clock(&mut self, ctx: &egui::Context) {
+        // 時間は固定刻み(1/60 秒)で数える。リフレッシュレートに依らず同じ実時間で同じだけ乾き、
+        // 記録再生も刻み単位なので別のモニタで再生しても同じテンポになる
+        let dt = ctx.input(|i| i.stable_dt);
+        // 早送り(F を押している間): 時計そのものを速めるので、乾燥・にじみ・筆の補充がそろって速まり、
+        // 記録も刻み単位のまま残る(再生すると等速で同じ結果になる)。テキスト入力中はキーを奪わない
+        let fast_forward =
+            !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(egui::Key::F));
+        if fast_forward != self.fast_forward {
+            log::info!("早送り: {}", if fast_forward { "開始" } else { "終了" });
+            self.fast_forward = fast_forward;
+        }
+        let speed = if fast_forward {
+            FAST_FORWARD_SPEED
+        } else {
+            1.0
+        };
+        let ticks = self.sim_clock.advance(dt * speed);
+        self.frame_ticks = ticks;
+        // 腹から穂先へ補充する時間: 塗るフレームで前回からの経過をまとめて渡す
+        self.brush_clock.tick(ticks);
+        // H6: 一時停止中は 0 ステップ(1ステップボタンが押されていれば 1)
+        self.frame_sim_steps = if self.paused {
+            u32::from(std::mem::take(&mut self.step_once))
+        } else {
+            ticks * self.steps_per_tick
+        };
+    }
+
     fn tool_panel(&mut self, ui: &mut egui::Ui) {
         // 通常ユーザー向けは塗るツールだけ。作品保存・設定プリセット・PNG・新規/全消去は
-        // 上部「ファイル」メニュー(file_menu)、表示(ズーム・回転)は右パネル最上段にある
+        // 上部「ファイル」メニュー(file_menu)、表示(ズーム・回転)は右パネルにある
         self.active_tools_panel(ui);
         // F8: 制作者向けは開発モードのときだけ露出(削除でなく退避)。
         // 味付け・診断・シミュ制御・UIスクショ / 記録再生 / シェーダー状態
@@ -1548,6 +1821,9 @@ impl eframe::App for PaintApp {
         if let Ok(json) = serde_json::to_string(&self.brush_refill) {
             storage.set_string("brush_load", json);
         }
+        if self.mixpad_persist {
+            self.save_mixpad();
+        }
     }
 
     /// ウィンドウの閉じる以外の経路で終わったときも、解析用キャプチャの記録は残す
@@ -1562,6 +1838,7 @@ impl eframe::App for PaintApp {
         }
         self.poll_video_export();
         self.pull_brush();
+        self.advance_clock(ui.ctx());
 
         // M4.5d/M6: 統一 Undo/Redo(Ctrl+Z / Ctrl+Shift+Z)。線画・水彩の両方を振り分ける
         self.handle_undo_shortcuts(ui.ctx());
@@ -1587,16 +1864,22 @@ impl eframe::App for PaintApp {
                 // F11: 開発モードトグルは左パネルの下端(左下)へ固定する。
                 // 下端固定は他より先に確保する(残りが上側のスクロール領域になる)
                 egui::Panel::bottom("dev_toggle").show(ui, |ui| self.dev_mode_toggle(ui));
-                // 元に戻す/やり直しはスクロールの外に置き、常に見える位置に固定する
+                // F3: 操作結果(保存先・スポイト・エラー)はスクロール外、開発モードトグルのすぐ上に
+                // 常時表示する。スクロール域より先に下端を確保しないと、スクロール域が残りの高さを
+                // 取り切ってトグルの帯に重なる
+                if self.status_msg.is_some() {
+                    egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
+                }
+                // 元に戻す/やり直しとレイヤースタックはスクロールの外に置き、常に見える位置に固定する。
+                // レイヤーの選択がその下のツール群を決める
                 self.undo_controls(ui);
                 ui.separator();
+                self.layer_stack_panel(ui);
+                ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| self.tool_panel(ui));
-                // F3: 操作結果(保存先・スポイト・エラー)はスクロール外の下端で常時表示する
-                self.status_bar(ui);
             });
 
-        // 右パネル: 描いている最中に手を伸ばす色まわり(乾燥・パレット)と、表示・レイヤー
-        // (選択中レイヤーが左のツール群を決める)
+        // 右パネル: 描いている最中に手を伸ばす色まわり(乾燥・パレット)と表示
         egui::Panel::right("layers")
             .default_size(290.0)
             .show(ui, |ui| {
@@ -1607,7 +1890,6 @@ impl eframe::App for PaintApp {
                     self.wet_palette_panel(ui);
                     ui.separator();
                     self.view_panel(ui);
-                    self.layer_stack_panel(ui);
                 });
             });
 

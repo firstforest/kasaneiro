@@ -10,12 +10,13 @@
 //! - [`palette`] — 顔料パレット編集(`palette_panel`。M5。水彩レイヤー選択時のみ右パネルに表示。
 //!   色ライブラリ・パレット保存/読込を常時表示セクションとして持ち、「色をつくる」は
 //!   「色をつくる」ボタンと色スウォッチの右クリックで開くモーダル `color_edit_modal`)
-//! - [`layers`] — 右パネルのレイヤースタック(選択=ツール系統の切替・可視性・並べ替え・合成方式。
+//! - [`layers`] — 左パネル上部のレイヤースタック(選択=ツール系統の切替・可視性・並べ替え・合成方式。
 //!   `layer_stack_panel`)
 //! - [`tuning`] — 乾燥・筆圧・味付けスライダー・診断・シミュ制御(`tuning_panel`)
 //! - [`panels`] — 記録再生 / シェーダー状態 / 操作結果表示(`replay_panel` / `shader_status` / `status_bar`)
 //! - [`file_menu`] — 上部「ファイル」メニューバー+モーダル(作品保存/開く・設定プリセット・新規キャンバス・全部消す。`menu_bar` / `file_modals`)
 //! - [`canvas`] — キャンバス描画とエラーオーバーレイ(`canvas_ui` / `error_overlay`)
+//! - [`mixpad`] — 右パネルの混色皿(`mixpad_panel`。本体と同じ筆で塗って色を混ぜておく小さな湿レイヤー)
 //!
 //! プリセット(H3)とストローク(H5)で重複していた「名前入力+保存+一覧」パターンは
 //! [`NamedStore`] に一本化した(save_controls / list_rows)。
@@ -23,6 +24,7 @@
 mod canvas;
 mod file_menu;
 mod layers;
+mod mixpad;
 mod palette;
 mod panels;
 mod tools;
