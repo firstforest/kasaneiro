@@ -1,9 +1,8 @@
 //! 線画の範囲選択([`lineart::Selection`])のポインタ入力・カーソル・枠とボタンの描画。
 //! 動かしている間のプレビューは `GpuCanvas` の pen_base に取った元の絵から作り直す。
 
-use crate::app::{PaintApp, UndoKind};
+use crate::app::PaintApp;
 use crate::input::{PointerEvent, PointerPhase};
-use ::tool::Tool;
 use eframe::egui;
 use geom::Rect;
 use lineart::LineLayer;
@@ -32,10 +31,7 @@ fn texel(v: egui::Vec2) -> geom::Vec2 {
 
 impl PaintApp {
     pub(in crate::app) fn select_target(&self) -> Option<LineLayer> {
-        match self.tool {
-            Tool::Select { kind } => Some(kind),
-            _ => None,
-        }
+        self.tools.select_target()
     }
 
     fn has_line_select(&self) -> bool {
@@ -62,9 +58,7 @@ impl PaintApp {
             return;
         };
         if sel.is_applied() && sel.changed() {
-            self.line_history
-                .push_transform(sel.layer(), sel.transform());
-            self.undo_stack.push(UndoKind::Line);
+            self.history.line_transformed(sel.layer(), sel.transform());
             self.status_msg = Some("選んだ範囲を変形しました".to_owned());
         }
     }

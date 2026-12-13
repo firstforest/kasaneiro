@@ -3,6 +3,9 @@
 
 use lineart::LineLayer;
 
+mod state;
+pub use state::{ActiveLayer, ToolState};
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
     /// 流体シミュ経由(splat バッファ → splat.wgsl)

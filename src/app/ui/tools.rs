@@ -1,9 +1,9 @@
 //! 乾燥ボタン・元に戻す(常時表示)と、アクティブレイヤーごとのツールパネル。
 
-use crate::app::{ActiveLayer, PaintApp};
+use crate::app::PaintApp;
 use crate::gpu::GpuCanvas;
 use ::brush::load::{self, BrushLoad};
-use ::tool::{Tool, ToolInfo, WetTool};
+use ::tool::{ActiveLayer, Tool, ToolInfo, WetTool};
 use eframe::egui;
 use layers::DriedLayer;
 use lineart::LineLayer;
@@ -11,7 +11,7 @@ use lineart::LineLayer;
 impl PaintApp {
     pub(in crate::app) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
         egui::Frame::group(ui.style()).show(ui, |ui| {
-            match self.active_layer {
+            match self.tools.active() {
                 ActiveLayer::Wet => self.brush_panel(ui),
                 ActiveLayer::Pencil => self.pencil_panel(ui),
                 ActiveLayer::Pen => self.pen_panel(ui),
@@ -26,7 +26,7 @@ impl PaintApp {
     /// 線画・水彩は確認なしで消して Ctrl+Z で戻せる。乾いた層は戻せないので、
     /// サブメニューの確認ボタンを押して層ごと消す
     fn layer_clear_control(&mut self, ui: &mut egui::Ui) {
-        match self.active_layer {
+        match self.tools.active() {
             ActiveLayer::Dried(index) => {
                 ui.menu_button("この層を削除…", |ui| {
                     ui.label("この乾いた層を消して枠を空けます。元に戻せません");
@@ -37,7 +37,7 @@ impl PaintApp {
                 });
             }
             layer => {
-                let emptied = layer == ActiveLayer::Wet && self.wet_cleared;
+                let emptied = layer == ActiveLayer::Wet && !self.history.can_clear_wet();
                 if ui
                     .add_enabled(
                         !self.painting && !emptied,
@@ -68,7 +68,7 @@ impl PaintApp {
                 let pal = self.palette.clone();
                 log::info!("乾かす(固定)");
                 if self.run_canvas_action(move |c, d, q| c.bake_dry(d, q, &pal)) {
-                    self.invalidate_wet_undo();
+                    self.history.wet_dried();
                 }
             }
             if ui
@@ -80,7 +80,7 @@ impl PaintApp {
                     self.run_canvas_action(|c, d, q| c.fast_dry(d, q))
                 }
             {
-                self.invalidate_wet_undo();
+                self.history.wet_dried();
             }
             if ui
                 .button("全体を濡らす")
@@ -91,8 +91,7 @@ impl PaintApp {
                     self.run_canvas_action(|c, d, q| c.rewet(d, q))
                 }
             {
-                self.invalidate_wet_undo();
-                self.wet_cleared = false;
+                self.history.wet_rewetted();
             }
         });
         // 早送りはキーだけの操作なので、乾かす操作のそばで在りかを知らせる
@@ -106,8 +105,8 @@ impl PaintApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let can_undo =
-                !self.painting && (!self.undo_stack.is_empty() || self.line_select_changed());
-            let can_redo = !self.painting && !self.line_history.redo.is_empty();
+                !self.painting && (self.history.can_undo() || self.line_select_changed());
+            let can_redo = !self.painting && !self.history.lines.redo.is_empty();
             if ui
                 .add_enabled(can_undo, egui::Button::new("元に戻す"))
                 .on_hover_text("直前の操作を戻す (Ctrl+Z)。水彩は1段、線画は多段")
@@ -137,7 +136,7 @@ impl PaintApp {
     }
 
     pub(in crate::app) fn wet_palette_panel(&mut self, ui: &mut egui::Ui) {
-        if self.active_layer != ActiveLayer::Wet {
+        if self.tools.active() != ActiveLayer::Wet {
             return;
         }
         egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -174,7 +173,7 @@ impl PaintApp {
             })
             .collect();
         let dt = ui.input(|i| i.stable_dt);
-        let painting_tool = self.tool == Tool::Wet(WetTool::Paint);
+        let painting_tool = self.tools.tool() == Tool::Wet(WetTool::Paint);
         ui.horizontal_wrapped(|ui| {
             for (i, (color, hover)) in swatches.iter().enumerate() {
                 let selected = painting_tool && self.brush_load.pigment[i] > 0.0;
@@ -279,7 +278,7 @@ impl PaintApp {
                 if wt == WetTool::Paint {
                     continue;
                 }
-                let selected = self.tool == Tool::Wet(wt);
+                let selected = self.tools.tool() == Tool::Wet(wt);
                 let mut button =
                     egui::Button::new(wt.label()).min_size(egui::vec2(0.0, 28.0));
                 if selected {
@@ -296,24 +295,20 @@ impl PaintApp {
                     wt.hint().to_owned()
                 };
                 if ui.add(button).on_hover_text(hover).clicked() {
-                    self.tool = Tool::Wet(wt);
-                    self.last_wet_tool = wt;
+                    self.edit_tools(|t| t.select_wet(wt));
                 }
             }
         });
-        if let Some(wt) = self.tool.wet() {
-            self.params.tool = wt.gpu_id();
-        }
     }
 
     pub(in crate::app) fn brush_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("水彩ブラシ");
         // 左パネル幅で折り返さないよう常時表示は short_hint、詳しい説明はホバーに出す
-        if let Some(wt) = self.tool.wet() {
+        if let Some(wt) = self.tools.tool().wet() {
             ui.label(egui::RichText::new(wt.short_hint()).weak().small())
                 .on_hover_text(wt.hint());
         }
-        if self.tool == Tool::Wet(WetTool::Paint) {
+        if self.tools.tool() == Tool::Wet(WetTool::Paint) {
             self.brush_load_view(ui);
         }
         ui.add(
@@ -328,7 +323,7 @@ impl PaintApp {
         ui.add(egui::Slider::new(&mut self.params.brush_water, 0.0..=2.0).text("水量"));
         ui.add(egui::Slider::new(&mut self.params.brush_velocity, 0.0..=2.0).text("筆の勢い"))
             .on_hover_text("初速: ストロークが水に与える初期速度。上げるほど置いた色が流れ出す");
-        match self.tool.wet() {
+        match self.tools.tool().wet() {
             Some(WetTool::Paint) => {
                 ui.checkbox(&mut self.auto_refill, "筆を下ろすたびに含み直す")
                     .on_hover_text(
@@ -401,15 +396,16 @@ impl PaintApp {
         }
     }
 
-    /// ツール状態を params.line_mode / line_eraser へ同期し linesplat.wgsl の分岐に渡す。
+    /// 描く / 消しゴム / 範囲選択の切り替え。
     /// 太さは描くときと消しゴムで別に持つので、スライダーはいま使っている方を動かす
     fn raster_tool_header(&mut self, ui: &mut egui::Ui, kind: LineLayer) {
         ui.label(egui::RichText::new(kind.hint()).weak());
-        let mut eraser = self.params.line_eraser == 1;
-        if let Tool::Raster { eraser: e, .. } = self.tool {
-            eraser = e;
-        }
-        let mut selecting = matches!(self.tool, Tool::Select { .. });
+        let mut eraser = match self.tools.tool() {
+            Tool::Raster { eraser, .. } => eraser,
+            _ => self.tools.eraser(),
+        };
+        let mut selecting = matches!(self.tools.tool(), Tool::Select { .. });
+        let before = (eraser, selecting);
         if ui
             .checkbox(&mut eraser, "消しゴム")
             .on_hover_text(
@@ -422,13 +418,9 @@ impl PaintApp {
         ui.toggle_value(&mut selecting, "範囲選択").on_hover_text(
             "ドラッグで囲んだ範囲の線を、四隅で拡大縮小・丸いつまみで回転・内側のドラッグで移動します(このレイヤーだけ)",
         );
-        self.tool = if selecting {
-            Tool::Select { kind }
-        } else {
-            Tool::Raster { kind, eraser }
-        };
-        self.params.line_mode = kind.line_mode();
-        self.params.line_eraser = eraser as u32;
+        if (eraser, selecting) != before {
+            self.edit_tools(|t| t.select_line_mode(kind, eraser, selecting));
+        }
         if selecting {
             self.line_select_controls(ui);
         }
@@ -617,8 +609,8 @@ impl PaintApp {
     fn line_history_status(&self, ui: &mut egui::Ui) {
         ui.label(format!(
             "線画履歴: {} 件(やり直し {} 件)",
-            self.line_history.done.len(),
-            self.line_history.redo.len()
+            self.history.lines.done.len(),
+            self.history.lines.redo.len()
         ));
     }
 
@@ -637,8 +629,7 @@ impl PaintApp {
     }
 
     pub(in crate::app) fn after_brush_take(&mut self) {
-        self.tool = Tool::Wet(WetTool::Paint);
-        self.last_wet_tool = WetTool::Paint;
+        self.edit_tools(|t| t.select_wet(WetTool::Paint));
         self.brush_refill = self.brush_load;
     }
 

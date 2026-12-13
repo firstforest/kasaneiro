@@ -61,11 +61,11 @@ impl PaintApp {
                 self.palette_ui.eyedropper = None;
                 self.pick(target, Surface::MixPad, pos, rect);
             }
-        } else if self.tool.wet().is_some() && !self.painting {
+        } else if self.tools.tool().wet().is_some() && !self.painting {
             self.mixpad_pointer_events(&events, rect, &mut splats);
             // 本体の hold_still と同じ
             if self.mixpad.painting
-                && self.tool == Tool::Wet(WetTool::Paint)
+                && self.tools.tool() == Tool::Wet(WetTool::Paint)
                 && splats.is_empty()
                 && let Some((pos, pressure)) = self.mixpad.feed_pos
             {
@@ -76,7 +76,7 @@ impl PaintApp {
         }
 
         let mut brush = BrushFrame::default();
-        if self.tool == Tool::Wet(WetTool::Paint) && !splats.is_empty() {
+        if self.tools.tool() == Tool::Wet(WetTool::Paint) && !splats.is_empty() {
             brush.drag(&mut splats, &self.params);
             brush.dt = self.brush_clock.take();
         }
@@ -100,7 +100,7 @@ impl PaintApp {
 
         if let Some(pos) = hover
             && self.palette_ui.eyedropper.is_none()
-            && self.tool.wet().is_some()
+            && self.tools.tool().wet().is_some()
         {
             let scale = rect.width() / MIX_CANVAS_SIZE as f32;
             let r = (self.params.brush_radius * scale).max(1.5);
@@ -127,7 +127,7 @@ impl PaintApp {
                     if self.auto_refill {
                         self.set_brush(self.brush_refill);
                     }
-                    log::debug!("混色皿: ストローク開始 {:?}", self.tool);
+                    log::debug!("混色皿: ストローク開始 {:?}", self.tools.tool());
                 }
                 PointerPhase::Move => {}
                 PointerPhase::Up => {

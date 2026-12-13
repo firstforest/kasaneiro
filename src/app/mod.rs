@@ -17,12 +17,13 @@ use ::brush::Splat;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
 use ::brush::{LineSmoother, StrokeState};
 use ::clock::{FAST_FORWARD_SPEED, SimClock};
-use ::tool::{Tool, WetTool};
+use ::tool::{ActiveLayer, Tool, ToolState, WetTool};
 use canvas::CanvasSpec;
 use canvas::DEFAULT_CANVAS;
 use eframe::egui;
 use eframe::egui_wgpu;
-use lineart::{LineHistory, LineLayer, LineOp, line_smoother, stroke_splats};
+use history::{History, UndoKind};
+use lineart::{LineLayer, LineOp, line_smoother, stroke_splats};
 
 use params::SimParams;
 use std::path::PathBuf;
@@ -71,29 +72,6 @@ fn install_japanese_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// 統一 Undo 履歴の1操作の種別。Ctrl+Z を最後の操作の種別で振り分けるため、操作順だけを持つ。
-/// - `Line`: 実データと Redo は `LineHistory` 側が多段で持つ
-/// - `Wet`: 退避は GPU テクスチャ1組だけなので**最新の1本のみ**戻せる
-///   (新しい水彩ストロークで退避が上書きされ、古い `Wet` マーカーは無効化される)
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum UndoKind {
-    Line,
-    Wet,
-}
-
-/// レイヤーごとに使えるツールが決まっているため、選択がそのまま描画先と左パネルのツール群を決める。
-/// 並びは合成順(上=手前)。乾燥レイヤーは選択できるが描画はブロックし、案内を出す
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ActiveLayer {
-    Highlight,
-    /// 水の境界にもなる
-    Pen,
-    Pencil,
-    Wet,
-    /// `GpuCanvas::layers` のインデックス
-    Dried(usize),
-}
-
 /// 破壊操作(新規キャンバス・全部消す)はモーダル内の明示ボタンで確認する
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum FileModal {
@@ -111,17 +89,10 @@ pub(in crate::app) enum FileModal {
 pub struct PaintApp {
     render_state: egui_wgpu::RenderState,
     params: SimParams,
-    /// wet ツールは `WetTool::gpu_id()` を `params.tool` へ同期して GPU の splat 分岐に渡す。
-    /// ラスタツールは流体経路に流れない
-    tool: Tool,
-    /// ツールとの同期は `select_layer` が担う
-    active_layer: ActiveLayer,
-    /// 別レイヤーへ移って戻ったときに復元する
-    last_wet_tool: WetTool,
+    /// 描画先のレイヤーとツール。splat の分岐に要る値は `sync_tool_params` で params へ写す
+    tools: ToolState,
     /// I キーを押している間 true(UI のトグルとは独立に動く)
     eyedropper_hold: bool,
-    /// E キーを押している間の、離したとき戻す元ツール
-    erase_hold: Option<Tool>,
     stroke: StrokeState,
     /// 清書ペンのときだけ Some
     line_smoother: Option<LineSmoother>,
@@ -160,16 +131,10 @@ pub struct PaintApp {
     replay_ui: ReplayUi,
     status_msg: Option<String>,
     file_modal: Option<FileModal>,
-    /// 湿レイヤーは対象外
-    line_history: LineHistory,
-    /// 動かした分は線画テクスチャへプレビューとして書いてあり、確定で line_history に載る
+    /// 水彩の退避の実体は GpuCanvas::wet_backup
+    history: History,
+    /// 動かした分は線画テクスチャへプレビューとして書いてあり、確定で履歴に載る
     line_select: Option<lineart::Selection>,
-    /// 湿レイヤーの退避実体は GpuCanvas::wet_backup
-    undo_stack: Vec<UndoKind>,
-    /// 「このレイヤーをクリア」で水彩を空にしてから、水彩に何も載っていない間 true。
-    /// 続けてクリアすると空の状態で1段の退避を上書きし、元に戻すで消した絵が戻らなくなるので、
-    /// この間は水彩のクリアを押せなくする。水彩の筆跡・全体を濡らす・水彩の undo・作品読込・再生で下ろす
-    wet_cleared: bool,
     /// 編集したら apply_palette() で GPU へ。乾かすと現行パレットの色がそのレイヤー専用スロットへ
     /// 記録される(遡って変色しない)
     palette: pigment::Palette,
@@ -334,11 +299,8 @@ impl PaintApp {
         let mut app = Self {
             render_state,
             params: SimParams::default(),
-            tool: Tool::Wet(WetTool::Paint),
-            active_layer: ActiveLayer::Wet,
-            last_wet_tool: WetTool::Paint,
+            tools: ToolState::default(),
             eyedropper_hold: false,
-            erase_hold: None,
             stroke: StrokeState::default(),
             line_smoother: None,
             brush_load: brush_refill,
@@ -376,10 +338,8 @@ impl PaintApp {
             },
             status_msg: None,
             file_modal: None,
-            line_history: LineHistory::default(),
+            history: History::default(),
             line_select: None,
-            undo_stack: Vec::new(),
-            wet_cleared: false,
             palette,
             palette_ui: PaletteUi {
                 store: {
@@ -446,14 +406,12 @@ impl PaintApp {
             .insert(canvas);
         self.canvas = spec;
         self.pending_canvas = spec;
-        self.line_history.clear();
+        self.history.clear();
         self.drop_line_select();
-        self.undo_stack.clear();
-        self.wet_cleared = false;
         self.stroke.end();
         self.painting = false;
         self.view = canvas::View::new(&spec);
-        if matches!(self.active_layer, ActiveLayer::Dried(_)) {
+        if self.tools.drawing_locked() {
             self.select_layer(ActiveLayer::Wet);
         }
     }
@@ -473,45 +431,27 @@ impl PaintApp {
         rect.min + egui::vec2(uv.x, uv.y) * rect.size()
     }
 
-    /// 水彩は最後に使っていたツールへ戻し、消しゴム状態は線画レイヤー間で引き継ぐ
     fn select_layer(&mut self, layer: ActiveLayer) {
-        self.active_layer = layer;
         // 筆へのスポイトは筆の中身を変えて塗るツールにするので、水彩レイヤー以外では待機を解く
         if layer != ActiveLayer::Wet && self.palette_ui.eyedropper == Some(Eyedropper::Brush) {
             self.palette_ui.eyedropper = None;
         }
-        // E キー保持中の一時消しゴムは元ツールへ戻してから切り替える(保持中の元ツールは
-        // 前のレイヤーのものなので、そのまま残すとキーを離したとき別レイヤーのツールが復元される)
-        if let Some(prev) = self.erase_hold.take() {
-            self.tool = prev;
-        }
-        let eraser = matches!(self.tool, Tool::Raster { eraser: true, .. });
-        match layer {
-            ActiveLayer::Wet => self.tool = Tool::Wet(self.last_wet_tool),
-            ActiveLayer::Pencil => {
-                self.tool = Tool::Raster {
-                    kind: LineLayer::Pencil,
-                    eraser,
-                };
-            }
-            ActiveLayer::Pen => {
-                self.tool = Tool::Raster {
-                    kind: LineLayer::Pen,
-                    eraser,
-                };
-            }
-            ActiveLayer::Highlight => {
-                self.tool = Tool::Raster {
-                    kind: LineLayer::Highlight,
-                    eraser,
-                };
-            }
-            ActiveLayer::Dried(_) => {} // canvas 側で描画をブロックする
-        }
+        self.edit_tools(|t| t.select_layer(layer));
+    }
+
+    /// ツールを変えたら、splat の分岐に要る値を同じフレームのうちに params へ写す
+    fn edit_tools(&mut self, edit: impl FnOnce(&mut ToolState)) {
+        edit(&mut self.tools);
+        self.sync_tool_params();
+    }
+
+    /// 再生中は Player がストロークの記録値で上書きする
+    fn sync_tool_params(&mut self) {
+        self.tools.write_params(&mut self.params);
     }
 
     fn drawing_locked(&self) -> bool {
-        matches!(self.active_layer, ActiveLayer::Dried(_))
+        self.tools.drawing_locked()
     }
 
     /// 色は live パレット枠だけ更新され、乾燥済みは変わらない。混色皿はパレットを替えると色も替わる
@@ -576,11 +516,9 @@ impl PaintApp {
                 canvas.clear(&self.render_state.device, &self.render_state.queue);
             }
         }
-        self.line_history.clear();
-        self.drop_line_select();
         // 退避テクスチャは次の水彩ストロークで上書きされるので消さなくてよい
-        self.undo_stack.clear();
-        self.wet_cleared = false;
+        self.history.clear();
+        self.drop_line_select();
     }
 
     /// 乾いた層はクリアせず [`Self::delete_dried_layer`] で層ごと消す
@@ -589,12 +527,12 @@ impl PaintApp {
             return;
         }
         self.commit_line_select();
-        let (target, name) = match self.active_layer {
+        let (target, name) = match self.tools.active() {
             ActiveLayer::Pencil => (LineLayer::Pencil, "下書き(鉛筆)"),
             ActiveLayer::Pen => (LineLayer::Pen, "清書(ペン)"),
             ActiveLayer::Highlight => (LineLayer::Highlight, "ハイライト(白)"),
             ActiveLayer::Wet => {
-                if self.wet_cleared {
+                if !self.history.can_clear_wet() {
                     return;
                 }
                 self.backup_wet_layer();
@@ -603,10 +541,7 @@ impl PaintApp {
                     Ok(())
                 }) {
                     log::info!("水彩(乾く前)をクリア");
-                    self.invalidate_wet_undo();
-                    self.undo_stack.push(UndoKind::Wet);
-                    self.line_history.redo.clear();
-                    self.wet_cleared = true;
+                    self.history.wet_layer_cleared();
                     self.status_msg = Some("水彩(乾く前)をクリアしました".to_owned());
                 }
                 return;
@@ -618,8 +553,7 @@ impl PaintApp {
             Ok(())
         }) {
             log::info!("{name}をクリア");
-            self.line_history.push_clear(target);
-            self.undo_stack.push(UndoKind::Line);
+            self.history.line_cleared(target);
             self.status_msg = Some(format!("{name}をクリアしました"));
         }
     }
@@ -642,7 +576,7 @@ impl PaintApp {
         if self.cancel_line_select() {
             return;
         }
-        match self.undo_stack.last().copied() {
+        match self.history.next_undo() {
             Some(UndoKind::Wet) => self.wet_undo(),
             Some(UndoKind::Line) => {
                 self.line_undo();
@@ -665,10 +599,7 @@ impl PaintApp {
             c.restore_wet(d, q);
             Ok(())
         });
-        self.wet_cleared = false;
-        if let Some(pos) = self.undo_stack.iter().rposition(|k| *k == UndoKind::Wet) {
-            self.undo_stack.remove(pos);
-        }
+        self.history.wet_undone();
     }
 
     /// CPU で中身を変える前・記録に残す前に呼ぶ
@@ -714,22 +645,16 @@ impl PaintApp {
         });
     }
 
-    /// 乾かす / Fast Dry / 再湿潤 は湿レイヤーを別経路で書き替えるので、退避との整合が崩れる
-    fn invalidate_wet_undo(&mut self) {
-        self.undo_stack.retain(|k| *k != UndoKind::Wet);
-    }
-
     /// 末尾の操作を Redo へ移し、その target テクスチャを履歴の起点の絵(無ければゼロ)へ戻して、
     /// 残りの操作を保存済みパラメータで引き直す(他の線種は無傷)
     fn line_undo(&mut self) -> bool {
-        let Some(stroke) = self.line_history.done.pop() else {
+        let Some(target) = self.history.undo_line() else {
             return false;
         };
-        let target = stroke.target;
-        self.line_history.redo.push(stroke);
-        let base = self.line_history.redraw_base(target);
+        let base = self.history.lines.redraw_base(target);
         let ops: Vec<(LineOp, SimParams, Vec<Splat>)> = self
-            .line_history
+            .history
+            .lines
             .live_strokes(target)
             .map(|s| (s.op, s.params, stroke_splats(s)))
             .collect();
@@ -748,14 +673,11 @@ impl PaintApp {
             }
             Ok(())
         });
-        if let Some(pos) = self.undo_stack.iter().rposition(|k| *k == UndoKind::Line) {
-            self.undo_stack.remove(pos);
-        }
         true
     }
 
     fn line_redo(&mut self) -> bool {
-        let Some(stroke) = self.line_history.redo.pop() else {
+        let Some(stroke) = self.history.redo_line().cloned() else {
             return false;
         };
         let target = stroke.target;
@@ -777,8 +699,6 @@ impl PaintApp {
                 });
             }
         }
-        self.line_history.done.push(stroke);
-        self.undo_stack.push(UndoKind::Line);
         true
     }
 
@@ -816,7 +736,7 @@ impl PaintApp {
 
         // 待機中にキャンバスをクリックすると canvas.rs が拾って一旦待機を落とすが、
         // 押しっぱなしなら次フレームでここが再び立てるので連続で拾える
-        if i_down && self.active_layer == ActiveLayer::Wet {
+        if i_down && self.tools.active() == ActiveLayer::Wet {
             self.palette_ui.eyedropper = Some(Eyedropper::Brush);
             self.eyedropper_hold = true;
         } else if self.eyedropper_hold {
@@ -824,32 +744,7 @@ impl PaintApp {
             self.eyedropper_hold = false;
         }
 
-        let erasing = e_down
-            && match self.active_layer {
-                ActiveLayer::Wet => {
-                    // params.tool も直接同期し、パネル非表示でも効くようにする
-                    self.erase_hold.get_or_insert(self.tool);
-                    self.tool = Tool::Wet(WetTool::Erase);
-                    self.params.tool = WetTool::Erase.gpu_id();
-                    true
-                }
-                ActiveLayer::Pencil | ActiveLayer::Pen | ActiveLayer::Highlight => {
-                    // raster_tool_header が self.tool から eraser を読み直して line_eraser を
-                    // 同期するので、ここは self.tool を立てるだけ
-                    self.erase_hold.get_or_insert(self.tool);
-                    if let Tool::Raster { kind, .. } = self.tool {
-                        self.tool = Tool::Raster { kind, eraser: true };
-                    }
-                    true
-                }
-                ActiveLayer::Dried(_) => false,
-            };
-        if !erasing && let Some(prev) = self.erase_hold.take() {
-            self.tool = prev;
-            if let Some(wt) = self.tool.wet() {
-                self.params.tool = wt.gpu_id();
-            }
-        }
+        self.edit_tools(|t| t.hold_erase(e_down));
     }
 
     /// 失敗はステータス表示に流す。成功したら true
@@ -883,7 +778,7 @@ impl PaintApp {
         self.stroke.end();
         self.painting = false;
         // 線画レイヤー選択中だと line_target が立ち、splat が線画へ流れる
-        if self.active_layer != ActiveLayer::Wet {
+        if self.tools.active() != ActiveLayer::Wet {
             self.select_layer(ActiveLayer::Wet);
         }
         self.palette = palette;
@@ -922,7 +817,7 @@ impl PaintApp {
         splats: &mut Vec<Splat>,
     ) {
         // 記録は params.tool = WetTool の gpu_id を前提に再生するため、流体ストロークだけを対象にする
-        let recordable = self.tool.wet().is_some();
+        let recordable = self.tools.tool().wet().is_some();
         let line_target = self.line_target();
         for ev in events {
             match ev.phase {
@@ -946,14 +841,14 @@ impl PaintApp {
                         for recorder in self.recorders() {
                             recorder.begin_stroke(channel, tool, Some(load));
                         }
-                        let name = format!("{:?}", self.tool);
+                        let name = format!("{:?}", self.tools.tool());
                         if let Some(c) = &mut self.capture {
                             c.stroke_begin(&name, channel, Some(&load));
                         }
                     }
                     self.line_smoother = line_target.and_then(|t| line_smoother(t, &self.params));
                     if let Some(target) = line_target {
-                        self.line_history.begin(target, self.params);
+                        self.history.lines.begin(target, self.params);
                         if target == LineLayer::Pen {
                             self.run_canvas_action(|c, d, q| {
                                 c.snapshot_pen_base(d, q);
@@ -995,16 +890,9 @@ impl PaintApp {
                             }
                         }
                         if line_target.is_some() {
-                            if self.line_history.finish() {
-                                self.undo_stack.push(UndoKind::Line);
-                            }
+                            self.history.line_stroke_finished();
                         } else {
-                            // 退避は最新1本ぶんだけなので、古い Wet マーカーを外して積み直す。
-                            // 新ストロークは線画 Redo も無効化する
-                            self.invalidate_wet_undo();
-                            self.undo_stack.push(UndoKind::Wet);
-                            self.line_history.redo.clear();
-                            self.wet_cleared = false;
+                            self.history.wet_stroke_finished();
                         }
                     }
                     continue;
@@ -1029,7 +917,7 @@ impl PaintApp {
                 self.stroke
                     .add_motion([px.x, px.y], ev.pressure, spacing, splats);
             }
-            if self.tool == Tool::Wet(WetTool::Paint) {
+            if self.tools.tool() == Tool::Wet(WetTool::Paint) {
                 self.brush_frame.drag(&mut splats[start..], &self.params);
             }
             self.feed_pos = Some(([px.x, px.y], ev.pressure));
@@ -1041,7 +929,7 @@ impl PaintApp {
                 }
             }
             if line_target.is_some() {
-                self.line_history.push_point([px.x, px.y], ev.pressure);
+                self.history.lines.push_point([px.x, px.y], ev.pressure);
             }
         }
     }
@@ -1049,7 +937,7 @@ impl PaintApp {
     /// 塗る筆を置いたまま動かさないフレームでも splat を1つ積む(`Splat.feed` = 1。初速なし)。
     /// 筆と紙の受け渡しは動いているときと同じ式なので、紙と釣り合うまで色水が出続ける
     pub(in crate::app) fn hold_still(&mut self, splats: &mut Vec<Splat>) {
-        if !self.painting || self.tool != Tool::Wet(WetTool::Paint) || !splats.is_empty() {
+        if !self.painting || self.tools.tool() != Tool::Wet(WetTool::Paint) || !splats.is_empty() {
             return;
         }
         let Some((pos, pressure)) = self.feed_pos else {
@@ -1062,7 +950,7 @@ impl PaintApp {
 
     /// 筆圧前の基準値(テクセル)
     fn active_base_radius(&self) -> f32 {
-        match self.tool {
+        match self.tools.tool() {
             Tool::Raster { kind, eraser } => self.params.line_radius(kind.line_mode(), eraser),
             _ => self.params.brush_radius,
         }
@@ -1070,7 +958,7 @@ impl PaintApp {
 
     /// 上限は各スライダーと揃える。書き込み先は active_base_radius と同じ対応で選ぶ
     fn adjust_active_radius(&mut self, delta: f32) {
-        let (r, max) = match self.tool {
+        let (r, max) = match self.tools.tool() {
             Tool::Raster { kind, eraser } => (
                 self.params.line_radius_mut(kind.line_mode(), eraser),
                 params::LINE_RADIUS_MAX,
@@ -1082,10 +970,7 @@ impl PaintApp {
 
     /// Some なら splat を linesplat.wgsl へ流す
     fn line_target(&self) -> Option<LineLayer> {
-        match self.tool {
-            Tool::Raster { kind, .. } => Some(kind),
-            _ => None,
-        }
+        self.tools.line_target()
     }
 
     fn pick(&mut self, target: Eyedropper, surface: Surface, pos: egui::Pos2, rect: egui::Rect) {
@@ -1261,7 +1146,7 @@ impl PaintApp {
             return;
         };
         c.observe(
-            &format!("{:?}", self.tool),
+            &format!("{:?}", self.tools.tool()),
             &self.params,
             self.status_msg.as_ref(),
         );
@@ -1438,10 +1323,8 @@ impl PaintApp {
         // 作品のパレットは保存済みパレットとは別物なので、残すと「変更あり」表示が誤誘導する
         self.palette_ui.store.name.clear();
         // このあと引いた線を元に戻しても、読み込んだ線は残る
-        self.line_history.reset_with_base(file.textures.lines);
+        self.history.reset_with_base(file.textures.lines);
         self.drop_line_select();
-        self.undo_stack.clear();
-        self.wet_cleared = false;
         self.stroke.end();
         self.painting = false;
         self.work_ui.store.name = name.to_owned();
@@ -1530,6 +1413,7 @@ impl eframe::App for PaintApp {
         self.handle_undo_shortcuts(ui.ctx());
 
         self.handle_tool_shortcuts(ui.ctx());
+        self.sync_tool_params();
 
         if self.shot_watcher.take_request() {
             self.request_ui_screenshot(ui.ctx());

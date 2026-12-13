@@ -1540,6 +1540,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
+name = "history"
+version = "0.1.0"
+dependencies = [
+ "lineart",
+ "params",
+]
+
+[[package]]
 name = "home"
 version = "0.5.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1877,6 +1885,7 @@ dependencies = [
  "env_logger",
  "geom",
  "gpu-wire",
+ "history",
  "image",
  "include_dir",
  "layers",
@@ -3491,6 +3500,7 @@ name = "tool"
 version = "0.1.0"
 dependencies = [
  "lineart",
+ "params",
 ]
 
 [[package]]
