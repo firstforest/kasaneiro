@@ -33,12 +33,8 @@ fn screen_uv(pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
     (pos - rect.min) / rect.size().max(egui::vec2(1.0, 1.0))
 }
 
-/// uv の差分 `d` を角度 `angle` だけ回す(S⁻¹·R(θ)·S、S = diag(aspect, 1))。uv は縦横で尺度が違う
-/// (aspect = 横 ÷ 縦)ので、縦横同じ尺度の空間で回して戻す。display.wgsl の fs_main と同じ式
-fn rotate_uv(d: egui::Vec2, angle: f32, aspect: f32) -> egui::Vec2 {
-    let (s, c) = angle.sin_cos();
-    let x = d.x * aspect;
-    egui::vec2((x * c - d.y * s) / aspect, x * s + d.y * c)
+fn geom_vec(v: egui::Vec2) -> geom::Vec2 {
+    geom::vec2(v.x, v.y)
 }
 
 /// egui のデフォルトフォントは日本語グリフを含まないため、埋め込んだ M PLUS 1p を最優先に据え、
@@ -178,13 +174,7 @@ pub struct PaintApp {
     /// 記録される(遡って変色しない)
     palette: pigment::Palette,
     palette_ui: PaletteUi,
-    /// 1.0=キャンバス全体がキャンバス枠に収まる。[1.0, MAX_ZOOM] にクランプ
-    view_zoom: f32,
-    /// 画面中心に来るキャンバス uv(0..1)。回転が絡むので左上でなく中心を保持する。
-    /// 回転なしのときは窓をキャンバス内に収め、回転時は中心のみ [0,1] に留める(隅は背景)
-    view_center: egui::Vec2,
-    /// ラジアン、画面中心まわり
-    view_angle: f32,
+    view: canvas::View,
     /// GpuCanvas::spec の写し。座標変換・保存が毎フレーム使うため renderer ロックなしで読めるよう
     /// app 側にも持つ。変更は recreate_canvas 経由のみ
     canvas: CanvasSpec,
@@ -224,11 +214,6 @@ pub(in crate::app) enum Surface {
     Canvas,
     MixPad,
 }
-
-/// テクセルが潰れない範囲の実用上限
-const MAX_ZOOM: f32 = 32.0;
-
-const VIEW_ROTATE_STEP: f32 = std::f32::consts::PI / 12.0;
 
 /// テクセル単位。紙の斑・粒状感で1テクセルの比が揺れるのをならす
 const EYEDROPPER_RADIUS: u32 = 3;
@@ -407,9 +392,7 @@ impl PaintApp {
                 palette_cache: palette_store::load_all(),
                 color_modal: false,
             },
-            view_zoom: 1.0,
-            view_center: egui::vec2(0.5, 0.5),
-            view_angle: 0.0,
+            view: canvas::View::new(&DEFAULT_CANVAS),
             canvas: DEFAULT_CANVAS,
             pending_canvas: DEFAULT_CANVAS,
             shader_dir: dir,
@@ -469,90 +452,25 @@ impl PaintApp {
         self.wet_cleared = false;
         self.stroke.end();
         self.painting = false;
-        self.reset_view();
+        self.view = canvas::View::new(&spec);
         if matches!(self.active_layer, ActiveLayer::Dried(_)) {
             self.select_layer(ActiveLayer::Wet);
         }
     }
 
-    /// canvas_uv = center + S⁻¹·R(θ)·S·(画面uv − 0.5)·span、span = 1/zoom、S = diag(横÷縦, 1)
-    fn view_uniform(&self) -> crate::gpu::ViewUniform {
-        let (sin_t, cos_t) = self.view_angle.sin_cos();
-        crate::gpu::ViewUniform {
-            center: [self.view_center.x, self.view_center.y],
-            span: 1.0 / self.view_zoom,
-            cos_t,
-            sin_t,
-            aspect: self.canvas_aspect(),
-            _pad: [0.0; 2],
-        }
+    fn view_uniform(&self) -> ViewUniform {
+        ViewUniform::from(&self.view)
     }
 
-    /// キャンバス枠も同じ縦横比で置く
-    fn canvas_aspect(&self) -> f32 {
-        self.canvas.width as f32 / self.canvas.height as f32
-    }
-
-    fn view_rotate(&self, d: egui::Vec2) -> egui::Vec2 {
-        rotate_uv(d, self.view_angle, self.canvas_aspect())
-    }
-
-    /// 回転時は隅がはみ出す前提で中心のみ [0,1] に留める(はみ出しは display が背景色)
-    fn clamp_view(&mut self) {
-        self.view_zoom = self.view_zoom.clamp(1.0, MAX_ZOOM);
-        let half = 0.5 / self.view_zoom; // 窓の半幅(キャンバス uv 単位)
-        let (lo, hi) = if self.view_angle == 0.0 {
-            (half.min(0.5), (1.0 - half).max(0.5))
-        } else {
-            (0.0, 1.0)
-        };
-        self.view_center.x = self.view_center.x.clamp(lo, hi);
-        self.view_center.y = self.view_center.y.clamp(lo, hi);
-    }
-
-    fn reset_view(&mut self) {
-        self.view_zoom = 1.0;
-        self.view_center = egui::vec2(0.5, 0.5);
-        self.view_angle = 0.0;
-    }
-
-    /// カーソル下のキャンバス uv を固定して zoom を変え、center を解き直す(回転込み)
-    fn zoom_at(&mut self, cursor: egui::Pos2, rect: egui::Rect, factor: f32) {
-        let d = screen_uv(cursor, rect) - egui::vec2(0.5, 0.5);
-        let dr = self.view_rotate(d);
-        let old_span = 1.0 / self.view_zoom;
-        let anchor = self.view_center + dr * old_span;
-        self.view_zoom = (self.view_zoom * factor).clamp(1.0, MAX_ZOOM);
-        let new_span = 1.0 / self.view_zoom;
-        self.view_center = anchor - dr * new_span;
-        self.clamp_view();
-    }
-
-    fn rotate_view(&mut self, delta: f32) {
-        // [-π, π] に正規化(スライダー表示と往復のため)
-        let mut a = self.view_angle + delta;
-        let two_pi = std::f32::consts::TAU;
-        a = (a + std::f32::consts::PI).rem_euclid(two_pi) - std::f32::consts::PI;
-        self.view_angle = a;
-        self.clamp_view();
-    }
-
-    /// texel = (center + S⁻¹·R(θ)·S·(画面uv − 0.5)·span) × (幅, 高さ)
     fn screen_to_texel(&self, pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
-        let d = screen_uv(pos, rect) - egui::vec2(0.5, 0.5);
-        let cuv = self.view_center + self.view_rotate(d) * (1.0 / self.view_zoom);
-        cuv * egui::vec2(self.canvas.width as f32, self.canvas.height as f32)
+        let t = self.view.screen_to_texel(geom_vec(screen_uv(pos, rect)));
+        egui::vec2(t.x, t.y)
     }
 
     /// screen_to_texel の逆
     fn texel_to_screen(&self, texel: egui::Pos2, rect: egui::Rect) -> egui::Pos2 {
-        let cuv = texel.to_vec2() / egui::vec2(self.canvas.width as f32, self.canvas.height as f32);
-        let d = rotate_uv(
-            (cuv - self.view_center) * self.view_zoom,
-            -self.view_angle,
-            self.canvas_aspect(),
-        );
-        rect.min + (d + egui::vec2(0.5, 0.5)) * rect.size()
+        let uv = self.view.texel_to_screen(geom::vec2(texel.x, texel.y));
+        rect.min + egui::vec2(uv.x, uv.y) * rect.size()
     }
 
     /// 水彩は最後に使っていたツールへ戻し、消しゴム状態は線画レイヤー間で引き継ぐ
@@ -1661,33 +1579,5 @@ impl eframe::App for PaintApp {
 
         // 常時シミュレーションが走るため連続再描画
         ui.ctx().request_repaint();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 長方形のキャンバスでも、uv で回した差分はテクセル単位で見てただの回転(せん断にならない)
-    #[test]
-    fn rotate_uv_is_rotation_in_texels() {
-        let (w, h) = (1664.0f32, 2352.0f32);
-        let texel = |d: egui::Vec2| egui::vec2(d.x * w, d.y * h);
-        for angle in [0.3f32, std::f32::consts::FRAC_PI_2, 2.5] {
-            let (s, c) = angle.sin_cos();
-            for d in [
-                egui::vec2(0.1, 0.0),
-                egui::vec2(0.0, 0.1),
-                egui::vec2(0.07, -0.04),
-            ] {
-                let t = texel(d);
-                let want = egui::vec2(t.x * c - t.y * s, t.x * s + t.y * c);
-                let got = texel(rotate_uv(d, angle, w / h));
-                assert!(
-                    (got - want).length() < 1e-4 * t.length(),
-                    "角度 {angle}: {t:?} → {got:?}(期待 {want:?})"
-                );
-            }
-        }
     }
 }

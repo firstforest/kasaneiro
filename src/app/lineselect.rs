@@ -173,7 +173,7 @@ impl PaintApp {
                 }
                 PointerPhase::Move => {}
                 PointerPhase::Up => {
-                    let texel_px = rect.width() / self.canvas.width as f32 * self.view_zoom;
+                    let texel_px = rect.width() / self.canvas.width as f32 * self.view.zoom();
                     let keep = self.line_select.as_mut().is_some_and(|sel| {
                         !sel.release() || (sel.src().size() * texel_px).min_elem() >= MIN_SELECT_PX
                     });
@@ -261,7 +261,7 @@ impl PaintApp {
             return egui::CursorIcon::Crosshair;
         };
         match self.grab_at(sel, at, rect) {
-            Some(Grab::Corner(_)) if self.view_angle != 0.0 || sel.angle() != 0.0 => {
+            Some(Grab::Corner(_)) if self.view.angle() != 0.0 || sel.angle() != 0.0 => {
                 egui::CursorIcon::Grab
             }
             Some(Grab::Corner(k)) if k % 2 == 0 => egui::CursorIcon::ResizeNwSe,

@@ -61,22 +61,22 @@ impl PaintApp {
         let over_canvas = hover.is_some_and(|p| rect.contains(p));
         if over_canvas && shift && wheel_notch != 0.0 {
             // 上=時計回り / 下=反時計回り
-            self.rotate_view(-wheel_notch.signum() * crate::app::VIEW_ROTATE_STEP);
+            self.view
+                .rotate_by(-wheel_notch.signum() * canvas::ROTATE_STEP);
         } else if over_canvas
             && scroll_y != 0.0
             && let Some(cursor) = hover
         {
-            self.zoom_at(cursor, rect, (scroll_y * 0.0015).exp());
+            let at = crate::app::screen_uv(cursor, rect);
+            self.view
+                .zoom_at(geom::vec2(at.x, at.y), (scroll_y * 0.0015).exp());
         }
         // 実際の移動は zoom>1 か回転ありのときだけ(全体表示・無回転では窓を動かす余地がない)
         let space_hold = space && !typing;
         let panning = (middle_down || (space_hold && primary_down)) && over_canvas;
-        let can_move = self.view_zoom > 1.0 || self.view_angle != 0.0;
-        if panning && can_move {
-            let span = 1.0 / self.view_zoom;
+        if panning {
             let d = ptr_delta / rect.size().max(egui::vec2(1.0, 1.0));
-            self.view_center -= self.view_rotate(d) * span;
-            self.clamp_view();
+            self.view.pan(geom::vec2(d.x, d.y));
         }
         let panning = panning || (space_hold && over_canvas);
 
@@ -84,7 +84,7 @@ impl PaintApp {
         // ぴたり追従し、拡大率やキャンバスの寸法に依らず一定の手応えになる
         let resizing = ctrl && alt && primary_down && over_canvas && select_target.is_none();
         if resizing && ptr_delta.x != 0.0 {
-            let scale = rect.width() / self.canvas.width as f32 * self.view_zoom;
+            let scale = rect.width() / self.canvas.width as f32 * self.view.zoom();
             self.adjust_active_radius(ptr_delta.x / scale.max(1e-3));
         }
 
@@ -212,7 +212,7 @@ impl PaintApp {
                 || (!panning && self.palette_ui.eyedropper.is_none() && !self.drawing_locked()));
         if show_cursor && let Some(pos) = hover {
             let base = self.active_base_radius();
-            let scale = rect.width() / self.canvas.width as f32 * self.view_zoom;
+            let scale = rect.width() / self.canvas.width as f32 * self.view.zoom();
             let r = (base * scale).max(1.5);
             let painter = ui.painter();
             painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));

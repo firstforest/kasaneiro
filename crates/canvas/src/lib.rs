@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod view;
+pub use view::{MAX_ZOOM, ROTATE_STEP, View};
+
 /// シミュ格子(水・顔料・紙・乾燥レイヤー。アプリ側の座標・Splat の位置と半径はすべてこの単位)と、
 /// レンダ格子(線画・書き出しの解像度。シミュ格子を両軸同じ比で拡大したもの)の寸法
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

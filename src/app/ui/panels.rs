@@ -153,13 +153,13 @@ impl PaintApp {
         ui.add_space(4.0);
         ui.heading("表示(ズーム・回転)");
         ui.horizontal(|ui| {
-            ui.label(format!("拡大 {:.0}%", self.view_zoom * 100.0));
-            let rotated = self.view_zoom > 1.0 || self.view_angle != 0.0;
+            ui.label(format!("拡大 {:.0}%", self.view.zoom() * 100.0));
+            let rotated = self.view.is_moved();
             if ui
                 .add_enabled(rotated, egui::Button::new("全体表示に戻す"))
                 .clicked()
             {
-                self.reset_view();
+                self.view.reset();
             }
         });
         egui::CollapsingHeader::new("表示の詳細")
@@ -167,23 +167,21 @@ impl PaintApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("回転");
-                    let mut deg = self.view_angle.to_degrees();
+                    let mut deg = self.view.angle().to_degrees();
                     if ui
                         .add(egui::Slider::new(&mut deg, -180.0..=180.0).suffix("°"))
                         .changed()
                     {
-                        self.view_angle = deg.to_radians();
-                        self.clamp_view();
+                        self.view.set_angle(deg.to_radians());
                     }
                     if ui.small_button("−15°").clicked() {
-                        self.rotate_view(-crate::app::VIEW_ROTATE_STEP);
+                        self.view.rotate_by(-canvas::ROTATE_STEP);
                     }
                     if ui.small_button("+15°").clicked() {
-                        self.rotate_view(crate::app::VIEW_ROTATE_STEP);
+                        self.view.rotate_by(canvas::ROTATE_STEP);
                     }
                     if ui.small_button("0°").clicked() {
-                        self.view_angle = 0.0;
-                        self.clamp_view();
+                        self.view.set_angle(0.0);
                     }
                 });
                 ui.label(

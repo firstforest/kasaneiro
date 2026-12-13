@@ -3,7 +3,7 @@
 use brush::Splat;
 use brush::load::{BrushLoad, Chamber};
 use bytemuck::{Pod, Zeroable};
-use canvas::CanvasSpec;
+use canvas::{CanvasSpec, View};
 use layers::{DriedLayer, MAX_LAYERS};
 use lineart::LineTransform;
 use params::SimParams;
@@ -246,6 +246,53 @@ impl LayerUniform {
             }
         }
         uniform
+    }
+}
+
+/// display.wgsl の ViewUniform と同レイアウト(32 バイト)。
+/// 画面 uv → キャンバス uv の写像 canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span を display へ渡す。
+/// S = diag(aspect, 1)(uv を縦横同じ尺度の空間へ写す。長方形のキャンバス枠は縦横比が
+/// キャンバスと同じなので、この空間で回すと回転がせん断にならない)。
+/// SimParams とは分けて display 専用 uniform にしている(プリセット・記録を汚さない)。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct ViewUniform {
+    /// 画面中心(uv=0.5,0.5)に来るキャンバス uv(0..1)
+    pub center: [f32; 2],
+    /// 1/zoom(キャンバス uv 単位)。1.0 で全体、小さいほど拡大
+    pub span: f32,
+    /// 画面中心まわりの回転 θ の cos/sin
+    pub cos_t: f32,
+    pub sin_t: f32,
+    /// 横 ÷ 縦(シミュ格子)
+    pub aspect: f32,
+    pub _pad: [f32; 2],
+}
+
+impl Default for ViewUniform {
+    fn default() -> Self {
+        Self {
+            center: [0.5, 0.5],
+            span: 1.0,
+            cos_t: 1.0,
+            sin_t: 0.0,
+            aspect: 1.0,
+            _pad: [0.0; 2],
+        }
+    }
+}
+
+impl From<&View> for ViewUniform {
+    fn from(view: &View) -> Self {
+        let (sin_t, cos_t) = view.angle().sin_cos();
+        Self {
+            center: view.center().to_array(),
+            span: 1.0 / view.zoom(),
+            cos_t,
+            sin_t,
+            aspect: view.aspect(),
+            _pad: [0.0; 2],
+        }
     }
 }
 
