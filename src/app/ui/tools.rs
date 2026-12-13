@@ -2,9 +2,9 @@
 
 use crate::app::{ActiveLayer, PaintApp};
 use crate::gpu::{DriedLayer, GpuCanvas};
+use ::brush::load::{self, BrushLoad};
+use ::tool::{RasterTool, Tool, ToolInfo, WetTool};
 use eframe::egui;
-use paint_core::load::{self, BrushLoad};
-use paint_core::tool::{RasterTool, Tool, ToolInfo, WetTool};
 
 impl PaintApp {
     pub(in crate::app) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
@@ -96,7 +96,7 @@ impl PaintApp {
         // 早送りはキーだけの操作なので、乾かす操作のそばで在りかを知らせる
         ui.weak(format!(
             "F を押している間は時間が{}倍速で進みます",
-            paint_core::clock::FAST_FORWARD_SPEED
+            ::clock::FAST_FORWARD_SPEED
         ));
     }
 
@@ -317,7 +317,7 @@ impl PaintApp {
         ui.add(
             egui::Slider::new(
                 &mut self.params.brush_radius,
-                1.0..=paint_core::sim::BRUSH_RADIUS_MAX,
+                1.0..=params::BRUSH_RADIUS_MAX,
             )
             .logarithmic(true)
             .text("太さ")
@@ -438,7 +438,7 @@ impl PaintApp {
         ui.add(
             egui::Slider::new(
                 self.params.line_radius_mut(kind.line_mode(), eraser),
-                1.0..=paint_core::sim::LINE_RADIUS_MAX,
+                1.0..=params::LINE_RADIUS_MAX,
             )
             .text(label)
             .suffix(" px"),

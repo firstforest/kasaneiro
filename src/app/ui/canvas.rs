@@ -3,10 +3,10 @@
 use crate::app::{PaintApp, Surface};
 use crate::gpu::CanvasCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
+use ::brush::Splat;
+use ::tool::WetTool;
 use eframe::egui;
 use eframe::egui_wgpu;
-use paint_core::sim::Splat;
-use paint_core::tool::WetTool;
 
 impl PaintApp {
     pub(in crate::app) fn canvas_ui(&mut self, ui: &mut egui::Ui) {
@@ -238,7 +238,7 @@ impl PaintApp {
         }
 
         if self.fast_forward {
-            let text = format!("⏩ 早送り ×{}", paint_core::clock::FAST_FORWARD_SPEED);
+            let text = format!("⏩ 早送り ×{}", ::clock::FAST_FORWARD_SPEED);
             let painter = ui.painter();
             let galley = painter.layout_no_wrap(
                 text,

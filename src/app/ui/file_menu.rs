@@ -4,8 +4,9 @@
 use crate::app::{FileModal, PaintApp};
 use crate::preset;
 use crate::work;
+use canvas::CANVAS_PRESETS;
+use canvas::CanvasSpec;
 use eframe::egui;
-use paint_core::sim::{CANVAS_PRESETS, CanvasSpec};
 
 impl PaintApp {
     /// 項目クリックで menu_button は自動で閉じる(既定 PopupCloseBehavior=CloseOnClick)ので明示 close は不要

@@ -8,7 +8,7 @@ mod common;
 use common::*;
 use kasaneiro::capture::Session;
 use kasaneiro::replay::StoredRecording;
-use paint_core::sim::SimParams;
+use params::SimParams;
 use std::path::PathBuf;
 
 #[test]

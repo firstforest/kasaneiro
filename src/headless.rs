@@ -5,10 +5,13 @@ use crate::gpu::hot_reload::shader_dir;
 use crate::gpu::{CanvasCallback, DriedLayer, GpuCanvas, LineTarget, ViewUniform, WorkTextures};
 use crate::replay::{Player, Recording};
 use crate::work;
+use ::brush::Splat;
+use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
+use ::tool::WetTool;
+use canvas::CanvasSpec;
 use eframe::egui_wgpu::wgpu;
-use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
-use paint_core::sim::{CanvasSpec, LineTransform, SimParams, Splat};
-use paint_core::tool::WetTool;
+use lineart::LineTransform;
+use params::SimParams;
 use pigment::Palette;
 use std::path::Path;
 

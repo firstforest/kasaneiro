@@ -6,7 +6,8 @@
 #[allow(dead_code)]
 mod prelude;
 
-use paint_core::sim::{CANVAS_PRESETS, CanvasSpec};
+use canvas::CANVAS_PRESETS;
+use canvas::CanvasSpec;
 use std::path::Path;
 
 #[test]

@@ -1,5 +1,5 @@
 //! ツールの階層 enum。トップレベルの分岐 = 描画経路の分岐で、
-//! [`SimParams::tool`](crate::sim::SimParams::tool) へ渡す値は [`WetTool::gpu_id`] だけが持つ。
+//! [`SimParams::tool`](params::SimParams::tool) へ渡す値は [`WetTool::gpu_id`] だけが持つ。
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {

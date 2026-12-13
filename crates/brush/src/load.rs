@@ -2,12 +2,12 @@
 //!
 //! 単位は「標準の1回分」: 水 1 = 満タン、顔料 1 = 満タンの水に色1回分を溶かした量。濃さ = 顔料の合計 ÷ 水。
 //!
-//! 中身の正典は GPU の筆バッファ([`BrushState`])。splat.wgsl が紙との受け渡し量を集計し、
+//! 中身の正典は GPU の筆バッファ(`gpu_wire::BrushState`)。splat.wgsl が紙との受け渡し量を集計し、
 //! brush.wgsl がフレームの最後に中身へ反映する。CPU は [`BrushFrame`] で置き換えと予測を渡し、
 //! 読み戻した中身を表示と次の操作の起点に使う。
 
-use crate::sim::{SimParams, Splat};
-use bytemuck::{Pod, Zeroable};
+use crate::splat::Splat;
+use params::SimParams;
 use serde::{Deserialize, Serialize};
 
 /// 色スウォッチを押した瞬間に足す顔料(標準の1回分)
@@ -219,47 +219,6 @@ impl BrushLoad {
 
     pub fn wash(&mut self) {
         *self = Self::empty();
-    }
-}
-
-/// brush.wgsl / splat.wgsl の `Brush` と同レイアウト(64 バイト)
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
-pub struct BrushState {
-    pub tip_water: f32,
-    pub _pad0: [f32; 3],
-    pub tip_pigment: [f32; 4],
-    pub belly_water: f32,
-    pub _pad1: [f32; 3],
-    pub belly_pigment: [f32; 4],
-}
-
-impl From<BrushLoad> for BrushState {
-    fn from(load: BrushLoad) -> Self {
-        let tip = load.tip();
-        Self {
-            tip_water: tip.water,
-            _pad0: [0.0; 3],
-            tip_pigment: tip.pigment,
-            belly_water: load.water,
-            _pad1: [0.0; 3],
-            belly_pigment: load.pigment,
-        }
-    }
-}
-
-impl From<BrushState> for BrushLoad {
-    fn from(state: BrushState) -> Self {
-        Self::from_chambers(
-            Chamber {
-                water: state.tip_water,
-                pigment: state.tip_pigment,
-            },
-            Chamber {
-                water: state.belly_water,
-                pigment: state.belly_pigment,
-            },
-        )
     }
 }
 
@@ -489,7 +448,7 @@ mod tests {
     #[test]
     fn prediction_is_upper_bound_of_tip() {
         let params = SimParams::default();
-        let spacing = params.radius_at(1.0) * crate::sim::SPLAT_SPACING;
+        let spacing = params.radius_at(1.0) * params::SPLAT_SPACING;
         let n = (params.brush_length(params.brush_tip) / spacing) as i32;
         let left = (1.0 - params.brush_release_max(1.0)).powi(n);
         assert!(left < 0.5, "予測 {left}");
@@ -561,13 +520,6 @@ mod tests {
         assert_eq!(frame.set, Some(BrushLoad::standard(1)));
     }
 
-    #[test]
-    fn gpu_state_roundtrip() {
-        let mut load = BrushLoad::standard(2);
-        load.take_pigment(0, 0.5);
-        assert_eq!(std::mem::size_of::<BrushState>(), 64);
-        assert_eq!(BrushLoad::from(BrushState::from(load)), load);
-    }
     #[test]
     fn operations_apply_to_both_chambers() {
         let dirty_tip = Chamber {

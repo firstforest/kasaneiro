@@ -16,15 +16,18 @@ use crate::pigment_store;
 use crate::preset;
 use crate::replay::{self, Player, Recording};
 use crate::work;
+use ::brush::Splat;
+use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
+use ::brush::{LineSmoother, StrokeState};
+use ::clock::{FAST_FORWARD_SPEED, SimClock};
+use ::tool::{RasterTool, Tool, WetTool};
+use canvas::CanvasSpec;
+use canvas::DEFAULT_CANVAS;
 use eframe::egui;
 use eframe::egui_wgpu;
 use linehist::{LineHistory, LineOp, line_smoother, stroke_splats};
 use lineselect::LineSelect;
-use paint_core::brush::{LineSmoother, StrokeState};
-use paint_core::clock::{FAST_FORWARD_SPEED, SimClock};
-use paint_core::load::{BrushClock, BrushFrame, BrushLoad};
-use paint_core::sim::{CanvasSpec, DEFAULT_CANVAS, SimParams, Splat};
-use paint_core::tool::{RasterTool, Tool, WetTool};
+use params::SimParams;
 use std::path::PathBuf;
 use ui::{Eyedropper, NamedStore, PaletteUi, PresetUi, ReplayUi, WorkUi};
 
@@ -1155,12 +1158,9 @@ impl PaintApp {
         let (r, max) = match self.tool {
             Tool::Raster { kind, eraser } => (
                 self.params.line_radius_mut(kind.line_mode(), eraser),
-                paint_core::sim::LINE_RADIUS_MAX,
+                params::LINE_RADIUS_MAX,
             ),
-            _ => (
-                &mut self.params.brush_radius,
-                paint_core::sim::BRUSH_RADIUS_MAX,
-            ),
+            _ => (&mut self.params.brush_radius, params::BRUSH_RADIUS_MAX),
         };
         *r = (*r + delta).clamp(1.0, max);
     }
@@ -1244,7 +1244,7 @@ impl PaintApp {
         }
         self.edit_brush(|b| {
             b.clear_pigment();
-            b.take_mix(amounts, paint_core::load::TAKE_DOSE);
+            b.take_mix(amounts, ::brush::load::TAKE_DOSE);
             b.fill_water_to(wetness);
         });
         self.after_brush_take();
@@ -1340,7 +1340,7 @@ impl PaintApp {
                 self.canvas.render_width,
                 self.canvas.render_height,
                 &data,
-                paint_core::sim::print_pixels_per_meter(&self.canvas),
+                canvas::print_pixels_per_meter(&self.canvas),
             )
             .map_err(|e| format!("PNG の書き出しに失敗: {e}"))?;
             Ok(path)

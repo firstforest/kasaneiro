@@ -41,10 +41,14 @@ const LINE_REDRAW_CHUNK: usize = 256;
 const _: () = assert!(LINE_REDRAW_CHUNK <= MAX_SPLATS);
 use prelude::{LIVE_PALETTE, PALETTE_SLOTS, shader_prelude, tile_counts};
 
+use ::brush::Splat;
+use canvas::CanvasSpec;
 use eframe::egui_wgpu::wgpu;
-use paint_core::sim::{
-    CanvasSpec, LineDispatch, LineTransform, MAX_SPLATS, SimParams, Splat, SplatHeader,
-};
+use gpu_wire::LineDispatch;
+use gpu_wire::MAX_SPLATS;
+use gpu_wire::SplatHeader;
+use lineart::LineTransform;
+use params::SimParams;
 use shader_error::remap_shader_error_lines;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -576,7 +580,7 @@ impl GpuCanvas {
             &self.pen_base,
             &self.line_textures[target.index()],
         );
-        if let Some((header, range)) = transform.dispatch(&self.spec) {
+        if let Some((header, range)) = gpu_wire::transform_dispatch(transform, &self.spec) {
             queue.write_buffer(&self.splat_buffer, 0, bytemuck::bytes_of(&header));
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("line_transform_pass"),
@@ -682,11 +686,11 @@ impl GpuCanvas {
     }
 
     /// 描いている間は数フレーム遅れる
-    pub fn brush_mirror(&self) -> paint_core::load::BrushLoad {
+    pub fn brush_mirror(&self) -> ::brush::load::BrushLoad {
         self.brush.mirror()
     }
 
-    pub fn set_brush(&mut self, queue: &wgpu::Queue, load: paint_core::load::BrushLoad) {
+    pub fn set_brush(&mut self, queue: &wgpu::Queue, load: ::brush::load::BrushLoad) {
         self.brush.set(queue, load);
     }
 
@@ -695,7 +699,7 @@ impl GpuCanvas {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> Result<paint_core::load::BrushLoad, String> {
+    ) -> Result<::brush::load::BrushLoad, String> {
         self.brush.sync(device, queue)
     }
 

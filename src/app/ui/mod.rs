@@ -9,8 +9,8 @@ mod panels;
 mod tools;
 mod tuning;
 
+use ::replay::{Player, Recorder, Recording};
 use eframe::egui;
-use paint_core::replay::{Player, Recorder, Recording};
 use std::path::PathBuf;
 
 /// 名前入力+保存+一覧の共通状態

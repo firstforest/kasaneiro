@@ -6,12 +6,15 @@
 
 mod common;
 
+use ::brush::Splat;
+use ::tool::WetTool;
+use canvas::CANVAS_PRESETS;
+use canvas::CanvasSpec;
 use common::*;
 use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, LINE_FRAME_SPLATS};
 use kasaneiro::replay::{RecordedStroke, Recording, TimedPoint};
-use paint_core::sim::{CANVAS_PRESETS, CanvasSpec, SimParams, Splat};
-use paint_core::tool::WetTool;
+use params::SimParams;
 use std::time::Instant;
 
 const WARMUP: u32 = 10;

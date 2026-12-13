@@ -1,6 +1,6 @@
 //! ストローク → splat 列への変換と線画の手ぶれ補正。
 
-use crate::sim::Splat;
+use crate::splat::Splat;
 
 #[derive(Default)]
 pub struct StrokeState {

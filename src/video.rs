@@ -3,9 +3,10 @@
 
 use crate::headless::HeadlessCanvas;
 use crate::replay::{Player, Recording};
+use ::brush::load::BrushFrame;
+use canvas::CanvasSpec;
 use eframe::egui_wgpu::wgpu;
-use paint_core::load::BrushFrame;
-use paint_core::sim::{CanvasSpec, SimParams};
+use params::SimParams;
 use pigment::Palette;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

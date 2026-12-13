@@ -4,10 +4,13 @@
 use super::{
     GpuCanvas, LineTarget, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, MixCanvas, ViewUniform, wet_writes,
 };
+use ::brush::Splat;
+use ::brush::load::{BrushFrame, MAX_BRUSH_CHUNKS};
+use ::tool::WetTool;
 use eframe::egui_wgpu::{self, wgpu};
-use paint_core::load::{BrushFrame, MAX_BRUSH_CHUNKS};
-use paint_core::sim::{MAX_SPLATS, SimParams, Splat, SplatHeader};
-use paint_core::tool::WetTool;
+use gpu_wire::MAX_SPLATS;
+use gpu_wire::SplatHeader;
+use params::SimParams;
 use std::sync::atomic::Ordering;
 
 pub struct CanvasCallback {

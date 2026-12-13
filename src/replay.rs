@@ -1,11 +1,11 @@
-//! ストローク記録の保存/読込。モデル本体は [`paint_core::replay`] にあり、ここで再エクスポートする。
+//! ストローク記録の保存/読込。モデル本体は [`::replay`] にあり、ここで再エクスポートする。
 
 use crate::assets::{asset_dir, json_list, json_load, json_save};
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub use paint_core::replay::*;
+pub use ::replay::*;
 
 /// ファイルに保存するストローク記録。再生は常に記録時のパレットへ切り替える
 /// (スロット番号だけだと、後から顔料を編集したとき色が変わる)。

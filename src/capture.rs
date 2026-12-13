@@ -3,7 +3,8 @@
 //! ログの行と `strokes.json` の点を突き合わせられる。
 
 use crate::replay::{Recorder, StoredRecording};
-use paint_core::sim::{CanvasSpec, SimParams};
+use canvas::CanvasSpec;
+use params::SimParams;
 use pigment::Palette;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -48,7 +49,7 @@ pub fn init_logging(dir: Option<&Path>) {
             .filter_module("wgpu_hal", log::LevelFilter::Error)
             .filter_module("wgpu_core", log::LevelFilter::Error)
             .filter_module("kasaneiro", log::LevelFilter::Debug)
-            .filter_module("paint_core", log::LevelFilter::Debug);
+            .filter_module("brush", log::LevelFilter::Debug);
     }
     if let Ok(spec) = std::env::var("RUST_LOG") {
         builder.parse_filters(&spec);
@@ -191,7 +192,7 @@ impl Capture {
         &mut self,
         tool: &str,
         channel: u32,
-        load: Option<&paint_core::load::BrushLoad>,
+        load: Option<&::brush::load::BrushLoad>,
     ) {
         log::info!(
             "[frame {}] ストローク開始 #{}: {tool} 色スロット {channel} 筆 {load:?}",
@@ -201,7 +202,7 @@ impl Capture {
         self.strokes += 1;
     }
 
-    pub fn stroke_end(&self, load: &paint_core::load::BrushLoad) {
+    pub fn stroke_end(&self, load: &::brush::load::BrushLoad) {
         log::info!("[frame {}] ストローク終了: 筆 {load:?}", self.frame);
     }
 

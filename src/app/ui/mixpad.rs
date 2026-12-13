@@ -7,11 +7,11 @@
 use crate::app::{PaintApp, Surface, mixpad_texel};
 use crate::gpu::{CanvasCallback, MIX_CANVAS_SIZE, MixCallback, ViewUniform};
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
+use ::brush::Splat;
+use ::brush::load::BrushFrame;
+use ::tool::{Tool, WetTool};
 use eframe::egui;
 use eframe::egui_wgpu;
-use paint_core::load::BrushFrame;
-use paint_core::sim::Splat;
-use paint_core::tool::{Tool, WetTool};
 
 impl PaintApp {
     /// 折りたたむと皿は描かれず、皿の時間(乾き・にじみ)も止まる

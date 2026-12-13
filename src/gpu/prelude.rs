@@ -2,7 +2,7 @@
 //! WGSL 側はここの名前を参照し、値をベタ書きしない。
 //! tests/shader_compile.rs が `#[path]` で取り込むので、crate 内の他モジュールに依存しない。
 
-use paint_core::sim::CanvasSpec;
+use canvas::CanvasSpec;
 
 /// texture array のスライス数として固定確保する。display.wgsl の visible_mask が u32 なので 32 が上限、
 /// LayerUniform.order を vec4u 単位で詰めるため 4 の倍数に限る
@@ -59,10 +59,10 @@ pub fn shader_prelude(spec: &CanvasSpec) -> String {
         order = MAX_LAYERS / 4,
         global = pigment::GLOBAL_LATENTS,
         pigment = pigment::PIGMENT_LATENTS,
-        pigment_max = paint_core::load::PIGMENT_MAX,
-        cross = paint_core::sim::CROSS_RATIO,
-        brush_ref = paint_core::sim::BRUSH_REF_RADIUS,
-        sat = paint_core::sim::SAT_RATIO,
-        chord = paint_core::sim::CHORD_MAX,
+        pigment_max = ::brush::load::PIGMENT_MAX,
+        cross = params::CROSS_RATIO,
+        brush_ref = params::BRUSH_REF_RADIUS,
+        sat = params::SAT_RATIO,
+        chord = params::CHORD_MAX,
     )
 }

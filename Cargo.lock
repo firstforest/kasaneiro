@@ -519,6 +519,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brush"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "params",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -608,6 +618,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "canvas"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "cc"
 version = "1.2.65"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -652,6 +669,10 @@ checksum = "bde03770d3df201d4fb868f2c9c59e66a3e4e2bd06692a0fe701e7103c7e84d4"
 dependencies = [
  "error-code",
 ]
+
+[[package]]
+name = "clock"
+version = "0.1.0"
 
 [[package]]
 name = "codespan-reporting"
@@ -1422,6 +1443,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpu-wire"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "bytemuck",
+ "canvas",
+ "lineart",
+ "params",
+]
+
+[[package]]
 name = "guillotiere"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1829,22 +1861,30 @@ dependencies = [
 name = "kasaneiro"
 version = "0.1.0"
 dependencies = [
+ "brush",
  "bytemuck",
+ "canvas",
  "chrono",
+ "clock",
  "eframe",
  "egui_kittest",
  "env_logger",
+ "gpu-wire",
  "image",
  "include_dir",
+ "lineart",
  "log",
  "naga",
  "notify",
- "paint-core",
+ "paper",
+ "params",
  "pigment",
  "png",
  "pollster",
+ "replay",
  "serde",
  "serde_json",
+ "tool",
 ]
 
 [[package]]
@@ -1942,6 +1982,13 @@ dependencies = [
  "libc",
  "plain",
  "redox_syscall 0.9.0",
+]
+
+[[package]]
+name = "lineart"
+version = "0.1.0"
+dependencies = [
+ "canvas",
 ]
 
 [[package]]
@@ -2525,12 +2572,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "paint-core"
+name = "paper"
+version = "0.1.0"
+
+[[package]]
+name = "params"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2909,6 +2959,17 @@ name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+
+[[package]]
+name = "replay"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "params",
+ "serde",
+ "serde_json",
+ "tool",
+]
 
 [[package]]
 name = "ron"
@@ -3405,6 +3466,10 @@ checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
 dependencies = [
  "winnow",
 ]
+
+[[package]]
+name = "tool"
+version = "0.1.0"
 
 [[package]]
 name = "tracing"

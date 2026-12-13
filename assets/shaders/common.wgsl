@@ -18,7 +18,7 @@
 // TILE_COLD のタイルは2枚が一致しているので書かない
 // 乾燥レイヤー: rgba32float の texture array(1 スライス = 1 乾燥レイヤー)。bake.wgsl だけが binding 9 に書く
 
-// crates/paint-core/src/sim.rs の SimParams と同レイアウトにすること(tests/sim_params_layout.rs が検査)
+// crates/params/src/lib.rs の SimParams と同レイアウトにすること(tests/sim_params_layout.rs が検査)
 struct SimParams {
     brush_radius: f32,
     brush_water: f32,
@@ -126,7 +126,7 @@ fn pressure_curve(pressure: f32) -> f32 {
     return pow(clamp(pressure, 0.0, 1.0), max(params.pressure_gamma, 0.01));
 }
 
-// crates/paint-core/src/sim.rs の Splat と同レイアウト(32 バイト)
+// crates/brush/src/splat.rs の Splat と同レイアウト(32 バイト)
 struct Splat {
     pos: vec2f,      // テクセル座標
     vel: vec2f,      // ストローク方向の単位ベクトル
@@ -144,7 +144,7 @@ struct SplatBuffer {
     splats: array<Splat>,
 };
 
-// crates/paint-core/src/load.rs の BrushState と同レイアウト(64 バイト)。
+// crates/gpu-wire/src/lib.rs の BrushState と同レイアウト(64 バイト)。
 // 水 1 = その室が満タン、顔料 1 = 標準の1回分
 struct Brush {
     tip_water: f32,

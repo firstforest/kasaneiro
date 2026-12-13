@@ -4,10 +4,14 @@ use super::{
     BASE_SLICES, DRIED_CACHE_FORMAT, GpuCanvas, LayerUniform, MAX_LAYERS, PAPER_SEED, SIM_FORMAT,
     TEX_KINDS, ViewUniform, tile_counts,
 };
+use ::brush::Splat;
+use ::brush::load::MAX_BRUSH_CHUNKS;
+use ::paper;
+use canvas::CanvasSpec;
 use eframe::egui_wgpu::wgpu;
-use paint_core::load::MAX_BRUSH_CHUNKS;
-use paint_core::paper;
-use paint_core::sim::{CanvasSpec, MAX_SPLATS, SimParams, Splat, SplatHeader};
+use gpu_wire::MAX_SPLATS;
+use gpu_wire::SplatHeader;
+use params::SimParams;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 

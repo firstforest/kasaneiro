@@ -6,8 +6,10 @@
 //! 戻し、その target の最後のクリアより後の操作だけを順に引き直す(他の線種は無傷)。
 
 use crate::gpu::LineTarget;
-use paint_core::brush::{LineSmoother, StrokeState};
-use paint_core::sim::{LineTransform, SimParams, Splat};
+use ::brush::Splat;
+use ::brush::{LineSmoother, StrokeState};
+use lineart::LineTransform;
+use params::SimParams;
 use std::sync::Arc;
 
 #[derive(Clone)]

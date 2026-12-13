@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/km", "crates/pigment", "crates/paint-core"]
+members = ["crates/*"]
 resolver = "3"
 
 [package]
@@ -15,8 +15,16 @@ embed-assets = ["dep:include_dir"]
 
 [dependencies]
 # CPU 純粋部を wgpu 抜きでテストできるよう crate に分ける。mixbox は pigment crate だけが依存する
-paint-core = { path = "crates/paint-core" }
+brush = { path = "crates/brush" }
+canvas = { path = "crates/canvas" }
+clock = { path = "crates/clock" }
+gpu-wire = { path = "crates/gpu-wire" }
+lineart = { path = "crates/lineart" }
+paper = { path = "crates/paper" }
+params = { path = "crates/params" }
 pigment = { path = "crates/pigment" }
+replay = { path = "crates/replay" }
+tool = { path = "crates/tool" }
 
 bytemuck = { version = "1.25.0", features = ["derive"] }
 # PNG スナップショット(H6)のファイル名タイムスタンプ用

@@ -5,8 +5,9 @@
 //! CPU で編集する前や記録に描き始めの中身を残すときは [`GpuBrush::sync`] で最新を待つ。
 //! 混色皿は本体と同じ `state` を共有し、読み戻しと置き換えは本体の `GpuBrush` が受け持つ。
 
+use ::brush::load::BrushLoad;
 use eframe::egui_wgpu::wgpu;
-use paint_core::load::{BrushLoad, BrushState};
+use gpu_wire::BrushState;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 

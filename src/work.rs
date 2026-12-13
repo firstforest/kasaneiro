@@ -3,7 +3,8 @@
 //! GPU ⇄ f32 配列の変換は [`crate::gpu::WorkTextures`] が受け持ち、ここはファイル形式だけを扱う。
 
 use crate::gpu::{BASE_SLICES, MAX_LAYERS, WorkTextures};
-use paint_core::sim::{CanvasSpec, SimParams};
+use canvas::CanvasSpec;
+use params::SimParams;
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

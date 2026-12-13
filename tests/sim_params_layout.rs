@@ -1,4 +1,4 @@
-//! SimParams の Rust 定義(crates/paint-core/src/sim.rs)と WGSL 定義(assets/shaders/common.wgsl の
+//! SimParams の Rust 定義(crates/params/src/lib.rs)と WGSL 定義(assets/shaders/common.wgsl の
 //! `struct SimParams`)が、フィールド名・順序・型(f32 / u32)で一致することの検査。
 //! uniform buffer は bytemuck で生バイトのまま渡すので、片方だけ足す・順序を入れ替えると
 //! 以降のフィールドが全部ずれる(コンパイルも naga 検証も通ってしまう)。
@@ -6,7 +6,7 @@
 //! Rust 側のフィールド並びは serde の直列化順(= 宣言順)から取る。SimParams は全フィールドが
 //! f32 / u32 のフラットな構造体なので、整数表記なら u32、小数点か指数を含めば f32 と判定できる。
 
-use paint_core::sim::SimParams;
+use params::SimParams;
 use std::path::Path;
 
 fn rust_fields() -> Vec<(String, &'static str)> {

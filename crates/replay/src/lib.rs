@@ -1,11 +1,12 @@
 //! ストローク記録・再生モデル。記録するのは splat 列ではなく生のポインタ入力で、
 //! 再生時に補間を通し直すのでパラメータを変えて同じストロークを再描画できる。
 
-use crate::brush::StrokeState;
-use crate::load::{BrushFrame, BrushLoad};
-use crate::sim::{SimParams, Splat};
-use crate::tool::WetTool;
+use brush::Splat;
+use brush::StrokeState;
+use brush::load::{BrushFrame, BrushLoad};
+use params::SimParams;
 use serde::{Deserialize, Serialize};
+use tool::WetTool;
 
 /// テクセル座標。`frame` は記録開始からの刻み番号([`crate::clock::SimClock`])
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -8,13 +8,16 @@
 
 mod common;
 
+use ::brush::Splat;
+use ::brush::load::BrushLoad;
+use ::replay::RecordedStroke;
+use ::tool::WetTool;
+use canvas::CanvasSpec;
 use common::*;
 use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, Image};
-use paint_core::load::BrushLoad;
-use paint_core::replay::RecordedStroke;
-use paint_core::sim::{CanvasSpec, LineTransform, SimParams, Splat};
-use paint_core::tool::WetTool;
+use lineart::LineTransform;
+use params::SimParams;
 
 const YELLOW: u32 = 0;
 const BLUE: u32 = 1;
@@ -1133,7 +1136,7 @@ fn fast_flick_tail_keeps_density() {
         pt.pressure = 0.8;
     }
     let last = s.points.last().unwrap().clone();
-    s.points.push(paint_core::replay::TimedPoint {
+    s.points.push(::replay::TimedPoint {
         frame: last.frame + 1,
         pos: [440.0, Y],
         pressure: 0.02,
@@ -1412,7 +1415,7 @@ fn dense_dry_brush_bleeds_into_wet_wash() {
 /// 線の中心に沿った明るさから、前後 48 テクセルの平均とのずれ(フレームの間隔 100 テクセルの濃淡)の最大を見る
 #[test]
 fn fast_thick_stroke_has_no_beads() {
-    let spec = paint_core::sim::CANVAS_PRESETS
+    let spec = canvas::CANVAS_PRESETS
         .iter()
         .find(|p| p.name == "A4 縦")
         .unwrap()
@@ -1427,7 +1430,7 @@ fn fast_thick_stroke_has_no_beads() {
         tool: WetTool::Paint.gpu_id(),
         load: Some(BrushLoad::standard(BLUE)),
         points: (0..=n)
-            .map(|i| paint_core::replay::TimedPoint {
+            .map(|i| ::replay::TimedPoint {
                 frame: i,
                 pos: [x, y0 + (y1 - y0) * i as f32 / n as f32],
                 pressure: 1.0,
@@ -2321,7 +2324,7 @@ fn work_roundtrip_keeps_export_at_render_scale() {
 /// 乾いた層・下地・湿レイヤー・線画を含む絵を target/tmp/e2e/a4_export.png に残す(目で縁と線を見る用)
 #[test]
 fn a4_export_has_print_size_and_resolution() {
-    let spec = paint_core::sim::CANVAS_PRESETS
+    let spec = canvas::CANVAS_PRESETS
         .iter()
         .find(|p| p.name == "A4 縦")
         .unwrap()
@@ -2333,7 +2336,7 @@ fn a4_export_has_print_size_and_resolution() {
     layered_scene(&mut c, 6.5, true);
     let img = c.export_image().unwrap();
     assert_eq!([img.width, img.height], [2496, 3528]);
-    let ppm = paint_core::sim::print_pixels_per_meter(&spec);
+    let ppm = canvas::print_pixels_per_meter(&spec);
     let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("e2e")
         .join("a4_export.png");

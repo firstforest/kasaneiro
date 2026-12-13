@@ -5,9 +5,9 @@
 use crate::app::{PaintApp, UndoKind};
 use crate::gpu::LineTarget;
 use crate::input::{PointerEvent, PointerPhase};
+use ::tool::{RasterTool, Tool};
 use eframe::egui;
-use paint_core::sim::LineTransform;
-use paint_core::tool::{RasterTool, Tool};
+use lineart::LineTransform;
 
 /// 隅のハンドルをつかめる距離(画面 px)
 const HANDLE_HIT: f32 = 12.0;
