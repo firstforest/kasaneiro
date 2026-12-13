@@ -7,5 +7,6 @@ edition = "2024"
 bytemuck = { version = "1.25.0", features = ["derive"] }
 brush = { path = "../brush" }
 canvas = { path = "../canvas" }
+layers = { path = "../layers" }
 lineart = { path = "../lineart" }
 params = { path = "../params" }

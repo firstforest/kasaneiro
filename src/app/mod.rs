@@ -4,7 +4,6 @@ mod lineselect;
 mod ui;
 
 use crate::capture::{self, Capture, Closing};
-use crate::gpu::DriedLayer;
 use crate::gpu::hot_reload::{ScreenshotWatcher, ShaderWatcher, screenshots_dir, shader_dir};
 use crate::gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, MixCanvas, ViewUniform};
 use crate::input::{MouseSource, PenSource, PointerEvent, PointerPhase};
@@ -1471,22 +1470,12 @@ impl PaintApp {
             .get::<GpuCanvas>()
             .ok_or("キャンバスが初期化されていません")?;
         let textures = canvas.export_state(&self.render_state.device, &self.render_state.queue)?;
-        let layers = canvas
-            .layers
-            .iter()
-            .map(|l| work::StoredLayer {
-                slot: l.slot,
-                visible: l.visible,
-                density: l.density,
-            })
-            .collect();
         Ok(work::WorkFile {
             // app 側の写し self.canvas との取り違え防止
             canvas: canvas.spec(),
             params: self.params,
             palette: self.palette.clone(),
-            layers,
-            layer_palettes: canvas.layer_palettes.clone(),
+            layers: canvas.layers().clone(),
             textures,
         })
     }
@@ -1508,20 +1497,12 @@ impl PaintApp {
             match renderer.callback_resources.get_mut::<GpuCanvas>() {
                 Some(canvas) => {
                     canvas
-                        .import_state(&self.render_state.queue, &file.textures)
+                        .import_state(
+                            &self.render_state.queue,
+                            &file.textures,
+                            file.layers.clone(),
+                        )
                         .map(|()| {
-                            canvas.layers = file
-                                .layers
-                                .iter()
-                                .map(|l| DriedLayer {
-                                    slot: l.slot,
-                                    visible: l.visible,
-                                    density: l.density,
-                                })
-                                .collect();
-                            // decode が層数一致を検査済み
-                            canvas.layer_palettes = file.layer_palettes.clone();
-                            canvas.sync_layers(&self.render_state.queue);
                             // latent 本体は import_state が復元済みで、ここは physics と live 枠を整える
                             canvas.set_palette(&self.render_state.queue, &file.palette);
                         })
@@ -1558,7 +1539,7 @@ impl PaintApp {
         renderer
             .callback_resources
             .get::<GpuCanvas>()
-            .is_some_and(|c| !c.layers.is_empty())
+            .is_some_and(|c| !c.layers().is_empty())
     }
 
     /// 本体のキャンバスと混色皿は同じ時間を進む

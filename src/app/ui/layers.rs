@@ -1,8 +1,9 @@
 //! 左パネル上部(スクロール外)のレイヤースタックと合成方式。上から合成順(手前 → 奥)に並べる。
 
 use crate::app::{ActiveLayer, PaintApp};
-use crate::gpu::{GpuCanvas, MAX_LAYERS};
+use crate::gpu::GpuCanvas;
 use eframe::egui;
+use layers::MAX_LAYERS;
 
 /// 値は SimParams::compose_mode / display.wgsl の分岐と対応
 const COMPOSE_MODES: [(u32, &str, &str); 2] = [
@@ -124,7 +125,7 @@ impl PaintApp {
             let Some(canvas) = renderer.callback_resources.get_mut::<GpuCanvas>() else {
                 return;
             };
-            let count = canvas.layers.len();
+            let count = canvas.layers().len();
             // リセット・作品読込で選択中の乾燥レイヤーが消えていたら水彩へ戻す
             if let ActiveLayer::Dried(i) = self.active_layer
                 && i >= count
@@ -139,16 +140,17 @@ impl PaintApp {
                 .small(),
             );
             let active = self.active_layer;
-            let mut changed = false;
+            let mut visibility: Option<(usize, bool)> = None;
             let mut swap: Option<(usize, usize)> = None;
             let mut merge: Option<usize> = None;
             // Vec の末尾=最後に乾かしたもの=最上層
             for k in (0..count).rev() {
-                let layer = &mut canvas.layers[k];
+                let layer = canvas.layers().layers()[k];
                 let label = format!("乾いた層 {}", layer.slot + 1);
                 ui.horizontal(|ui| {
-                    if ui.checkbox(&mut layer.visible, "").on_hover_text("表示/非表示").changed() {
-                        changed = true;
+                    let mut visible = layer.visible;
+                    if ui.checkbox(&mut visible, "").on_hover_text("表示/非表示").changed() {
+                        visibility = Some((k, visible));
                     }
                     if ui
                         .selectable_label(active == ActiveLayer::Dried(k), label)
@@ -176,8 +178,7 @@ impl PaintApp {
                 });
             }
             if let Some((a, b)) = swap {
-                canvas.layers.swap(a, b);
-                changed = true;
+                canvas.swap_layers(&self.render_state.queue, a, b);
                 // 選択中の乾燥レイヤーが並べ替えで動いたら選択を追従させる
                 if self.active_layer == ActiveLayer::Dried(a) {
                     self.active_layer = ActiveLayer::Dried(b);
@@ -185,8 +186,8 @@ impl PaintApp {
                     self.active_layer = ActiveLayer::Dried(a);
                 }
             }
-            if changed {
-                canvas.sync_layers(&self.render_state.queue);
+            if let Some((k, visible)) = visibility {
+                canvas.set_layer_visible(&self.render_state.queue, k, visible);
             }
             if let Some(n) = merge {
                 match canvas.merge_into_base(&self.render_state.device, &self.render_state.queue, n)
@@ -205,7 +206,7 @@ impl PaintApp {
                     Err(e) => self.status_msg = Some(e),
                 }
             }
-            has_base = canvas.has_base;
+            has_base = canvas.layers().has_base();
         }
         if sanitize_to_wet {
             self.select_layer(ActiveLayer::Wet);

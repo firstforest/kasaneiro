@@ -19,8 +19,10 @@ mod shader_error;
 mod snapshot;
 
 pub use callback::{CanvasCallback, MixCallback};
+use gpu_wire::LayerUniform;
+use layers::{LayerStack, MAX_LAYERS, SlotMoves};
 pub use persist::WorkTextures;
-pub use prelude::{LATENT_TOTAL, MAX_LAYERS};
+pub use prelude::LATENT_TOTAL;
 
 /// 下地テクスチャのスライス数(0 = 乗算 / 1 = KM)
 pub const BASE_SLICES: usize = 2;
@@ -148,29 +150,6 @@ impl Pipelines {
     }
 }
 
-/// 実体は dried_texture のスライス `slot`。Vec の並び = 重ね順(先頭が最下層)。
-/// multiply 合成では順序は見た目に効かないが、KM 合成で効くため UI の並べ替えをそのまま uniform へ流す
-#[derive(Clone, Copy)]
-pub struct DriedLayer {
-    /// 使用中は 0..layers.len()。重ね順とは独立
-    pub slot: u32,
-    pub visible: bool,
-    /// 合成時に顔料濃度へ掛ける倍率。テクスチャは書き換えないので戻せる
-    pub density: f32,
-}
-
-impl DriedLayer {
-    pub const DENSITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
-
-    pub fn new(slot: u32) -> Self {
-        Self {
-            slot,
-            visible: true,
-            density: 1.0,
-        }
-    }
-}
-
 /// display.wgsl の ViewUniform と同レイアウト(32 バイト)。
 /// 画面 uv → キャンバス uv の写像 canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span を display へ渡す。
 /// S = diag(aspect, 1)(uv を縦横同じ尺度の空間へ写す。長方形のキャンバス枠は縦横比が
@@ -202,23 +181,6 @@ impl Default for ViewUniform {
             _pad: [0.0; 2],
         }
     }
-}
-
-/// display.wgsl の LayerUniform と同レイアウト(16 + MAX_LAYERS×8 バイト)
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct LayerUniform {
-    count: u32,
-    /// bit k = 下から k 番目のレイヤーの可視性
-    visible_mask: u32,
-    /// 1 = 合成を紙ではなく下地テクスチャから始める
-    has_base: u32,
-    /// 0 = params.compose_mode に従う / 1 = 乗算 / 2 = KM(下地の統合で両方式を焼き分ける)
-    force_mode: u32,
-    /// order[k] = 下から k 番目のレイヤーのスロット番号
-    order: [u32; MAX_LAYERS],
-    /// density[k] = 下から k 番目のレイヤーの濃度倍率
-    density: [f32; MAX_LAYERS],
 }
 
 /// 通常ビルドは実行時ロード(ホットリロード)のままにして試行錯誤の速度を守る
@@ -277,8 +239,6 @@ pub struct GpuCanvas {
     dried_cache_texture: wgpu::Texture,
     /// 2スライス: 0 = 乗算 / 1 = KM
     base_texture: wgpu::Texture,
-    /// false の間は合成が紙から始まり、下地テクスチャは読まれない
-    pub(crate) has_base: bool,
     layers_buffer: wgpu::Buffer,
     bake_bgl: wgpu::BindGroupLayout,
     bake_layout: wgpu::PipelineLayout,
@@ -305,12 +265,8 @@ pub struct GpuCanvas {
     num_tiles: u32,
     tilescan_layout: wgpu::PipelineLayout,
     tiledilate_layout: wgpu::PipelineLayout,
-    /// 先頭が最下層。UI から直接編集し、変更後に sync_layers() で uniform へ反映する
-    pub layers: Vec<DriedLayer>,
-    /// 乾燥レイヤーの記録時パレット。index = slot。名前・ρ/ω/γ 込みの**正典**
-    /// (GPU の latents 枠は色 latent だけの表示用キャッシュ)。
-    /// 不変条件: `layer_palettes.len() == layers.len()` で、使用中のスロットは 0..len(添字 = slot)
-    pub layer_palettes: Vec<pigment::Palette>,
+    /// 乾いた層の重なり。中身は dried_texture のスライス(slot)、記録パレットの色は latents の枠にある
+    layers: LayerStack,
     /// 正典は GPU。CPU は読み戻した値を表示と操作の起点に使う
     brush: brush::GpuBrush,
     /// シェーダーが一度も通っていない/壊れている間は None(描画をスキップして継続)
@@ -375,8 +331,6 @@ impl GpuCanvas {
         self.zero_textures(device, queue, &textures);
         self.mark_tiles_dirty(queue);
         self.layers.clear();
-        self.layer_palettes.clear();
-        self.has_base = false;
         self.sync_layers(queue);
     }
 
@@ -432,10 +386,23 @@ impl GpuCanvas {
         }
     }
 
-    /// 不変条件(len == layers.len())が保たれていれば使用スロットでは常に Some だが、
-    /// 崩れたときの破綻検知を兼ねて Option のまま返す
-    pub fn layer_palette(&self, slot: usize) -> Option<&pigment::Palette> {
-        self.layer_palettes.get(slot)
+    pub fn layers(&self) -> &LayerStack {
+        &self.layers
+    }
+
+    pub fn set_layer_visible(&mut self, queue: &wgpu::Queue, index: usize, visible: bool) {
+        self.layers.set_visible(index, visible);
+        self.sync_layers(queue);
+    }
+
+    pub fn set_layer_density(&mut self, queue: &wgpu::Queue, index: usize, density: f32) {
+        self.layers.set_density(index, density);
+        self.sync_layers(queue);
+    }
+
+    pub fn swap_layers(&mut self, queue: &wgpu::Queue, a: usize, b: usize) {
+        self.layers.swap(a, b);
+        self.sync_layers(queue);
     }
 
     /// 水彩ストローク開始(Down)時に呼ぶ。この後のフレームで splat + シミュが current を書き替える前の
@@ -695,31 +662,10 @@ impl GpuCanvas {
         queue.write_buffer(&self.tile_dirty_buffer, 0, bytemuck::cast_slice(&ones));
     }
 
-    /// layers を編集したあとに呼ぶ
-    pub fn sync_layers(&self, queue: &wgpu::Queue) {
-        let uniform = self.layer_uniform(&self.layers, 0);
+    fn sync_layers(&self, queue: &wgpu::Queue) {
+        let uniform = LayerUniform::new(self.layers.layers(), self.layers.has_base(), 0);
         queue.write_buffer(&self.layers_buffer, 0, bytemuck::bytes_of(&uniform));
         self.dried_cache_dirty.store(true, Ordering::Relaxed);
-    }
-
-    /// `force_mode` は LayerUniform の同名欄
-    fn layer_uniform(&self, layers: &[DriedLayer], force_mode: u32) -> LayerUniform {
-        let mut uniform = LayerUniform {
-            count: layers.len().min(MAX_LAYERS) as u32,
-            visible_mask: 0,
-            has_base: self.has_base as u32,
-            force_mode,
-            order: [0; MAX_LAYERS],
-            density: [1.0; MAX_LAYERS],
-        };
-        for (k, layer) in layers.iter().take(MAX_LAYERS).enumerate() {
-            uniform.order[k] = layer.slot;
-            uniform.density[k] = layer.density;
-            if layer.visible {
-                uniform.visible_mask |= 1 << k;
-            }
-        }
-        uniform
     }
 
     /// 乗算・KM の両方式について「今の下地(なければ紙)+下の count 枚」の合成結果を焼くので
@@ -732,12 +678,15 @@ impl GpuCanvas {
         count: usize,
     ) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
-        if count == 0 || count > self.layers.len() {
-            return Err(format!("下地へ統合する層の数が不正です({count})"));
-        }
+        let mut next = self.layers.clone();
+        let moves = next.merge_into_base(count)?;
         // uniform の書き換えは次の submit の前に反映されるので、方式ごとに submit を分ける
         for (slice, force_mode) in [(0u32, 1u32), (1, 2)] {
-            let uniform = self.layer_uniform(&self.layers[..count], force_mode);
+            let uniform = LayerUniform::new(
+                &self.layers.layers()[..count],
+                self.layers.has_base(),
+                force_mode,
+            );
             queue.write_buffer(&self.layers_buffer, 0, bytemuck::bytes_of(&uniform));
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("merge_base_encoder"),
@@ -759,8 +708,7 @@ impl GpuCanvas {
             );
             queue.submit([encoder.finish()]);
         }
-        self.has_base = true;
-        self.compact_layers(device, queue, self.layers[count..].to_vec());
+        self.apply_layers(device, queue, next, moves);
         Ok(())
     }
 
@@ -770,44 +718,30 @@ impl GpuCanvas {
         queue: &wgpu::Queue,
         index: usize,
     ) -> Result<(), String> {
-        if index >= self.layers.len() {
-            return Err(format!("消す乾いた層がありません({index})"));
-        }
-        let mut remaining = self.layers.clone();
-        remaining.remove(index);
-        self.compact_layers(device, queue, remaining);
+        let mut next = self.layers.clone();
+        let moves = next.remove(index)?;
+        self.apply_layers(device, queue, next, moves);
         Ok(())
     }
 
-    /// layer_palettes の添字 = slot を保つ
-    fn compact_layers(
+    /// 層の中身を `moves` のとおりにスロット間で写してから `next` に置き換える。
+    /// 記録パレットの色を GPU の latent 枠へ書き直す(CPU の記録パレットが正典)
+    fn apply_layers(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        remaining: Vec<DriedLayer>,
+        next: LayerStack,
+        moves: SlotMoves,
     ) {
-        let old_palettes = std::mem::take(&mut self.layer_palettes);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("compact_layers_encoder"),
         });
-        for (from, to) in compaction_moves(remaining.iter().map(|l| l.slot as usize)) {
+        for (from, to) in moves.0 {
             self.copy_dried_slice(&mut encoder, from, to);
         }
         queue.submit([encoder.finish()]);
-        self.layers = remaining
-            .iter()
-            .enumerate()
-            .map(|(j, l)| DriedLayer {
-                slot: j as u32,
-                ..*l
-            })
-            .collect();
-        self.layer_palettes = remaining
-            .iter()
-            .map(|l| old_palettes[l.slot as usize].clone())
-            .collect();
-        // CPU の記録パレットが正典
-        for (slot, palette) in self.layer_palettes.iter().enumerate() {
+        self.layers = next;
+        for (slot, palette) in self.layers.palettes().iter().enumerate() {
             self.write_layer_latents(queue, slot, &palette.pigment_latents());
         }
         self.sync_layers(queue);
@@ -885,13 +819,7 @@ impl GpuCanvas {
         palette: &pigment::Palette,
     ) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
-        if self.layers.len() >= MAX_LAYERS {
-            return Err(format!(
-                "乾燥レイヤーの上限({MAX_LAYERS}枚)に達しています。レイヤーパネルで下の層を下地に統合すると空きます"
-            ));
-        }
-        // スロットは 0..len が使用中なので len が次の空き
-        let slot = self.layers.len();
+        let slot = self.layers.next_slot()?;
         self.record_layer_palette(queue, slot);
 
         let mut entries = Vec::new();
@@ -942,9 +870,7 @@ impl GpuCanvas {
         self.current ^= wet_writes("bake.wgsl");
         self.mark_tiles_dirty(queue);
 
-        self.layers.push(DriedLayer::new(slot as u32));
-        // index = slot = 今 push した layers の末尾と対
-        self.layer_palettes.push(palette.clone());
+        self.layers.push_dried(palette.clone())?;
         self.sync_layers(queue);
         Ok(())
     }
@@ -1102,37 +1028,6 @@ impl GpuCanvas {
     }
 }
 
-/// スロット詰め直しのコピー手順。`slots[j]` = 残す層 j の今のスロットで、層 j をスロット j へ
-/// 動かす (from, to) の列を返す。同じテクスチャ内のコピーなので、行き先にまだ動かしていない層が
-/// いれば先に空きスロットへ逃がす(統合・削除で1枚以上空くので空きは必ずある)
-fn compaction_moves(slots: impl Iterator<Item = usize>) -> Vec<(usize, usize)> {
-    let mut at: Vec<usize> = slots.collect();
-    let mut holder: [Option<usize>; MAX_LAYERS] = [None; MAX_LAYERS];
-    for (j, &s) in at.iter().enumerate() {
-        holder[s] = Some(j);
-    }
-    let mut moves = Vec::new();
-    for j in 0..at.len() {
-        if at[j] == j {
-            continue;
-        }
-        // スロット j にいるのは、まだ動かしていない層(i > j)か、誰もいないか
-        if let Some(i) = holder[j] {
-            let free = (j + 1..MAX_LAYERS)
-                .find(|&f| holder[f].is_none())
-                .expect("統合・削除でスロットが空いている");
-            moves.push((j, free));
-            holder[free] = Some(i);
-            at[i] = free;
-        }
-        moves.push((at[j], j));
-        holder[at[j]] = None;
-        holder[j] = Some(j);
-        at[j] = j;
-    }
-    moves
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1151,30 +1046,6 @@ mod tests {
                 .filter(|(_, dst)| source.contains(&format!("textureStore({dst},")))
                 .fold(WRITES_NONE, |acc, (kind, _)| acc | (1 << kind));
             assert_eq!(stored, writes, "{name}");
-        }
-    }
-
-    #[test]
-    fn compaction_moves_place_each_layer() {
-        let cases: [&[usize]; 5] = [
-            &[3, 4, 5],
-            &[1, 0],
-            &[7, 2, 0, 5],
-            &[0, 1, 2],
-            &[2, 0, 1, 6, 5, 4, 3],
-        ];
-        for slots in cases {
-            let mut tex: [Option<usize>; MAX_LAYERS] = [None; MAX_LAYERS];
-            for (j, &s) in slots.iter().enumerate() {
-                tex[s] = Some(j);
-            }
-            for (from, to) in compaction_moves(slots.iter().copied()) {
-                assert_ne!(from, to);
-                tex[to] = tex[from];
-            }
-            // 未移動の層を潰していれば、その層はどこにも残らず下の一致が崩れる
-            let want: Vec<Option<usize>> = (0..slots.len()).map(Some).collect();
-            assert_eq!(tex[..slots.len()], want[..], "{slots:?}");
         }
     }
 }

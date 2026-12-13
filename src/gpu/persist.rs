@@ -3,9 +3,9 @@
 //! ping-pong の parity は保存しない。復元時は常に parity 0 側へ書き込み `current = 0` に正規化する
 //! (次フレームの sim が 0 を読んで 1 へ書くので ping-pong の一貫性は保たれる)。
 
-use super::{BASE_SLICES, GpuCanvas, LATENT_TOTAL, MAX_LAYERS, TEX_KINDS};
+use super::{BASE_SLICES, GpuCanvas, LATENT_TOTAL, TEX_KINDS};
 use eframe::egui_wgpu::wgpu;
-use std::sync::atomic::Ordering;
+use layers::LayerStack;
 
 /// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
 #[derive(Clone, PartialEq)]
@@ -48,7 +48,7 @@ impl GpuCanvas {
             .iter()
             .map(|t| self.copy_texture(device, &mut encoder, t, 0, R32))
             .collect();
-        let base: Vec<wgpu::Buffer> = if self.has_base {
+        let base: Vec<wgpu::Buffer> = if self.layers.has_base() {
             (0..BASE_SLICES as u32)
                 .map(|slice| {
                     self.copy_texture(device, &mut encoder, &self.base_texture, slice, RGBA16)
@@ -221,14 +221,24 @@ impl GpuCanvas {
         Ok(())
     }
 
-    /// レイヤー構成 / パレットは呼び出し側(app)が別途復元する
-    pub fn import_state(&mut self, queue: &wgpu::Queue, work: &WorkTextures) -> Result<(), String> {
+    /// テクスチャを書き戻し、乾いた層の重なりを `layers` に置き換える。
+    /// 現行パレット(顔料個性と live 枠)は呼び出し側が [`GpuCanvas::set_palette`] で整える
+    pub fn import_state(
+        &mut self,
+        queue: &wgpu::Queue,
+        work: &WorkTextures,
+        layers: LayerStack,
+    ) -> Result<(), String> {
         // スライス数を超える書き込みは検証エラーになるので、書き始める前に弾く
-        if work.dried.len() > MAX_LAYERS {
+        if work.dried.len() != layers.len() {
             return Err(format!(
-                "作品データの乾燥レイヤーが多すぎます({} > {MAX_LAYERS})",
-                work.dried.len()
+                "作品データの乾燥レイヤーの枚数が層の構成と一致しません({} != {})",
+                work.dried.len(),
+                layers.len()
             ));
+        }
+        if work.base.is_some() != layers.has_base() {
+            return Err("作品データの下地の有無が層の構成と一致しません".to_owned());
         }
         let texels = self.spec.texels();
         self.import_wet(queue, &work.wet)?;
@@ -275,13 +285,12 @@ impl GpuCanvas {
                 );
             }
         }
-        self.has_base = work.base.is_some();
-
         if work.latents.len() != LATENT_TOTAL * 4 {
             return Err("作品データのパレット latent のサイズが不正です".to_owned());
         }
         queue.write_buffer(&self.latents_buffer, 0, bytemuck::cast_slice(&work.latents));
-        self.dried_cache_dirty.store(true, Ordering::Relaxed);
+        self.layers = layers;
+        self.sync_layers(queue);
         Ok(())
     }
 

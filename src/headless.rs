@@ -2,7 +2,7 @@
 //! wgpu の Device / Queue は呼び出し側が用意する。
 
 use crate::gpu::hot_reload::shader_dir;
-use crate::gpu::{CanvasCallback, DriedLayer, GpuCanvas, ViewUniform, WorkTextures};
+use crate::gpu::{CanvasCallback, GpuCanvas, ViewUniform, WorkTextures};
 use crate::replay::{Player, Recording};
 use crate::work;
 use ::brush::Splat;
@@ -218,12 +218,11 @@ impl HeadlessCanvas {
 
     /// 下から `k` 番目の乾燥レイヤー
     pub fn set_layer_density(&mut self, k: usize, density: f32) {
-        self.canvas.layers[k].density = density;
-        self.canvas.sync_layers(&self.queue);
+        self.canvas.set_layer_density(&self.queue, k, density);
     }
 
     pub fn layer_count(&self) -> usize {
-        self.canvas.layers.len()
+        self.canvas.layers().len()
     }
 
     pub fn export_state(&self) -> Result<WorkTextures, String> {
@@ -235,17 +234,7 @@ impl HeadlessCanvas {
             canvas: self.canvas.spec(),
             params: self.params,
             palette: self.palette.clone(),
-            layers: self
-                .canvas
-                .layers
-                .iter()
-                .map(|l| work::StoredLayer {
-                    slot: l.slot,
-                    visible: l.visible,
-                    density: l.density,
-                })
-                .collect(),
-            layer_palettes: self.canvas.layer_palettes.clone(),
+            layers: self.canvas.layers().clone(),
             textures: self.export_state()?,
         };
         work::encode(&file)
@@ -261,18 +250,8 @@ impl HeadlessCanvas {
                 self.canvas.spec().label()
             ));
         }
-        self.canvas.import_state(&self.queue, &file.textures)?;
-        self.canvas.layers = file
-            .layers
-            .iter()
-            .map(|l| DriedLayer {
-                slot: l.slot,
-                visible: l.visible,
-                density: l.density,
-            })
-            .collect();
-        self.canvas.layer_palettes = file.layer_palettes;
-        self.canvas.sync_layers(&self.queue);
+        self.canvas
+            .import_state(&self.queue, &file.textures, file.layers)?;
         self.set_palette(file.palette);
         self.params = file.params;
         Ok(())

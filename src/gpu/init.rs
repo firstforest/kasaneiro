@@ -1,8 +1,8 @@
 //! GpuCanvas の初期化(リソース生成)。パイプラインは WGSL の実行時ロードに委ね、`pipelines: None` で始める。
 
 use super::{
-    BASE_SLICES, DRIED_CACHE_FORMAT, GpuCanvas, LayerUniform, MAX_LAYERS, PAPER_SEED, SIM_FORMAT,
-    TEX_KINDS, ViewUniform, tile_counts,
+    BASE_SLICES, DRIED_CACHE_FORMAT, GpuCanvas, MAX_LAYERS, PAPER_SEED, SIM_FORMAT, TEX_KINDS,
+    ViewUniform, tile_counts,
 };
 use ::brush::Splat;
 use ::brush::load::MAX_BRUSH_CHUNKS;
@@ -173,7 +173,7 @@ impl GpuCanvas {
         });
         let layers_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dried_layer_uniform"),
-            size: std::mem::size_of::<LayerUniform>() as u64,
+            size: std::mem::size_of::<gpu_wire::LayerUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -944,7 +944,6 @@ impl GpuCanvas {
             dried_slice_views,
             dried_cache_texture,
             base_texture,
-            has_base: false,
             layers_buffer,
             bake_bgl,
             bake_layout,
@@ -959,8 +958,7 @@ impl GpuCanvas {
             num_tiles,
             tilescan_layout,
             tiledilate_layout,
-            layers: Vec::new(),
-            layer_palettes: Vec::new(),
+            layers: Default::default(),
             brush,
             pipelines: None,
             current: 0,

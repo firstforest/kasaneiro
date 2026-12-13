@@ -4,6 +4,7 @@ use brush::Splat;
 use brush::load::{BrushLoad, Chamber};
 use bytemuck::{Pod, Zeroable};
 use canvas::CanvasSpec;
+use layers::{DriedLayer, MAX_LAYERS};
 use lineart::LineTransform;
 use params::SimParams;
 
@@ -206,6 +207,45 @@ impl From<BrushState> for BrushLoad {
                 pigment: state.belly_pigment,
             },
         )
+    }
+}
+
+/// display.wgsl の LayerUniform と同レイアウト(16 + MAX_LAYERS×8 バイト)
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct LayerUniform {
+    pub count: u32,
+    /// bit k = 下から k 番目のレイヤーの可視性
+    pub visible_mask: u32,
+    /// 1 = 合成を紙ではなく下地テクスチャから始める
+    pub has_base: u32,
+    /// 0 = params.compose_mode に従う / 1 = 乗算 / 2 = KM(下地の統合で両方式を焼き分ける)
+    pub force_mode: u32,
+    /// order[k] = 下から k 番目のレイヤーのスロット番号
+    pub order: [u32; MAX_LAYERS],
+    /// density[k] = 下から k 番目のレイヤーの濃度倍率
+    pub density: [f32; MAX_LAYERS],
+}
+
+impl LayerUniform {
+    /// `layers` を下から順に合成する。`force_mode` は同名欄
+    pub fn new(layers: &[DriedLayer], has_base: bool, force_mode: u32) -> Self {
+        let mut uniform = Self {
+            count: layers.len().min(MAX_LAYERS) as u32,
+            visible_mask: 0,
+            has_base: has_base as u32,
+            force_mode,
+            order: [0; MAX_LAYERS],
+            density: [1.0; MAX_LAYERS],
+        };
+        for (k, layer) in layers.iter().take(MAX_LAYERS).enumerate() {
+            uniform.order[k] = layer.slot;
+            uniform.density[k] = layer.density;
+            if layer.visible {
+                uniform.visible_mask |= 1 << k;
+            }
+        }
+        uniform
     }
 }
 

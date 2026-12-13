@@ -1453,6 +1453,7 @@ dependencies = [
  "brush",
  "bytemuck",
  "canvas",
+ "layers",
  "lineart",
  "params",
 ]
@@ -1877,6 +1878,7 @@ dependencies = [
  "gpu-wire",
  "image",
  "include_dir",
+ "layers",
  "lineart",
  "log",
  "naga",
@@ -1953,6 +1955,14 @@ dependencies = [
  "euclid",
  "polycool",
  "smallvec",
+]
+
+[[package]]
+name = "layers"
+version = "0.1.0"
+dependencies = [
+ "pigment",
+ "serde",
 ]
 
 [[package]]

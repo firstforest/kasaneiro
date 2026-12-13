@@ -20,6 +20,7 @@ canvas = { path = "crates/canvas" }
 clock = { path = "crates/clock" }
 geom = { path = "crates/geom" }
 gpu-wire = { path = "crates/gpu-wire" }
+layers = { path = "crates/layers" }
 lineart = { path = "crates/lineart" }
 paper = { path = "crates/paper" }
 params = { path = "crates/params" }

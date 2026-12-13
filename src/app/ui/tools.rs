@@ -1,10 +1,11 @@
 //! 乾燥ボタン・元に戻す(常時表示)と、アクティブレイヤーごとのツールパネル。
 
 use crate::app::{ActiveLayer, PaintApp};
-use crate::gpu::{DriedLayer, GpuCanvas};
+use crate::gpu::GpuCanvas;
 use ::brush::load::{self, BrushLoad};
 use ::tool::{Tool, ToolInfo, WetTool};
 use eframe::egui;
+use layers::DriedLayer;
 use lineart::LineLayer;
 
 impl PaintApp {
@@ -519,9 +520,9 @@ impl PaintApp {
             let renderer = self.render_state.renderer.read();
             let canvas = renderer.callback_resources.get::<GpuCanvas>();
             let slot = canvas
-                .and_then(|c| c.layers.get(index))
+                .and_then(|c| c.layers().get(index))
                 .map(|l| l.slot as usize);
-            let recorded = canvas.and_then(|c| slot.and_then(|s| c.layer_palette(s).cloned()));
+            let recorded = canvas.and_then(|c| c.layers().palette_of(index).cloned());
             (slot, recorded)
         };
         match slot {
@@ -594,22 +595,22 @@ impl PaintApp {
         let Some(canvas) = renderer.callback_resources.get_mut::<GpuCanvas>() else {
             return;
         };
-        let Some(layer) = canvas.layers.get_mut(index) else {
+        let Some(mut density) = canvas.layers().get(index).map(|l| l.density) else {
             return;
         };
         let mut changed = false;
         ui.horizontal(|ui| {
             changed |= ui
-                .add(egui::Slider::new(&mut layer.density, DriedLayer::DENSITY_RANGE).text("濃さ"))
+                .add(egui::Slider::new(&mut density, DriedLayer::DENSITY_RANGE).text("濃さ"))
                 .on_hover_text("この層の顔料の濃さを倍率で変える(1 = 乾かしたときのまま)。下地へ統合するとその値で固まる")
                 .changed();
-            if ui.add_enabled(layer.density != 1.0, egui::Button::new("1 に戻す")).clicked() {
-                layer.density = 1.0;
+            if ui.add_enabled(density != 1.0, egui::Button::new("1 に戻す")).clicked() {
+                density = 1.0;
                 changed = true;
             }
         });
         if changed {
-            canvas.sync_layers(&self.render_state.queue);
+            canvas.set_layer_density(&self.render_state.queue, index, density);
         }
     }
 

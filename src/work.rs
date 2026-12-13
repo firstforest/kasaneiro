@@ -2,8 +2,9 @@
 //! 数十 MB の生 f32 を持つので独自バイナリにする: 先頭にメタ JSON、続けて生ブロブを固定順で並べる。
 //! GPU ⇄ f32 配列の変換は [`crate::gpu::WorkTextures`] が受け持ち、ここはファイル形式だけを扱う。
 
-use crate::gpu::{BASE_SLICES, MAX_LAYERS, WorkTextures};
+use crate::gpu::{BASE_SLICES, WorkTextures};
 use canvas::CanvasSpec;
+use layers::{DriedLayer, LayerStack};
 use params::SimParams;
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
@@ -14,15 +15,6 @@ use std::path::PathBuf;
 const MAGIC: &[u8; 4] = b"KSN1";
 
 pub(crate) const EXT: &str = "kasane";
-
-/// GpuCanvas::DriedLayer と対応する
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
-pub struct StoredLayer {
-    pub slot: u32,
-    pub visible: bool,
-    /// 濃度倍率
-    pub density: f32,
-}
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 struct WorkMeta {
@@ -35,7 +27,7 @@ struct WorkMeta {
     params: SimParams,
     palette: Palette,
     /// 先頭が最下層
-    layers: Vec<StoredLayer>,
+    layers: Vec<DriedLayer>,
     /// index = slot。decode が layer_count との個数一致を検査する
     layer_palettes: Vec<Palette>,
     /// true のときだけ latent の後ろに下地のブロブが続く
@@ -58,9 +50,7 @@ pub struct WorkFile {
     pub canvas: CanvasSpec,
     pub params: SimParams,
     pub palette: Palette,
-    pub layers: Vec<StoredLayer>,
-    /// index = slot。層数と常に一致(decode が検査)
-    pub layer_palettes: Vec<Palette>,
+    pub layers: LayerStack,
     pub textures: WorkTextures,
 }
 
@@ -99,9 +89,9 @@ pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
         layer_count: work.textures.dried.len() as u32,
         params: work.params,
         palette: work.palette.clone(),
-        layers: work.layers.clone(),
-        layer_palettes: work.layer_palettes.clone(),
-        has_base: work.textures.base.is_some(),
+        layers: work.layers.layers().to_vec(),
+        layer_palettes: work.layers.palettes().to_vec(),
+        has_base: work.layers.has_base(),
     };
     let meta_json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
@@ -146,14 +136,6 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     // 壊れたメタで巨大確保に走らないよう、GPU 資源を作れない仕様は拒否する(選択肢とは照合しない)
     let canvas = meta.spec();
     canvas.validate()?;
-    // 乾燥レイヤーは GPU 側のスライス数(MAX_LAYERS)まで。レイヤー構成は層数と 1:1 で、
-    // 各 slot はスライス番号として層数未満
-    if meta.layer_count as usize > MAX_LAYERS {
-        return Err(format!(
-            "乾燥レイヤーが多すぎます({} > {MAX_LAYERS})",
-            meta.layer_count
-        ));
-    }
     if meta.layers.len() != meta.layer_count as usize {
         return Err(format!(
             "レイヤー構成の個数が層数と一致しません({} != {})",
@@ -161,27 +143,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
             meta.layer_count
         ));
     }
-    if let Some(bad) = meta.layers.iter().find(|l| l.slot >= meta.layer_count) {
-        return Err(format!(
-            "レイヤーのスロット番号が層数を超えています(slot={} / 層数={})",
-            bad.slot, meta.layer_count
-        ));
-    }
-    if let Some(bad) = meta
-        .layers
-        .iter()
-        .find(|l| !(l.density.is_finite() && l.density >= 0.0))
-    {
-        return Err(format!("レイヤーの濃度倍率が不正です({})", bad.density));
-    }
-    // GpuCanvas::layer_palettes の不変条件(層数と 1:1)の入口検査
-    if meta.layer_palettes.len() != meta.layer_count as usize {
-        return Err(format!(
-            "レイヤーごとパレットの個数が層数と一致しません({} != {})",
-            meta.layer_palettes.len(),
-            meta.layer_count
-        ));
-    }
+    let layers = LayerStack::from_parts(meta.layers, meta.layer_palettes, meta.has_base)?;
 
     let texels = canvas.texels();
     let rgba = texels * 4;
@@ -205,7 +167,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     ];
     let latents = take_f32(bytes, &mut cur, latent_len)?;
     // 下地もレンダ格子
-    let base = if meta.has_base {
+    let base = if layers.has_base() {
         Some(take_u16(bytes, &mut cur, BASE_SLICES * line_len * 4)?)
     } else {
         None
@@ -221,8 +183,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
         canvas,
         params: meta.params,
         palette: meta.palette,
-        layers: meta.layers,
-        layer_palettes: meta.layer_palettes,
+        layers,
         textures: WorkTextures {
             wet,
             dried,
@@ -265,6 +226,7 @@ fn take_f32(bytes: &[u8], cur: &mut usize, count: usize) -> Result<Vec<f32>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use layers::MAX_LAYERS;
 
     /// 値はインデックス由来の決定論値にして、ブロブの並びの取り違えも検出する
     #[test]
@@ -313,19 +275,19 @@ mod tests {
                     ..Default::default()
                 },
                 palette: Palette::default_palette(),
-                layers: vec![
-                    StoredLayer {
-                        slot: 0,
-                        visible: true,
-                        density: 1.0,
-                    },
-                    StoredLayer {
-                        slot: 1,
-                        visible: false,
-                        density: 0.4,
-                    },
-                ],
-                layer_palettes: vec![recorded, Palette::default_palette()],
+                layers: LayerStack::from_parts(
+                    vec![
+                        DriedLayer::new(1),
+                        DriedLayer {
+                            slot: 0,
+                            visible: false,
+                            density: 0.4,
+                        },
+                    ],
+                    vec![recorded, Palette::default_palette()],
+                    true,
+                )
+                .unwrap(),
                 textures: textures.clone(),
             };
 
@@ -335,7 +297,6 @@ mod tests {
             assert_eq!(back.params, work.params);
             assert_eq!(back.palette, work.palette);
             assert_eq!(back.layers, work.layers);
-            assert_eq!(back.layer_palettes, work.layer_palettes);
             // テクスチャは巨大なので assert_eq!(Debug ダンプ)を避け、等価判定だけ行う
             assert!(back.textures == textures, "テクスチャの往復が一致しません");
         }
@@ -352,12 +313,12 @@ mod tests {
             params: SimParams::default(),
             palette: Palette::default_palette(),
             layers: vec![
-                StoredLayer {
+                DriedLayer {
                     slot: 0,
                     visible: true,
                     density: 1.0,
                 },
-                StoredLayer {
+                DriedLayer {
                     slot: 1,
                     visible: true,
                     density: 1.0,
@@ -411,7 +372,7 @@ mod tests {
             palette: Palette::default_palette(),
             layers: slots
                 .iter()
-                .map(|&slot| StoredLayer {
+                .map(|&slot| DriedLayer {
                     slot,
                     visible: true,
                     density: 1.0,
@@ -436,8 +397,7 @@ mod tests {
             canvas: CanvasSpec::square(512),
             params: SimParams::default(),
             palette: Palette::default_palette(),
-            layers: Vec::new(),
-            layer_palettes: Vec::new(),
+            layers: LayerStack::default(),
             textures: WorkTextures {
                 wet: [
                     vec![0.0; texels * 4],

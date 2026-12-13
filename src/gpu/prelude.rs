@@ -6,9 +6,7 @@ use canvas::CanvasSpec;
 
 /// texture array のスライス数として固定確保する。display.wgsl の visible_mask が u32 なので 32 が上限、
 /// LayerUniform.order を vec4u 単位で詰めるため 4 の倍数に限る
-pub const MAX_LAYERS: usize = 8;
-
-const _: () = assert!(MAX_LAYERS.is_multiple_of(4) && MAX_LAYERS <= 32);
+pub use layers::MAX_LAYERS;
 
 /// latents uniform が持つパレット枠数。dried スロット 0..MAX_LAYERS は乾かした瞬間のパレットを固定し、
 /// 末尾の `LIVE_PALETTE` は編集のたびに書き替える
