@@ -1,13 +1,9 @@
-//! 書き出し画像(PNG)のファイル化。画素は [`crate::gpu::GpuCanvas::export_image`] が読み戻した
-//! レンダ格子の RGBA8 で、ここは印刷の解像度(pHYs)を添えて PNG に書くだけを受け持つ。
-//! 解像度はキャンバスの仕様が判のある選択肢に一致するときだけ書く
-//! ([`paint_core::sim::print_pixels_per_meter`])。
+//! 書き出し画像(PNG)のファイル化。
 
 use std::io::BufWriter;
 use std::path::Path;
 
-/// RGBA8(行連続、`width`×`height`)を PNG として書く。`pixels_per_meter` があれば pHYs に
-/// 1 メートルあたりの画素数(両軸共通)として書く(印刷時の dpi = これ × 0.0254)
+/// RGBA8(行連続)を PNG として書く。`pixels_per_meter` は pHYs に両軸共通で書く(dpi = これ × 0.0254)
 pub fn save_png(
     path: &Path,
     width: u32,

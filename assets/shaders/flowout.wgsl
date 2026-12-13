@@ -1,19 +1,14 @@
-// flowout.wgsl — FlowOutward パス(M1d)。Curtis 1997 のエッジダークニング。
-// 濡れマスク M をぼかした M' を使い、濡れ領域の縁に近いセルほど水を除去する:
+// flowout.wgsl — Curtis 1997 のエッジダークニング(FlowOutward)。書くのは水だけ。
+// 濡れマスク M のボックスぼかし M'(半径 edge_radius)を使い、縁に近いセルほど水を除去する:
 //   p ← p − η·(1−M')·M
-// 縁で水が減る → 水面勾配が内側 → 縁向きになり、次の速度更新・移流が浮遊顔料を
-// 縁へ運んで溜める(コーヒーリング効果)。顔料はこのパスでは動かさない
-// (書くのは水テクスチャだけ)。
-// M' はボックスぼかし(半径 edge_radius、1..8 テクセル)。厳密なガウシアンである必要はない。
-// edge_eta = 0 のときは CPU 側(gpu/callback.rs の encode_frame)がこのパスの dispatch 自体を省略する。
-// 先頭に common.wgsl が連結される。
+// 縁で水が減ると水面勾配が縁向きになり、次の速度更新・移流が浮遊顔料を縁へ運んで溜める。
+// edge_eta = 0 のときは CPU 側がこのパスの dispatch 自体を省略する
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(6) var<uniform> params: SimParams;
 @group(0) @binding(7) var<storage, read> splat_buf: SplatBuffer;
 @group(0) @binding(8) var paper_tex: texture_2d<f32>;
-// アクティブタイル(M6): タイルの状態(TILE_COLD / TILE_COPY / TILE_ACTIVE。tiledilate.wgsl 参照)
 @group(0) @binding(11) var<storage, read> tile_active: array<u32>;
 
 @compute @workgroup_size(8, 8)
@@ -22,8 +17,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    // アクティブタイル: 計算しないタイルは、2枚が食い違いうる(COPY)ときだけこのパスが書くテクスチャを
-    // 素通しでコピーして揃え、一致している(COLD)ときは何も書かずに return
+    // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
     let tile = tile_active[tile_index_of(gid.xy)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
@@ -35,13 +29,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let ip = vec2i(gid.xy);
     let cell = textureLoad(src_water, ip, 0);
 
-    // 乾いたセルは素通し(M=0 なので除去量も 0)
     if (!is_wet(cell)) {
         textureStore(dst_water, ip, cell);
         return;
     }
 
-    // M' = 濡れマスクのボックスぼかし。内部深くでは 1(除去なし)、縁では < 1
     let radius = i32(clamp(params.edge_radius, 1u, 8u));
     var sum = 0.0;
     for (var dy = -radius; dy <= radius; dy++) {

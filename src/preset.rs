@@ -1,7 +1,5 @@
-//! SimParams のプリセット保存/読込(H3)。
-//! assets/presets/*.json は git にコミットする(docs/design.md §2: 「昨日の良かった設定」を失わない)。
-//! SimParams 側に #[serde(default)] があるため、パラメータが増えても古いプリセットは
-//! 不足分を既定値で埋めて読める。
+//! SimParams のプリセット保存/読込。SimParams の #[serde(default)] により、
+//! 古いプリセットは不足分を既定値で埋めて読める。
 
 use crate::assets::{asset_dir, json_list, json_load, json_save};
 use paint_core::sim::SimParams;
@@ -11,7 +9,6 @@ pub fn presets_dir() -> PathBuf {
     asset_dir("presets")
 }
 
-/// 保存済みプリセット名の一覧(ソート済み)
 pub fn list() -> Vec<String> {
     json_list(&presets_dir())
 }
@@ -28,7 +25,6 @@ pub fn load(name: &str) -> Result<SimParams, String> {
 mod tests {
     use super::*;
 
-    /// JSON 往復で値が保たれること + フィールド欠落(古いプリセット)が既定値で埋まること
     #[test]
     fn roundtrip_and_missing_fields() {
         let params = SimParams {
@@ -44,7 +40,6 @@ mod tests {
         assert_eq!(partial.evap_rate, SimParams::default().evap_rate);
     }
 
-    /// リポジトリ同梱のプリセットが全部読めること(壊れた JSON のコミットを防ぐ)
     #[test]
     fn bundled_presets_load() {
         for name in list() {

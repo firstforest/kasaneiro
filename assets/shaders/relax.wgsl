@@ -1,19 +1,14 @@
-// relax.wgsl — 発散の反復緩和パス(M1a)。Curtis 1997 の RelaxDivergence: δ = −ξ·div。
-// 1 dispatch = 1 反復。CPU 側(gpu/callback.rs の encode_frame)が relax_iters 回 ping-pong で呼ぶ。
-// 元論文はスタガード格子でセルの δ を周囲の速度に散布(scatter)するが、
-// GPU では gather 形式に書き換える: 各セルが左右上下の δ を集めて自分の速度を直す。
-// 書くのは水テクスチャだけ(顔料テクスチャは dst に書かず、反転もしない)。
-// 先頭に common.wgsl が連結される。
+// relax.wgsl — 発散の反復緩和(Curtis 1997 の RelaxDivergence: δ = −ξ·div)。書くのは水だけ。
+// 1 dispatch = 1 反復で、CPU 側が relax_iters 回 ping-pong で呼ぶ。
+// 元論文はセルの δ を周囲の速度に scatter するが、GPU では各セルが左右上下の δ を gather して自分の速度を直す
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(6) var<uniform> params: SimParams;
 @group(0) @binding(7) var<storage, read> splat_buf: SplatBuffer;
-// アクティブタイル(M6): タイルの状態(TILE_COLD / TILE_COPY / TILE_ACTIVE。tiledilate.wgsl 参照)
 @group(0) @binding(11) var<storage, read> tile_active: array<u32>;
 
-// セル(値 c)の δ。l / r / u / d はそのセルの左右上下の値。発散は中心差分。
-// 乾いたセルは緩和に参加しない(δ=0)。マスク境界は壁として振る舞う
+// l / r / u / d はセル c の左右上下。発散は中心差分。乾いたセルは δ=0(マスク境界は壁)
 fn delta(c: vec4f, l: vec4f, r: vec4f, u: vec4f, d: vec4f) -> f32 {
     if (!is_wet(c)) {
         return 0.0;
@@ -27,8 +22,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    // アクティブタイル: 計算しないタイルは、2枚が食い違いうる(COPY)ときだけこのパスが書くテクスチャを
-    // 素通しでコピーして揃え、一致している(COLD)ときは何も書かずに return
+    // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
     let tile = tile_active[tile_index_of(gid.xy)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
@@ -40,14 +34,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let ip = vec2i(gid.xy);
     let cell = textureLoad(src_water, ip, 0);
 
-    // 乾いたセルは素通し(wet-area mask)
     if (!is_wet(cell)) {
         textureStore(dst_water, ip, cell);
         return;
     }
 
-    // 自セルと左右上下の δ に要るのは距離 2 までの菱形の 13 テクセル。隣の δ ごとに読み直すと
-    // 同じテクセルを何度も読むので、先に1回ずつ読む
+    // 自セルと左右上下の δ に要る距離 2 までの菱形 13 テクセルを1回ずつ読む
     let l = load_clamped(src_water, ip + vec2i(-1, 0));
     let r = load_clamped(src_water, ip + vec2i(1, 0));
     let u = load_clamped(src_water, ip + vec2i(0, -1));
@@ -61,10 +53,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let ld = load_clamped(src_water, ip + vec2i(-1, 1));
     let rd = load_clamped(src_water, ip + vec2i(1, 1));
 
-    // 水量: 発散している(流出超過の)セルから水を減らし、収束セルに足す(非負クランプ)
     let water = max(cell.r + delta(cell, l, r, u, d), 0.0);
 
-    // 速度: 隣接セルの δ を圧力のように受けて発散を打ち消す方向へ補正
+    // 隣接セルの δ を圧力のように受けて発散を打ち消す
     let vx = cell.g + 0.5 * (delta(l, ll, cell, lu, ld) - delta(r, cell, rr, ru, rd));
     let vy = cell.b + 0.5 * (delta(u, lu, ru, uu, cell) - delta(d, ld, rd, cell, dd));
 

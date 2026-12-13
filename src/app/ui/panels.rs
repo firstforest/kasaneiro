@@ -1,5 +1,4 @@
-//! ストローク記録再生(H5)・シェーダー状態(H1)・操作結果表示のパネル。
-//! 設定プリセット(H3)は上部ファイルメニュー([file_menu])のモーダルへ移した。
+//! ストローク記録再生・シェーダー状態・操作結果表示・ビューのパネル。
 
 use crate::app::PaintApp;
 use crate::gpu::hot_reload::shader_dir;
@@ -8,8 +7,7 @@ use crate::video::{self, VideoJob, VideoSettings};
 use eframe::egui;
 
 impl PaintApp {
-    /// 操作結果(保存先パス・スポイト・エラー)の1行表示(F3)。左パネルのスクロール外・
-    /// 常時可視の位置で呼ぶので、開発モードの記録再生パネルに埋めず、どの操作でも同じ場所に出る
+    /// 左パネルのスクロール外・常時可視の位置で呼び、どの操作の結果も同じ場所に出す
     pub(in crate::app) fn status_bar(&mut self, ui: &mut egui::Ui) {
         if let Some(msg) = &self.status_msg {
             ui.add_space(2.0);
@@ -18,7 +16,6 @@ impl PaintApp {
         }
     }
 
-    /// ストローク記録・再生(H5): 記録操作・保存・一覧再生。名前保存+一覧は NamedStore
     pub(in crate::app) fn replay_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("ストローク記録・再生 (H5)");
@@ -49,8 +46,7 @@ impl PaintApp {
                 ui.colored_label(egui::Color32::from_rgb(64, 160, 64), "再生中…");
             }
         });
-        // 記録直後: 名前を付けて保存(共通 NamedStore)+ そのまま試し再生。
-        // M5d: 保存には記録時のパレット(現行パレット)を添える。試し再生も現行パレット
+        // 保存には記録時のパレット(現行パレット)を添える
         let mut replay_now: Option<(Recording, pigment::Palette)> = None;
         if let Some(recording) = self.replay_ui.pending_recording.clone() {
             let palette = self.palette.clone();
@@ -66,7 +62,6 @@ impl PaintApp {
                 replay_now = Some((recording, self.palette.clone()));
             }
         }
-        // 保存済み一覧: 行ごとに再生と動画書き出し
         let mut video_name: Option<String> = None;
         let exporting = self.replay_ui.video.is_some();
         for name in &self.replay_ui.store.list {
@@ -106,11 +101,10 @@ impl PaintApp {
                 }
             });
         }
-        // status_msg の表示は status_bar(常時可視・スクロール外)へ移した(F3)
     }
 
-    /// 保存済みストロークを動画に書き出し始める。キャンバスの寸法・パラメータは今の値、
-    /// パレットは記録時のもの(画面の再生と同じ条件)。書き出しは別スレッドの別キャンバスで行う
+    /// キャンバスの寸法・パラメータは今の値、パレットは記録時のもの(画面の再生と同じ条件)。
+    /// 書き出しは別スレッドの別キャンバスで行う
     fn start_video_export(&mut self, name: String) {
         let stored = match replay::load(&name) {
             Ok(s) => s,
@@ -139,8 +133,7 @@ impl PaintApp {
         ));
     }
 
-    /// 動画書き出しが終わっていれば結果を status_msg に出して片付ける。開発モードでパネルを
-    /// 閉じていても拾えるよう、毎フレーム ui() から呼ぶ
+    /// 開発モードでパネルを閉じていても拾えるよう、毎フレーム ui() から呼ぶ
     pub(in crate::app) fn poll_video_export(&mut self) {
         let Some(job) = &mut self.replay_ui.video else {
             return;
@@ -154,13 +147,11 @@ impl PaintApp {
         }
     }
 
-    /// ビュー(M6): 拡大率の表示・全体表示に戻す・操作ヒント。
     /// 拡大/パンの実操作はキャンバス上のホイール・中ボタンドラッグで行う(canvas.rs)
     pub(in crate::app) fn view_panel(&mut self, ui: &mut egui::Ui) {
-        // 右パネルのパレットの下に置き、直前に区切り線があるので、先頭の区切り線は付けない
+        // 呼び出し側の直前に区切り線があるので、先頭の区切り線は付けない
         ui.add_space(4.0);
         ui.heading("表示(ズーム・回転)");
-        // 通常時はこの1行だけ: 拡大率と「全体表示に戻す」(拡大中に迷子から復帰する用)
         ui.horizontal(|ui| {
             ui.label(format!("拡大 {:.0}%", self.view_zoom * 100.0));
             let rotated = self.view_zoom > 1.0 || self.view_angle != 0.0;
@@ -171,12 +162,9 @@ impl PaintApp {
                 self.reset_view();
             }
         });
-        // F13: 回転スライダー・スナップ・操作ヒントは詳細として畳む(実操作はキャンバス上の
-        // ホイール/ドラッグで行うので、畳んでも体験は落ちない)
         egui::CollapsingHeader::new("表示の詳細")
             .default_open(false)
             .show(ui, |ui| {
-                // 回転(表示中心まわり)。スライダーは自由角、ボタンは 15°スナップ
                 ui.horizontal(|ui| {
                     ui.label("回転");
                     let mut deg = self.view_angle.to_degrees();
@@ -208,7 +196,6 @@ impl PaintApp {
             });
     }
 
-    /// シェーダー(H1): 監視ディレクトリとコンパイル状態の表示
     pub(in crate::app) fn shader_status(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("シェーダー(開発)");

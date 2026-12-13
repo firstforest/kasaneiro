@@ -1,13 +1,5 @@
-//! ストローク記録・再生モデル(H5)。
-//!
-//! 記録するのは「生のポインタ入力」(刻み番号+テクセル座標+筆圧)であって
-//! splat 列ではない。再生時に StrokeState の補間を通し直すため、ブラシ半径などの
-//! パラメータを変えて同一ストロークを再描画できる(= A/B 比較。docs/design.md §2 の狙い)。
-//! 顔料スロットと筆の中身(何色をどの濃さで含んでいたか)はストロークの意味なので
-//! ストロークごとに記録する。
-//!
-//! ファイルへの保存/読込(assets/strokes/*.json)はアセットディレクトリ解決に依存するため
-//! バイナリ crate 側(src/replay.rs)に置く。ここはその永続化が使う純粋なモデルだけを持つ。
+//! ストローク記録・再生モデル。記録するのは splat 列ではなく生のポインタ入力で、
+//! 再生時に補間を通し直すのでパラメータを変えて同じストロークを再描画できる。
 
 use crate::brush::StrokeState;
 use crate::load::{BrushFrame, BrushLoad};
@@ -15,8 +7,7 @@ use crate::sim::{SimParams, Splat};
 use crate::tool::WetTool;
 use serde::{Deserialize, Serialize};
 
-/// 記録開始からの刻み番号付きポインタ位置(テクセル座標)。
-/// 刻みは 1/60 秒([`crate::clock::SimClock`])。JSON のキー名は互換のため `frame` のまま
+/// テクセル座標。`frame` は記録開始からの刻み番号([`crate::clock::SimClock`])
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TimedPoint {
     pub frame: u32,
@@ -24,8 +15,7 @@ pub struct TimedPoint {
     pub pressure: f32,
 }
 
-/// 1 ストローク = ドラッグ開始〜終了。channel はそのとき選ばれていた顔料スロット、
-/// tool はツール(0=描画/1=リフト/2=消去/3=吸い取り)、load は筆を下ろした時点の筆の中身。
+/// tool は [`WetTool::gpu_id`]、load は筆を下ろした時点の筆の中身。
 /// load の無い記録は channel の色を標準の1回分含んだ筆で再生する
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecordedStroke {
@@ -37,7 +27,6 @@ pub struct RecordedStroke {
 }
 
 impl RecordedStroke {
-    /// 再生するときの筆の中身
     pub fn brush_load(&self) -> BrushLoad {
         self.load
             .unwrap_or_else(|| BrushLoad::standard(self.channel))
@@ -55,7 +44,6 @@ impl Recording {
     }
 }
 
-/// 記録中の状態。1刻みごとに tick() し、ポインタイベントを積む
 #[derive(Default)]
 pub struct Recorder {
     recording: Recording,
@@ -72,7 +60,7 @@ impl Recorder {
         }
     }
 
-    /// 1刻みに1回呼ぶ(ストローク間の「待ち」も再現するため無入力でも進める)
+    /// ストローク間の「待ち」も再現するため無入力でも毎刻み呼ぶ
     pub fn tick(&mut self) {
         self.frame += 1;
     }
@@ -110,7 +98,6 @@ impl Recorder {
     }
 }
 
-/// 再生中の状態。1刻みごとに advance() を呼ぶと記録時と同じテンポで splat が出る
 pub struct Player {
     recording: Recording,
     frame: u32,
@@ -132,12 +119,9 @@ impl Player {
         }
     }
 
-    /// 1刻み分のポインタ入力を再生して splat を out に積み、筆の中身への指示を brush に足す
-    /// (塗るストロークの始めに記録した中身へ置き換え、splat ごとの残りを予測する)。
-    /// ライブ描画と同じ経路(StrokeState → splat.wgsl)を通すため、現在のブラシ
-    /// パラメータがそのまま効く。顔料スロットとツールだけは記録値で params を上書きする。
-    /// UI 側が毎フレーム params.tool を選択中ツールで書き直すため、ストローク中は
-    /// 毎刻み記録値を書き直す。再生し終えたら false を返す。
+    /// 1刻み分を再生して splat を out に積む。再生し終えたら false。
+    /// 顔料スロットとツールは記録値で params を上書きする。UI 側が毎フレーム params.tool を
+    /// 選択中ツールで書き直すため、ストローク中は毎刻み書き直す。
     pub fn advance(
         &mut self,
         params: &mut SimParams,
@@ -152,9 +136,7 @@ impl Player {
         }
         while self.stroke_idx < self.recording.strokes.len() {
             let stroke = &self.recording.strokes[self.stroke_idx];
-            // 空ストロークや、現在の刻みに達していない先頭点はここで判定
             let Some(point) = stroke.points.get(self.point_idx) else {
-                // ストロークを消費し切った → 終了処理して次へ
                 if self.in_stroke {
                     self.stroke_state.end();
                     self.in_stroke = false;
@@ -164,19 +146,18 @@ impl Player {
                 continue;
             };
             if point.frame > self.frame {
-                break; // この刻みの分はおしまい(記録時のテンポを保つ)
+                break;
             }
             if !self.in_stroke {
                 self.stroke_state.begin();
                 self.in_stroke = true;
                 params.brush_channel = stroke.channel;
-                // ツールも記録値で上書き(リフト/消去ストロークを正しく再現する。M3)
                 params.tool = stroke.tool;
                 if stroke.tool == WetTool::Paint.gpu_id() {
                     brush.set_load(stroke.brush_load());
                 }
             }
-            // サンプル間隔は筆圧を反映した実効半径から(ライブ描画 src/app/mod.rs と同じ式)
+            // ライブ描画(src/app/mod.rs)と同じ式
             let base = params.brush_radius;
             let start = out.len();
             self.stroke_state.add_motion(
@@ -199,7 +180,6 @@ impl Player {
 mod tests {
     use super::*;
 
-    /// 記録 → 再生の往復: 記録時と同じ刻みに同じ座標の splat が出ること
     #[test]
     fn record_then_replay() {
         let mut recorder = Recorder::new();
@@ -214,14 +194,12 @@ mod tests {
         let mut params = SimParams::default();
         let mut out = Vec::new();
 
-        // 刻み0: 始点の splat + 顔料スロット・ツールの上書き
         assert!(player.advance(&mut params, &mut out, &mut BrushFrame::default()));
         assert_eq!(params.brush_channel, 2);
         assert_eq!(params.tool, 1);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].pos, [10.0, 10.0]);
 
-        // 刻み1: 補間された splat 列。以降は入力が尽きて終了
         out.clear();
         player.advance(&mut params, &mut out, &mut BrushFrame::default());
         assert!(!out.is_empty());
@@ -229,8 +207,6 @@ mod tests {
         assert!(!player.advance(&mut params, &mut out, &mut BrushFrame::default()));
     }
 
-    /// UI が毎フレーム params.tool / brush_channel を書き直しても、ストローク中は
-    /// 2刻み目以降も記録値で splat が出ること
     #[test]
     fn replay_keeps_recorded_tool_every_frame() {
         let mut recorder = Recorder::new();
@@ -247,7 +223,7 @@ mod tests {
 
         player.advance(&mut params, &mut out, &mut BrushFrame::default());
         for _ in 0..2 {
-            // UI の選択ツール・顔料での上書き(tools.rs が advance より先に走る)
+            // UI が advance より先に上書きする
             params.tool = 0;
             params.brush_channel = 0;
             out.clear();
@@ -258,7 +234,6 @@ mod tests {
         }
     }
 
-    /// 塗るストロークは記録した筆の中身で始まり、load の無い記録は標準の1回分になる
     #[test]
     fn replay_paints_with_recorded_load() {
         let mut loaded = BrushLoad::standard(1);
@@ -282,7 +257,6 @@ mod tests {
         assert_eq!(brush.set, Some(BrushLoad::standard(2)));
     }
 
-    /// 削りなど塗る筆以外のストロークは筆の中身に触れない
     #[test]
     fn replay_other_tools_keep_brush() {
         let mut recorder = Recorder::new();

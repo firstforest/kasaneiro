@@ -1,18 +1,16 @@
-//! アセット・データディレクトリの解決、配布ビルドの既定 JSON 書き出し、名前付きファイルの保存(保存名の正規化・アトミック書き込み・JSON ストア共通の save/load/delete/list)。
-//! shaders(H1)・presets(H3)・strokes(H5)・pigments/palettes(M5)・works(M7)・
-//! snapshots/screenshots(H6)が基準ディレクトリを共用する。
+//! アセット・データディレクトリの解決、配布ビルドの既定 JSON 書き出し、名前付きファイルの保存。
 
 use std::path::{Path, PathBuf};
 
 /// アプリのデータ基準ディレクトリ。assets/ works/ snapshots/ screenshots/ はすべてこの直下。
-/// 通常ビルド: CARGO_MANIFEST_DIR = リポジトリ直下(どこから起動しても効く)。
+/// 通常ビルドはリポジトリ直下(どこから起動しても効く)。
 #[cfg(not(feature = "embed-assets"))]
 pub fn base_dir() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// 配布ビルド(embed-assets): exe のあるディレクトリ(ポータブルアプリ流儀)。
-/// CWD 基準にしない — ショートカットやターミナルからの起動で CWD は exe の場所と一致しない
+/// 配布ビルドは exe のあるディレクトリ。CWD 基準にしない(ショートカットやターミナルからの起動で
+/// CWD は exe の場所と一致しない)
 #[cfg(feature = "embed-assets")]
 pub fn base_dir() -> &'static Path {
     use std::sync::OnceLock;
@@ -25,13 +23,12 @@ pub fn base_dir() -> &'static Path {
     })
 }
 
-/// assets/ 配下のサブディレクトリを返す(存在しなくてもよい。presets 等は保存時に作られる)
+/// 存在しなくてもよい(presets 等は保存時に作られる)
 pub fn asset_dir(sub: &str) -> PathBuf {
     base_dir().join("assets").join(sub)
 }
 
-/// 配布ビルド(embed-assets)に既定 JSON アセットを埋め込む。
-/// 起動時に seed_default_assets が exe 隣へ書き出して初期状態を作る
+/// 起動時に seed_default_assets が exe 隣へ書き出す
 #[cfg(feature = "embed-assets")]
 static EMBEDDED_JSON_ASSETS: [(&str, include_dir::Dir<'static>); 4] = [
     (
@@ -52,7 +49,6 @@ static EMBEDDED_JSON_ASSETS: [(&str, include_dir::Dir<'static>); 4] = [
     ),
 ];
 
-/// 初回起動時、既定 JSON アセット(顔料・パレット・プリセット・ストローク)を書き出す。
 /// **ディレクトリ単位**で「無ければ書く」— 既にあれば一切触らない(ユーザーの編集・削除を
 /// 起動のたびに上書き・復活させないため)。失敗しても起動は続ける(該当機能が空になるだけ)。
 #[cfg(feature = "embed-assets")]
@@ -75,12 +71,10 @@ pub fn seed_default_assets() {
     }
 }
 
-/// 通常ビルドでは何もしない(assets/ はリポジトリにある)
 #[cfg(not(feature = "embed-assets"))]
 pub fn seed_default_assets() {}
 
-/// 保存名をファイル名として安全な形に正規化する。全ストア(作品・プリセット・パレット・色・
-/// ストローク)の保存はここを通す。
+/// 全ストア(作品・プリセット・パレット・色・ストローク)の保存はここを通す。
 ///
 /// - パス区切り(`/` `\`)と Windows の禁止文字(`: * ? " < > |`)・制御文字を `_` に置換
 ///   (`..\x` のような保存先の外を指す名前も、ディレクトリ内の1ファイル名になる)
@@ -120,8 +114,7 @@ fn check_existing_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// バイト列をアトミックに書く: 同じディレクトリの `{path}.tmp` に書いてから rename で置き換える。
-/// 書き込み途中で落ちても既存ファイルは壊れない
+/// `{path}.tmp` に書いてから rename で置き換える(書き込み途中で落ちても既存ファイルは壊れない)
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
@@ -133,8 +126,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
-/// `dir/{name}.{ext}` へアトミックに保存する。名前は [`sanitize_name`] を通す
-/// (UI は名前欄へ反映するため、同じ関数で正規化した名前を渡す)
+/// 名前は [`sanitize_name`] を通す(UI は名前欄へ反映するため、同じ関数で正規化した名前を渡す)
 pub fn save_named(dir: &Path, name: &str, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let name = sanitize_name(name)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
@@ -143,19 +135,19 @@ pub fn save_named(dir: &Path, name: &str, ext: &str, bytes: &[u8]) -> Result<Pat
     Ok(path)
 }
 
-/// `dir/{name}.{ext}` が既にあるか(上書き確認用)。名前は保存時と同じく正規化して判定する
+/// 名前は保存時と同じく正規化して判定する
 pub fn named_exists(dir: &Path, name: &str, ext: &str) -> bool {
     sanitize_name(name).is_ok_and(|n| dir.join(format!("{n}.{ext}")).is_file())
 }
 
-/// `dir/{name}.{ext}` を読む(名前は一覧から来たもの)
+/// 名前は一覧から来たもの(保存時の正規化はかけない)
 pub fn read_named(dir: &Path, name: &str, ext: &str) -> Result<Vec<u8>, String> {
     check_existing_name(name)?;
     let path = dir.join(format!("{name}.{ext}"));
     std::fs::read(&path).map_err(|e| format!("{} を読めません: {e}", path.display()))
 }
 
-/// dir 直下の `.{ext}` のファイル名(拡張子なし)をソートして返す。ディレクトリが無ければ空
+/// 拡張子なし・ソート済み。ディレクトリが無ければ空
 pub fn list_names(dir: &Path, ext: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -174,11 +166,9 @@ pub fn list_names(dir: &Path, ext: &str) -> Vec<String> {
     names
 }
 
-/// JSON ストア(プリセット・パレット・色・ストローク)の拡張子
 const JSON_EXT: &str = "json";
 
-/// 値を `dir/{name}.json` へアトミックに保存する。`pretty` は人が読む・git で差分を見る
-/// 設定系で true、サイズの大きいストローク記録で false
+/// `pretty` は人が読む・git で差分を見る設定系で true、サイズの大きいストローク記録で false
 pub fn json_save<T: serde::Serialize>(
     dir: &Path,
     name: &str,
@@ -194,20 +184,17 @@ pub fn json_save<T: serde::Serialize>(
     save_named(dir, name, JSON_EXT, &json)
 }
 
-/// `dir/{name}.json` を読んで値に戻す
 pub fn json_load<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> Result<T, String> {
     let bytes = read_named(dir, name, JSON_EXT)?;
     serde_json::from_slice(&bytes).map_err(|e| format!("{name}.json の形式が不正です: {e}"))
 }
 
-/// `dir/{name}.json` を削除する
 pub fn json_delete(dir: &Path, name: &str) -> Result<(), String> {
     check_existing_name(name)?;
     let path = dir.join(format!("{name}.{JSON_EXT}"));
     std::fs::remove_file(&path).map_err(|e| format!("{} を削除できません: {e}", path.display()))
 }
 
-/// dir 直下の .json のファイル名(拡張子なし・ソート済み)
 pub fn json_list(dir: &Path) -> Vec<String> {
     list_names(dir, JSON_EXT)
 }
@@ -226,7 +213,6 @@ mod tests {
         assert_eq!(sanitize_name("  夕焼け  ").unwrap(), "夕焼け");
     }
 
-    /// 保存先の外を指す名前は区切りが潰れてディレクトリ内の1ファイル名になる
     #[test]
     fn sanitize_blocks_traversal() {
         assert_eq!(sanitize_name("..\\..\\x").unwrap(), ".._.._x");
@@ -258,7 +244,7 @@ mod tests {
         assert!(check_existing_name("夕焼け").is_ok());
     }
 
-    /// 保存 → 一覧 → 読込 → 上書き → 削除の往復と、アトミック書き込みの .tmp が残らないこと
+    /// アトミック書き込みの .tmp が残らないことも見る
     #[test]
     fn json_store_roundtrip() {
         let dir =

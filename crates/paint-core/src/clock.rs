@@ -1,13 +1,8 @@
-//! シミュレーションの固定刻み時計。
+//! シミュレーションの固定刻み時計。蒸発・拡散はステップ数で進むので、リフレッシュレートに依らず
+//! 1/[`TICK_HZ`] 秒ごとに1刻みを出す。
 //!
-//! 蒸発・拡散などはステップ数で進むので、画面のフレームごとに1ステップ回すと
-//! リフレッシュレートが高いほど速く乾く。経過時間を積み立てて 1/[`TICK_HZ`] 秒ごとに
-//! 1刻みを出し、シミュのステップ数・記録再生の時刻をどちらも刻み単位にそろえる。
-//! headless(e2e)は1フレーム=1刻みで回すので、実機の 60Hz と同じ進み方になる。
-//!
-//! シミュが重くて実時間に追いつけないときは、1フレームの刻みを減らして時間の進みを遅らせる
-//! (描画の滑らかさを優先する)。刻みを増やして追いつこうとすると、その分フレームが伸びて
-//! さらに刻みが増える悪循環になるため。
+//! シミュが重くて追いつけないときは刻みを減らして時間の進みを遅らせる。刻みを増やして
+//! 追いつこうとすると、その分フレームが伸びてさらに刻みが増える悪循環になるため。
 
 /// 1秒あたりの刻み数(e2e と既存のストローク記録が前提にしている 60fps に合わせる)
 pub const TICK_HZ: f32 = 60.0;
@@ -15,9 +10,7 @@ pub const TICK_HZ: f32 = 60.0;
 /// 1フレームで出す刻みの上限。超えた分は捨てて実時間より遅れることを許す
 pub const MAX_TICKS_PER_FRAME: u32 = 4;
 
-/// 早送り(押している間だけ時間を速める)の倍率。経過時間をこの倍で時計に積む。
-/// 60Hz の画面で1フレームに出せる刻みの上限([`MAX_TICKS_PER_FRAME`])にちょうど収まる。
-/// シミュが重くて追いつけなければ、時計がふだんと同じく刻みを減らすので実際の倍率は下がる
+/// 早送りの倍率。60Hz で [`MAX_TICKS_PER_FRAME`] にちょうど収まる値
 pub const FAST_FORWARD_SPEED: f32 = 4.0;
 
 /// n 刻み(n ≧ 2)進めたフレームが n 刻み分の実時間のこの倍より長くかかったら、刻みを増やしても
@@ -86,12 +79,10 @@ impl SimClock {
         ticks
     }
 
-    /// いまの1フレームの刻みの上限
     pub fn limit(&self) -> u32 {
         self.limit
     }
 
-    /// 前のフレーム(`last` 刻み進めた)が `frame_ticks` 刻み分の実時間かかったことから上限を決め直す。
     /// 1刻みのフレームは遅くても下げない(下げる先がない)
     fn judge_last_frame(&mut self, frame_ticks: f32) {
         if self.last >= 2 && frame_ticks > self.last as f32 * OVERRUN {
@@ -124,7 +115,7 @@ mod tests {
         let (mut ticks, mut time) = (0, 0.0);
         for i in 0..frames {
             let n = clock.advance(dt);
-            // 画面の更新より速くは回らない(60Hz の垂直同期)
+            // 60Hz の垂直同期
             dt = (fixed + per_tick * n as f32).max(1.0 / TICK_HZ);
             if i >= frames / 2 {
                 ticks += n;
@@ -134,7 +125,6 @@ mod tests {
         (ticks, time)
     }
 
-    /// リフレッシュレートが違っても、同じ実時間で進む刻み数はそろう
     #[test]
     fn ticks_follow_wall_time_across_refresh_rates() {
         for hz in [30.0, 60.0, 75.0, 120.0, 144.0, 240.0] {
@@ -143,7 +133,6 @@ mod tests {
         }
     }
 
-    /// 60Hz では毎フレームちょうど1刻み(e2e・既存の記録と同じ進み方)
     #[test]
     fn one_tick_per_frame_at_60hz() {
         let mut clock = SimClock::default();
@@ -152,7 +141,6 @@ mod tests {
         }
     }
 
-    /// 早送りの倍率で経過時間を積むと、60Hz では毎フレーム上限いっぱいの刻みが出る
     #[test]
     fn fast_forward_fills_the_frame_at_60hz() {
         let mut clock = SimClock::default();
@@ -165,7 +153,6 @@ mod tests {
         assert_eq!(clock.limit(), MAX_TICKS_PER_FRAME);
     }
 
-    /// 長く止まったフレームは上限で打ち切り、積み残しも捨てる
     #[test]
     fn long_frame_is_capped() {
         let mut clock = SimClock::default();
@@ -173,8 +160,6 @@ mod tests {
         assert_eq!(clock.advance(0.0), 0);
     }
 
-    /// 1刻みが 1/60 秒より重いシミュでは、刻みを増やさずほぼ毎フレーム1刻みに落ち着く
-    /// (フレーム時間は1刻み分のまま。時間の進みが遅れる)
     #[test]
     fn heavy_sim_settles_at_one_tick_per_frame() {
         for (fixed, per_tick) in [(0.005, 0.025), (0.005, 0.018)] {
@@ -185,7 +170,6 @@ mod tests {
         }
     }
 
-    /// 1刻みが 1/60 秒より軽ければ、フレームが 1/60 秒を超えていても実時間に追いつく
     #[test]
     fn light_sim_keeps_wall_time() {
         let (ticks, time) = simulate(0.008, 0.011, 2000);
@@ -193,7 +177,6 @@ mod tests {
         assert!((ticks as f32 - due).abs() <= due * 0.02, "{ticks} / {due}");
     }
 
-    /// 重かったシミュが軽くなれば、フレームの長い画面(30Hz)でも上限が戻って実時間の速さに戻る
     #[test]
     fn limit_recovers_when_load_drops() {
         let mut clock = SimClock::default();
@@ -210,7 +193,6 @@ mod tests {
         assert_eq!(ticks, 600);
     }
 
-    /// 1刻みのフレームの後に1回だけ長く止まっても(窓の移動・読込など)上限を下げない
     #[test]
     fn single_hitch_keeps_limit() {
         let mut clock = SimClock::default();

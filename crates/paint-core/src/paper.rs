@@ -1,21 +1,6 @@
-//! 紙ハイトフィールドの生成(M1d)。Curtis 1997 の紙モデル: h ∈ [0,1] を
-//! ノイズで作り、①水面勾配(velocity.wgsl)②にじみ拡張の変調(velocity.wgsl)
-//! ③吸着の粒状化(transfer.wgsl)の3箇所から同じテクスチャを参照させる
-//! (docs/note/01-fluid-simulation.md §6)。
-//!
-//! 値ノイズ(格子点ハッシュのスムーズ補間)の4成分合成:
-//! - 低周波: 沈殿ムラ(大きな濃淡)
-//! - 中周波: 紙目(凹凸の基調)
-//! - 微細: 紙目の細かなざらつき(高周波オクターブ)
-//! - 異方性: 横方向に引き伸ばした繊維ストリーク
-//!
-//! 実紙スキャンへの差し替え(M4)はこの生成関数をロード関数に置き換えるだけ。
-//!
-//! 紙ハイトとは別に、混ざりムラ(diffuse.wgsl の `mix_mottle`)用の大きな規模のノイズ2枚
-//! ([`generate_mottle`])も作る。紙の凹凸ではなく「紙のどこに顔料が溜まりやすいか」の場で、
-//! 顔料ごとに2枚の組み合わせを変えて、混ぜた色の比率を場所で揺らす。
+//! 紙ハイトフィールド(Curtis 1997 の紙モデル、h ∈ [0,1])と混ざりムラの場の生成。
 
-/// 整数格子点 → [0,1) の決定的ハッシュ
+/// [0,1)
 fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x as u32)
         .wrapping_mul(0x8da6_b343)
@@ -27,13 +12,11 @@ fn hash(x: i32, y: i32, seed: u32) -> f32 {
     (h & 0x00ff_ffff) as f32 / 16_777_216.0
 }
 
-/// 値ノイズ: 格子点のハッシュ値を smoothstep でバイリニア補間
 fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
     let x0 = x.floor();
     let y0 = y.floor();
     let fx = x - x0;
     let fy = y - y0;
-    // smoothstep(C1 連続。格子の継ぎ目を消す)
     let sx = fx * fx * (3.0 - 2.0 * fx);
     let sy = fy * fy * (3.0 - 2.0 * fy);
     let (ix, iy) = (x0 as i32, y0 as i32);
@@ -46,7 +29,7 @@ fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
     a + (b - a) * sy
 }
 
-/// width×height の紙ハイト(行優先、[0,1])を生成する。seed を変えると別の紙になる。
+/// 行優先、[0,1]
 pub fn generate(width: u32, height: u32, seed: u32) -> Vec<f32> {
     let mut heights = Vec::with_capacity(width as usize * height as usize);
     for y in 0..height {
@@ -64,8 +47,7 @@ pub fn generate(width: u32, height: u32, seed: u32) -> Vec<f32> {
     heights
 }
 
-/// グラディエントノイズ(Perlin 型、おおよそ [-0.5, 0.5])。格子点に乱数の向きの勾配を置いて
-/// 5次の補間でつなぐ。値ノイズと違い格子の四角い形が出にくいので、強めて使う混ざりムラの場に使う
+/// Perlin 型、おおよそ [-0.5, 0.5]。値ノイズより格子の四角い形が出にくいので、強めて使う混ざりムラに使う
 fn gradient_noise(x: f32, y: f32, seed: u32) -> f32 {
     let x0 = x.floor();
     let y0 = y.floor();
@@ -87,9 +69,7 @@ fn gradient_noise(x: f32, y: f32, seed: u32) -> f32 {
     a + (b - a) * sy
 }
 
-/// width×height の混ざりムラの場2枚(行優先、各 [0,1])を生成する。数十テクセル規模の
-/// なめらかな斑で、紙ハイトとは独立な seed から作る。オクターブごとに座標を回して
-/// 格子の向きを散らす
+/// diffuse.wgsl の `mix_mottle` 用の場2枚(行優先、各 [0,1])。紙ハイトとは独立な seed から作る
 pub fn generate_mottle(width: u32, height: u32, seed: u32) -> Vec<[f32; 2]> {
     // (周期 px, 重み, 回転角)
     const OCTAVES: [(f32, f32, f32); 3] = [(48.0, 0.55, 0.0), (21.0, 0.3, 0.9), (9.0, 0.15, 2.1)];
@@ -120,7 +100,6 @@ pub fn generate_mottle(width: u32, height: u32, seed: u32) -> Vec<[f32; 2]> {
 mod tests {
     use super::*;
 
-    /// 値域 [0,1] と「平坦な紙になっていない」ことだけ守る(見た目は H4 の表示モードで判定)
     #[test]
     fn heights_in_range_and_varied() {
         let h = generate(64, 64, 0);
@@ -131,14 +110,12 @@ mod tests {
         assert!(max - min > 0.2, "紙が平坦すぎます: min={min} max={max}");
     }
 
-    /// 同じ seed は同じ紙、違う seed は違う紙(決定性)
     #[test]
     fn deterministic_by_seed() {
         assert_eq!(generate(32, 32, 7), generate(32, 32, 7));
         assert_ne!(generate(32, 32, 7), generate(32, 32, 8));
     }
 
-    /// 混ざりムラの2枚は値域 [0,1] で、互いに別の斑になっている
     #[test]
     fn mottle_fields_in_range_and_independent() {
         let m = generate_mottle(128, 128, 0);
@@ -151,8 +128,7 @@ mod tests {
         assert!(diff > 0.05, "2枚がほぼ同じ斑です: 平均差 {diff}");
     }
 
-    /// 長方形は行優先で width×height 個。ノイズはテクセル座標基準なので、
-    /// 正方形と共通する左上の範囲は同じ紙になる
+    /// ノイズはテクセル座標基準なので、正方形と共通する左上の範囲は同じ紙になる
     #[test]
     fn rectangular_matches_square_prefix() {
         let (w, h) = (48u32, 80u32);

@@ -1,17 +1,10 @@
-//! 左パネル上部(スクロール外)のレイヤースタック(M2/M4.5)と合成方式(M3)。
-//!
-//! 上から合成順(手前 → 奥)に、ハイライト → 清書ペン → 下書き鉛筆 → 水彩(湿)→
-//! 乾燥レイヤー → 紙、を1列に並べる。各行 = 表示チェック + 選択ラベル。
-//! **選択中のレイヤーがそのままツール系統の切替**([`PaintApp::select_layer`])で、
-//! その下のスクロール域にはそのレイヤーのツールだけが出る(active_tools_panel)。
-//! 乾燥レイヤーは焼き込み済みで編集不可(選択はできるが描画はブロックし、並べ替えと
-//! 下地への統合のみ)。
+//! 左パネル上部(スクロール外)のレイヤースタックと合成方式。上から合成順(手前 → 奥)に並べる。
 
 use crate::app::{ActiveLayer, PaintApp};
 use crate::gpu::{GpuCanvas, MAX_LAYERS};
 use eframe::egui;
 
-/// レイヤー合成方式(M3)。値は SimParams::compose_mode / display.wgsl の分岐と対応。
+/// 値は SimParams::compose_mode / display.wgsl の分岐と対応
 const COMPOSE_MODES: [(u32, &str, &str); 2] = [
     (
         0,
@@ -25,8 +18,8 @@ const COMPOSE_MODES: [(u32, &str, &str); 2] = [
     ),
 ];
 
-/// レイヤー1行: 表示チェックボックス + 選択ラベル。`visible = None` は常時表示のレイヤー
-/// (水彩の描画先)で、チェックを無効表示にする。戻り値 = (ラベルがクリックされた, 表示が変わった)
+/// `visible = None` は常時表示のレイヤーで、チェックを無効表示にする。
+/// 戻り値 = (ラベルがクリックされた, 表示が変わった)
 fn layer_row(
     ui: &mut egui::Ui,
     selected: bool,
@@ -56,12 +49,9 @@ fn layer_row(
 }
 
 impl PaintApp {
-    /// 左パネル上部: レイヤースタック。選択中レイヤーをハイライトし、選択がツール系統を切り替える。
-    /// 乾燥レイヤーの可視性・並べ替え(M2)と合成方式(M3)もここに集約する
     pub(in crate::app) fn layer_stack_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("レイヤー");
-        // レイヤー構造の初回ガイド。パネル幅で読みやすいよう短い2行に手動で分け、
-        // .small() は使わず通常サイズの .weak() で表示する(小さすぎると読めないため)
+        // パネル幅で読みやすいよう短い2行に手動で分け、.small() は小さすぎて読めないので使わない
         ui.label(egui::RichText::new("上=手前。選んだレイヤーのツールが下に出ます").weak());
         ui.label(egui::RichText::new("おすすめ: 下書き→彩色の順").weak());
         ui.separator();
@@ -69,7 +59,6 @@ impl PaintApp {
         // 選択は行の描画後にまとめて反映する(乾燥レイヤーのループが renderer を借りるため)
         let mut clicked_layer: Option<ActiveLayer> = None;
 
-        // --- 線画レイヤー(位置固定・並べ替え対象外。色より上に合成)---
         let mut vis = self.params.show_highlight != 0;
         let (clicked, changed) = layer_row(
             ui,
@@ -115,7 +104,6 @@ impl PaintApp {
             clicked_layer = Some(ActiveLayer::Pencil);
         }
 
-        // --- 水彩の湿レイヤー(流体シミュの描画先。常時表示)---
         let (clicked, _) = layer_row(
             ui,
             self.active_layer == ActiveLayer::Wet,
@@ -129,7 +117,6 @@ impl PaintApp {
 
         ui.separator();
 
-        // --- 乾燥レイヤー(M2): 可視性・並べ替え・選択(編集は不可)---
         let mut sanitize_to_wet = false;
         let has_base;
         {
@@ -155,7 +142,7 @@ impl PaintApp {
             let mut changed = false;
             let mut swap: Option<(usize, usize)> = None;
             let mut merge: Option<usize> = None;
-            // 上から表示(Vec の末尾=最後に乾かしたもの=最上層)
+            // Vec の末尾=最後に乾かしたもの=最上層
             for k in (0..count).rev() {
                 let layer = &mut canvas.layers[k];
                 let label = format!("乾いた層 {}", layer.slot + 1);
@@ -227,7 +214,6 @@ impl PaintApp {
             self.select_layer(layer);
         }
 
-        // --- 紙(最下層。操作対象外)。統合済みの層は紙と一体の下地になる ---
         ui.horizontal(|ui| {
             let mut always = true;
             ui.add_enabled(false, egui::Checkbox::new(&mut always, ""));
@@ -240,7 +226,6 @@ impl PaintApp {
         });
 
         ui.separator();
-        // レイヤー合成方式(M3): multiply(M2)⇔ KM の R/T 合成を切替。H5 再生で A/B 比較。
         // 1行に並べると左パネルが広がってキャンバスが狭まるので、パネル幅で折り返す
         ui.horizontal_wrapped(|ui| {
             ui.label("合成:");

@@ -1,9 +1,4 @@
-//! GpuCanvas の初期化(リソース生成)。
-//!
-//! テクスチャ(シミュ ping-pong・乾燥レイヤー array・紙ハイト・スナップショット)、
-//! バッファ(params/splats/顔料 latent/顔料個性/レイヤー uniform)、bind group layout と
-//! bind group、pipeline layout をまとめて確保して `GpuCanvas` を組み立てる。パイプライン本体は
-//! WGSL の実行時ロード(H1)に委ねるため、ここでは `pipelines: None` で始める。
+//! GpuCanvas の初期化(リソース生成)。パイプラインは WGSL の実行時ロードに委ね、`pipelines: None` で始める。
 
 use super::{
     BASE_SLICES, DRIED_CACHE_FORMAT, GpuCanvas, LayerUniform, MAX_LAYERS, PAPER_SEED, SIM_FORMAT,
@@ -17,8 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 impl GpuCanvas {
-    /// `spec` = キャンバスの格子寸法(`CanvasSpec::validate` を通るもの)。全テクスチャ・バッファの
-    /// 寸法がここで固定されるため、寸法の変更はインスタンスの作り直しで行う
+    /// 全テクスチャ・バッファの寸法がここで固定されるため、寸法の変更はインスタンスの作り直しで行う
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -29,9 +23,8 @@ impl GpuCanvas {
         Self::with_brush(device, queue, target_format, shader_dir, spec, None, true)
     }
 
-    /// `brush_state` = 筆の中身のバッファ([`GpuCanvas::brush_buffer`])。Some なら別のキャンバスと
-    /// 同じ筆を使い、None なら自前で作る。`readback` = このキャンバスが筆の中身を CPU へ読み戻すか
-    /// (同じバッファを使うキャンバスのうち1つだけが読み戻し、置き換えもそのキャンバスから行う)
+    /// `brush_state` が Some なら別のキャンバスと同じ筆のバッファを使う。同じバッファを使うキャンバスの
+    /// うち1つだけが `readback` = true で読み戻し、置き換えもそのキャンバスから行う
     pub fn with_brush(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -60,7 +53,7 @@ impl GpuCanvas {
                 format: SIM_FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::STORAGE_BINDING
-                    // COPY_SRC は湿レイヤーの undo 退避(M6)でテクスチャ間コピーの読み元にするため
+                    // COPY_SRC は湿レイヤーの undo 退避でテクスチャ間コピーの読み元にするため
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
@@ -77,9 +70,8 @@ impl GpuCanvas {
             })
         });
 
-        // 湿レイヤーの 1 段 undo(M6): ストローク開始時に current の 3 テクスチャ(水 / 浮遊 /
-        // 沈着)をここへ GPU 間コピーで退避し、Ctrl+Z で current へ書き戻す。表示専用でなく
-        // コピーの読み元/書き先にしかならないので usage は COPY のみ(512² rgba32float × 3 = 12MB)
+        // 湿レイヤーの 1 段 undo: ストローク開始時に current の 3 テクスチャをここへ退避する。
+        // コピーの読み元/書き先にしかならないので usage は COPY のみ
         let wet_backup: [wgpu::Texture; TEX_KINDS] = std::array::from_fn(|_| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("wet_backup"),
@@ -97,7 +89,6 @@ impl GpuCanvas {
             })
         });
 
-        // 乾燥レイヤー(M2): texture array 1枚に MAX_LAYERS スライス。
         // 作成直後は wgpu がゼロ初期化する = 濃度ゼロ = multiply で無色(白)
         let dried_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_layers"),
@@ -110,7 +101,7 @@ impl GpuCanvas {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: SIM_FORMAT,
-            // COPY_SRC/DST は作品保存(M7)で乾燥レイヤーを読み戻し/書き戻しするため
+            // COPY_SRC/DST は作品保存で乾燥レイヤーを読み戻し/書き戻しするため
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
@@ -132,8 +123,8 @@ impl GpuCanvas {
                 })
             })
             .collect();
-        // 乾燥レイヤーの合成キャッシュ(display.wgsl の dried_cache_main が焼き、fs_main が読む)。
-        // レンダ格子で持つ(乾燥スライスの縁を画素ごとに再構成した結果を下地へ固めるため)
+        // dried_cache_main が焼き、fs_main が読む。乾燥スライスの縁を画素ごとに再構成した結果を
+        // 下地へ固めるためレンダ格子で持つ
         let dried_cache_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_cache"),
             size: wgpu::Extent3d {
@@ -153,8 +144,8 @@ impl GpuCanvas {
         });
         let dried_cache_view =
             dried_cache_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // 下地: 下の乾燥レイヤーを焼き固めた合成結果。キャッシュと同じ形式・同じレンダ格子の2スライス
-        // (0 = 乗算 / 1 = KM)。has_base が立つまで読まれない
+        // 下地: 下の乾燥レイヤーを焼き固めた合成結果。2スライス(0 = 乗算 / 1 = KM)。
+        // has_base が立つまで読まれない
         let base_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_base"),
             size: wgpu::Extent3d {
@@ -183,7 +174,7 @@ impl GpuCanvas {
             mapped_at_creation: false,
         });
 
-        // 紙(M1d): CPU 生成の静的テクスチャ。ping-pong せず全パスから読み専用。
+        // ping-pong せず全パスから読み専用。
         // r = 紙ハイト / g, b = 混ざりムラの場2枚(diffuse.wgsl の mix_mottle)/ a = 未使用
         let paper_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("paper_height"),
@@ -199,7 +190,7 @@ impl GpuCanvas {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        // ノイズはテクセル座標基準なので、寸法を変えても紙目の細かさは不変(M8 の「広い紙」)
+        // ノイズはテクセル座標基準なので、寸法を変えても紙目の細かさは不変
         let texels: Vec<[f32; 4]> = paper::generate(width, height, PAPER_SEED)
             .into_iter()
             .zip(paper::generate_mottle(width, height, PAPER_SEED))
@@ -226,8 +217,7 @@ impl GpuCanvas {
         );
         let paper_view = paper_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // 線画(M4.5a): 鉛筆・ペン・ハイライト各 r32float 1枚をレンダ格子で持つ。ping-pong せず、
-        // linesplat.wgsl が read_write storage で直接インクを蓄積する。表示側は sampled として読む
+        // 線画はレンダ格子。ping-pong せず linesplat.wgsl が read_write storage で直接インクを蓄積する
         let make_line_texture = |label: &str| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -242,13 +232,13 @@ impl GpuCanvas {
                 format: wgpu::TextureFormat::R32Float,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::STORAGE_BINDING
-                    // COPY_SRC は作品保存(M7)で線画を読み戻すため
+                    // COPY_SRC は作品保存で線画を読み戻すため
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             })
         };
-        // [鉛筆, ペン, ハイライト] の順(LineTarget::index と一致)。ハイライトは M4.5c
+        // LineTarget::index と同じ順
         let line_textures = [
             make_line_texture("line_pencil"),
             make_line_texture("line_pen"),
@@ -261,7 +251,7 @@ impl GpuCanvas {
         let pen_base = make_line_texture("line_pen_base");
         let pen_base_view = pen_base.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // PNG スナップショット(H6): 画面と同じ見た目になるよう sRGB か否かを表示先に合わせる
+        // 画面と同じ見た目になるよう sRGB か否かを表示先に合わせる
         let snapshot_format = if target_format.is_srgb() {
             wgpu::TextureFormat::Rgba8UnormSrgb
         } else {
@@ -282,7 +272,7 @@ impl GpuCanvas {
             view_formats: &[],
         });
         let snapshot_view = snapshot_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // rgba8 1 行 = 幅×4 バイト。シミュ幅は 64 の倍数なので copy の 256 バイト整列を満たす
+        // シミュ幅は 64 の倍数なので copy の 256 バイト整列を満たす
         let snapshot_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("snapshot_readback"),
             size: (spec.texels() * 4) as u64,
@@ -310,11 +300,8 @@ impl GpuCanvas {
             usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // 顔料+紙色の mixbox latent(M1c/M5c)。レイアウト = グローバル光学(紙/白/黒)+
-        // パレット数 × 顔料ブロック。パレット枠は「乾燥レイヤー MAX_LAYERS 個 + 現行(live)1個」。
-        // 乾かすたびに現行パレットの顔料ブロックを対応スロットへ焼き込む(M5c: レイヤーごとパレット
-        // 記録)ため、顔料を後から編集しても乾燥済みレイヤーの色は変わらない。起動時は既定パレットで
-        // 全スロットを埋める(display.wgsl の array<vec4f, LATENT_TOTAL> と対応)
+        // レイアウト = グローバル光学(紙/白/黒)+ PALETTE_SLOTS × 顔料ブロック
+        // (display.wgsl の array<vec4f, LATENT_TOTAL> と対応)。起動時は既定パレットで全スロットを埋める
         let palette = pigment::Palette::default_palette();
         let live_pigment_latents = palette.pigment_latents();
         let mut latents = [[0.0f32; 4]; super::LATENT_TOTAL];
@@ -326,7 +313,7 @@ impl GpuCanvas {
         let latents_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pigment_latents"),
             size: std::mem::size_of_val(&latents) as u64,
-            // COPY_SRC は作品保存(M7)でレイヤーごとパレット(M5c)を読み戻すため
+            // COPY_SRC は作品保存でレイヤーごとパレットを読み戻すため
             usage: wgpu::BufferUsages::UNIFORM
                 | wgpu::BufferUsages::COPY_DST
                 | wgpu::BufferUsages::COPY_SRC,
@@ -334,7 +321,7 @@ impl GpuCanvas {
         });
         queue.write_buffer(&latents_buffer, 0, bytemuck::cast_slice(&latents));
 
-        // 顔料個性(M3): ρ/ω/γ。compute の binding 9 に渡す。M5 でランタイム編集可能(全レイヤー共通)
+        // 顔料個性 ρ/ω/γ(binding 9、全レイヤー共通)
         let physics = palette.physics_uniform();
         let physics_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pigment_physics"),
@@ -344,8 +331,6 @@ impl GpuCanvas {
         });
         queue.write_buffer(&physics_buffer, 0, bytemuck::cast_slice(&physics));
 
-        // パン/ズーム(M6): display 専用のビューポート変換 uniform。既定は全体表示(zoom=1)。
-        // フレームごとに CanvasCallback が現在のビュー状態を書き込む
         let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("view_transform"),
             size: std::mem::size_of::<ViewUniform>() as u64,
@@ -354,11 +339,9 @@ impl GpuCanvas {
         });
         queue.write_buffer(&view_buffer, 0, bytemuck::bytes_of(&ViewUniform::default()));
 
-        // アクティブタイル(M6): タイルごとの計算有効フラグ(u32 × タイル総数)。
-        // raw = tilescan の生フラグ、active = tiledilate で1タイル膨張した最終フラグ。
-        // シミュ各パス(binding 11)と display(binding 12)が active を読む。
-        // active の値は TILE_COLD / TILE_COPY / TILE_ACTIVE(prelude.rs)。
-        // シミュが進むフレームは tilescan が全要素を書き直すので初期値は問わない(zero 初期化のまま)
+        // タイルごとの値(u32 × タイル総数)。raw = tilescan の生フラグ、active = tiledilate で1タイル
+        // 膨張した最終値(TILE_COLD / TILE_COPY / TILE_ACTIVE)。シミュ各パス(binding 11)と display(binding 12)が読む。
+        // シミュが進むフレームは tilescan が全要素を書き直すので初期値は問わない
         let tiles = tile_counts(&spec);
         let num_tiles = tiles[0] * tiles[1];
         let tile_flags_size = (num_tiles as usize * std::mem::size_of::<u32>()) as u64;
@@ -420,10 +403,10 @@ impl GpuCanvas {
                 }
             };
 
-        // 全 compute パス共通のレイアウト。binding は common.wgsl のコメントと対応:
+        // 全 compute パス共通のレイアウト。binding は common.wgsl と対応:
         // 0/1 = 水 src/dst, 2/3 = 浮遊 src/dst, 4/5 = 沈着 src/dst, 6 = params, 7 = splats,
-        // 8 = 紙ハイト(M1d、静的), 9 = 顔料個性 ρ/ω/γ(M3、静的),
-        // 10 = 清書ペンの線画(M4.5b、透水率の境界。velocity/diffuse だけが読む。他パスは宣言せず素通し)、
+        // 8 = 紙ハイト, 9 = 顔料個性 ρ/ω/γ,
+        // 10 = 清書ペンの線画(透水率の境界。velocity/diffuse だけが読む。他パスは宣言せず素通し)、
         // 11 = アクティブタイル、12/13 = 塗る筆の中身と受け渡しの集計(splat / brush だけが宣言する)
         let compute_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sim_bgl"),
@@ -451,13 +434,11 @@ impl GpuCanvas {
                     wgpu::BufferBindingType::Uniform,
                 ),
                 sampled_entry(10, wgpu::ShaderStages::COMPUTE),
-                // アクティブタイル(M6): タイル有効フラグ。各シミュパスが読み、非アクティブを素通しする
                 buffer_entry(
                     11,
                     wgpu::ShaderStages::COMPUTE,
                     wgpu::BufferBindingType::Storage { read_only: true },
                 ),
-                // 塗る筆の中身と、筆と紙が受け渡した量の集計(splat が読み・足し、brush が更新する)
                 buffer_entry(
                     12,
                     wgpu::ShaderStages::COMPUTE,
@@ -471,8 +452,6 @@ impl GpuCanvas {
             ],
         });
 
-        // 表示は 3 テクスチャ + params(H4 の表示モード分岐)+ 顔料 latent(M1c の mixbox 混色)
-        // + 紙ハイト(M1d、表示モード 6)+ 乾燥レイヤー array + レイヤー uniform(M2)
         let display_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("display_bgl"),
             entries: &[
@@ -490,30 +469,29 @@ impl GpuCanvas {
                     wgpu::BufferBindingType::Uniform,
                 ),
                 sampled_entry(5, wgpu::ShaderStages::FRAGMENT),
-                // 線画(M4.5a): 鉛筆(8)・ペン(9)の r32float。合成で色の上に重ねる
+                // 鉛筆(8)・ペン(9)
                 sampled_entry(8, wgpu::ShaderStages::FRAGMENT),
                 sampled_entry(9, wgpu::ShaderStages::FRAGMENT),
-                // ハイライト(M4.5c): 不透明白。合成の最後に mix(色, 白, ハイライト)
+                // ハイライト
                 sampled_entry(10, wgpu::ShaderStages::FRAGMENT),
-                // ビューポート変換(M6): パン/ズーム。fs_main が画面 uv → キャンバス uv に使う
+                // ビュー変換
                 buffer_entry(
                     11,
                     wgpu::ShaderStages::FRAGMENT,
                     wgpu::BufferBindingType::Uniform,
                 ),
-                // アクティブタイル(M6): 表示モード 7 の可視化でタイル有効フラグを読む
+                // アクティブタイル(表示モード 7 の可視化)
                 buffer_entry(
                     12,
                     wgpu::ShaderStages::FRAGMENT,
                     wgpu::BufferBindingType::Storage { read_only: true },
                 ),
-                // 乾燥レイヤーの合成キャッシュ(dried_cache_main が焼く)
+                // 乾燥レイヤーの合成キャッシュ
                 sampled_entry(13, wgpu::ShaderStages::FRAGMENT),
             ],
         });
 
-        // 乾燥レイヤーの合成キャッシュを焼く compute(display.wgsl の dried_cache_main):
-        // params(3)・latents(4)・乾燥レイヤー(6)・レイヤー構成(7)・下地(15)を読み、キャッシュ(14)へ書く
+        // dried_cache_main: params(3)・latents(4)・乾燥レイヤー(6)・レイヤー構成(7)・下地(15)を読み、キャッシュ(14)へ書く
         let dried_cache_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dried_cache_bgl"),
             entries: &[
@@ -565,7 +543,7 @@ impl GpuCanvas {
             ],
         });
 
-        // bake(M2)専用レイアウト: 共通の 0..6, 8 + 乾燥レイヤースライス 9(splats の 7 は不要)。
+        // bake: 共通の 0..6, 8 + 乾燥レイヤースライス 9(splats の 7 は不要)。
         // 書き込み先スライスが焼き込みごとに変わるため、bind group はボタン押下時に組む
         let bake_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bake_bgl"),
@@ -586,8 +564,8 @@ impl GpuCanvas {
             ],
         });
 
-        // ラスタ線画(M4.5a): 対象の線画テクスチャ(read_write)+ params + splats + 紙ハイト + ペンの下地。
-        // 描画先(鉛筆 / ペン)は bind group を差し替えて選ぶ(パイプラインは1本)
+        // ラスタ線画: 0 = 線画(read_write)、1 = params、2 = splats、3 = 紙ハイト、4 = ペンの下地。
+        // 描画先は bind group を差し替えて選ぶ(パイプラインは1本)
         let raster_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("raster_bgl"),
             entries: &[
@@ -616,8 +594,7 @@ impl GpuCanvas {
             ],
         });
 
-        // アクティブタイル走査(M6、tilescan): 水・浮遊顔料(read)+ params + splats + raw_active(write)。
-        // 水・浮遊顔料の最新の面を src として読むので bind group は current の値ごと
+        // tilescan: 水・浮遊顔料の最新の面を src として読むので bind group は current の値ごと
         let tilescan_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tilescan_bgl"),
             entries: &[
@@ -641,7 +618,7 @@ impl GpuCanvas {
             ],
         });
 
-        // アクティブタイル膨張(M6、tiledilate): raw_active(read)→ active(write)、dirty(read_write)
+        // tiledilate: raw_active(read)→ active(write)、dirty(read_write)
         let tiledilate_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tiledilate_bgl"),
             entries: &[
@@ -701,18 +678,15 @@ impl GpuCanvas {
                 binding: 9,
                 resource: physics_buffer.as_entire_binding(),
             });
-            // 清書ペンの線画(M4.5b): velocity/diffuse が透水率の境界として読む。
-            // ping-pong しないので src/dst に依らず固定([1] = ペン)
+            // 線画は ping-pong しないので src/dst に依らず固定([1] = ペン)
             entries.push(wgpu::BindGroupEntry {
                 binding: 10,
                 resource: wgpu::BindingResource::TextureView(&line_views[1]),
             });
-            // アクティブタイル(M6): タイル有効フラグ。src/dst に依らず固定
             entries.push(wgpu::BindGroupEntry {
                 binding: 11,
                 resource: active_buffer.as_entire_binding(),
             });
-            // 塗る筆(src/dst に依らず固定)
             entries.push(wgpu::BindGroupEntry {
                 binding: 12,
                 resource: brush.state.as_entire_binding(),
@@ -757,17 +731,14 @@ impl GpuCanvas {
                 binding: 9,
                 resource: wgpu::BindingResource::TextureView(&line_views[1]),
             });
-            // ハイライト(M4.5c): 合成の最後に白を重ねる
             entries.push(wgpu::BindGroupEntry {
                 binding: 10,
                 resource: wgpu::BindingResource::TextureView(&line_views[2]),
             });
-            // ビューポート変換(M6): パン/ズーム
             entries.push(wgpu::BindGroupEntry {
                 binding: 11,
                 resource: view_buffer.as_entire_binding(),
             });
-            // アクティブタイル(M6): 表示モード 7 の可視化
             entries.push(wgpu::BindGroupEntry {
                 binding: 12,
                 resource: active_buffer.as_entire_binding(),
@@ -815,8 +786,7 @@ impl GpuCanvas {
             ],
         });
 
-        // ラスタ線画(M4.5a): 描画先(鉛筆 / ペン)ごとの bind group。線画は ping-pong しない
-        // ので current に依存せず固定。paper_view は鉛筆の粒状変調に使う
+        // 線画は ping-pong しないので current に依存せず固定。paper_view は鉛筆の粒状変調に使う
         let make_raster_bg = |i: usize, label: &str| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
@@ -851,8 +821,6 @@ impl GpuCanvas {
             make_raster_bg(2, "raster_highlight_bg"),
         ];
 
-        // アクティブタイル走査: 水・浮遊顔料の最新の面(current の値ごと)を読んで raw_active を書く。
-        // 水・浮遊顔料のビューを 0/2 に、params/splats/raw を 3/4/5 に
         let make_tilescan_bg = |current: usize| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("tilescan_bg"),
@@ -885,7 +853,6 @@ impl GpuCanvas {
         };
         let tilescan_bind_groups = std::array::from_fn(make_tilescan_bg);
 
-        // アクティブタイル膨張(M6): raw_active → active(バッファ固定なので1つ)
         let tiledilate_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tiledilate_bg"),
             layout: &tiledilate_bgl,

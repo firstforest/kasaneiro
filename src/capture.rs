@@ -1,17 +1,6 @@
-//! 解析用キャプチャ(`--capture` 付きで起動したときだけ動く)。
-//!
-//! 起動直後から終了までを `target/capture/<日時>/` に残す。不具合の報告を「描いて閉じるだけ」にして、
-//! 後から headless で再生・数値で調べられるようにするのが目的:
-//!
-//! - `log.txt`: アプリのログ(標準エラーにも同じものを出す)。ストロークの開始・終了、ツール・
-//!   パラメータの変化、乾燥操作、ステータス表示の変化を、記録の刻み番号(`frame`)付きで書く
-//! - `strokes.json`: 起動直後からの全ストローク([`crate::replay::StoredRecording`]。終了時のパレット付き)
-//! - `params_start.json` / `params_end.json`: 起動時・終了時の `SimParams`
-//! - `session.json`: 終了までの刻み数とキャンバスの大きさ([`Session`]。再生を終了時と同じ時点まで進めるため)
-//! - 終了時: `ui.png`(ウィンドウ全体)・`canvas.png`(キャンバス全体)・`work.kasane`(作品ファイル =
-//!   湿レイヤーの水・顔料を含む全状態)
-//!
-//! 刻み番号は記録([`Recorder`])の刻みと同じなので、ログの行と `strokes.json` の点を突き合わせられる。
+//! 解析用キャプチャ(`--capture` 付きで起動したときだけ動く)。起動直後から終了までを
+//! `target/capture/<日時>/` に残す。ログの刻み番号(`frame`)は記録([`Recorder`])の刻みと同じなので、
+//! ログの行と `strokes.json` の点を突き合わせられる。
 
 use crate::replay::{Recorder, StoredRecording};
 use paint_core::sim::{CanvasSpec, DEFAULT_CANVAS, SimParams};
@@ -20,7 +9,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// コマンドライン引数に `--capture` があれば、保存先のディレクトリを作って返す
 pub fn dir_from_args() -> Option<PathBuf> {
     if !std::env::args().skip(1).any(|a| a == "--capture") {
         return None;
@@ -86,7 +74,6 @@ pub fn init_logging(dir: Option<&Path>) {
     }
 }
 
-/// 標準エラーとファイルの両方へ書く
 struct Tee(Arc<Mutex<std::fs::File>>);
 
 impl Write for Tee {
@@ -103,11 +90,11 @@ impl Write for Tee {
     }
 }
 
-/// 記録全体の情報。再生は `strokes.json` を流した後、`frames` まで何も描かずに進めると終了時と同じ時点になる
+/// 再生は `strokes.json` を流した後、`frames` まで何も描かずに進めると終了時と同じ時点になる
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(from = "SessionFile")]
 pub struct Session {
-    /// 起動から終了までの刻み数(記録の刻みと同じ数え方)
+    /// 記録の刻みと同じ数え方
     pub frames: u32,
     pub canvas: CanvasSpec,
 }
@@ -137,35 +124,32 @@ impl From<SessionFile> for Session {
 /// 終了時の書き出しの進み具合
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Closing {
-    /// 描いている最中
     Running,
     /// 閉じる要求を止めて書き出し、UI スクショの到着を待っている(待った刻み数)
     WaitingShot(u32),
-    /// 書き出し済み。次の閉じる要求はそのまま通す
+    /// 次の閉じる要求はそのまま通す
     Done,
 }
 
-/// UI スクショを待つ上限(フレーム)。届かなくても閉じる
+/// 届かなくても閉じる
 pub const SHOT_TIMEOUT_FRAMES: u32 = 60;
 /// パラメータが変わってからこのフレーム数動かなければ、変化をまとめて1行に書く(スライダーのドラッグで毎フレーム書かない)
 const PARAMS_SETTLE_FRAMES: u32 = 20;
 
-/// キャプチャ中の状態
 pub struct Capture {
     pub dir: PathBuf,
     pub recorder: Recorder,
-    /// 記録の刻み番号(ログの行に付ける)
+    /// ログの行に付ける
     pub frame: u32,
     pub closing: Closing,
-    /// ログに書いた最後のパラメータ
     logged_params: SimParams,
     /// まだ書いていない変化: 最後に見た値と、その値のまま動かなかったフレーム数
     params_pending: Option<(SimParams, u32)>,
-    /// 記録したストロークの本数(ログの通し番号)
+    /// ログの通し番号
     strokes: usize,
     last_tool: String,
     last_status: Option<String>,
-    /// 終了時の書き出しを済ませたか(UI スクショを除く)
+    /// UI スクショを除く
     flushed: bool,
 }
 
@@ -192,7 +176,7 @@ impl Capture {
         self.frame += 1;
     }
 
-    /// 毎フレーム: ツール・パラメータ・ステータス表示の変化をログへ
+    /// 毎フレーム呼ぶ
     pub fn observe(&mut self, tool: &str, params: &SimParams, status: Option<&String>) {
         if tool != self.last_tool {
             log::info!("[frame {}] ツール: {tool}", self.frame);
@@ -244,7 +228,7 @@ impl Capture {
         log::info!("[frame {}] ストローク終了: 筆 {load:?}", self.frame);
     }
 
-    /// 終了時の書き出し(UI スクショ以外)。2回目以降は何もしない
+    /// UI スクショ以外。2回目以降は何もしない
     pub fn flush(
         &mut self,
         params: &SimParams,
@@ -333,7 +317,7 @@ fn write_json<T: serde::Serialize>(path: &Path, value: &T) {
     }
 }
 
-/// 2つの SimParams の、値が違うフィールドだけを `名前: 前 → 後` で並べる
+/// 値が違うフィールドだけを `名前: 前 → 後` で並べる
 fn params_diff(before: &SimParams, after: &SimParams) -> String {
     let (Ok(serde_json::Value::Object(a)), Ok(serde_json::Value::Object(b))) =
         (serde_json::to_value(before), serde_json::to_value(after))

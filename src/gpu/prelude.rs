@@ -1,32 +1,23 @@
 //! Rust と WGSL で共有する定数と、それを WGSL の const として生成するプレリュード。
-//!
-//! 生成したプレリュードは common.wgsl のさらに前に連結される(rebuild_pipelines)。
-//! WGSL 側はここで定義した名前(TILE_SIZE・MAX_LAYERS・LATENT_TOTAL など)を参照し、
-//! 値をベタ書きしない。tests/shader_compile.rs もこのファイルを `#[path]` で取り込み、
-//! 同じプレリュードで全キャンバスの選択肢(CANVAS_PRESETS)分を検証する(二重管理しない)。
-//! そのためこのファイルは crate 内の他モジュールに依存しない(外部 crate は pigment と paint_core だけ)。
+//! WGSL 側はここの名前を参照し、値をベタ書きしない。
+//! tests/shader_compile.rs が `#[path]` で取り込むので、crate 内の他モジュールに依存しない。
 
 use paint_core::sim::CanvasSpec;
 
-/// 乾燥レイヤー(M2)の上限枚数。texture array のスライス数として固定確保する
-/// (512² rgba32float × 8 = 32MB)。display.wgsl の visible_mask が u32 なので 32 が理論上限、
+/// texture array のスライス数として固定確保する。display.wgsl の visible_mask が u32 なので 32 が上限、
 /// LayerUniform.order を vec4u 単位で詰めるため 4 の倍数に限る
 pub const MAX_LAYERS: usize = 8;
 
 const _: () = assert!(MAX_LAYERS.is_multiple_of(4) && MAX_LAYERS <= 32);
 
-/// latents uniform が持つパレット枠数(M5c)。乾燥レイヤー MAX_LAYERS 個 + 現行(live)1 個。
-/// dried スロット s(0..MAX_LAYERS)は乾かした瞬間に現行パレットを焼き込んで固定し、
-/// 現行(live)パレット枠 = 末尾(`LIVE_PALETTE`)は編集のたびに書き替える
+/// latents uniform が持つパレット枠数。dried スロット 0..MAX_LAYERS は乾かした瞬間のパレットを固定し、
+/// 末尾の `LIVE_PALETTE` は編集のたびに書き替える
 pub const PALETTE_SLOTS: usize = MAX_LAYERS + 1;
 
-/// 現行(live)パレットの枠番号(dried スロットの後ろ)。湿レイヤーの発色はここを使う
 pub const LIVE_PALETTE: usize = MAX_LAYERS;
 
-/// latents uniform の総 vec4 数 = グローバル光学 + パレット数 × 顔料ブロック
 pub const LATENT_TOTAL: usize = pigment::GLOBAL_LATENTS + PALETTE_SLOTS * pigment::PIGMENT_LATENTS;
 
-/// アクティブタイル(M6): 1タイルの1辺テクセル数
 pub const TILE_SIZE: u32 = 16;
 
 /// タイルの状態(tiledilate が active 配列に書く値)。
@@ -37,14 +28,12 @@ pub const TILE_COLD: u32 = 0;
 pub const TILE_COPY: u32 = 1;
 pub const TILE_ACTIVE: u32 = 2;
 
-/// キャンバスの横・縦のタイル数(シミュ格子 ÷ TILE_SIZE)
 pub fn tile_counts(spec: &CanvasSpec) -> [u32; 2] {
     [spec.width / TILE_SIZE, spec.height / TILE_SIZE]
 }
 
-/// 各シェーダーの先頭(common.wgsl より前)に連結する WGSL の const 定義。
-/// TILES_X / TILES_Y と RENDER_SCALE(レンダ格子 ÷ シミュ格子)はキャンバスの仕様から決まるので、
-/// ファイル(ホットリロード対象)でなく Rust が生成する
+/// common.wgsl より前に連結する。TILES_X / TILES_Y / RENDER_SCALE はキャンバスの仕様で決まるので
+/// ファイルでなく Rust が生成する
 pub fn shader_prelude(spec: &CanvasSpec) -> String {
     let [tiles_x, tiles_y] = tile_counts(spec);
     format!(

@@ -38,7 +38,6 @@ fn frames(harness: &mut Harness<'_, PaintApp>, n: usize) {
     }
 }
 
-/// キャンバスの画面上の矩形(論理座標)
 fn canvas_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
     harness.get_by_label("キャンバス").rect()
 }
@@ -52,7 +51,6 @@ fn click_in_panel(harness: &mut Harness<'_, PaintApp>, name: &str) {
     harness.get_by_label(name).click();
 }
 
-/// 混色皿の画面上の矩形(論理座標)
 fn mixpad_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
     harness.get_by_label("混色皿の紙").rect()
 }

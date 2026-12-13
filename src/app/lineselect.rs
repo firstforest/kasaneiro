@@ -1,7 +1,4 @@
 //! 線画レイヤーの範囲選択と変形(拡大縮小・移動・回転)。
-//!
-//! 矩形で囲んだ範囲の線を、四隅のハンドルで拡大縮小(縦横比固定)、内側のドラッグで移動、
-//! 上辺の外の丸いハンドルで枠の中心まわりに回転する。
 //! 動かしている間は、変形を始めたときの線画の複製(`GpuCanvas` の pen_base)から線画テクスチャを
 //! 毎回作り直してプレビューにする。確定で線画の履歴へ1件積み、取り消しで複製へ戻す。
 
@@ -31,7 +28,6 @@ const MIN_SIZE: f32 = 2.0;
 /// 拡大の上限(倍)
 const MAX_SCALE: f32 = 16.0;
 
-/// 選択中の範囲と、その中身の行き先
 pub(in crate::app) struct LineSelect {
     target: LineTarget,
     /// 選んだ範囲(シミュのテクセル座標)
@@ -73,7 +69,6 @@ impl LineSelect {
         }
     }
 
-    /// 選んだ範囲を動かしてあるか
     fn changed(&self) -> bool {
         self.dst != self.src || self.angle != 0.0
     }
@@ -96,7 +91,6 @@ impl LineSelect {
         center + rotate(self.dst.center_top() - center, self.angle)
     }
 
-    /// 点が回した行き先の中にあるか
     fn contains(&self, p: egui::Pos2) -> bool {
         let center = self.dst.center();
         self.dst.contains(center + rotate(p - center, -self.angle))
@@ -136,7 +130,6 @@ fn wrap_angle(angle: f32) -> f32 {
 }
 
 impl PaintApp {
-    /// 範囲選択ツールが選ばれているときの対象の線画
     pub(in crate::app) fn select_target(&self) -> Option<LineTarget> {
         match self.tool {
             Tool::Select { kind } => Some(match kind {
@@ -148,12 +141,11 @@ impl PaintApp {
         }
     }
 
-    /// 範囲が選ばれているか(確定・取り消しができるか)
     fn has_line_select(&self) -> bool {
         self.line_select.as_ref().is_some_and(|s| s.drag.is_none())
     }
 
-    /// 選んだ範囲を動かしてあるか(確定すると履歴に載る変形があるか)
+    /// 確定すると履歴に載る変形があるか
     pub(in crate::app) fn line_select_changed(&self) -> bool {
         self.line_select.as_ref().is_some_and(LineSelect::changed)
     }
@@ -481,8 +473,6 @@ mod tests {
         a.distance(b) < 1e-3
     }
 
-    /// 隅を引くと対角の隅は動かず、縦横比を保ったまま大きく引いた軸に倍率が合う。
-    /// 引きすぎ・寄せすぎは上限・下限で止まる
     #[test]
     fn scaled_rect_keeps_anchor_and_aspect() {
         let src = egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(50.0, 40.0));
@@ -509,7 +499,6 @@ mod tests {
         assert!((r.width() - src.width() * MAX_SCALE).abs() < 1e-2, "{r:?}");
     }
 
-    /// 回した枠でも、隅を引くと対角の隅(回した位置)は動かず、つかんだ隅がポインタへ来る
     #[test]
     fn scaled_rect_keeps_rotated_anchor() {
         let mut sel = LineSelect {

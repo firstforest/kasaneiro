@@ -1,26 +1,11 @@
-//! シミュレーション制御の型: SimParams(H2)と splat 入力。
-//!
-//! テクスチャ構成(いずれも rgba32float、ping-pong 2枚組):
-//! - 水: r=水量 / g=速度x / b=速度y / a=濡れマスク(wet-area mask)
-//! - 浮遊顔料(M1b): rgba の各チャンネル = 顔料1種(パレットの4スロット。pigment crate の Palette と対応)
-//! - 沈着顔料(M1b): 同上。紙に定着した分で、移流しない
-//!
-//! 濡れマスクは筆が通ったセルで 1。水と顔料が動くのはマスク内だけで、
-//! 乾いた紙との境界は壁として扱う(にじみがストローク領域の外へ広がらない)。
-//! これに加えて紙ハイトテクスチャ(M1d、r32float 1枚。ping-pong しない静的な紙の凹凸。
-//! 生成は paper.rs)があり、速度勾配・にじみ拡張・吸着の3箇所を変調する。
-//! パス順序の正典は src/gpu/callback.rs の encode_frame():
-//!   tilescan → tiledilate(アクティブタイル)→ splat(水+初速+顔料の注入)
-//!   → [速度更新 → 発散緩和 × relax_iters → FlowOutward(edge_eta > 0 のとき)
-//!   → 移流(水+浮遊顔料)→ 顔料+水の拡散 × diffuse_iters → 吸着/脱着+蒸発(transfer)] × sim_steps
+//! シミュレーション制御の型: キャンバス寸法、SimParams、splat 入力。
+//! テクスチャ構成とパス順序は docs/architecture.md。
 
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
-/// キャンバスの格子寸法。シミュ格子(水・顔料・紙・乾燥レイヤー。アプリ側の座標・Splat の位置と半径は
-/// すべてこの単位)と、レンダ格子(線画・書き出しの解像度)の2つを持つ。
-/// レンダ格子はシミュ格子を両軸同じ比で拡大したもので、比 1 ならシミュ格子と同じ。
-/// 実行時の値は GpuCanvas が持ち、作品ファイル(work.rs)とキャプチャ(capture.rs)にも書く
+/// シミュ格子(水・顔料・紙・乾燥レイヤー。アプリ側の座標・Splat の位置と半径はすべてこの単位)と、
+/// レンダ格子(線画・書き出しの解像度。シミュ格子を両軸同じ比で拡大したもの)の寸法
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CanvasSpec {
     pub width: u32,
@@ -33,7 +18,6 @@ pub struct CanvasSpec {
 pub const CANVAS_MAX_SIDE: u32 = 8192;
 
 impl CanvasSpec {
-    /// レンダ格子 = シミュ格子(比 1)の仕様
     pub const fn same_grid(width: u32, height: u32) -> Self {
         Self {
             width,
@@ -43,12 +27,10 @@ impl CanvasSpec {
         }
     }
 
-    /// 正方形・比 1 の仕様
     pub const fn square(size: u32) -> Self {
         Self::same_grid(size, size)
     }
 
-    /// GPU 資源を作れる仕様かを検査する。
     /// - シミュ幅は 64 の倍数(シミュ解像度の rgba8 スナップショット・r32float 線画の読み戻し行
     ///   = 幅×4 バイトが copy の 256B 整列を満たす)、シミュ高さは 16 の倍数(アクティブタイルの格子)
     /// - レンダ幅は 64 の倍数(レンダ解像度の読み戻し行の整列)
@@ -96,22 +78,19 @@ impl CanvasSpec {
         Ok(())
     }
 
-    /// シミュ格子のテクセル数
     pub fn texels(&self) -> usize {
         self.width as usize * self.height as usize
     }
 
-    /// レンダ格子の画素数(線画テクスチャ1枚分)
     pub fn render_texels(&self) -> usize {
         self.render_width as usize * self.render_height as usize
     }
 
-    /// レンダ格子 ÷ シミュ格子の比(両軸で等しい)
+    /// レンダ格子 ÷ シミュ格子(両軸で等しい)
     pub fn render_scale(&self) -> f32 {
         self.render_width as f32 / self.width as f32
     }
 
-    /// 表示用の寸法表記(比 1 は「幅×高さ」、比が 1 でなければレンダ格子も添える)
     pub fn label(&self) -> String {
         if self.render_width == self.width && self.render_height == self.height {
             format!("{}×{}", self.width, self.height)
@@ -124,7 +103,6 @@ impl CanvasSpec {
     }
 }
 
-/// 新規キャンバスで選べる名前つきの仕様
 #[derive(Clone, Copy, Debug)]
 pub struct CanvasPreset {
     pub name: &'static str,
@@ -134,9 +112,7 @@ pub struct CanvasPreset {
     pub paper_width_mm: Option<f32>,
 }
 
-/// 新規キャンバスの選択肢。正方形は試行錯誤用(512² が既定)と「広い紙」用。
-/// A6 縦(シミュ 768×1088 → レンダ 1152×1632)と A4 縦(シミュ 1664×2352 → レンダ 2496×3528、
-/// 書き出し約 302dpi)はレンダ格子が比 1.5 で、縦横比を 1:√2 に寄せている(シミュ格子はタイルの 16 の倍数)
+/// A6 縦・A4 縦はレンダ格子が比 1.5 で、縦横比を 1:√2 に寄せている
 pub const CANVAS_PRESETS: [CanvasPreset; 5] = [
     CanvasPreset {
         name: "正方形 512",
@@ -175,20 +151,17 @@ pub const CANVAS_PRESETS: [CanvasPreset; 5] = [
     },
 ];
 
-/// 書き出し画像の解像度(1 メートルあたりの画素数、両軸共通)。仕様が判のある選択肢と一致すれば
-/// レンダ格子の幅 ÷ 紙の横幅、そうでなければ None(解像度を書かない)
+/// 書き出し画像の 1 メートルあたりの画素数。判のある選択肢と一致しなければ None(解像度を書かない)
 pub fn print_pixels_per_meter(spec: &CanvasSpec) -> Option<u32> {
     let preset = CANVAS_PRESETS.iter().find(|p| p.spec == *spec)?;
     let width_mm = preset.paper_width_mm?;
     Some((spec.render_width as f32 * 1000.0 / width_mm).round() as u32)
 }
 
-/// 起動時のキャンバス。試行錯誤は軽い 512² で回す(反復速度の原則 = docs/design.md §1)
 pub const DEFAULT_CANVAS: CanvasSpec = CANVAS_PRESETS[0].spec;
 
-/// 1フレームで GPU に送る splat の上限(storage buffer の固定長。32B × 8192 = 256KB)。
-/// 1回のポインタ移動の補間数はキャンバス対角 / 最小間隔 0.5(2048² で約 5800、A4 縦で約 5800)以下なので、
-/// 通常の描画では届かない。超えた分は gpu/callback.rs が警告ログを出して切り捨てる
+/// 1フレームで GPU に送る splat の上限(storage buffer の固定長)。
+/// 1回のポインタ移動の補間数はキャンバス対角 / 最小間隔 0.5(2048² で約 5800)以下なので通常は届かない
 pub const MAX_SPLATS: usize = 8192;
 
 /// ストロークに splat を置く間隔 = 筆圧を反映した実効半径 × これ(下限 1px)
@@ -220,15 +193,14 @@ pub const LINE_RADIUS_MAX: f32 = 64.0;
 /// 筆跡の幅の中で均された後の水位の計測値(docs/memo/2026-11-01-brush-exchange.md §6)
 pub const SAT_RATIO: f32 = 4.3;
 
-/// 全シミュレーションパラメータの唯一の置き場(H2)。
+/// 全シミュレーションパラメータの唯一の置き場。
 /// フィールドを足したら: ①ここに1行 ②src/app/ui/ の該当パネルにスライダー1行 ③common.wgsl の struct に1行
 /// (名前・順序・型の一致は tests/sim_params_layout.rs が検査する)。
 /// メモリレイアウトは WGSL の uniform 規則(16 バイト整列)に合わせること。
 /// 全体サイズは 16 の倍数を保つ(71 フィールド + 末尾の #[serde(skip)] な _pad: [f32; 1] = 288B。
 /// 次に足すときは _pad を1つずつ実フィールドへ置き換え、使い切ったら末尾に _pad: [f32; 3] を置き直して
 /// 16B 境界を保つ。_pad は WGSL 側には書かない。手順は docs/parameters.md §11)。
-/// serde(default): プリセット(H3)にないフィールドは Default 値で埋める
-/// (パラメータを増やしても古い JSON が読めるように)。
+/// serde(default): JSON にないフィールドは Default 値で埋める(パラメータを増やしても古い JSON が読めるように)。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable, Serialize, Deserialize)]
 #[serde(default)]
@@ -253,7 +225,7 @@ pub struct SimParams {
     pub relax_iters: u32,
     /// 速度上限(セル/ステップ)。CFL 的制約として 1.0 以下を推奨
     pub vel_max: f32,
-    /// デバッグ表示モード(H4): 0=通常 / 1=水量ヒートマップ / 2=速度場 / 3=湿りオーバーレイ /
+    /// デバッグ表示モード: 0=通常 / 1=水量ヒートマップ / 2=速度場 / 3=湿りオーバーレイ /
     /// 4=浮遊顔料 / 5=沈着顔料 / 6=紙ハイト / 7=アクティブタイル(display.wgsl が分岐)
     pub display_mode: u32,
     /// デバッグ表示の輝度スケール
@@ -274,8 +246,7 @@ pub struct SimParams {
     /// 顔料拡散の反復回数(1ステップあたり)。実効的なにじみ速度 = 拡散率 × 反復回数。
     /// 水だけの筆で描いた水路に顔料溜まりを接続したとき、色が水路へ広がる速さはここで稼ぐ
     pub diffuse_iters: u32,
-    /// 選択中の顔料スロット(0..3 = パレットの4スロット)。色をつくるの対象。
-    /// 塗る筆が注ぐ色は筆の中身(load.rs の BrushLoad)が決める
+    /// 選択中の顔料スロット(0..3)。塗る筆が注ぐ色は筆の中身(load.rs の BrushLoad)が決める
     pub brush_channel: u32,
     /// 発色の濃さ: 顔料濃度 → 被覆率(1-exp(-density·濃度))の係数(display.wgsl)
     pub pigment_density: f32,
@@ -286,12 +257,12 @@ pub struct SimParams {
     /// にじみ拡張の紙目変調: 濡れ前線が紙の谷を選んで進む度合い(0=一様に広がる)
     pub paper_wet: f32,
     /// FlowOutward の η: 濡れ領域の縁ほど水を除去する強さ(0=エッジダークニングなし)。
-    /// 既定 0 = パスごと省略(ゼロコスト)。今の定式化では顔料が縁でなく中心へ寄るため使っていない。
+    /// 0 でパスごと省略。今の定式化では顔料が縁でなく中心へ寄るため使っておらず、
     /// エッジダークニングは乾燥時の dry_edge が担う
     pub edge_eta: f32,
     /// FlowOutward の濡れマスクぼかし半径(テクセル。縁と判定する帯の幅。WGSL 側で 1..8 に制限)
     pub edge_radius: u32,
-    /// 筆圧→半径の効き(M1.5)。0=筆圧無効 / 1=筆圧に完全比例。
+    /// 筆圧→半径の効き。0=筆圧無効 / 1=筆圧に完全比例。
     /// 実効値 = 基準値 × mix(1, 筆圧^γ, 効き)。マウス(筆圧 1.0)では常に基準値のまま
     pub pressure_radius: f32,
     /// 筆圧→水量の効き(同上)
@@ -300,75 +271,62 @@ pub struct SimParams {
     pub pressure_pigment: f32,
     /// 筆圧の応答カーブ γ(筆圧^γ)。1=線形 / >1 で軽いタッチがより細く弱くなる
     pub pressure_gamma: f32,
-    /// 乾燥シフト(M2): 焼き込み時に顔料濃度へ掛ける係数。デジタルでは乾いても濃度を保つ(=1.0)。
+    /// 乾燥シフト: 焼き込み時に顔料濃度へ掛ける係数。デジタルでは乾いても濃度を保つ(=1.0)。
     /// アナログ調に乾くと薄くする場合は <1 にする
     pub dry_shift: f32,
-    /// 焼き込み時の粒状感ゲート(M2): 紙の凹部で濃く/凸部で薄く定着する度合い(0=無効)。
+    /// 焼き込み時の粒状感ゲート: 紙の凹部で濃く/凸部で薄く定着する度合い(0=無効)。
     /// transfer.wgsl の paper_gran(描画中の吸着変調)とは独立に、乾く瞬間の紙目を強調する
     pub dry_gran: f32,
-    /// 焼き込み時のエッジダークニング(M2): 顔料の縁バンドで濃度を増す強さ(0=無効)。
-    /// Curtis のエッジダークニングは乾燥時に起こる現象なので定着パスで掛ける。
-    /// 縁バンドは顔料被覆率のぼかし残差(濡れマスク基準だと縁の濃度がゼロで効かない)
-    /// (M1d の FlowOutward = シミュレーション中の縁への移流とは別方式。縁バンド幅は edge_radius を共用)
+    /// 焼き込み時のエッジダークニング: 顔料の縁バンドで濃度を増す強さ(0=無効)。
+    /// 縁バンドは顔料被覆率のぼかし残差(濡れマスク基準だと縁の濃度がゼロで効かない)。幅は edge_radius を共用
     pub dry_edge: f32,
-    /// Wet the Layer(M2): 再湿潤で全面に足す水量
+    /// Wet the Layer: 再湿潤で全面に足す水量
     pub rewet_water: f32,
-    /// ブラシツール: 0=描画 / 1=リフト(削り) / 2=消去 / 3=吸い取り。
-    /// splat.wgsl が分岐する。
-    /// 描画 = 筆の中身を置く。水だけの筆(顔料 0)なら水を置いて下の色を溶かす(先濡らし・ぼかし)。空の筆(水 0)は紙に何も置かず、濡れた所の色水を吸うだけ。
-    /// リフト = 沈着顔料を浮遊層へ戻して縁へ流す(ステイニング顔料は ω で残る)。
-    /// 消去 = 湿レイヤーの水・顔料・濡れマスクを機械的にゼロへ(紙の白まで戻す完全消去)。
-    /// 吸い取り = 乾いた筆で表面の自由水と浮遊顔料を取り除く(absorb_rate)
+    /// ブラシツール([`WetTool::gpu_id`](crate::tool::WetTool::gpu_id)): 0=描画 / 1=リフト(削り) / 2=消去 / 3=吸い取り。
+    /// splat.wgsl が分岐する
     pub tool: u32,
-    /// リフトの強さ(M3): 1 ストロークで沈着顔料を浮遊層へ戻す割合の基準値。
+    /// リフトの強さ: 1 ストロークで沈着顔料を浮遊層へ戻す割合の基準値。
     /// 実効値は顔料の ω(剥がれにくさ)と紙ハイト(凸部ほど剥がれる)で変調される
     pub lift_strength: f32,
-    /// レイヤー合成方式(M3): 0=multiply(M2 の乗算)/ 1=KM(Kubelka-Munk の R/T 合成)。
-    /// KM は各乾燥/湿レイヤーを白地・黒地に置いた発色から R,T を導き下から光学合成する
-    /// (km crate / display.wgsl 参照)。H5 のストローク再生で multiply と A/B 比較できる。
+    /// レイヤー合成方式: 0=multiply(乗算)/ 1=KM(Kubelka-Munk の R/T 合成。km crate / display.wgsl)
     pub compose_mode: u32,
-    /// ラスタ線画(M4.5a)の種別: 0=鉛筆(グレー粒状線・紙ハイトで濃度変調・筆圧→濃さ)/
+    /// ラスタ線画の種別: 0=鉛筆(グレー粒状線・紙ハイトで濃度変調・筆圧→濃さ)/
     /// 1=ペン(濃色スムーズ線・筆圧→太さ)/ 2=ハイライト(不透明白・筆圧→不透明度)。linesplat.wgsl の視覚分岐。
     /// 対象テクスチャ自体は bind group で選ぶ(流体は通らない)
     pub line_mode: u32,
-    /// ラスタ消しゴム(M4.5a): 0=描画(蓄積)/ 1=減算。linesplat.wgsl が分岐する
+    /// ラスタ消しゴム: 0=描画(蓄積)/ 1=減算。linesplat.wgsl が分岐する
     pub line_eraser: u32,
-    /// 鉛筆の半径(M4.5a、テクセル)。水ブラシ(brush_radius)とは独立。筆圧で締められる
+    /// 鉛筆の半径(テクセル)。水ブラシ(brush_radius)とは独立。筆圧で締められる
     pub pencil_radius: f32,
-    /// 鉛筆の線の濃さ(M4.5a): 1パスで置くインク濃度の基準(筆圧で変調)
+    /// 鉛筆の線の濃さ: 1パスで置くインク濃度の基準(筆圧で変調)
     pub pencil_strength: f32,
-    /// 鉛筆の粒状感(M4.5a): 紙ハイトでインク濃度を変調する度合い(0=一様 / 1=山に強く乗る)
+    /// 鉛筆の粒状感: 紙ハイトでインク濃度を変調する度合い(0=一様 / 1=山に強く乗る)
     pub pencil_gran: f32,
-    /// ペンの半径(M4.5a、テクセル)。水ブラシ(brush_radius)とは独立。筆圧→太さ
+    /// ペンの半径(テクセル)。水ブラシ(brush_radius)とは独立。筆圧→太さ
     pub pen_radius: f32,
-    /// ペンの線の濃さ(M4.5a): 1パスで置くインク濃度の基準(満量で掛かる)
+    /// ペンの線の濃さ: 1パスで置くインク濃度の基準(満量で掛かる)
     pub pen_strength: f32,
-    /// 下書き(鉛筆)レイヤーの表示(M4.5a): 0=非表示 / 1=表示。display.wgsl が合成時に参照
+    /// 下書き(鉛筆)レイヤーの表示: 0=非表示 / 1=表示
     pub show_pencil: u32,
-    /// 清書(ペン)レイヤーの表示(M4.5a): 0=非表示 / 1=表示
+    /// 清書(ペン)レイヤーの表示: 0=非表示 / 1=表示
     pub show_pen: u32,
-    /// 清書ペン線の透水率(M4.5b): 水の境界としての効きの強さ。
+    /// 清書ペン線の透水率: 水の境界としての効きの強さ。
     /// 透水率 perm = 1 − line_block×ペン濃度 を ①拡散(diffuse)の隣接流束 ②にじみ拡張
     /// (velocity の wet_expand 蓄積)③速度場 に掛ける。ブラシの直接スプラットには掛けない
     /// (線を跨ぐ筆使いなら明示的に越えられる)。0 で境界なし
     pub line_block: f32,
-    /// ハイライトの半径(M4.5c、テクセル)。不透明白ブラシ。筆圧で締められる
+    /// ハイライトの半径(テクセル)。不透明白ブラシ。筆圧で締められる
     pub highlight_radius: f32,
-    /// ハイライトの不透明度基準(M4.5c): 1パスで置く白の不透明度(筆圧で変調)
+    /// ハイライトの不透明度基準: 1パスで置く白の不透明度(筆圧で変調)
     pub highlight_strength: f32,
-    /// ハイライトレイヤーの表示(M4.5c): 0=非表示 / 1=表示。合成の最後に白を重ねる
+    /// ハイライトレイヤーの表示: 0=非表示 / 1=表示。合成の最後に白を重ねる
     pub show_highlight: u32,
-    /// アクティブタイル最適化(M6): 0=無効(全面計算)/ 1=有効(濡れ+ブラシ近傍のタイルだけ計算)。
-    /// tilescan/tiledilate が濡れ面積+ブラシからタイル有効フラグを作り、各シミュパスは非アクティブな
-    /// タイルを素通しして計算を省く。0 で全面計算(A/B・不具合時の退避)
+    /// アクティブタイル最適化: 0=無効(全面計算。A/B・不具合時の退避)/ 1=有効(濡れ+ブラシ近傍のタイルだけ計算)
     pub active_tiles: u32,
     /// 色の溶かし戻し: 塗るブラシが触れた沈着顔料を浮遊層へ戻す割合(coverage×筆圧で変調。
     /// リフトの弱い版で、ステイニング ω の顔料は (1−ω) で残る)。筆の色と下の色が
-    /// 同じ浮遊層で混ざるので、置いた境界が馴染む。0=無効
-    ///
-    /// なお「置いた色が外へ広がる」挙動はパラメータではなく水の毛細管拡散
-    /// (diffuse.wgsl の WATER_DIFFUSE / WATER_GAMMA 定数、note/05)が担う:
-    /// 広がる距離は紙を濡らす水位(brush_water)と、置いたままの筆が流し続ける水で決まる
+    /// 同じ浮遊層で混ざるので、置いた境界が馴染む。0=無効。
+    /// 「置いた色が外へ広がる」挙動はこれではなく水の毛細管拡散(diffuse.wgsl の WATER_DIFFUSE / WATER_GAMMA)が担う
     pub paint_pickup: f32,
     /// 筆と紙の受け渡しの速さ: 1 splat で、筆と紙の濡れ具合の差(s_b − s_p)× 満タン水位 の
     /// この割合だけ水が動く(coverage × 筆圧(pressure_water)で変調)。筆が濡れていれば紙へ出て、
@@ -448,23 +406,20 @@ pub struct SimParams {
 }
 
 impl SimParams {
-    /// 任意の基準半径に筆圧を反映した実効半径(splat.wgsl / linesplat.wgsl と同じ式)。
-    /// 水ブラシは brush_radius、ラスタ線画は pencil_radius / pen_radius を base に渡す
+    /// 筆圧を反映した実効半径(splat.wgsl / linesplat.wgsl と同じ式)
     pub fn radius_at_base(&self, base: f32, pressure: f32) -> f32 {
         let p = pressure.clamp(0.0, 1.0).powf(self.pressure_gamma.max(0.01));
         let factor = 1.0 + (p - 1.0) * self.pressure_radius.clamp(0.0, 1.0);
         (base * factor).max(0.5)
     }
 
-    /// ストローク補間のサンプル間隔(実効半径 × SPLAT_SPACING)。細い線でも1セルを筆が
-    /// 太い線と同じくらいの回数なぞるよう下限は 1 テクセルより細かく取る(粗いと紙が穂先の
-    /// 濡れ具合まで濡れきらず、細い線だけ薄くなる)
+    /// 細い線でも1セルを太い線と同じくらいの回数なぞるよう、下限は 1 テクセルより細かく取る
+    /// (粗いと紙が穂先の濡れ具合まで濡れきらず、細い線だけ薄くなる)
     pub fn splat_spacing(&self, base: f32, pressure: f32) -> f32 {
         (self.radius_at_base(base, pressure) * SPLAT_SPACING).max(0.25)
     }
 
-    /// ラスタ線画の基準半径(筆圧前)。`mode` は line_mode(0=鉛筆 / 1=ペン / 2=ハイライト)、
-    /// `eraser` なら同じレイヤーの消しゴムの半径。linesplat.wgsl の半径の選び方と同じ対応
+    /// ラスタ線画の基準半径(筆圧前)。`mode` は line_mode。linesplat.wgsl の半径の選び方と同じ対応
     pub fn line_radius(&self, mode: u32, eraser: bool) -> f32 {
         match (mode, eraser) {
             (1, false) => self.pen_radius,
@@ -476,7 +431,6 @@ impl SimParams {
         }
     }
 
-    /// line_radius と同じ対応で書き込み先を返す(太さのスライダー・Ctrl+Alt+ドラッグ用)
     pub fn line_radius_mut(&mut self, mode: u32, eraser: bool) -> &mut f32 {
         match (mode, eraser) {
             (1, false) => &mut self.pen_radius,
@@ -488,7 +442,7 @@ impl SimParams {
         }
     }
 
-    /// 紙の濡れ具合(0〜1) = 水位 ÷ 満タン水位(brush_water × SAT_RATIO)。splat.wgsl の s_p と同じ式
+    /// 0〜1。splat.wgsl の s_p と同じ式
     pub fn paper_wetness(&self, water: f32) -> f32 {
         let w_sat = self.brush_water * SAT_RATIO;
         if w_sat <= 0.0 {
@@ -497,7 +451,6 @@ impl SimParams {
         (water / w_sat).clamp(0.0, 1.0)
     }
 
-    /// 線画ツール(line_mode / line_eraser)の基準半径(linesplat.wgsl と同じ選び方)
     pub fn line_base_radius(&self) -> f32 {
         self.line_radius(self.line_mode, self.line_eraser == 1)
     }
@@ -510,7 +463,6 @@ impl SimParams {
         (self.line_base_radius() * factor).max(1.0) + 1.0
     }
 
-    /// 水ブラシの実効半径
     pub fn radius_at(&self, pressure: f32) -> f32 {
         self.radius_at_base(self.brush_radius, pressure)
     }
@@ -523,9 +475,7 @@ impl SimParams {
     }
 
     /// 塗る筆が乾いた紙に1 splat 置いたとき、穂先の中身が減る割合の上限(splat.wgsl の受け渡しと同じ式)。
-    /// 乾いた紙(s_p = 0)では出る水が穂先の濡れ具合に比例するので、濡れ具合に依らない割合になる。
-    /// 実際は先に置いた splat で紙が濡れている分と、腹からの補充の分だけ少ない。
-    /// BrushFrame::drag がフレーム内の残りの予測に使う
+    /// 乾いた紙では出る水が穂先の濡れ具合に比例するので、濡れ具合に依らない割合になる
     pub fn brush_release_max(&self, pressure: f32) -> f32 {
         if self.brush_hold <= 0.0 || self.brush_tip <= 0.0 {
             return 0.0;
@@ -588,27 +538,27 @@ impl Default for SimParams {
             rewet_water: 0.5,
             tool: 0,
             lift_strength: 0.3,
-            compose_mode: 1, // 既定は KM。0 で multiply
-            line_mode: 0,    // 既定は鉛筆
+            compose_mode: 1,
+            line_mode: 0,
             line_eraser: 0,
-            pencil_radius: 8.0, // 鉛筆は柔らかめの中細
+            pencil_radius: 8.0,
             pencil_strength: 0.7,
             pencil_gran: 0.5,
-            pen_radius: 4.0,    // ペンは細く硬い線
+            pen_radius: 4.0,
             pen_strength: 0.75, // 1本で濃く、別のストロークを重ねた所はさらに濃くなる
             show_pencil: 1,
             show_pen: 1,
-            line_block: 0.0, // M4.5b: 既定は境界なし(明示的に上げると水が越えにくくなる)
-            highlight_radius: 6.0, // M4.5c: ハイライトは中太
-            highlight_strength: 0.85, // M4.5c: 白の不透明度
+            line_block: 0.0,
+            highlight_radius: 6.0,
+            highlight_strength: 0.85,
             show_highlight: 1,
-            active_tiles: 1,   // M6: 既定で有効(濡れ面積に比例。0 で全面計算へ戻せる)
+            active_tiles: 1,
             paint_pickup: 0.2, // 筆が下の色を軽く溶かして混ぜる(ω が高い顔料は残る)
             brush_exchange: 0.3, // 1回なぞる間(筆跡が約 6 回重なる)に紙が筆の濡れ具合の 9 割近くまで濡れる
-            absorb_rate: 0.5,    // 吸い取り: ひとなでで水たまりの大半を回収できる強さ
+            absorb_rate: 0.5,    // ひとなでで水たまりの大半を回収できる強さ
             brush_hold: 500.0,   // 乾いた紙にキャンバス幅(512px)の線を1本引くと 6〜7 割まで減る
-            lift_blot: 0.5,      // 削り: 吸い取りツールと同じ強さで押さえる
-            brush_tip: 80.0,     // 吸った色を 100px ほど運ぶ
+            lift_blot: 0.5,
+            brush_tip: 80.0,         // 吸った色を 100px ほど運ぶ
             brush_refill_time: 0.05, // ふつうの速さ(300px/秒)で描いても穂先が 9 割近くを保つ
             // 濡れている間の顔料の寄り(diffuse.wgsl)。混ぜた色にうっすら色むらが残る程度
             paper_drift: 1.0,
@@ -635,7 +585,7 @@ impl Default for SimParams {
     }
 }
 
-/// ストローク上の1点。WGSL 側の Splat と同レイアウト(32 バイト)。
+/// WGSL 側の Splat と同レイアウト(32 バイト)。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct Splat {
@@ -668,7 +618,6 @@ impl Splat {
         }
     }
 
-    /// 置いたままの splat: 塗る筆を置いたまま動かないフレームに1つ積む(初速なし)
     pub fn feed_at(pos: [f32; 2], pressure: f32) -> Self {
         Self {
             feed: 1.0,
@@ -696,9 +645,7 @@ pub struct SplatHeader {
 /// 線画パス(linesplat.wgsl)の dispatch 範囲。レンダ格子を 8×8 の workgroup で数える
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineDispatch {
-    /// 左上の workgroup(x, y)
     pub origin: [u32; 2],
-    /// 横・縦の workgroup 数
     pub groups: [u32; 2],
 }
 
@@ -706,7 +653,6 @@ impl LineDispatch {
     /// linesplat.wgsl の @workgroup_size の1辺
     pub const WORKGROUP: u32 = 8;
 
-    /// レンダ格子の全面
     pub fn full(spec: &CanvasSpec) -> Self {
         Self {
             origin: [0, 0],
@@ -756,7 +702,7 @@ impl LineDispatch {
         self.origin[0] | (self.origin[1] << 16)
     }
 
-    /// レンダ格子の画素の範囲 `lo..hi`(軸ごと)を覆う範囲。キャンバスの外なら None
+    /// キャンバスの外なら None
     fn covering_pixels(spec: &CanvasSpec, lo: [f32; 2], hi: [f32; 2]) -> Option<Self> {
         let size = [spec.render_width, spec.render_height];
         let mut origin = [0; 2];
@@ -827,7 +773,6 @@ impl LineTransform {
         (src, dst)
     }
 
-    /// 回した dst の四隅(レンダ格子の画素の座標)
     fn rotated_corners(dst: &[f32; 4], rot: [f32; 2]) -> [[f32; 2]; 4] {
         let center = [(dst[0] + dst[2]) * 0.5, (dst[1] + dst[3]) * 0.5];
         let half = [(dst[2] - dst[0]) * 0.5, (dst[3] - dst[1]) * 0.5];
@@ -879,8 +824,6 @@ impl LineTransform {
 mod tests {
     use super::*;
 
-    /// 範囲の変形の画素座標: 動かさない変形は src と dst が一致し、移動は画素の整数だけずれ、
-    /// 拡大縮小は丸めた src を同じ写像で写す
     #[test]
     fn line_transform_pixel_rects() {
         let a6 = CanvasSpec {
@@ -907,7 +850,6 @@ mod tests {
         let (s, d) = moved.pixel_rects(&a6);
         assert_eq!(d, [s[0] + 5.0, s[1], s[2] + 5.0, s[3]]);
 
-        // 左上を止めて半分に縮める: 丸めた src の左上が dst の左上に写り、大きさは半分
         let half = LineTransform {
             src: [10.0, 20.0, 50.0, 60.0],
             dst: [10.0, 20.0, 30.0, 40.0],
@@ -918,7 +860,6 @@ mod tests {
         assert_eq!(d, [15.0, 30.0, 45.0, 60.0]);
     }
 
-    /// 範囲の変形の dispatch は src と dst の両方を覆い、潰れた矩形・キャンバスの外は回さない
     #[test]
     fn line_transform_dispatch() {
         let spec = CanvasSpec::square(512);
@@ -935,7 +876,7 @@ mod tests {
         assert_eq!(header.dst, t.dst);
         assert_eq!(header.rot, [1.0, 0.0]);
 
-        // 45° 回すと dst の対角(80√2 ≒ 113)の幅まで広がる
+        // dst の対角(80√2 ≒ 113)の幅まで広がる
         let turned = LineTransform {
             angle: std::f32::consts::FRAC_PI_4,
             ..t
@@ -958,8 +899,6 @@ mod tests {
         assert_eq!(outside.dispatch(&spec), None);
     }
 
-    /// 筆圧→半径マッピング(M1.5): 筆圧 1.0(マウス)は常に基準半径、
-    /// 効き 1.0 + γ=1 で完全比例、効き 0 で筆圧を無視
     #[test]
     fn radius_at_pressure() {
         let mut params = SimParams {
@@ -974,20 +913,17 @@ mod tests {
         assert_eq!(params.radius_at(0.0), 20.0);
     }
 
-    /// SimParams は WGSL uniform 規則(16 バイト整列)に合わせてサイズが 16 の倍数
     #[test]
     fn params_size_aligned() {
         assert_eq!(std::mem::size_of::<SimParams>() % 16, 0);
     }
 
-    /// Splat は WGSL の storage 配列要素と同じ 32 バイト(f32 × 8)
     #[test]
     fn splat_layout() {
         assert_eq!(std::mem::size_of::<Splat>(), 32);
         assert_eq!(std::mem::offset_of!(Splat, scale), 24);
     }
 
-    /// 選択肢はすべて GPU 資源を作れる仕様
     #[test]
     fn canvas_presets_are_valid() {
         for preset in CANVAS_PRESETS {
@@ -996,7 +932,6 @@ mod tests {
         assert_eq!(DEFAULT_CANVAS, CanvasSpec::square(512));
     }
 
-    /// A4 縦の書き出しは約 302dpi、判のない正方形は解像度を書かない
     #[test]
     fn print_resolution_follows_paper_width() {
         let a4 = CANVAS_PRESETS.iter().find(|p| p.name == "A4 縦").unwrap();
@@ -1013,14 +948,12 @@ mod tests {
         );
     }
 
-    /// ヘッダは WGSL の SplatBuffer の先頭 16 バイトと同じ並び
     #[test]
     fn splat_header_layout() {
         assert_eq!(std::mem::size_of::<SplatHeader>(), 16);
         assert_eq!(std::mem::offset_of!(SplatHeader, line_origin), 12);
     }
 
-    /// 線画の dispatch 範囲は splat の足跡を覆い、レンダ格子に収まる
     #[test]
     fn line_dispatch_covers_footprint() {
         let spec = CanvasSpec {
@@ -1047,7 +980,6 @@ mod tests {
         assert!(y0 as f32 <= (200.0 - reach) * 1.5 && y1 as f32 >= (210.0 + reach) * 1.5);
         assert_eq!(d.packed_origin(), d.origin[0] | d.origin[1] << 16);
 
-        // 端では格子に丸め、外なら回さない
         let edge = LineDispatch::covering(&spec, &params, &[Splat::new([0.0, 0.0], [0.0; 2], 1.0)])
             .unwrap();
         assert_eq!(edge.origin, [0, 0]);
@@ -1058,7 +990,6 @@ mod tests {
         assert_eq!(full.groups, [144, 204]);
     }
 
-    /// 読み戻しの整列・タイル格子・縦横比・上限を満たさない仕様は拒む
     #[test]
     fn canvas_spec_rejects_invalid() {
         let ok = CanvasSpec {

@@ -1,15 +1,6 @@
-//! 作品保存(M7): 描きかけの状態を1ファイルへ保存/読込する。
-//!
-//! プリセット(H3)・パレット(M5d)・ストローク(H5)が「軽い設定 JSON」なのに対し、作品は
-//! 全シミュレーションテクスチャ(湿レイヤー)+乾燥レイヤー+線画+レイヤーごとパレット(M5c)を
-//! 含む数十 MB の生 f32 データを持つ。JSON base64 だと肥大化・低速なので **独自バイナリ1ファイル**
-//! (`works/*.kasane`)にする: 先頭に軽いメタ情報(SimParams・パレット・レイヤー構成)を JSON で置き、
-//! 続けて生 f32 ブロブを固定順で並べる。作品ファイルは使い捨てでなく蓄積されるが git 管理外
-//! (スナップショット同様、比較用でなくユーザーの制作物なので）。
-//!
-//! GPU ⇄ f32 配列の変換は [`crate::gpu::WorkTextures`](GPU 依存)、ここはファイル形式だけを扱う。
-//! ファイル入出力を1モジュールに閉じ込めることで、将来 Web 版で保存先を差し替える余地を残す
-//! (docs/design.md §3.8 の「保存の境界を1モジュールに閉じる」)。
+//! 作品保存: 描きかけの全状態を1ファイル(`works/*.kasane`、git 管理外)へ保存/読込する。
+//! 数十 MB の生 f32 を持つので独自バイナリにする: 先頭にメタ JSON、続けて生ブロブを固定順で並べる。
+//! GPU ⇄ f32 配列の変換は [`crate::gpu::WorkTextures`] が受け持ち、ここはファイル形式だけを扱う。
 
 use crate::gpu::{BASE_SLICES, MAX_LAYERS, WorkTextures};
 use paint_core::sim::{CanvasSpec, SimParams};
@@ -17,14 +8,13 @@ use pigment::Palette;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// ファイル先頭の識別子(かさねいろ形式バージョン 1)。読込時に検査する。
-/// リリース前は互換を持たない方針なので、形式を変えたらここを上げて古いファイルは拒否する
+/// 形式バージョン 1。リリース前は互換を持たない方針なので、形式を変えたらここを上げて
+/// 古いファイルは拒否する
 const MAGIC: &[u8; 4] = b"KSN1";
 
-/// 作品ファイルの拡張子(JSON プリセット等と区別する)
 pub(crate) const EXT: &str = "kasane";
 
-/// レイヤー構成1枚分(GpuCanvas::DriedLayer と対応。GPU 非依存に持つ)
+/// GpuCanvas::DriedLayer と対応する
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 pub struct StoredLayer {
     pub slot: u32,
@@ -38,11 +28,9 @@ fn unit_density() -> f32 {
     1.0
 }
 
-/// ファイル先頭のメタ情報(JSON)。生 f32 ブロブの並びを解釈するための寸法も持つ
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 struct WorkMeta {
-    /// 保存時のキャンバスの格子寸法(CanvasSpec の4値)。読込時は app がこの仕様でキャンバスを
-    /// 作り直して復元する。欄がない作品は canvas_size から読む
+    /// 欄がない作品は canvas_size から読む
     #[serde(default)]
     width: u32,
     #[serde(default)]
@@ -51,26 +39,24 @@ struct WorkMeta {
     render_width: u32,
     #[serde(default)]
     render_height: u32,
-    /// 寸法を1辺だけで持つ作品の欄。width がないときに正方形・比 1 として読む
+    /// width がない作品の欄。正方形・比 1 として読む
     #[serde(default, skip_serializing_if = "Option::is_none")]
     canvas_size: Option<u32>,
-    /// 乾燥レイヤーのスライス数(生ブロブの個数を決める)
+    /// 生ブロブの個数を決める
     layer_count: u32,
     params: SimParams,
     palette: Palette,
-    /// 重ね順・可視性(先頭が最下層)
+    /// 先頭が最下層
     layers: Vec<StoredLayer>,
-    /// M5h: 乾燥レイヤーの記録時パレット(index = slot、名前・ρ/ω/γ 込みの正典)。
-    /// decode が layer_count との個数一致を検査する(以降の不変条件 len == layers.len() の入口)
+    /// index = slot。decode が layer_count との個数一致を検査する
     layer_palettes: Vec<Palette>,
-    /// 下の乾燥レイヤーを焼き固めた下地があるか。true のときだけ latent の後ろに下地のブロブが続く
-    /// (下地のない作品は従来どおりの並びで読み書きできる)
+    /// true のときだけ latent の後ろに下地のブロブが続く
     #[serde(default)]
     has_base: bool,
 }
 
 impl WorkMeta {
-    /// メタが記すキャンバスの仕様(検査前)
+    /// 検査前の値
     fn spec(&self) -> CanvasSpec {
         match self.canvas_size {
             Some(size) if self.width == 0 => CanvasSpec::square(size),
@@ -84,38 +70,31 @@ impl WorkMeta {
     }
 }
 
-/// 1作品分の全状態(メタ + GPU テクスチャの生データ)。
-/// app が GpuCanvas から集めて save に渡す / load が返して app が復元する
 pub struct WorkFile {
-    /// キャンバスの格子寸法。保存時の仕様がブロブの寸法を決め、読込時は app が
-    /// この仕様でキャンバスを作り直してから復元する
     pub canvas: CanvasSpec,
     pub params: SimParams,
     pub palette: Palette,
     pub layers: Vec<StoredLayer>,
-    /// M5h: 乾燥レイヤーの記録時パレット(index = slot)。層数と常に一致(decode が検査)
+    /// index = slot。層数と常に一致(decode が検査)
     pub layer_palettes: Vec<Palette>,
     pub textures: WorkTextures,
 }
 
 pub fn works_dir() -> PathBuf {
-    // アセット(git 管理)ではなくユーザーの制作物なので基準ディレクトリ直下 works/ に置く
-    // (snapshots/ と同じ扱い。.gitignore 済み。配布ビルドでは exe 隣 — assets.rs)
+    // ユーザーの制作物なので assets/ でなく基準ディレクトリ直下に置く(.gitignore 済み)
     crate::assets::base_dir().join("works")
 }
 
-/// 保存済み作品名の一覧(拡張子なし・ソート済み)
 pub fn list() -> Vec<String> {
     crate::assets::list_names(&works_dir(), EXT)
 }
 
-/// 同名の作品が既にあるか(上書き確認用。名前は保存時と同じく正規化して判定する)
+/// 名前は保存時と同じく正規化して判定する
 pub fn exists(name: &str) -> bool {
     crate::assets::named_exists(&works_dir(), name, EXT)
 }
 
-/// 作品を保存する。名前は `sanitize_name` で正規化し、`{name}.kasane.tmp` に書いてから
-/// rename で置き換える(書き込み途中で落ちても既存の作品は壊れない)
+/// `{name}.kasane.tmp` に書いてから rename で置き換える(書き込み途中で落ちても既存の作品は壊れない)
 pub fn save(name: &str, work: &WorkFile) -> Result<PathBuf, String> {
     let bytes = encode(work)?;
     crate::assets::save_named(&works_dir(), name, EXT, &bytes)
@@ -126,7 +105,7 @@ pub fn load(name: &str) -> Result<WorkFile, String> {
     decode(&bytes).map_err(|e| format!("{name}.{EXT} の形式が不正です: {e}"))
 }
 
-/// WorkFile → バイト列。MAGIC + メタ長 + メタ JSON + 生 f32 ブロブ(固定順)
+/// MAGIC + メタ長 + メタ JSON + 生 f32 ブロブ(固定順)
 pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     let meta = WorkMeta {
         width: work.canvas.width,
@@ -147,7 +126,7 @@ pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     out.extend_from_slice(&(meta_json.len() as u32).to_le_bytes());
     out.extend_from_slice(&meta_json);
     // 生ブロブ: 湿レイヤー3 → 乾燥レイヤー → 線画3 → latent(以上 f32)→ 下地(f16、あるときだけ)。
-    // persist.rs の export と同順
+    // gpu/persist.rs の export と同順
     for v in &work.textures.wet {
         out.extend_from_slice(bytemuck::cast_slice(v));
     }
@@ -164,7 +143,7 @@ pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// バイト列 → WorkFile。ブロブの並びはメタのキャンバス寸法 / layer_count から決まる
+/// ブロブの並びはメタのキャンバス寸法 / layer_count から決まる
 pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     let mut cur = 0usize;
     if bytes.len() < 8 || &bytes[0..4] != MAGIC {
@@ -181,8 +160,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
         serde_json::from_slice(&bytes[cur..meta_end]).map_err(|e| e.to_string())?;
     cur = meta_end;
 
-    // GPU 資源を作れない仕様は不正データ扱い(壊れたメタで巨大確保に走らないための検査)。
-    // 選択肢(CANVAS_PRESETS)とは照合しない
+    // 壊れたメタで巨大確保に走らないよう、GPU 資源を作れない仕様は拒否する(選択肢とは照合しない)
     let canvas = meta.spec();
     canvas.validate()?;
     // 乾燥レイヤーは GPU 側のスライス数(MAX_LAYERS)まで。レイヤー構成は層数と 1:1 で、
@@ -213,7 +191,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     {
         return Err(format!("レイヤーの濃度倍率が不正です({})", bad.density));
     }
-    // M5h: 記録時パレットは層数と 1:1(GpuCanvas::layer_palettes の不変条件の入口検査)
+    // GpuCanvas::layer_palettes の不変条件(層数と 1:1)の入口検査
     if meta.layer_palettes.len() != meta.layer_count as usize {
         return Err(format!(
             "レイヤーごとパレットの個数が層数と一致しません({} != {})",
@@ -305,9 +283,7 @@ fn take_f32(bytes: &[u8], cur: &mut usize, count: usize) -> Result<Vec<f32>, Str
 mod tests {
     use super::*;
 
-    /// 実寸のダミーデータで encode → decode の往復を検査(形式・ブロブ順の回帰チェック)。
-    /// 値はインデックス由来の決定論値にして、並びの取り違えも検出できるようにする。
-    /// 正方形・長方形・レンダ格子が比 1 でない仕様のどれでも往復できることを検査する
+    /// 値はインデックス由来の決定論値にして、ブロブの並びの取り違えも検出する
     #[test]
     fn roundtrip() {
         let specs = [
@@ -344,7 +320,7 @@ mod tests {
                         .collect(),
                 ),
             };
-            // M5h: レイヤーごとパレット(index = slot)。1枚目だけ色を変えて取り違えも検出する
+            // 1枚目だけ色を変えて取り違えも検出する
             let mut recorded = Palette::default_palette();
             recorded.pigments[0].rgb = [1, 2, 3];
             let work = WorkFile {
@@ -382,8 +358,6 @@ mod tests {
         }
     }
 
-    /// レイヤーごとパレット(M5h)の個数が層数と合わないメタは拒否されること
-    /// (GpuCanvas::layer_palettes の不変条件 len == layers.len() の入口検査)
     #[test]
     fn rejects_layer_palette_count_mismatch() {
         let meta = serde_json::to_vec(&WorkMeta {
@@ -424,7 +398,6 @@ mod tests {
         }
     }
 
-    /// メタ JSON だけのバイト列(ブロブなし)。メタ段階の検査で拒否されることを見るテスト用
     fn meta_only(meta: &WorkMeta) -> Vec<u8> {
         let json = serde_json::to_vec(meta).unwrap();
         let mut bytes = Vec::new();
@@ -444,7 +417,6 @@ mod tests {
         }
     }
 
-    /// レイヤー構成の不正(層数が MAX_LAYERS 超・構成と層数の不一致・層数以上の slot)は拒否されること
     #[test]
     fn rejects_bad_layer_layout() {
         let layered = |layer_count: u32, slots: &[u32]| WorkMeta {
@@ -476,7 +448,6 @@ mod tests {
         expect_err(&meta_only(&layered(2, &[0, 2])), "スロット番号");
     }
 
-    /// 下地の欄がないメタ(下地を持たない作品)は下地なしとして読めること
     #[test]
     fn reads_meta_without_base_field() {
         let texels = 512 * 512;
@@ -515,7 +486,6 @@ mod tests {
         assert!(back.textures.base.is_none());
     }
 
-    /// 正しい作品の後ろに余分なバイトが付いていたら拒否されること
     #[test]
     fn rejects_trailing_bytes() {
         let texels = 512 * 512;
@@ -543,15 +513,12 @@ mod tests {
         expect_err(&bytes, "余分なデータ");
     }
 
-    /// 壊れたデータ(識別子違い・サイズ不足)は Err になること
     #[test]
     fn rejects_garbage() {
         assert!(decode(b"not a work file").is_err());
         assert!(decode(&[]).is_err());
     }
 
-    /// GPU 資源を作れない仕様(上限超え・整列しない幅・縦横比の食い違い)のメタは
-    /// 巨大確保に進まず拒否される
     #[test]
     fn rejects_invalid_canvas_spec() {
         let with = |width: u32, height: u32, render_width: u32, render_height: u32| WorkMeta {
@@ -578,7 +545,6 @@ mod tests {
         expect_err(&meta_only(&old_bad), "上限");
     }
 
-    /// 寸法を1辺(canvas_size)だけで持つメタは正方形・比 1 として読めること
     #[test]
     fn reads_square_canvas_size_meta() {
         let texels = 512 * 512;

@@ -1,4 +1,4 @@
-//! 上部「ファイル」メニューバーと、そこから開くモーダル群(作品・設定プリセット・新規キャンバス・全部消す)。
+//! 上部「ファイル」メニューバーと、そこから開くモーダル群。
 //! 破壊操作(新規キャンバス・全部消す・同名作品への上書き保存・描いた絵を破棄する作品読込)はモーダル内の明示ボタンで確認する。
 
 use crate::app::{FileModal, PaintApp};
@@ -8,42 +8,34 @@ use eframe::egui;
 use paint_core::sim::{CANVAS_PRESETS, CanvasSpec};
 
 impl PaintApp {
-    /// 上端のメニューバー(ファイル+ヘルプ)。項目クリックで menu_button は自動で閉じる
-    /// (既定 PopupCloseBehavior=CloseOnClick)ので明示 close は不要。破壊操作はモーダル側で確認する
+    /// 項目クリックで menu_button は自動で閉じる(既定 PopupCloseBehavior=CloseOnClick)ので明示 close は不要
     pub(in crate::app) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("ファイル", |ui| {
-                // 新規キャンバス(破壊操作): コンボの初期表示を現在の仕様に合わせてからモーダルへ
+                // コンボの初期表示を現在の仕様に合わせてからモーダルへ
                 if ui.button("新規キャンバス…").clicked() {
                     self.pending_canvas = self.canvas;
                     self.file_modal = Some(FileModal::NewCanvas);
                 }
-                // 作品(保存・開く)は同じ統合モーダル(上段=保存・下段=一覧)。中身が同じなので
-                // メニュー項目は1つに統合し、開くとき用に一覧を最新化してから開く
                 if ui.button("作品…").clicked() {
                     self.work_ui.store.list = work::list();
                     self.file_modal = Some(FileModal::Work);
                 }
-                // パレット(4色一式)・色ライブラリ(1色)はメイン機能なので左パネルに常時表示
-                // (palette.rs)。メニューにはファイル操作だけを置く。
-                // 設定プリセット(SimParams)も名前付き保存/読込。開く前に一覧を最新化
                 if ui.button("設定プリセット…").clicked() {
                     self.preset_ui.store.list = preset::list();
                     self.file_modal = Some(FileModal::Preset);
                 }
                 ui.separator();
-                // PNG 書き出しは非破壊なので確認なしで即実行(status_msg は save_snapshot 内で設定)
+                // 非破壊なので確認なしで即実行
                 if ui.button("画像を書き出す (PNG)").clicked() {
                     self.save_snapshot();
                 }
                 ui.separator();
-                // 全部消す(破壊操作): モーダル内で確認
                 if ui.button("全部消す…").clicked() {
                     self.file_modal = Some(FileModal::Clear);
                 }
             });
             ui.menu_button("ヘルプ", |ui| {
-                // バージョンとライセンス表示。exe 単体配布なのでライセンス文の同梱先はここ
                 if ui.button("かさねいろについて…").clicked() {
                     self.file_modal = Some(FileModal::About);
                 }
@@ -51,8 +43,7 @@ impl PaintApp {
         });
     }
 
-    /// self.file_modal に応じて該当する1枚だけを描画する。背景クリック/Esc/[キャンセル] は
-    /// いずれも「実行せず閉じる」=安全側。ctx は呼び出し側で clone 済み(借用回避)
+    /// 背景クリック/Esc/[キャンセル] はいずれも「実行せず閉じる」=安全側
     pub(in crate::app) fn file_modals(&mut self, ctx: &egui::Context) {
         match self.file_modal {
             Some(FileModal::Work) => self.work_modal(ctx),
@@ -66,13 +57,11 @@ impl PaintApp {
         }
     }
 
-    /// 作品モーダル(統合): 上段=名前付き保存、下段=保存済み一覧から読込。
-    /// (save_work/load_work は &mut self なので直書き)
+    /// save_work/load_work は &mut self なので NamedStore::save_controls を使わず直書きする
     fn work_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_work")).show(ctx, |ui| {
             ui.heading("作品");
 
-            // 上段=保存: 名前欄+[保存](名前空なら無効)+↻(一覧再読込)
             let mut do_save = false;
             ui.horizontal(|ui| {
                 ui.add(
@@ -93,7 +82,6 @@ impl PaintApp {
                 }
             });
             if do_save {
-                // 名前はファイル名として正規化して欄へ反映。同名の作品があれば確認を挟む
                 match self.work_ui.store.sanitize_input() {
                     Ok(name) if work::exists(&name) => {
                         self.work_ui.pending = Some(name);
@@ -106,7 +94,6 @@ impl PaintApp {
 
             ui.separator();
 
-            // 下段=開く: 一覧から[読込]。読込後はモーダルを閉じる(status は load_work が設定)
             ui.label("保存済みの作品");
             let mut do_load = None;
             egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
@@ -117,7 +104,6 @@ impl PaintApp {
                 }
             });
             if let Some(name) = do_load {
-                // 描いた内容があれば、破棄してよいか確認を挟む
                 if self.canvas_has_content() {
                     self.work_ui.pending = Some(name);
                     self.file_modal = Some(FileModal::WorkLoad);
@@ -128,7 +114,6 @@ impl PaintApp {
             }
 
             ui.separator();
-            // 入力名は work_ui に残るので、閉じても保持される
             if ui.button("閉じる").clicked() {
                 self.file_modal = None;
             }
@@ -138,7 +123,6 @@ impl PaintApp {
         }
     }
 
-    /// 作品を保存して結果を status_msg へ出す(成功時は一覧を更新)
     fn save_work_with_status(&mut self, name: &str) {
         self.status_msg = Some(match self.save_work(name) {
             Ok(path) => {
@@ -149,7 +133,7 @@ impl PaintApp {
         });
     }
 
-    /// 同名作品への上書き保存の確認。[キャンセル]・背景クリック・Esc は保存せず作品モーダルへ戻る
+    /// [キャンセル]・背景クリック・Esc は保存せず作品モーダルへ戻る
     fn work_overwrite_modal(&mut self, ctx: &egui::Context) {
         let name = self.work_ui.pending.clone().unwrap_or_default();
         let mut decided = None;
@@ -180,8 +164,7 @@ impl PaintApp {
         }
     }
 
-    /// 作品の読込で現在のキャンバスを破棄する確認。[キャンセル]・背景クリック・Esc は
-    /// 読み込まず作品モーダルへ戻る
+    /// [キャンセル]・背景クリック・Esc は読み込まず作品モーダルへ戻る
     fn work_load_modal(&mut self, ctx: &egui::Context) {
         let name = self.work_ui.pending.clone().unwrap_or_default();
         let mut decided = None;
@@ -217,8 +200,6 @@ impl PaintApp {
         }
     }
 
-    /// 設定プリセット モーダル(統合): 上段=名前付き保存、下段=保存済み一覧から読込。
-    /// (preset::save は params 値だけ要るので save_controls の closure に載る)
     fn preset_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_preset")).show(ctx, |ui| {
             ui.heading("設定プリセット");
@@ -230,7 +211,7 @@ impl PaintApp {
                 .small(),
             );
 
-            // 上段=保存: 名前欄+[保存]+↻(共通 NamedStore。preset::save は &self.params のみ要る)
+            // preset::save は params 値だけ要るので save_controls の closure に載る
             let params = self.params;
             if let Some(status) = self.preset_ui.store.save_controls(
                 ui,
@@ -243,7 +224,6 @@ impl PaintApp {
 
             ui.separator();
 
-            // 下段=読込: 一覧から[読込]。読込後はモーダルを閉じる
             ui.label("保存済みプリセット");
             let mut do_load = None;
             egui::ScrollArea::vertical()
@@ -276,7 +256,6 @@ impl PaintApp {
         }
     }
 
-    /// 新規キャンバス モーダル(破壊・確認込み): 選択肢(CANVAS_PRESETS)から選んで[作成する]/[キャンセル]
     fn new_canvas_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_new_canvas")).show(ctx, |ui| {
             ui.heading("新規キャンバス");
@@ -323,12 +302,9 @@ impl PaintApp {
         }
     }
 
-    /// かさねいろについて: バージョン+ライセンス表示。
-    /// exe 単体配布(embed-assets)のためライセンス文の「同梱」はこの画面が正典:
-    /// mixbox のクレジット(CC BY-NC 4.0 の表示義務)、M PLUS 1p の OFL 全文
-    /// (フォントは include_bytes 埋め込みなのでファイル同梱されない)、依存クレート一覧。
-    /// クレート一覧は assets/licenses/third-party.txt(git 管理)を include_str で埋め込む。
-    /// 再生成コマンドは同ファイル冒頭のコメント参照(依存を追加・更新したら更新する)
+    /// mixbox のクレジットは CC BY-NC 4.0 の表示義務。M PLUS 1p はフォントを埋め込むので OFL 全文をここに出す。
+    /// クレート一覧は assets/licenses/third-party.txt を埋め込む。依存を追加・更新したら、同ファイル冒頭の
+    /// コマンドで再生成する
     fn about_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_about")).show(ctx, |ui| {
             ui.set_max_width(520.0);
@@ -396,7 +372,6 @@ impl PaintApp {
         }
     }
 
-    /// 全部消す モーダル(破壊・確認): 赤い[はい、全部消す]/[キャンセル]。
     fn clear_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_clear")).show(ctx, |ui| {
             ui.heading("全部消す");
@@ -424,13 +399,12 @@ impl PaintApp {
     }
 }
 
-/// 破壊操作の確定ボタン(赤地に白文字)。確認モーダル共通
 fn danger_button(label: &str) -> egui::Button<'static> {
     egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
         .fill(egui::Color32::from_rgb(200, 60, 60))
 }
 
-/// キャンバスの仕様の表示名。選択肢にあれば「名前(寸法)」、なければ寸法だけ(作品から読んだ仕様など)
+/// 選択肢にあれば「名前(寸法)」、なければ寸法だけ(作品から読んだ仕様など)
 fn canvas_title(spec: CanvasSpec) -> String {
     match CANVAS_PRESETS.iter().find(|p| p.spec == spec) {
         Some(preset) => format!("{}({})", preset.name, spec.label()),

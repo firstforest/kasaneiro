@@ -1,15 +1,10 @@
 //! 入力抽象。ポインタ入力を PointerEvent に正規化する。
 //!
-//! ソースは2つ(M1.5): egui ドラッグのマウス(MouseSource)と、egui の Touch
-//! イベントを読むペン(PenSource)。筆圧の経路は
-//! ペン → Windows Ink(WM_POINTER)→ winit が GetPointerPenInfo で筆圧を取得し
-//! Touch{force} を送出 → egui-winit が egui::Event::Touch{force} に変換、で
-//! **egui だけで完結する**(octotablet は Windows でメッセージループがデッドロック
-//! する既知バグがあり不採用: https://github.com/Fuzzyzilla/octotablet/issues/18)。
-//!
-//! egui-winit は Touch から通常のポインタ(カーソル移動+左ボタン)もエミュレート
-//! するため、ペン接地中は PenSource を優先し MouseSource を無視する(二重ストローク
-//! 防止)。将来の入力(wasm Pointer 等)は PointerSource の実装を足す(docs/design.md §3.8)。
+//! 筆圧は Windows Ink → winit → egui の Touch{force} で届くので egui だけで完結する
+//! (octotablet は Windows でメッセージループがデッドロックする既知バグがあり不採用:
+//! https://github.com/Fuzzyzilla/octotablet/issues/18)。
+//! egui-winit は Touch からマウスのポインタもエミュレートするため、ペン接地中は PenSource を優先し
+//! MouseSource を無視する(二重ストローク防止)。
 
 use eframe::egui;
 
@@ -20,7 +15,7 @@ pub enum PointerPhase {
     Up,
 }
 
-/// 正規化されたポインタイベント。座標は egui のポイント(ウィンドウ論理ピクセル)
+/// 座標は egui のポイント(ウィンドウ論理ピクセル)
 #[derive(Clone, Copy, Debug)]
 pub struct PointerEvent {
     pub phase: PointerPhase,
@@ -30,16 +25,14 @@ pub struct PointerEvent {
 }
 
 pub trait PointerSource {
-    /// フレームごとに1回呼ぶ。このフレームのポインタイベント列を返す。
-    /// canvas はキャンバス領域の Response(マウス実装がドラッグ状態を読む)
+    /// フレームごとに1回呼ぶ。canvas はキャンバス領域の Response(マウス実装がドラッグ状態を読む)
     fn poll(&mut self, canvas: &egui::Response) -> Vec<PointerEvent>;
 
-    /// このソースが現在入力を担っているか(ペンが接地中など)。
-    /// true のソースがマウスより優先される
+    /// ペンが接地中など。true のソースがマウスより優先される
     fn is_active(&self) -> bool;
 }
 
-/// egui のドラッグをポインタイベントに変換する(筆圧は常に 1.0)
+/// 筆圧は常に 1.0
 #[derive(Default)]
 pub struct MouseSource;
 
@@ -77,20 +70,18 @@ impl PointerSource for MouseSource {
     }
 }
 
-/// egui の Touch イベントからペン(筆圧付き)/タッチ入力を拾う(M1.5)。
 /// 最初に接地した1本だけを追跡し、接地中の他のタッチは無視する(パーム対策を兼ねる)
 #[derive(Default)]
 pub struct PenSource {
-    /// 追跡中のタッチ ID(接地〜離れるまで安定)
+    /// 接地〜離れるまで安定
     active_id: Option<egui::TouchId>,
-    /// 直近の筆圧(UI のデバッグ表示用。接地中のみ Some)
+    /// 接地中のみ Some
     last_pressure: Option<f32>,
     /// 直前のまとまりの生の筆圧(まとめて届いた点へ筆圧を割り振る起点。接地中のみ Some)
     bundle_prev: Option<f32>,
 }
 
 impl PenSource {
-    /// 直近の筆圧(ペンが接地中のときだけ Some。UI の状態表示用)
     pub fn last_pressure(&self) -> Option<f32> {
         self.last_pressure
     }
@@ -231,7 +222,6 @@ mod tests {
         events.iter().map(|e| e.pressure).collect()
     }
 
-    /// 同じ筆圧でまとめて届いた点は、直前の筆圧からこの筆圧へ線形に割り振られる
     #[test]
     fn bundle_ramps_from_previous_pressure() {
         let mut prev = None;
@@ -259,7 +249,6 @@ mod tests {
         assert_eq!(prev, None);
     }
 
-    /// 筆圧が変わらないまま届く点はそのまま
     #[test]
     fn steady_pressure_is_unchanged() {
         let mut prev = None;

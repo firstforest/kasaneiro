@@ -1,9 +1,5 @@
-//! 混色皿の中身の保存。皿は作品とは別にアプリ側に1枚だけあり、終了時(と eframe の自動保存)に書いて
-//! 次の起動で戻す。濡れている所も濡れたまま戻すので、湿レイヤーの [水, 浮遊, 沈着] をそのまま持つ。
-//! 顔料はスロットごとの濃度なので、パレットは保存しない(戻した皿は今のパレットで発色する)。
-//!
-//! 置き場所は eframe の保存先(Windows では `%APPDATA%\kasaneiro\data\mixpad.bin`)。作品
-//! (`works/`)と違って名前を付けて管理するものではなく、パレット・筆の中身と同じ「前回の続き」の状態なので。
+//! 混色皿の中身の保存(eframe の保存先の `mixpad.bin`)。濡れたまま戻すので湿レイヤーの
+//! [水, 浮遊, 沈着] をそのまま持つ。パレットは保存しない(戻した皿は今のパレットで発色する)。
 //!
 //! 形式: `MAGIC "KSM1"` + 1辺(u32 LE)+ f32 LE の [水, 浮遊, 沈着](各 1辺²×4)。
 
@@ -12,7 +8,7 @@ use std::path::PathBuf;
 const MAGIC: &[u8; 4] = b"KSM1";
 const FILE_NAME: &str = "mixpad.bin";
 
-/// 皿の湿レイヤー(GpuCanvas の [水, 浮遊, 沈着]。各 size²·4 f32、行連続)
+/// 各 size²·4 f32、行連続
 #[derive(Debug, PartialEq)]
 pub struct MixpadState {
     pub size: u32,
@@ -32,7 +28,6 @@ pub fn save(state: &MixpadState) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// 保存した皿を読む。まだ保存していなければ None
 pub fn load() -> Result<Option<MixpadState>, String> {
     let Some(path) = path() else {
         return Ok(None);

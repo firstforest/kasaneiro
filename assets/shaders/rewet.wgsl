@@ -1,8 +1,6 @@
-// rewet.wgsl — Wet the Layer(M2、Rebelle / Painter の Wet Entire Layer 式)。
-// 手動ボタンで 1 回だけ走る。キャンバス全面を濡らし(マスク=1)、水を rewet_water
-// だけ足す。沈着顔料は transfer.wgsl の脱着(lift_rate × 水量)で自然に再浮遊する
-// ので、ここでは顔料に触らない。全面ウォッシュや wet-on-wet の下地作りにも使える。
-// 先頭に common.wgsl が連結される。
+// rewet.wgsl — Wet the Layer。手動ボタンで 1 回だけ走る。
+// 全面を濡らし(マスク=1)、水を rewet_water だけ足す。沈着顔料は transfer.wgsl の脱着で
+// 自然に再浮遊するので、ここでは顔料に触らない
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;

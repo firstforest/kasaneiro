@@ -1,9 +1,5 @@
-//! フレーム描画コールバック(egui-wgpu)。
-//!
-//! `CanvasCallback` は src/app/ui/canvas.rs で組み立てて egui の PaintCallback として渡され、
-//! prepare で compute パス(splat → シミュレーション本体)を積み、paint で表示する。
-//! compute を積む本体は [`GpuCanvas::encode_frame`] で、headless 駆動(e2e)も同じ経路を通る。
-//! パス実行順(encode_frame 内)はシミュレーションの心臓部で、ここがその正典。
+//! フレーム描画コールバック(egui-wgpu)。パス実行順は [`GpuCanvas::encode_frame`] が正典
+//! (headless 駆動の e2e も同じ経路を通る)。
 
 use super::{
     GpuCanvas, LineTarget, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, MixCanvas, ViewUniform, wet_writes,
@@ -14,18 +10,15 @@ use paint_core::sim::{MAX_SPLATS, SimParams, Splat, SplatHeader};
 use paint_core::tool::WetTool;
 use std::sync::atomic::Ordering;
 
-/// 1フレーム分の描画データ。src/app/ui/canvas.rs で組み立てて PaintCallback として渡す。
 pub struct CanvasCallback {
     pub params: SimParams,
     pub splats: Vec<Splat>,
-    /// このフレームで進めるシミュレーションステップ数(H6: 0=一時停止中)
+    /// 0 = 一時停止中
     pub sim_steps: u32,
-    /// ラスタ線画ツール(M4.5a)選択中の描画先。Some のときは splat を流体でなく
-    /// 対応する線画テクスチャへ linesplat.wgsl で直描きする(水は注入しない)
+    /// Some のときは splat を流体でなく対応する線画テクスチャへ直描きする(水は注入しない)
     pub line_target: Option<LineTarget>,
-    /// パン/ズーム(M6): display の画面 uv → キャンバス uv 変換。毎フレーム反映する
+    /// display の画面 uv → キャンバス uv 変換
     pub view: ViewUniform,
-    /// 塗る筆の中身への指示(置き換え・穂先の残りの予測・補充の時間)
     pub brush: BrushFrame,
 }
 
@@ -39,7 +32,7 @@ impl egui_wgpu::CallbackTrait for CanvasCallback {
         callback_resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(canvas) = callback_resources.get_mut::<GpuCanvas>() {
-            // 前のフレームの筆の中身の読み戻し(そのコピーは submit 済み)
+            // 前のフレームの読み戻しのコピーは submit 済み
             canvas.poll_brush(device);
             canvas.encode_frame(queue, egui_encoder, self);
         }
@@ -67,8 +60,6 @@ impl egui_wgpu::CallbackTrait for CanvasCallback {
 }
 
 impl GpuCanvas {
-    /// 1フレーム分(splat 注入 → シミュレーション `frame.sim_steps` ステップ)の compute パスを
-    /// `encoder` に積む。egui の prepare と headless 駆動([`crate::headless`])の共通経路で、
     /// submit は呼び出し側が行う。筆の中身を書き換えうるパス(brush.wgsl)を積んだら true
     pub fn encode_frame(
         &mut self,
@@ -78,7 +69,6 @@ impl GpuCanvas {
     ) -> bool {
         let canvas = self;
         queue.write_buffer(&canvas.params_buffer, 0, bytemuck::bytes_of(&frame.params));
-        // M6: パン/ズームの変換を display 用 uniform へ(compute には影響しない)
         queue.write_buffer(&canvas.view_buffer, 0, bytemuck::bytes_of(&frame.view));
         // 筆の中身の置き換えはこのフレームの splat より前に効く
         if let Some(load) = frame.brush.set {
@@ -149,9 +139,7 @@ impl GpuCanvas {
         if let Some(pipelines) = &canvas.pipelines {
             let [wx, wy] = canvas.sim_workgroups();
 
-            // ラスタ線画(M4.5a/c): 対象の線画テクスチャ(read_write、レンダ格子)へ、splat の足跡を
-            // 覆う範囲だけ直描きする。
-            // 流体パスが清書ペンの線を sampled で読む(M4.5b の透水率)ため、同一 compute パスに
+            // ラスタ線画: 流体パスが清書ペンの線を sampled で読む(透水率)ため、同一 compute パスに
             // 混ぜると同じテクスチャが read_write と sampled を兼ねて使用範囲が衝突する。別パスに分ける。
             // ブラシ入力は一時停止中でも反映する(湿レイヤーを書かないので current は反転しない)。
             if let Some(target) = frame.line_target
@@ -180,9 +168,8 @@ impl GpuCanvas {
                 timestamp_writes: None,
             });
 
-            // アクティブタイル(M6): シミュ本体より前にタイルの状態を作る。
+            // アクティブタイル: シミュ本体より前にタイルの状態を作る。
             // tilescan(濡れ+ブラシ→raw_active)→ tiledilate(1タイル膨張+dirty→active)。
-            // 以降の splat / sim 各パスは active を読み、ACTIVE だけ計算・COPY はコピー・COLD は何もしない。
             // active_tiles=0 のときは tilescan が全タイルを有効化するので全面計算に戻る。
             // 同一パス内の storage RAW ハザードは wgpu が自動バリアで解決する(テクスチャ ping-pong と同様)
             let [tx, ty] = canvas.tiles.map(|n| n.div_ceil(8));
@@ -202,7 +189,6 @@ impl GpuCanvas {
                 current ^= wet_writes(shader);
             };
 
-            // 流体ツールのときだけ splat を流す(ラスタツールは上の line_pass で処理済み)
             if run_splat {
                 let rounds = chunk_copies.len().max(1);
                 for i in 0..rounds {
@@ -232,8 +218,6 @@ impl GpuCanvas {
                     }
                 }
             }
-            // 1 ステップ = 速度更新 → 発散緩和 × N → FlowOutward → 移流
-            //   → 顔料拡散 × N → 吸着/脱着+蒸発(パス実行順はここがハードコードの正典)
             let relax_iters = frame.params.relax_iters.clamp(1, MAX_RELAX_ITERS);
             let diffuse_iters = frame.params.diffuse_iters.min(MAX_DIFFUSE_ITERS);
             for _ in 0..frame.sim_steps {
@@ -241,7 +225,7 @@ impl GpuCanvas {
                 for _ in 0..relax_iters {
                     run(&mut pass, "relax.wgsl");
                 }
-                // エッジダークニング(M1d)。η=0 ならぼかしの読み出しごと省略
+                // η=0 ならぼかしの読み出しごと省略
                 if frame.params.edge_eta > 0.0 {
                     run(&mut pass, "flowout.wgsl");
                 }
@@ -303,8 +287,7 @@ impl GpuCanvas {
     }
 }
 
-/// 混色皿([`MixCanvas`])の1フレーム分。中身は本体と同じ [`CanvasCallback`] で、
-/// src/app/ui/mixpad.rs で組み立てる。`brush.set` は使わない(筆の置き換えは本体のキャンバスが受け持つ)
+/// 混色皿の1フレーム分。`brush.set` は使わない(筆の置き換えは本体のキャンバスが受け持つ)
 pub struct MixCallback(pub CanvasCallback);
 
 impl egui_wgpu::CallbackTrait for MixCallback {

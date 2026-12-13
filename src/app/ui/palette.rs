@@ -1,16 +1,7 @@
-//! パレット編集パネル(M5a/b)。
+//! パレット編集パネル。
 //!
-//! 固定 const だった 4 顔料を、色・ρ/ω/γ をその場で編集できるランタイムパレット
-//! ([`pigment::Palette`])にする。編集したら [`PaintApp::apply_palette`] で GPU の
-//! latents / physics バッファへ反映する(パイプライン再構築不要)。
-//! ρ/ω/γ は湿シミュ専用なので即座に効き、色(latent)は現行(live)パレット枠だけ更新される。
-//! 乾燥済みレイヤーは「乾かす」時に色を記録済みなので、後から顔料を編集しても変色しない(M5c)。
-//!
-//! パレット編集はメイン機能なので**常時表示**: 「色ライブラリ」(1色のスウォッチグリッド)+
-//! 「パレット」(4色一式の保存/読込)を右パネルの色スウォッチの下に並べる。
-//! 「色をつくる」(選択中スロットの編集)は**モーダル**([`PaintApp::color_edit_modal`])で、
-//! スウォッチ下の「色をつくる(#n)…」ボタンか、色スウォッチの右クリックメニューから開く。
-//! スウォッチのクリックは筆に色を取る操作なので、編集を開く操作はクリックと別の入口に分ける。
+//! スウォッチのクリックは筆に色を取る操作なので、「色をつくる」(選択中スロットの編集)は
+//! クリックと別の入口(ボタン・右クリックメニュー)から開くモーダルに分ける。
 
 use crate::app::PaintApp;
 use crate::app::ui::Eyedropper;
@@ -18,7 +9,7 @@ use crate::palette_store;
 use crate::pigment_store;
 use eframe::egui;
 
-/// 4色見本チップ(保存済みパレット一覧の行用)。クリック不可の小さな色角丸
+/// クリック不可の小さな色角丸
 fn palette_chips(ui: &mut egui::Ui, palette: &pigment::Palette) {
     for p in &palette.pigments {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
@@ -30,9 +21,8 @@ fn palette_chips(ui: &mut egui::Ui, palette: &pigment::Palette) {
     }
 }
 
-/// 色ライブラリの表示順: 色相順(彩度の低いグレー系は最後に、明→暗)。
-/// ライブラリで探すのは「あの青っぽい色」のような色の記憶なので、名前順より色相順が目で辿れる。
-/// 返り値は cache への添字列(cache 自体はファイル名順のまま=保存/削除の正典を崩さない)
+/// 色相順(彩度の低いグレー系は最後に、明→暗)。探すのは「あの青っぽい色」のような色の記憶なので、
+/// 名前順より色相順が目で辿れる。返り値は cache への添字列(cache 自体はファイル名順のまま)
 fn hue_order(cache: &[(String, pigment::Pigment)]) -> Vec<usize> {
     let key = |p: &pigment::Pigment| -> (u8, f32) {
         let c = egui::Color32::from_rgb(p.rgb[0], p.rgb[1], p.rgb[2]);
@@ -55,7 +45,6 @@ fn hue_order(cache: &[(String, pigment::Pigment)]) -> Vec<usize> {
 }
 
 impl PaintApp {
-    /// パレット(M5): 色ライブラリ・パレットの2セクションを常時表示する
     pub(in crate::app) fn palette_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         self.pigment_library_section(ui);
@@ -63,7 +52,7 @@ impl PaintApp {
         self.palette_file_section(ui);
     }
 
-    /// 「色をつくる」モーダルを開くボタン。編集対象は選択中スロット(最後に押した色スウォッチ)
+    /// 編集対象は選択中スロット(最後に押した色スウォッチ)
     pub(in crate::app) fn color_edit_button(&mut self, ui: &mut egui::Ui) {
         let ch = self.params.brush_channel.min(3) as usize;
         if ui
@@ -80,7 +69,6 @@ impl PaintApp {
         }
     }
 
-    /// 筆へのスポイトの待機トグル
     pub(in crate::app) fn eyedropper_control(&mut self, ui: &mut egui::Ui) {
         let armed = self.palette_ui.eyedropper == Some(Eyedropper::Brush);
         if ui
@@ -97,7 +85,6 @@ impl PaintApp {
         }
     }
 
-    /// スポイト待機中の案内(待機中だけ1行)
     pub(in crate::app) fn eyedropper_status(&self, ui: &mut egui::Ui) {
         let text = match self.palette_ui.eyedropper {
             Some(Eyedropper::Brush) => "スポイト待機中… クリックした所の絵の具を筆に取ります",
@@ -109,9 +96,7 @@ impl PaintApp {
         ui.colored_label(egui::Color32::from_rgb(64, 130, 200), text);
     }
 
-    /// 「色をつくる」モーダル: 「色をつくる」ボタンか色スウォッチの右クリックメニューで開く。
-    /// 選択中スロットの色・性質(ρ/ω/γ)編集と1クリック保存(M5g: 編集対象は brush_channel)。
-    /// 背景クリック/Esc で閉じる(編集は即時反映済みなので閉じても失われない)
+    /// 編集対象は brush_channel。編集は即時反映済みなので閉じても失われない
     pub(in crate::app) fn color_edit_modal(&mut self, ctx: &egui::Context) {
         if !self.palette_ui.color_modal {
             return;
@@ -130,8 +115,6 @@ impl PaintApp {
         }
     }
 
-    /// 「色をつくる」の本体(色・名前・性質スライダー・1クリック保存)。
-    /// ラベルは平易な日本語を主に、数式記号 ρ/ω/γ はホバーへ温存(F2)
     fn color_edit_body(&mut self, ui: &mut egui::Ui) {
         let ch = self.params.brush_channel.min(3) as usize;
         let mut changed = false;
@@ -158,7 +141,7 @@ impl PaintApp {
             self.palette_ui.color_modal = false;
         }
         // per-顔料の密度 ρ は「沈着の速さ」。表示の被覆率カーブ(SimParams の
-        // pigment_density)とは別概念なので用語を分ける(M5a)
+        // pigment_density)とは別概念なので用語を分ける
         changed |= ui
             .add(egui::Slider::new(&mut p.density, 0.1..=2.0).text("沈みやすさ"))
             .on_hover_text("密度 ρ: 大きいほど早く紙に沈着する")
@@ -184,7 +167,6 @@ impl PaintApp {
             self.apply_palette();
         }
 
-        // 1クリック保存(M5f。保存名=顔料名の1本化)。保存すると下のライブラリに即現れる
         let has_name = !self.palette.pigments[ch].name.trim().is_empty();
         if ui
             .add_enabled(has_name, egui::Button::new("この色をとっておく"))
@@ -204,8 +186,8 @@ impl PaintApp {
         );
     }
 
-    /// スロット `slot` の色を色ライブラリへ保存する(保存名 = 顔料名)。保存名はファイル名として
-    /// 正規化されるので、変わった場合はパレット上の顔料名もその名前に揃える
+    /// 保存名 = 顔料名。保存名はファイル名として正規化されるので、変わった場合はパレット上の
+    /// 顔料名もその名前に揃える
     pub(in crate::app) fn save_pigment_to_library(&mut self, slot: usize) {
         let pigment = self.palette.pigments[slot].clone();
         self.status_msg = Some(match pigment_store::save(&pigment.name, &pigment) {
@@ -220,10 +202,7 @@ impl PaintApp {
         });
     }
 
-    /// 色ライブラリ(M5f): とっておいた1色のスウォッチグリッド。クリックで選択中スロットへ
-    /// 読み込む(ツールバーの色スウォッチと同じ意味論=brush_channel)。
-    /// 並びは色相順(探すのは「あの青」のような色の記憶なので、名前順より目で辿れる)。
-    /// 右クリックメニューでスロット指定の読込と削除ができる
+    /// クリックで選択中スロット(brush_channel)へ読み込む
     fn pigment_library_section(&mut self, ui: &mut egui::Ui) {
         let ch = self.params.brush_channel.min(3) as usize;
         ui.horizontal(|ui| {
@@ -252,7 +231,7 @@ impl PaintApp {
             .small(),
         );
 
-        /// スウォッチへの操作(ループ内では溜めるだけ。self の可変借用はループの外で)
+        /// ループ内では溜めるだけ。self の可変借用はループの外で
         enum Act {
             Load(usize, String, pigment::Pigment),
             Delete(String),
@@ -263,7 +242,6 @@ impl PaintApp {
         ui.horizontal_wrapped(|ui| {
             for idx in order {
                 let (name, p) = &self.palette_ui.pigment_cache[idx];
-                // いまのパレットに(値まで一致で)入っている色は右下に点でマークする
                 let in_slot = self.palette.pigments.iter().position(|q| q == p);
                 let button = egui::Button::new("")
                     .fill(egui::Color32::from_rgb(p.rgb[0], p.rgb[1], p.rgb[2]))
@@ -307,7 +285,7 @@ impl PaintApp {
                         }
                     }
                     ui.separator();
-                    // 削除はサブメニューの確認ボタン経由(1クリック誤爆を防ぐ2段構え)
+                    // 1クリック誤爆を防ぐためサブメニューの確認ボタン経由
                     ui.menu_button("この色を削除", |ui| {
                         if ui
                             .button(
@@ -340,12 +318,9 @@ impl PaintApp {
         }
     }
 
-    /// パレット(M5g): いまの4色一式の名前付き保存と、保存済み一覧(4色チップ)からの読込。
-    /// 読込しても乾いた層の色は変わらない(M5c)。
     /// 名前欄=「いま使っているパレットの保存名」: 読込で名前が入り、編集すると「変更あり」が
-    /// 出て、[保存] 一発で上書きできる(名前を打ち直す手間をなくす)。「…」メニューで削除
+    /// 出て、[保存] 一発で上書きできる
     fn palette_file_section(&mut self, ui: &mut egui::Ui) {
-        // いまの4色が保存済みとどう違うか(名前欄の名前を基準に判定)
         let current_name = self.palette_ui.store.name.trim().to_owned();
         let saved = self
             .palette_ui
@@ -373,7 +348,6 @@ impl PaintApp {
             }
         });
 
-        // 保存: 名前欄+[保存]+↻。保存(成功)後は一覧チップも最新化する
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.palette_ui.store.name)
@@ -404,8 +378,6 @@ impl PaintApp {
             }
         });
 
-        // 読込: 4色チップ付き一覧。今のパレットが未保存なら上書きされる点はホバーで注意。
-        // いま使っているパレット(名前欄と同名)の行は名前を強調する
         if self.palette_ui.palette_cache.is_empty() {
             ui.label(
                 egui::RichText::new("保存されたパレットはありません")
@@ -434,7 +406,6 @@ impl PaintApp {
                 } else {
                     ui.label(name.as_str());
                 }
-                // 行末の「…」メニュー: 削除(サブメニューの確認ボタン経由の2段構え)
                 ui.menu_button("…", |ui| {
                     ui.menu_button("このパレットを削除", |ui| {
                         if ui
@@ -453,7 +424,7 @@ impl PaintApp {
             Some(Act::Load(name, pal)) => {
                 self.palette = pal;
                 self.apply_palette();
-                // 名前欄へ反映=以降このパレットを編集中(「変更あり」判定と上書き保存の基準)
+                // 以降このパレットが「変更あり」判定と上書き保存の基準になる
                 self.palette_ui.store.name = name.clone();
                 self.status_msg = Some(format!("パレット読込: {name}"));
             }

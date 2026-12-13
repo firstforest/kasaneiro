@@ -1,13 +1,5 @@
-//! パレット・ライブラリの保存/読込(M5d)。
-//!
-//! ランタイム編集した顔料パレット([`pigment::Palette`])を JSON で `assets/palettes/` に
-//! 保存・読込する。プリセット(H3、[`crate::preset`])・ストローク(H5、[`crate::replay`])と
-//! 同じ流儀(保存/読込/削除/一覧は assets.rs の JSON ストア共通関数)。
-//! **assets/palettes/*.json は git にコミットする**(「昨日作った顔料」を失わないため)。
-//!
-//! Pigment のフィールドは `#[serde(default)]` ではなく素の derive だが、顔料の意味的な最小単位は
-//! 4スロットまとめてなので、欠落フィールドのある壊れた JSON は素直に読込エラーにする(同梱
-//! パレットが全部読めることは cargo test で担保)。
+//! パレット・ライブラリ(`assets/palettes/*.json`、git にコミットする)の保存/読込。
+//! 顔料は4スロットまとめてが最小単位なので、欠落フィールドのある JSON は既定値で埋めず読込エラーにする。
 
 use crate::assets::{asset_dir, json_delete, json_list, json_load, json_save};
 use pigment::Palette;
@@ -17,7 +9,6 @@ pub fn palettes_dir() -> PathBuf {
     asset_dir("palettes")
 }
 
-/// 保存済みパレット名の一覧(ソート済み)
 pub fn list() -> Vec<String> {
     json_list(&palettes_dir())
 }
@@ -26,8 +17,6 @@ pub fn save(name: &str, palette: &Palette) -> Result<PathBuf, String> {
     json_save(&palettes_dir(), name, palette, true)
 }
 
-/// 保存済みパレットを削除する(ファイルごと消す)。パレット一覧の「…」メニューから使う。
-/// assets/palettes/ は git 管理なので、誤削除してもコミット済みなら復元できる
 pub fn delete(name: &str) -> Result<(), String> {
     json_delete(&palettes_dir(), name)
 }
@@ -36,8 +25,7 @@ pub fn load(name: &str) -> Result<Palette, String> {
     json_load(&palettes_dir(), name)
 }
 
-/// 一覧+中身(パレットモーダルの4色見本チップ用。M5g)。読めないファイルはスキップする。
-/// モーダルを開くとき・保存後・↻ でのみ呼ぶ(ファイル監視はしない=既存キャッシュ流儀)
+/// 読めないファイルはスキップする。ファイル監視はせず、モーダルを開くとき・保存後・↻ でのみ呼ぶ
 pub fn load_all() -> Vec<(String, Palette)> {
     list()
         .into_iter()
@@ -53,7 +41,6 @@ mod tests {
     /// 検査が並列に走ると、一覧と読込の間で件数が食い違う)
     static DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// JSON 往復でパレットが保たれること(serde レイアウトの回帰チェック)
     #[test]
     fn roundtrip() {
         let pal = Palette::default_palette();
@@ -62,7 +49,7 @@ mod tests {
         assert_eq!(pal, back);
     }
 
-    /// save → delete の往復(一覧に現れて、消えること)。テスト名は同梱パレットと衝突しない一時名
+    /// 一時名は同梱パレットと衝突させない
     #[test]
     fn save_then_delete() {
         let _guard = DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -75,15 +62,13 @@ mod tests {
         assert!(delete(name).is_err(), "二重削除はエラーを返すはず");
     }
 
-    /// 同梱の default.json はコード既定値 `Palette::default_palette()` と同じ値であること
-    /// (μ など serde default を持つフィールドの書き漏れも検出する)
+    /// default.json と `Palette::default_palette()` の二重管理の検査(serde default を持つフィールドの書き漏れも検出する)
     #[test]
     fn bundled_default_matches_code() {
         let _guard = DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(load("default").unwrap(), Palette::default_palette());
     }
 
-    /// リポジトリ同梱のパレットが全部読めること(壊れた JSON のコミットを防ぐ)
     #[test]
     fn bundled_palettes_load() {
         let _guard = DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());

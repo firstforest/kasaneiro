@@ -1,30 +1,20 @@
-//! 線画(鉛筆・ペン・ハイライト)の多段 Undo/Redo 履歴(M4.5d)。
+//! 線画(鉛筆・ペン・ハイライト)の多段 Undo/Redo 履歴。
 //!
-//! ラスタ線画は流体シミュを通らないので、**ストロークを決定論的に再ラスタライズ**できる:
-//! Undo = 対象テクスチャを履歴の起点の絵(作品を読み込んだ直後の線画。無ければゼロ)へ戻して
-//! 残りの操作を引き直す / Redo = 取り消し分を再適用。
-//! そのため記録するのは splat 列でなく**補間前の生ポインタ点+描画時の実効 SimParams**。
-//! スライダー(半径・筆圧マッピング)を後で変えても、過去の線は保存済みパラメータで
-//! 引き直されるので形が変わらない(H5 の「現在のパラメータで再生」とは目的が逆)。
-//!
-//! 履歴は鉛筆/ペン/ハイライトを1本の時系列で持つ。Undo で消えるのは末尾の1本で、
-//! その target のテクスチャだけを起点へ戻して再ラスタライズする(他の線種は無傷)。
-//! 「このレイヤーをクリア」と範囲の変形(拡大縮小・移動)も1件として積む([`LineOp`]、点なし)。
-//! 引き直しはその target の最後のクリアより後の操作だけを使う(クリアを挟めばゼロから)。
-//! 変形は「その時点のテクスチャ」に掛ける決定論的な操作なので、線と同じく順に適用し直せる。
+//! ラスタ線画は流体シミュを通らないので、ストロークを決定論的に再ラスタライズできる。そのため記録するのは
+//! splat 列でなく**補間前の生ポインタ点+描画時の実効 SimParams**(後でスライダーを変えても過去の線の形は変わらない)。
+//! 履歴は3種の線画で1本の時系列。Undo は対象テクスチャを履歴の起点の絵(作品を読み込んだ直後の線画。無ければゼロ)へ
+//! 戻し、その target の最後のクリアより後の操作だけを順に引き直す(他の線種は無傷)。
 
 use crate::gpu::LineTarget;
 use paint_core::brush::{LineSmoother, StrokeState};
 use paint_core::sim::{LineTransform, SimParams, Splat};
 use std::sync::Arc;
 
-/// ラスタ線画の1ストローク。再ラスタライズのため生ポインタ点+実効パラメータを持つ。
 #[derive(Clone)]
 pub struct RasterStroke {
-    /// 描画先(鉛筆 / ペン / ハイライト)。消しゴムも同じ target(減算として引き直す)
+    /// 消しゴムも同じ target(減算として引き直す)
     pub target: LineTarget,
-    /// 描画時点の実効 SimParams のスナップショット。再ラスタライズはこの値で linesplat を回す
-    /// (linesplat が読む line_mode / line_eraser / 各半径・濃さ / 筆圧マッピングを保存する)
+    /// 描画時点の実効 SimParams。再ラスタライズはこの値で linesplat を回す
     pub params: SimParams,
     /// 生ポインタ点(テクセル座標, 筆圧)。再生時に StrokeState で補間し直す
     pub points: Vec<([f32; 2], f32)>,
@@ -32,10 +22,9 @@ pub struct RasterStroke {
     pub op: LineOp,
 }
 
-/// 線画の履歴1件の種類
 #[derive(Clone, Copy, PartialEq)]
 pub enum LineOp {
-    /// 線(消しゴムを含む)
+    /// 消しゴムを含む
     Stroke,
     /// レイヤーのクリア。適用 = その target をゼロにする
     Clear,
@@ -43,10 +32,9 @@ pub enum LineOp {
     Transform(LineTransform),
 }
 
-/// 線画の多段 Undo/Redo 履歴。鉛筆/ペン/ハイライト共通の1本の時系列。
 #[derive(Default)]
 pub struct LineHistory {
-    /// 適用済みストローク(古い順)
+    /// 古い順
     pub done: Vec<RasterStroke>,
     /// Undo で取り消した分(新しい Redo が先頭に来るよう push/pop で末尾を使う)
     pub redo: Vec<RasterStroke>,
@@ -125,9 +113,8 @@ impl LineHistory {
         }
     }
 
-    /// ストローク確定(Up)。点があれば履歴へ積み、Redo 履歴を破棄する。
-    /// 確定したストロークはすでにテクスチャへライブ描画済み(再ラスタライズ不要)。
-    /// 実際に1本積んだら true(統一 undo スタックへ Line マーカーを積むかの判断に使う。M6)
+    /// 点があれば履歴へ積み、Redo 履歴を破棄する。確定したストロークはすでにテクスチャへライブ描画済み。
+    /// 実際に1本積んだら true(統一 undo スタックへ Line マーカーを積むかの判断に使う)
     pub fn finish(&mut self) -> bool {
         if let Some(b) = self.building.take()
             && !b.points.is_empty()
@@ -197,7 +184,6 @@ mod tests {
         history.finish();
     }
 
-    /// 引き直しはその target の最後のクリアより後だけ。他の target のクリアには影響されない
     #[test]
     fn live_strokes_start_after_last_clear_of_same_target() {
         let mut h = LineHistory::default();
@@ -231,8 +217,6 @@ mod tests {
         assert!(h.redo.is_empty());
     }
 
-    /// 引き直しの起点: 読み込んだ線画があるレイヤーはそこから、空のレイヤーとクリアを挟んだ
-    /// レイヤーはゼロから。履歴を全消去すると起点も消える
     #[test]
     fn redraw_base_follows_load_and_clear() {
         let mut h = LineHistory::default();
@@ -254,7 +238,6 @@ mod tests {
         assert!(h.redraw_base(LineTarget::Highlight).is_none());
     }
 
-    /// 範囲の変形はクリアと同じく点のない1件として積まれ、引き直しの対象に入る
     #[test]
     fn transform_is_replayed_after_last_clear() {
         let t = LineTransform {

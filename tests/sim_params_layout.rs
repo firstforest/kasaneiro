@@ -9,7 +9,6 @@
 use paint_core::sim::SimParams;
 use std::path::Path;
 
-/// Rust 側: (フィールド名, 型) を宣言順に
 fn rust_fields() -> Vec<(String, &'static str)> {
     let json = serde_json::to_string(&SimParams::default()).expect("SimParams の直列化");
     let body = json

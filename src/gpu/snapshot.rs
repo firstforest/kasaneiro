@@ -1,30 +1,18 @@
-//! 見た目の読み戻し: 書き出し(レンダ格子)とスナップショット(シミュ格子)。
-//!
-//! どちらも display と同じシェーダー(fs_main)をスナップショット用フォーマットでオフスクリーンに焼き、
-//! テクスチャ → バッファ → map で RGBA8 の Vec に読み戻す。PNG 書き出しはレンダ格子の
-//! [`GpuCanvas::export_image`]、動画・スポイト・検査はシミュ格子の [`GpuCanvas::snapshot`] を使う。
-//! スポイト用に湿レイヤーの顔料と水を小さな窓だけ読み戻す [`GpuCanvas::read_wet_sample`] もここに置く。
-//! 作品保存の読み戻しは persist.rs に別にある。
+//! 見た目の読み戻し: 書き出し(レンダ格子)とスナップショット(シミュ格子)、スポイト。
 
 use super::{GpuCanvas, ViewUniform};
 use eframe::egui_wgpu::wgpu;
 use std::sync::atomic::Ordering;
 
-/// スポイトが窓の平均で読む湿レイヤーの中身
 #[derive(Clone, Copy, Debug)]
 pub struct WetSample {
-    /// 浮遊 + 沈着顔料(4スロット)の1テクセルあたり平均
     pub pigment: [f32; 4],
-    /// 水位の1テクセルあたり平均
     pub water: f32,
 }
 
 impl GpuCanvas {
-    /// 現在のキャンバス表示を RGBA8(行連続、シミュ格子の幅×高さ)で読み戻す。
-    /// display と同じシェーダー・同じ表示モードで、ビュー変換 `view` を当てて焼く
-    /// (動画・検査は `ViewUniform::default()` = 全体・無回転、スポイトは画面と同じビュー)。
-    /// view_buffer は表示と共有で、次フレームの encode_frame が表示用に書き直す。
-    /// GPU 完了を同期で待つ(手動操作なので 1 フレームの停止は許容)。
+    /// RGBA8(行連続、シミュ格子の幅×高さ)。view_buffer は表示と共有で、
+    /// 次フレームの encode_frame が表示用に書き直す。GPU 完了を同期で待つ
     pub fn snapshot(
         &self,
         device: &wgpu::Device,
@@ -55,9 +43,7 @@ impl GpuCanvas {
         read_mapped(device, &self.snapshot_buffer)
     }
 
-    /// 書き出し画像を RGBA8(行連続、レンダ格子の幅×高さ)で読み戻す。
-    /// fs_main をレンダ格子の大きさのターゲットへビュー全体に描く(`view` が全体・無回転なら
-    /// レンダ格子の画素と 1:1)。ターゲットと読み戻しバッファは呼ぶたびに作って捨てる。
+    /// RGBA8(行連続、レンダ格子の幅×高さ)。`view` が全体・無回転ならレンダ格子の画素と 1:1。
     /// view_buffer の扱いと同期待ちは [`Self::snapshot`] と同じ
     pub fn export_image(
         &self,
@@ -108,9 +94,8 @@ impl GpuCanvas {
         read_mapped(device, &buffer)
     }
 
-    /// スポイト: キャンバステクセル (x, y) を中心とする (2·radius+1)² の窓で、湿レイヤーの
-    /// 浮遊 + 沈着顔料(4スロット)と水位の1テクセルあたり平均を読み戻す。窓はキャンバス内に切り詰める。
-    /// GPU 完了を同期で待つ(クリック1回の操作なので 1 フレームの停止は許容)
+    /// キャンバステクセル (x, y) を中心とする (2·radius+1)² の窓の平均。窓はキャンバス内に切り詰める。
+    /// GPU 完了を同期で待つ
     pub fn read_wet_sample(
         &self,
         device: &wgpu::Device,
@@ -205,7 +190,6 @@ impl GpuCanvas {
         })
     }
 
-    /// 乾燥レイヤーの合成キャッシュを1回焼く(display.wgsl の dried_cache_main)。
     /// 焼き直しコストの計測(tests/perf_bench.rs)用で、完了は待たない
     pub fn render_dried_cache(
         &self,
@@ -221,7 +205,6 @@ impl GpuCanvas {
         Ok(())
     }
 
-    /// display と同じシェーダーでオフスクリーン(snapshot_texture、シミュ格子)に1回描く。読み戻しはしない。
     /// 表示コストの計測(tests/perf_bench.rs)用で、完了は待たない
     pub fn render_offscreen(
         &self,
@@ -237,10 +220,9 @@ impl GpuCanvas {
         Ok(())
     }
 
-    /// display と同じシェーダーで `target`(スナップショット用フォーマット)へ描く描画を積む。
-    /// フレームを挟まずに呼ばれる(乾かした直後のスナップショットなど)ので、
-    /// 合成キャッシュが古ければ先に焼く。dirty は下ろさず、次の encode_frame がそのフレームの
-    /// SimParams で焼き直す(params_buffer は rasterize_line が別の値で上書きしていることがある)
+    /// フレームを挟まずに呼ばれる(乾かした直後のスナップショットなど)ので、合成キャッシュが古ければ先に焼く。
+    /// dirty は下ろさず、次の encode_frame がそのフレームの SimParams で焼き直す
+    /// (params_buffer は rasterize_line が別の値で上書きしていることがある)
     fn encode_display_to(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -272,7 +254,6 @@ impl GpuCanvas {
     }
 }
 
-/// submit 済みのコピー先 `buffer` を map し、GPU 完了を同期待ちしてからバイト列へ読み出して unmap する
 fn read_mapped(device: &wgpu::Device, buffer: &wgpu::Buffer) -> Result<Vec<u8>, String> {
     let slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();

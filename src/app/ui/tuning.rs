@@ -1,9 +1,9 @@
-//! 調整パラメータ(乾燥・筆・筆圧・味付け。既定で畳む)・診断表示・シミュ制御(H6)をまとめた開発モードのセクション。
+//! 開発モードのセクション: 調整パラメータ・診断表示・シミュ制御。
 
 use crate::app::PaintApp;
 use eframe::egui;
 
-/// デバッグ表示モード(H4)。値は SimParams::display_mode / display.wgsl の分岐と対応。
+/// 値は SimParams::display_mode / display.wgsl の分岐と対応
 const DISPLAY_MODES: [(u32, &str); 8] = [
     (0, "通常(顔料を表示)"),
     (1, "水量ヒートマップ"),
@@ -16,17 +16,11 @@ const DISPLAY_MODES: [(u32, &str); 8] = [
 ];
 
 impl PaintApp {
-    /// 制作者向けの調整・診断・シミュ制御(F10)。開発モード時のみ tool_panel から呼ぶ。
-    /// 通常ユーザーが使う PNG 書き出し・新規キャンバス・全部消すは上部ファイルメニュー(file_menu)にある。
-    /// 見出しは開発者が見るので M2/M1.5 等の対応はコメント側に残す
     pub(in crate::app) fn tuning_dev_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
-        // 乾燥・筆・筆圧・物理シミュの内部係数は制作者の味付け用ノブ。通常の描画では触らないため
-        // 既定で畳んでおく(パラメータ調整は制作者側の作業。普段はプリセットに封じ込める)
         egui::CollapsingHeader::new("調整パラメータ(味付け)")
             .default_open(false)
             .show(ui, |ui| {
-                // 乾燥 (M2)
                 ui.heading("乾燥");
                 ui.add(
                     egui::Slider::new(&mut self.params.dry_shift, 0.0..=1.5)
@@ -42,7 +36,7 @@ impl PaintApp {
                         .text("焼き込みエッジダークニング(縁バンド幅は M1d の値を共用)"),
                 );
 
-                // 筆の濃さの基準量。普段の濃淡は色を取る長さと水で作るので、通常 UI には出さない
+                // 普段の濃淡は色を取る長さと水で作るので、筆の濃さの基準量は通常 UI には出さない
                 ui.separator();
                 ui.heading("筆");
                 ui.add(
@@ -71,7 +65,6 @@ impl PaintApp {
                          水の少ない濃い筆を濡れた所に置いても色がにじみ込む(たらし込み)。乾いた紙には効かない。0 = 移らない",
                     );
 
-                // 筆圧 (M1.5)
                 ui.separator();
                 ui.heading("筆圧");
                 match self.pen.last_pressure() {
@@ -163,8 +156,7 @@ impl PaintApp {
                         .text("発色の濃さ(濃度→被覆率)"),
                 );
 
-                // 広がり・馴染み関連の性格パラメータ(毛細管拡散・水依存 γ・吸着カーブ)は
-                // WGSL 定数(docs/note/05。ホットリロードで再調整可)
+                // 毛細管拡散・水依存 γ・吸着カーブはスライダーでなく WGSL 定数(ホットリロードで再調整する)
 
                 ui.separator();
                 ui.heading("紙・エッジ (M1d)");
@@ -198,7 +190,6 @@ impl PaintApp {
                 );
             });
 
-        // 診断表示(H4): デバッグ用ヒートマップ。通常描画は「通常」モード固定で十分なので畳む
         egui::CollapsingHeader::new("表示・診断")
             .default_open(false)
             .show(ui, |ui| {
@@ -241,7 +232,6 @@ impl PaintApp {
                 }
             });
 
-        // 制御 (H6): シミュ挙動を変える開発ノブ。通常ユーザーには等倍・再生で足りる
         ui.separator();
         ui.heading("シミュレーション制御");
         ui.horizontal(|ui| {

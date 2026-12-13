@@ -1,10 +1,5 @@
-//! ウィンドウなしでキャンバスを駆動する(e2e テスト用)。
-//!
-//! アプリの「ストローク再生」(H5)と同じ経路をたどる: [`Player`] が記録時のテンポで splat を出し、
-//! [`GpuCanvas::encode_frame`] がフレームごとに splat 注入とシミュレーションを積む。
-//! 結果は [`GpuCanvas::snapshot`](display.wgsl で焼いた見た目、シミュ格子)か、アプリの PNG 書き出しと
-//! 同じ [`GpuCanvas::export_image`](レンダ格子)として読み戻す。
-//! wgpu の Device / Queue は呼び出し側が用意する(テストでは egui_kittest の render state を借りる)。
+//! ウィンドウなしでキャンバスを駆動する(e2e テスト用)。各操作はアプリの同名操作と同じ経路を通る。
+//! wgpu の Device / Queue は呼び出し側が用意する。
 
 use crate::gpu::hot_reload::shader_dir;
 use crate::gpu::{CanvasCallback, DriedLayer, GpuCanvas, LineTarget, ViewUniform, WorkTextures};
@@ -31,18 +26,16 @@ pub struct HeadlessCanvas {
     queue: wgpu::Queue,
     canvas: GpuCanvas,
     palette: Palette,
-    /// 毎フレーム GPU へ渡すパラメータ。再生中は Player が顔料スロットとツールを上書きする
+    /// 再生中は Player が顔料スロットとツールを上書きする
     pub params: SimParams,
-    /// 1フレームあたりのシミュレーションステップ数。headless は1フレーム=1刻み(1/60 秒)で、
-    /// アプリの既定(速度倍率 1)と同じ進み方になる
+    /// headless は1フレーム=1刻み(1/60 秒)で、アプリの既定(速度倍率 1)と同じ進み方になる
     pub steps_per_frame: u32,
     /// 腹から穂先へ補充する時間(アプリと同じく、塗るフレームでまとめて渡す)
     brush_clock: BrushClock,
 }
 
 impl HeadlessCanvas {
-    /// 既定パレット・既定パラメータの白紙キャンバスを作る。WGSL は assets/shaders/ から読む
-    /// `spec` は [`CanvasSpec::validate`] を通らなければ Err を返す
+    /// WGSL は assets/shaders/ から読む
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, spec: CanvasSpec) -> Result<Self, String> {
         spec.validate()?;
         let mut canvas = GpuCanvas::new(&device, &queue, TARGET_FORMAT, shader_dir(), spec);
@@ -73,7 +66,7 @@ impl HeadlessCanvas {
         self.palette = palette;
     }
 
-    /// 1フレーム進める(筆の中身への指示と splat を注入してから steps_per_frame ステップ)
+    /// 筆の中身への指示と splat を注入してから steps_per_frame ステップ進める
     pub fn frame(&mut self, splats: Vec<Splat>, mut brush: BrushFrame) {
         self.brush_clock.tick(1);
         if self.params.tool == WetTool::Paint.gpu_id() && !splats.is_empty() {
@@ -97,9 +90,8 @@ impl HeadlessCanvas {
         self.canvas.poll_brush(&self.device);
     }
 
-    /// 線画ツールで1ストローク引く(アプリのライブ描画と同じ経路)。ペンは描き始めに下地を複製し、
-    /// `splats` を [`LINE_FRAME_SPLATS`] 個ずつのフレームに分けて `params` で線画パスへ流す。
-    /// シミュは進めない(sim_steps = 0)
+    /// アプリのライブ描画と同じ経路。ペンは描き始めに下地を複製し、`splats` を [`LINE_FRAME_SPLATS`] 個ずつの
+    /// フレームに分けて線画パスへ流す。シミュは進めない(sim_steps = 0)
     pub fn line_stroke(&mut self, target: LineTarget, params: &SimParams, splats: &[Splat]) {
         if target == LineTarget::Pen {
             self.canvas.snapshot_pen_base(&self.device, &self.queue);
@@ -123,7 +115,7 @@ impl HeadlessCanvas {
         }
     }
 
-    /// 線画テクスチャ1枚を消して、ストローク群を引き直す(アプリの線画の Undo と同じ経路)
+    /// アプリの線画の Undo と同じ経路
     pub fn redraw_lines(
         &mut self,
         target: LineTarget,
@@ -137,7 +129,7 @@ impl HeadlessCanvas {
         Ok(())
     }
 
-    /// 線画1枚に範囲の変形を掛ける(アプリの線画の Undo/Redo の引き直しと同じ経路)
+    /// アプリの線画の Undo/Redo の引き直しと同じ経路
     pub fn transform_line(
         &mut self,
         target: LineTarget,
@@ -147,8 +139,7 @@ impl HeadlessCanvas {
             .transform_line(&self.device, &self.queue, target, transform)
     }
 
-    /// 範囲をドラッグで動かす途中経過 `steps` を順にプレビューする(アプリの範囲選択と同じ経路:
-    /// 元の絵を1回だけ複製し、行き先が変わるたびに複製から作り直す)
+    /// アプリの範囲選択と同じ経路: 元の絵を1回だけ複製し、行き先が変わるたびに複製から作り直す
     pub fn preview_line_transform(
         &mut self,
         target: LineTarget,
@@ -163,7 +154,7 @@ impl HeadlessCanvas {
         Ok(())
     }
 
-    /// 範囲の変形のプレビューを捨てて、複製した元の絵へ戻す(アプリの取り消しと同じ経路)
+    /// 複製した元の絵へ戻す(アプリの取り消しと同じ経路)
     pub fn cancel_line_transform(&mut self, target: LineTarget) {
         self.canvas
             .restore_line_base(&self.device, &self.queue, target);
@@ -174,24 +165,23 @@ impl HeadlessCanvas {
         self.canvas.line_full_dispatch = on;
     }
 
-    /// 線画テクスチャ1枚(レンダ格子、行連続)
+    /// レンダ格子、行連続
     pub fn read_line(&self, target: LineTarget) -> Result<Vec<f32>, String> {
         self.canvas.read_line(&self.device, &self.queue, target)
     }
 
-    /// 塗る筆の中身(GPU の完了を待った最新の値)
+    /// GPU の完了を待った最新の値
     pub fn brush_load(&mut self) -> Result<BrushLoad, String> {
         self.canvas.sync_brush(&self.device, &self.queue)
     }
 
-    /// 入力なしで `frames` フレーム進める(にじみ・乾燥の経過を待つ)
     pub fn idle(&mut self, frames: u32) {
         for _ in 0..frames {
             self.frame(Vec::new(), BrushFrame::default());
         }
     }
 
-    /// 記録を最後まで再生する。進めたフレーム数を返す
+    /// 進めたフレーム数を返す
     pub fn play(&mut self, recording: Recording) -> u32 {
         let mut player = Player::new(recording);
         for n in 1..=MAX_REPLAY_FRAMES {
@@ -206,7 +196,6 @@ impl HeadlessCanvas {
         panic!("記録の再生が {MAX_REPLAY_FRAMES} フレームで終わりません");
     }
 
-    /// 「乾かす」: 湿レイヤーを新しい乾燥レイヤーへ焼き込む
     pub fn bake_dry(&mut self) -> Result<(), String> {
         self.canvas
             .bake_dry(&self.device, &self.queue, &self.palette)
@@ -218,28 +207,25 @@ impl HeadlessCanvas {
             .merge_into_base(&self.device, &self.queue, count)
     }
 
-    /// Fast Dry: 水だけ除き、浮遊顔料をその場で沈着させる
+    /// 水だけ除き、浮遊顔料をその場で沈着させる
     pub fn fast_dry(&mut self) -> Result<(), String> {
         self.canvas.fast_dry(&self.device, &self.queue)
     }
 
-    /// 下から `k` 番目の乾燥レイヤーの濃度倍率を変える
+    /// 下から `k` 番目の乾燥レイヤー
     pub fn set_layer_density(&mut self, k: usize, density: f32) {
         self.canvas.layers[k].density = density;
         self.canvas.sync_layers(&self.queue);
     }
 
-    /// 乾燥レイヤーの枚数
     pub fn layer_count(&self) -> usize {
         self.canvas.layers.len()
     }
 
-    /// 全テクスチャの読み戻し(作品保存と同じ中身)
     pub fn export_state(&self) -> Result<WorkTextures, String> {
         self.canvas.export_state(&self.device, &self.queue)
     }
 
-    /// 作品ファイル(works/*.kasane と同じ形式)のバイト列へ書き出す。アプリの作品保存と同じ中身
     pub fn encode_work(&self) -> Result<Vec<u8>, String> {
         let file = work::WorkFile {
             canvas: self.canvas.spec(),
@@ -261,7 +247,6 @@ impl HeadlessCanvas {
         work::encode(&file)
     }
 
-    /// 作品ファイルのバイト列を読み込んで状態を差し替える(アプリの作品読込と同じ復元)。
     /// 作品の仕様がこのキャンバスと違えば Err
     pub fn load_work(&mut self, bytes: &[u8]) -> Result<(), String> {
         let file = work::decode(bytes)?;
@@ -289,14 +274,12 @@ impl HeadlessCanvas {
         Ok(())
     }
 
-    /// display と同じシェーダーでキャンバス全体をオフスクリーンに1回描く(読み戻しなし)。
-    /// 表示コストの計測用。完了を待つなら [`Self::wait_idle`]
+    /// 読み戻しなし。表示コストの計測用。完了を待つなら [`Self::wait_idle`]
     pub fn render_display(&self) -> Result<(), String> {
         self.canvas.render_offscreen(&self.device, &self.queue)
     }
 
-    /// 乾燥レイヤーの合成キャッシュを1回焼く(読み戻しなし)。焼き直しコストの計測用。
-    /// 完了を待つなら [`Self::wait_idle`]
+    /// 読み戻しなし。焼き直しコストの計測用。完了を待つなら [`Self::wait_idle`]
     pub fn render_dried_cache(&self) -> Result<(), String> {
         self.canvas.render_dried_cache(&self.device, &self.queue)
     }
@@ -306,7 +289,6 @@ impl HeadlessCanvas {
         self.canvas.pingpong_mismatch(&self.device, &self.queue)
     }
 
-    /// 投入済みの GPU 処理が全部終わるまで待つ(計測の区切り)
     pub fn wait_idle(&self) {
         let _ = self.device.poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -314,17 +296,17 @@ impl HeadlessCanvas {
         });
     }
 
-    /// 湿レイヤーの [水, 浮遊, 沈着] を読み戻す(混色皿の保存と同じ経路)
+    /// 混色皿の保存と同じ経路
     pub fn export_wet(&self) -> Result<[Vec<f32>; 3], String> {
         self.canvas.export_wet(&self.device, &self.queue)
     }
 
-    /// 湿レイヤーの [水, 浮遊, 沈着] を書き戻す(混色皿の復元と同じ経路)
+    /// 混色皿の復元と同じ経路
     pub fn import_wet(&mut self, wet: &[Vec<f32>; 3]) -> Result<(), String> {
         self.canvas.import_wet(&self.queue, wet)
     }
 
-    /// アプリの PNG 書き出しと同じ画像(レンダ格子の解像度、全体・無回転)を読み戻す
+    /// アプリの PNG 書き出しと同じ画像(レンダ格子の解像度、全体・無回転)
     pub fn export_image(&self) -> Result<Image, String> {
         let rgba = self
             .canvas
@@ -337,9 +319,8 @@ impl HeadlessCanvas {
         })
     }
 
-    /// 現在の見た目をシミュ格子の解像度で読み戻す
+    /// シミュ格子の解像度
     pub fn snapshot(&self) -> Result<Image, String> {
-        // ビュー変換なし(キャンバス全体・無回転)で焼く
         let rgba = self
             .canvas
             .snapshot(&self.device, &self.queue, &ViewUniform::default())?;
@@ -352,16 +333,15 @@ impl HeadlessCanvas {
     }
 }
 
-/// frame() は submit するだけで完了を待たないので、読み戻しで終わらない使い方では
-/// 未完了の処理が積み残る。wgpu は Queue の破棄時に完了を最大 6.3 秒しか待たず、
-/// 超えると panic するため、破棄の前に待ち切る
+/// frame() は完了を待たないので未完了の処理が積み残りうる。wgpu は Queue の破棄時に完了を
+/// 最大 6.3 秒しか待たず、超えると panic するため、破棄の前に待ち切る
 impl Drop for HeadlessCanvas {
     fn drop(&mut self) {
         self.wait_idle();
     }
 }
 
-/// キャンバスの見た目(sRGB の RGBA8、行連続、width × height)
+/// sRGB の RGBA8、行連続
 #[derive(Clone)]
 pub struct Image {
     pub width: u32,
@@ -370,7 +350,7 @@ pub struct Image {
 }
 
 impl Image {
-    /// 画素 (x, y) の RGB(0..1、sRGB のまま)
+    /// 0..1、sRGB のまま
     pub fn rgb(&self, x: u32, y: u32) -> [f32; 3] {
         let i = ((y * self.width + x) * 4) as usize;
         [0, 1, 2].map(|c| self.rgba[i + c] as f32 / 255.0)
@@ -392,12 +372,10 @@ impl Image {
         sum.map(|s| s / n)
     }
 
-    /// PNG として書き出す(テスト失敗時に目で確かめる用)
     pub fn save_png(&self, path: &Path) -> Result<(), String> {
         self.save_png_at(path, None)
     }
 
-    /// PNG として書き出し、`pixels_per_meter` があれば印刷の解像度(pHYs)も書く(アプリの書き出しと同じ形)
     pub fn save_png_at(&self, path: &Path, pixels_per_meter: Option<u32>) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)

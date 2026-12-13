@@ -62,7 +62,6 @@ pub fn canvas() -> HeadlessCanvas {
     canvas_with(CanvasSpec::square(512))
 }
 
-/// 既定パレット・既定パラメータの白紙キャンバス(寸法を指定)
 pub fn canvas_with(spec: CanvasSpec) -> HeadlessCanvas {
     let rs = render_state();
     HeadlessCanvas::new(rs.device, rs.queue, spec).expect("シェーダーのビルドに失敗")

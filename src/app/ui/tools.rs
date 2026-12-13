@@ -1,11 +1,4 @@
 //! 乾燥ボタン・元に戻す(常時表示)と、アクティブレイヤーごとのツールパネル。
-//!
-//! レイヤーごとに使うツールが決まっているため、左パネルのツール群はその上のレイヤースタックで
-//! 選択中のレイヤーに関係するものだけを出す([`PaintApp::active_tools_panel`] が出し分ける):
-//! 水彩 → 筆の状態とブラシスライダー / 鉛筆・ペン・ハイライト → 各線画ツール / 乾燥 → 編集不可の案内。
-//!
-//! 描いている最中に何度も手を伸ばす色まわり(乾燥ボタン・色スウォッチ・水・洗う・削り/消す/吸い取り・
-//! 色をつくる・スポイト・色ライブラリ・パレット)は右パネルにまとめる([`PaintApp::wet_palette_panel`])。
 
 use crate::app::{ActiveLayer, PaintApp};
 use crate::gpu::{DriedLayer, GpuCanvas};
@@ -14,8 +7,6 @@ use paint_core::load::{self, BrushLoad};
 use paint_core::tool::{RasterTool, Tool, ToolInfo, WetTool};
 
 impl PaintApp {
-    /// 選択中レイヤーのツールパネル(左パネルのスクロール域の先頭)。上のレイヤースタックの選択で出し分ける。
-    /// F12: 「今のツール」のブロックを Frame::group で囲み、下の設定セクションと視覚的に分離する
     pub(in crate::app) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             match self.active_layer {
@@ -30,8 +21,8 @@ impl PaintApp {
         });
     }
 
-    /// 選択中レイヤーを空にするボタン。線画・水彩は確認なしで消して Ctrl+Z で戻せる。
-    /// 乾いた層は戻せないので、サブメニューの確認ボタンを押して層ごと消す
+    /// 線画・水彩は確認なしで消して Ctrl+Z で戻せる。乾いた層は戻せないので、
+    /// サブメニューの確認ボタンを押して層ごと消す
     fn layer_clear_control(&mut self, ui: &mut egui::Ui) {
         match self.active_layer {
             ActiveLayer::Dried(index) => {
@@ -62,8 +53,7 @@ impl PaintApp {
         }
     }
 
-    /// M2: 乾燥操作は「にじみを止めたい瞬間」に間に合う必要がある(Fresco の UX 教訓)ため、
-    /// スクロール領域の外=右パネル最上部(色を選ぶ手の近く)に常時表示する
+    /// 乾燥操作は「にじみを止めたい瞬間」に間に合う必要があるため、スクロール領域の外に常時表示する
     pub(in crate::app) fn dry_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -72,10 +62,9 @@ impl PaintApp {
                 .on_hover_text("定着パス(bake)を走らせて乾燥レイヤーへ焼き込み、湿レイヤーを空にする。色は乾いた層として固定される(M2)")
                 .clicked()
             {
-                // M5h: 焼き込み時点の現行パレットを渡して CPU 側にも記録する(抽出の正典)
+                // 焼き込み時点のパレットを CPU 側にも記録する(抽出の正典)
                 let pal = self.palette.clone();
                 log::info!("乾かす(固定)");
-                // M6: 湿レイヤーを別経路で書き替えたら水彩の 1 段 undo を無効化
                 if self.run_canvas_action(move |c, d, q| c.bake_dry(d, q, &pal)) {
                     self.invalidate_wet_undo();
                 }
@@ -111,8 +100,6 @@ impl PaintApp {
         ));
     }
 
-    /// M6: 統一 Undo/Redo(水彩=1段 / 線画=多段)。スクロールの外=左パネル最上部に常時表示する。
-    /// Ctrl+Z / Ctrl+Shift+Z と同じ経路(末尾の操作種別で振り分け)
     pub(in crate::app) fn undo_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -136,9 +123,7 @@ impl PaintApp {
         });
     }
 
-    /// F11: 制作者向け機能(味付け・診断・シミュ制御・記録再生・シェーダー状態)の表示切替。
-    /// off=通常ユーザー向け最小 UI。開発機能は削除でなくこのトグルの裏へ退避する。
-    /// 誤操作しにくいよう、左パネルの下端(左下)へ固定して置く(mod.rs の Panel::bottom)
+    /// 誤操作しにくいよう、左パネルの下端へ固定して置く(mod.rs の Panel::bottom)
     pub(in crate::app) fn dev_mode_toggle(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.checkbox(&mut self.dev_mode, "🔧 開発モード")
@@ -149,8 +134,6 @@ impl PaintApp {
         ui.add_space(4.0);
     }
 
-    /// 右パネルの色まわり(水彩レイヤー選択時のみ): 筆の中身を作るツールバー・色をつくる・スポイト・
-    /// 色ライブラリ・パレット
     pub(in crate::app) fn wet_palette_panel(&mut self, ui: &mut egui::Ui) {
         if self.active_layer != ActiveLayer::Wet {
             return;
@@ -169,12 +152,8 @@ impl PaintApp {
         });
     }
 
-    /// 水彩のツールバー(M1〜M4): 塗る色4つ・水・洗う・削り/消す/吸い取り
     fn wet_toolbar(&mut self, ui: &mut egui::Ui) {
-        // 1列(折り返しあり)に「塗る」の色4つ+水+洗う、続けて削り/消す/吸い取り。
-        // 色・水・洗うは筆の中身を作る操作で、押すと塗るツールにもなる。
-        // 選択状態: 色は塗るツールのとき筆に入っている色、他の4ツールは tool==Wet(wt)。
-        // F2: ホバーは平易な日本語(数式記号は顔料の詳細設定側に残す)
+        // 色・水・洗うは筆の中身を作る操作で、押すと塗るツールにもなる
         let swatches: Vec<(egui::Color32, String)> = self
             .palette
             .pigments
@@ -195,8 +174,6 @@ impl PaintApp {
         let dt = ui.input(|i| i.stable_dt);
         let painting_tool = self.tool == Tool::Wet(WetTool::Paint);
         ui.horizontal_wrapped(|ui| {
-            // 色スウォッチ: 押した瞬間にその色を1回分足す(Shift なら筆の顔料を捨ててから取る持ち替え)、押している間も取り続ける。水は変えない。
-            // F17: 筆に入っている色はアクセント色の太枠で明示(角丸のスウォッチ)
             for (i, (color, hover)) in swatches.iter().enumerate() {
                 let selected = painting_tool && self.brush_load.pigment[i] > 0.0;
                 let mut button = egui::Button::new("")
@@ -207,8 +184,7 @@ impl PaintApp {
                     button = button.stroke((3.0, ui.visuals().selection.stroke.color));
                 }
                 let resp = ui.add(button).on_hover_text(hover.clone());
-                // 文字のないボタンなので、支援技術向けに「塗る色 N: 顔料名」の名前を付ける
-                // (e2e テストもこの名前でスウォッチを引く)
+                // 文字のないボタンなので AccessKit の名前を付ける(e2e テストもこの名前でスウォッチを引く)
                 let name = format!("塗る色 {}: {}", i + 1, self.palette.pigments[i].name);
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
                 match self.swatch_press(i, resp.is_pointer_button_down_on()) {
@@ -229,7 +205,6 @@ impl PaintApp {
                     }
                     None => {}
                 }
-                // 右クリック: この色の「色をつくる」・ライブラリ保存(色の管理の近道)。
                 // 色をつくるは筆の中身を変えずにスロットだけ選ぶ(編集対象 = brush_channel)
                 resp.context_menu(|ui| {
                     let pname = self.palette.pigments[i].name.trim().to_owned();
@@ -251,7 +226,6 @@ impl PaintApp {
                     }
                 });
             }
-            // 水: 押した瞬間に顔料が半分、押している間も水と入れ替わって抜けていく(長く押せば洗える)
             let water = egui::Button::new(egui::RichText::new("水").color(egui::Color32::from_rgb(40, 80, 140)))
                 .fill(egui::Color32::from_rgb(200, 225, 245))
                 .corner_radius(4.0)
@@ -271,7 +245,6 @@ impl PaintApp {
                 }
                 None => {}
             }
-            // 拭う: 押した瞬間に水が半分、押している間も水だけ抜けていく(顔料は残るので濃くなる)
             let resp = ui
                 .add(egui::Button::new("拭う").min_size(egui::vec2(0.0, 28.0)))
                 .on_hover_text(
@@ -297,12 +270,9 @@ impl PaintApp {
                 self.edit_brush(BrushLoad::wash);
                 self.after_brush_take();
             }
-            // 「筆の中身を作る操作」と「削り以降の4ツール」の意味グループを小さいギャップで区切る
-            // (horizontal_wrapped の折返し挙動を壊さないよう要素の追加はしない)
+            // horizontal_wrapped の折返し挙動を壊さないよう、区切りは要素を足さず隙間だけにする
             ui.add_space(8.0);
-            // 削り/消す/吸い取り: 枠付きの文字ボタン(Paint はスウォッチ側で出すので飛ばす)。
-            // 色スウォッチと高さ 28px を揃え、選択中は F17 のスウォッチ選択太枠と整合する
-            // selection 色の塗り+枠で明示する
+            // Paint はスウォッチ側で出すので飛ばす。高さ 28px は色スウォッチと揃える
             for wt in WetTool::ALL {
                 if wt == WetTool::Paint {
                     continue;
@@ -315,7 +285,6 @@ impl PaintApp {
                         .fill(ui.visuals().selection.bg_fill)
                         .stroke((3.0, ui.visuals().selection.stroke.color));
                 }
-                // 消すは E キー押しっぱなしでも一時的に使える(ペンタブのキー割当)ことをホバーで案内
                 let hover = if wt == WetTool::Erase {
                     format!(
                         "{}\nE キーを押している間だけ一時的に消すにもできます(ペンタブレットのキーに E を割り当て)",
@@ -335,20 +304,16 @@ impl PaintApp {
         }
     }
 
-    /// 水彩レイヤーの左パネル: 選択中ツールの説明・筆の状態・ブラシスライダー
     pub(in crate::app) fn brush_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("水彩ブラシ");
-        // F16: 選択中ツールの短い説明を常時1行(ホバー不要で「何をする筆か」が読める)。
-        // 左パネル幅で折り返さないよう常時表示は short_hint、詳しい説明はホバーに温存
+        // 左パネル幅で折り返さないよう常時表示は short_hint、詳しい説明はホバーに出す
         if let Some(wt) = self.tool.wet() {
             ui.label(egui::RichText::new(wt.short_hint()).weak().small())
                 .on_hover_text(wt.hint());
         }
-        // 塗るときは筆の中身(混ざった色・濃さ・残りの水)を出す
         if self.tool == Tool::Wet(WetTool::Paint) {
             self.brush_load_view(ui);
         }
-        // 共通スライダー(どのツールでも使う)
         ui.add(
             egui::Slider::new(
                 &mut self.params.brush_radius,
@@ -361,7 +326,6 @@ impl PaintApp {
         ui.add(egui::Slider::new(&mut self.params.brush_water, 0.0..=2.0).text("水量"));
         ui.add(egui::Slider::new(&mut self.params.brush_velocity, 0.0..=2.0).text("筆の勢い"))
             .on_hover_text("初速: ストロークが水に与える初期速度。上げるほど置いた色が流れ出す");
-        // F5: ツール固有スライダーは、そのツールを選んでいるときだけ出す(通常時の壁を減らす)
         match self.tool.wet() {
             Some(WetTool::Paint) => {
                 ui.checkbox(&mut self.auto_refill, "筆を下ろすたびに含み直す")
@@ -435,10 +399,8 @@ impl PaintApp {
         }
     }
 
-    /// 線画レイヤー共通のヘッダ(M4.5a): 説明・消しゴムトグル・太さ。ツール状態を
-    /// params.line_mode / line_eraser へ同期し linesplat.wgsl の分岐に渡す
-    /// (描画先テクスチャの選択は CanvasCallback 経由)。太さは描くときと消しゴムで別に持つので、
-    /// スライダーはいま使っている方(SimParams::line_radius_mut)を動かす
+    /// ツール状態を params.line_mode / line_eraser へ同期し linesplat.wgsl の分岐に渡す。
+    /// 太さは描くときと消しゴムで別に持つので、スライダーはいま使っている方を動かす
     fn raster_tool_header(&mut self, ui: &mut egui::Ui, kind: RasterTool) {
         ui.label(egui::RichText::new(kind.hint()).weak());
         let mut eraser = self.params.line_eraser == 1;
@@ -483,7 +445,7 @@ impl PaintApp {
         );
     }
 
-    /// 範囲選択ツールの案内(確定・取り消しのボタンは選択の枠のそばに出す。lineselect.rs)
+    /// 確定・取り消しのボタンは選択の枠のそばに出す(lineselect.rs)
     fn line_select_controls(&mut self, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(
@@ -493,7 +455,6 @@ impl PaintApp {
         );
     }
 
-    /// 下書き鉛筆レイヤーのツール(M4.5a)。太さ・濃さは水ブラシの brush_radius とは独立
     pub(in crate::app) fn pencil_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("下書き鉛筆");
         self.raster_tool_header(ui, RasterTool::Pencil);
@@ -502,7 +463,6 @@ impl PaintApp {
         self.raster_tool_footer(ui);
     }
 
-    /// 清書ペンレイヤーのツール(M4.5a/b)
     pub(in crate::app) fn pen_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("清書ペン");
         self.raster_tool_header(ui, RasterTool::Pen);
@@ -533,7 +493,6 @@ impl PaintApp {
         self.raster_tool_footer(ui);
     }
 
-    /// 白ハイライトレイヤーのツール(M4.5c)
     pub(in crate::app) fn highlight_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("ハイライト");
         self.raster_tool_header(ui, RasterTool::Highlight);
@@ -541,7 +500,6 @@ impl PaintApp {
         self.raster_tool_footer(ui);
     }
 
-    /// 線画レイヤー共通のフッタ: 筆圧の注記 + 線画履歴の本数(M4.5d)
     fn raster_tool_footer(&mut self, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(
@@ -553,9 +511,6 @@ impl PaintApp {
         self.line_history_status(ui);
     }
 
-    /// 乾燥レイヤー選択中の案内。焼き込みは一方通行なのでツールはなく、描画もブロックされる
-    /// (canvas.rs の drawing_locked)。表示・順序の操作は右のレイヤーパネルで行う。
-    /// M5h: この層を描いたときのパレット(CPU 記録=layer_palettes)からの色取り込み UI を持つ
     pub(in crate::app) fn dried_info_panel(&mut self, ui: &mut egui::Ui, index: usize) {
         // slot 解決と記録時パレットの clone は renderer.read() の間に済ませる
         // (取り込みの apply_palette は renderer.write() を取るためロックを跨げない)
@@ -581,9 +536,8 @@ impl PaintApp {
             .weak(),
         );
 
-        // M5h: 記録時パレットからの取り込み。スウォッチクリック=1色だけ同番スロットへ、
-        // ボタン=4色丸ごと。読込時正規化(load_work)により通常 recorded は常に Some だが、
-        // 不変条件が崩れたときの破綻検知を兼ねて None も明示する
+        // 読込時正規化により通常 recorded は常に Some だが、不変条件が崩れたときの破綻検知を兼ねて
+        // None も明示する
         ui.separator();
         let Some(rec) = recorded else {
             ui.label(egui::RichText::new("この層のパレット記録はありません").weak());
@@ -633,7 +587,7 @@ impl PaintApp {
         }
     }
 
-    /// 乾いた層の濃度倍率。合成時に顔料濃度へ掛けるだけなので、いつでも 1 に戻せる
+    /// 合成時に顔料濃度へ掛けるだけなので、いつでも 1 に戻せる
     fn dried_density_slider(&mut self, ui: &mut egui::Ui, index: usize) {
         let mut renderer = self.render_state.renderer.write();
         let Some(canvas) = renderer.callback_resources.get_mut::<GpuCanvas>() else {
@@ -658,8 +612,6 @@ impl PaintApp {
         }
     }
 
-    /// 線画の多段 Undo/Redo(M4.5d)の履歴本数の表示。操作は左パネル最上部の統一
-    /// 「元に戻す / やり直し」(dry_controls)と Ctrl+Z / Ctrl+Shift+Z が担う
     fn line_history_status(&self, ui: &mut egui::Ui) {
         ui.label(format!(
             "線画履歴: {} 件(やり直し {} 件)",
@@ -668,7 +620,7 @@ impl PaintApp {
         ));
     }
 
-    /// スウォッチ idx(0〜3 = 色、4 = 水)の押下状態を進める。
+    /// idx: 0〜3 = 色、4 = 水、5 = 拭う。
     /// Some(true) = 押した瞬間、Some(false) = 押し続けている、None = 押していない
     fn swatch_press(&mut self, idx: usize, down: bool) -> Option<bool> {
         if !down {
@@ -682,16 +634,13 @@ impl PaintApp {
         Some(first)
     }
 
-    /// 色・水・洗うで筆の中身を作った後: 塗るツールにし、自動補充の戻り先を今の中身にする
     pub(in crate::app) fn after_brush_take(&mut self) {
         self.tool = Tool::Wet(WetTool::Paint);
-        // レイヤーを離れて戻ったときの復元用(select_layer が読む)
         self.last_wet_tool = WetTool::Paint;
         self.brush_refill = self.brush_load;
     }
 
-    /// 筆の状態パネル: 次に置く色(穂先)の見本・濃さ・穂先と腹それぞれの水のゲージと顔料の色別積み上げゲージ。
-    /// 描いて減る・吸って変わる・取って増える様子を GPU から読み戻して追従する(数フレーム遅れる)
+    /// GPU から読み戻した値なので数フレーム遅れる
     fn brush_load_view(&self, ui: &mut egui::Ui) {
         let load = self.brush_load;
         let tip = load.tip();
@@ -728,8 +677,7 @@ impl PaintApp {
                 });
             });
 
-            // 穂先と腹それぞれ、水(0〜100%、その室が満タン = 1)と、顔料(色ごとの量を色つきで
-            // 左から積み上げる。上限 PIGMENT_MAX 回分)
+            // 水はその室が満タン = 1。顔料は色ごとの量を左から積み上げ、上限 PIGMENT_MAX 回分
             for (name, chamber) in [("穂先", tip), ("腹", load.belly())] {
                 let water = chamber.water.clamp(0.0, 1.0);
                 gauge_row(
@@ -780,7 +728,6 @@ impl PaintApp {
                 );
             }
 
-            // 次に置く色(穂先)の内訳(5% 以上の色だけ)
             let tip_total = tip.pigment_total();
             if tip_total > 0.0 {
                 let parts = self
@@ -798,7 +745,7 @@ impl PaintApp {
     }
 }
 
-/// ラベル + 横ゲージ + 数値の1行。draw は枠内(トラック上)に中身を描く
+/// draw は枠内(トラック上)に中身を描く
 fn gauge_row(
     ui: &mut egui::Ui,
     label: &str,

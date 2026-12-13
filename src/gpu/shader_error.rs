@@ -1,15 +1,7 @@
-//! WGSL コンパイルエラーの行番号補正の純関数群。
-//!
-//! common.wgsl を連結してコンパイルしている都合で、エラーの行番号はプレフィックス
-//! (common + "\n")の行数分だけ後ろにずれる。エラー文字列中の行番号から `prefix_lines`
-//! を引いて「シェーダーファイル内の行番号」に直す(ホットリロードの反復速度に直結する)。
+//! WGSL コンパイルエラーの行番号を、連結したプレフィックス(prelude + common.wgsl)の分だけ戻す。
 
-/// naga/codespan の2形式を対象に、連結でずれた行番号を補正する:
-/// - 位置指定 `wgsl:LINE:COL`
-/// - コードフレームの行番号ガター `␠␠LINE␠│ …`(box-drawing `│` または ASCII `|`)
-///
-/// プレフィックス内(LINE ≤ prefix_lines = common.wgsl 側)のエラーはそのままにする。
-/// 想定フォーマットに合わない行は変更しない(フォーマット変更に対する fail-safe)。
+/// naga/codespan の2形式(`wgsl:LINE:COL` とコードフレームのガター `␠LINE␠│`)を補正する。
+/// LINE ≤ prefix_lines(common.wgsl 側)はそのまま。想定外の形式の行は変更しない(fail-safe)。
 pub(super) fn remap_shader_error_lines(msg: &str, prefix_lines: usize) -> String {
     let shift = |n: usize| {
         if n > prefix_lines {
@@ -24,9 +16,7 @@ pub(super) fn remap_shader_error_lines(msg: &str, prefix_lines: usize) -> String
         .join("\n")
 }
 
-/// エラー1行分の行番号補正(remap_shader_error_lines のヘルパー)。
 fn remap_error_line(line: &str, shift: &impl Fn(usize) -> usize) -> String {
-    // 1) "wgsl:LINE:COL" の LINE
     if let Some(idx) = line.find("wgsl:") {
         let rest = &line[idx + "wgsl:".len()..];
         let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -34,7 +24,7 @@ fn remap_error_line(line: &str, shift: &impl Fn(usize) -> usize) -> String {
             return format!("{}wgsl:{}{}", &line[..idx], shift(n), &rest[digits.len()..]);
         }
     }
-    // 2) 行番号ガター "␠…␠LINE␠…│…" の LINE(数字の直後に空白を挟んで │ / | が来る行だけ)
+    // 数字の直後に空白を挟んで │ / | が来る行だけ
     let indent: usize = line.len() - line.trim_start().len();
     let body = &line[indent..];
     let digits: String = body.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -53,7 +43,6 @@ fn remap_error_line(line: &str, shift: &impl Fn(usize) -> usize) -> String {
 mod tests {
     use super::*;
 
-    /// common.wgsl 連結でずれた行番号が、位置指定・ガターの両方で補正されること
     #[test]
     fn remaps_concatenated_error_lines() {
         let prefix = 30; // common.wgsl が 30 行を占めると仮定
@@ -69,7 +58,6 @@ mod tests {
         assert!(out.contains("^^^ oops"));
     }
 
-    /// プレフィックス内(common.wgsl 側)のエラー行番号は据え置く
     #[test]
     fn keeps_common_region_lines() {
         let prefix = 30;
@@ -77,7 +65,6 @@ mod tests {
         assert_eq!(remap_shader_error_lines(msg, prefix), "  ┌─ wgsl:10:3");
     }
 
-    /// 行番号を含まない普通のメッセージは素通し(fail-safe)
     #[test]
     fn passes_through_plain_text() {
         let msg = "Shader validation error: something went wrong";

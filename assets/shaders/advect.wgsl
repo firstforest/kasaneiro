@@ -1,11 +1,6 @@
-// advect.wgsl — 移流パス(M1a: 水と速度 / M1b: 浮遊顔料)。
-// セミラグランジアン法(速度に沿って dt だけ遡った位置の値をバイリニア補間で持ってくる、
-// Stam の安定流体法)に MacCormack の誤差補正を advect_sharp の割合で掛ける。
-// バイリニア補間は毎ステップ少しずつぼかすので、補正なしでは流れが作った筋が数十ステップで溶ける。
-// 浮遊顔料は水と同じ速度場・同じバックトレースで運ぶ。
-// 沈着顔料は紙に固定なので移流しない(書くのは水と浮遊顔料。沈着顔料は dst に書かず、反転もしない)。
-// 【差し替えポイント】移流スキームを変える(風上差分など)場合はこのファイルだけ書き換える。
-// 先頭に common.wgsl が連結される。
+// advect.wgsl — 水・速度・浮遊顔料の移流。セミラグランジアン法に MacCormack の誤差補正を advect_sharp の割合で掛ける
+// (バイリニア補間は毎ステップぼかすので、補正なしでは流れの筋が数十ステップで溶ける)。
+// 浮遊顔料は水と同じバックトレースで運ぶ。沈着顔料は移流しない(書くのは水と浮遊顔料)
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
@@ -13,13 +8,11 @@
 @group(0) @binding(3) var dst_susp: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(6) var<uniform> params: SimParams;
 @group(0) @binding(7) var<storage, read> splat_buf: SplatBuffer;
-// アクティブタイル(M6): タイルの状態(TILE_COLD / TILE_COPY / TILE_ACTIVE。tiledilate.wgsl 参照)
 @group(0) @binding(11) var<storage, read> tile_active: array<u32>;
 
-// 濡れたタップだけのバイリニア補間(水と浮遊顔料を同じタップ・同じ重みで)と、そのタップの最小・最大
-// (MacCormack のリミッタ用)。乾いたセルは水も浮遊顔料も 0 なので、混ぜると取り込んだ分だけ水と色が
-// 消える(質量が保存されない)。乾いた紙に囲まれた所(塗り跡の切れ込みの先端など)では毎ステップ消え続けて
-// 色が抜け、光る点になるので、乾いたタップは重みから外して濡れたタップで割り直す。
+// 濡れたタップだけのバイリニア補間と、そのタップの最小・最大(MacCormack のリミッタ用)。
+// 乾いたセルは水も浮遊顔料も 0 なので、混ぜると取り込んだ分だけ水と色が消える(質量が保存されない)。
+// 乾いた紙に囲まれた所では毎ステップ消え続けて光る点になるので、乾いたタップは重みから外して割り直す。
 // 濡れたタップが無ければ ok = false
 struct Bilinear {
     water: vec4f,
@@ -79,8 +72,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    // アクティブタイル: 計算しないタイルは、2枚が食い違いうる(COPY)ときだけこのパスが書くテクスチャを
-    // 素通しでコピーして揃え、一致している(COLD)ときは何も書かずに return
+    // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
     let tile = tile_active[tile_index_of(gid.xy)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
@@ -93,19 +85,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let ip = vec2i(gid.xy);
     let cell = textureLoad(src_water, ip, 0);
 
-    // 乾いたセルは素通し(wet-area mask)。濡れたセルのバックトレースは乾いたタップを使わない(bilinear_wet)
     if (!is_wet(cell)) {
         textureStore(dst_water, ip, cell);
         textureStore(dst_susp, ip, textureLoad(src_susp, ip, 0));
         return;
     }
 
-    // 自セルの速度で遡って(backtrace)水量・速度・浮遊顔料を取り直す(φ̂)
     let pos = vec2f(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
     let back = pos - params.dt * cell.gb;
     var b = bilinear_wet(back);
     if (!b.ok) {
-        // 遡った先が乾いた所だけ: 自セルの値のまま
         let own_s = textureLoad(src_susp, ip, 0);
         b = Bilinear(cell, own_s, cell, cell, own_s, own_s, true);
     }
@@ -134,7 +123,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         susp = mix(b.susp, cs, k);
     }
 
-    // 水量・顔料は非負クランプ。a(濡れマスク)は移流させず自セルの値を保持(場に固定のため)
+    // 濡れマスクは場に固定なので移流させない
     textureStore(dst_water, ip, vec4f(max(s.r, 0.0), s.gb, cell.a));
     textureStore(dst_susp, ip, max(susp, vec4f(0.0)));
 }

@@ -1,8 +1,7 @@
-//! 混色皿: 右パネルの小さな湿レイヤー([`crate::gpu::MixCanvas`])。本体と同じ筆・同じツールで塗って
-//! 色を混ぜておき、スポイトか乾きかけの筆でなでて拾う。筆の中身のバッファは本体と共有しているので、
-//! 皿で塗れば筆が減り、皿の色水を吸えば筆にその色が入る。
+//! 混色皿: 右パネルの小さな湿レイヤー([`crate::gpu::MixCanvas`])。筆の中身のバッファは本体と
+//! 共有しているので、皿で塗れば筆が減り、皿の色水を吸えば筆にその色が入る。
 //!
-//! 本体のキャンバスと違い、ストロークは記録(H5・解析用キャプチャ)にも Undo にも載せない。
+//! 本体のキャンバスと違い、ストロークは記録(ストローク記録・解析用キャプチャ)にも Undo にも載せない。
 //! 皿は拡大・回転せず、1 テクセル = 皿の幅 / [`MIX_CANVAS_SIZE`] の画面 px で写す。
 
 use crate::app::{PaintApp, Surface, mixpad_texel};
@@ -15,7 +14,6 @@ use paint_core::sim::Splat;
 use paint_core::tool::{Tool, WetTool};
 
 impl PaintApp {
-    /// 混色皿の見出し・洗うボタンと皿本体
     /// 折りたたむと皿は描かれず、皿の時間(乾き・にじみ)も止まる
     pub(in crate::app) fn mixpad_panel(&mut self, ui: &mut egui::Ui) {
         let shown = egui::CollapsingHeader::new("混色皿")
@@ -42,7 +40,7 @@ impl PaintApp {
         }
         let side = ui.available_width().clamp(64.0, MIX_CANVAS_SIZE as f32);
         let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::drag());
-        // 支援技術向けの名前(e2e テストもこの名前で皿の位置を引く)
+        // e2e テストもこの名前で皿の位置を引く
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "混色皿の紙"));
 
@@ -56,7 +54,6 @@ impl PaintApp {
 
         let mut splats: Vec<Splat> = Vec::new();
         if let Some(target) = self.palette_ui.eyedropper {
-            // スポイト待機中はクリックで拾うだけ
             self.end_mixpad_stroke();
             if ui.input(|i| i.pointer.primary_pressed())
                 && let Some(pos) = hover
@@ -66,7 +63,7 @@ impl PaintApp {
             }
         } else if self.tool.wet().is_some() && !self.painting {
             self.mixpad_pointer_events(&events, rect, &mut splats);
-            // 置いたまま動かないフレームも筆と紙の受け渡しを続ける(本体の hold_still と同じ)
+            // 本体の hold_still と同じ
             if self.mixpad.painting
                 && self.tool == Tool::Wet(WetTool::Paint)
                 && splats.is_empty()
@@ -101,7 +98,6 @@ impl PaintApp {
             egui::StrokeKind::Outside,
         );
 
-        // 筆の太さのリング(本体のキャンバスと同じ見た目)
         if let Some(pos) = hover
             && self.palette_ui.eyedropper.is_none()
             && self.tool.wet().is_some()
@@ -114,7 +110,6 @@ impl PaintApp {
         }
     }
 
-    /// 混色皿のポインタイベントをストロークと splat 列へ反映する
     fn mixpad_pointer_events(
         &mut self,
         events: &[PointerEvent],

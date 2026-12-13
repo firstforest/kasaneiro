@@ -1,16 +1,9 @@
-// linexform.wgsl — 線画(鉛筆/ペン/ハイライト)の範囲の変形(拡大縮小・移動・回転)の compute パス。
-// 元の絵(base_tex = 変形を始めたときの線画の複製)から対象の線画テクスチャを作り直す:
-//   1. 矩形 src の中を切り取る(0 にする)
-//   2. 矩形 dst をその中心まわりに回した中へ、src の中身を引き伸ばして重ねる
-//      (元からそこにあった線とは max で合わせる)
-// base_tex を読んで line_tex へ書くだけなので、同じ元の絵に何度掛けても結果は dst だけで決まる
-// (ドラッグ中は毎フレーム掛け直してプレビューにする)。
-//
-// bind group は linesplat.wgsl と同じもの(Raster レイアウト)を使う。binding 2 は splat バッファの
-// 先頭を LineXform として読み、binding 4(pen_base)が元の絵。binding 1(params)は連結される
-// common.wgsl の関数が参照するので宣言だけ置く。binding 3 は使わない。
-// 矩形はレンダ格子の画素の座標(Rust の LineTransform::pixel_rects が丸める)。
-// dispatch は src と、回した dst を覆う範囲だけ(LineXform.origin がその左上の画素)。
+// linexform.wgsl — 線画の範囲の変形(拡大縮小・移動・回転)。
+// 元の絵 base_tex から、矩形 src の中を切り取り、矩形 dst をその中心まわりに回した中へ src の中身を
+// 引き伸ばして重ねる(元からある線とは max)。base_tex だけを読むので、何度掛けても結果は dst だけで決まる。
+// bind group は linesplat.wgsl と同じ Raster レイアウト。binding 2 は splat バッファの先頭を LineXform として読み、
+// binding 4(pen_base)が元の絵。binding 3 は使わない。
+// 矩形はレンダ格子の画素の座標。dispatch は src と回した dst を覆う範囲だけ(origin がその左上)
 
 struct LineXform {
     // [min_x, min_y, max_x, max_y]
@@ -33,7 +26,7 @@ fn in_rect(p: vec2f, r: vec4f) -> bool {
     return p.x >= r.x && p.y >= r.y && p.x < r.z && p.y < r.w;
 }
 
-// 元の絵の画素。src の外(選んでいない線)は拾わない
+// src の外(選んでいない線)は拾わない
 fn src_texel(ip: vec2i) -> f32 {
     if (!in_rect(vec2f(ip) + 0.5, xf.src)) {
         return 0.0;
@@ -42,7 +35,6 @@ fn src_texel(ip: vec2i) -> f32 {
     return textureLoad(base_tex, clamp(ip, vec2i(0), last), 0).r;
 }
 
-// 画素の座標 p での元の絵(バイリニア)
 fn src_bilinear(p: vec2f) -> f32 {
     let q = p - 0.5;
     let i = vec2i(floor(q));
@@ -71,8 +63,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let d = c - dst_center;
     let local = dst_center + vec2f(d.x * xf.rot.x + d.y * xf.rot.y, d.y * xf.rot.x - d.x * xf.rot.y);
     if (in_rect(local, xf.dst)) {
-        // dst の1画素が覆う src の範囲を、その大きさに応じた数のサンプルで平均する
-        // (縮小で細い線が画素の間に落ちて途切れないように)
+        // dst の1画素が覆う src の範囲を複数サンプルで平均する(縮小で細い線が途切れないように)
         let step = (xf.src.zw - xf.src.xy) / (xf.dst.zw - xf.dst.xy);
         let center = xf.src.xy + (local - xf.dst.xy) * step;
         let taps = clamp(vec2i(ceil(step)), vec2i(1), vec2i(MAX_TAPS));
