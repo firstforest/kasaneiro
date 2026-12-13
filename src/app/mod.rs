@@ -3,8 +3,8 @@
 //!
 //! 各パネルの描画は [`ui`] 配下のサブモジュールに `impl PaintApp` として分割してある:
 //! - [`ui::tools`] 相当 — 乾燥ボタン・元に戻す・水ブラシ・右パネルの色まわり(`dry_controls` / `undo_controls` / `brush_panel` / `wet_palette_panel`)
-//! - レイヤー(`layer_stack_panel`)・調整(`tuning_panel`)
-//! - プリセット/記録再生/シェーダー状態(`preset_panel` / `replay_panel` / `shader_status`)
+//! - レイヤー(`layer_stack_panel`)・調整(`tuning_dev_panel`)
+//! - ファイルメニュー(`menu_bar` / `file_modals`)・記録再生/シェーダー状態(`replay_panel` / `shader_status`)
 //! - キャンバスとエラーオーバーレイ(`canvas_ui` / `error_overlay`)
 
 mod linehist;
@@ -117,7 +117,7 @@ enum ActiveLayer {
 }
 
 /// 上部「ファイル」メニューから開くモーダルの種別。None=どれも開いていない(file_menu.rs)。
-/// 破壊操作(新規キャンバス・全部消す)はモーダル内の明示ボタンで確認する(旧2度押し機構を置換)。
+/// 破壊操作(新規キャンバス・全部消す)はモーダル内の明示ボタンで確認する。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum FileModal {
     /// 作品の保存+開く(統合モーダル)

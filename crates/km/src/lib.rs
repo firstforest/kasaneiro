@@ -175,4 +175,14 @@ mod tests {
         // 黒地では層の固有反射率(R_b)にほぼ一致
         assert!((on_black - 0.2).abs() < 0.02);
     }
+
+    /// 反射率だけの簡約 composite_over は、一般式 composite の R と一致する
+    #[test]
+    fn composite_over_matches_general_r() {
+        for &(r1, t1, r2) in &[(0.2, 0.7, 0.9), (0.5, 0.3, 0.1), (0.05, 0.95, 0.6)] {
+            let (r, _) = composite(r1, t1, r2, 0.0);
+            let r_over = composite_over(r1, t1 * t1, r2);
+            assert!((r - r_over).abs() < 1e-6, "{r} != {r_over}");
+        }
+    }
 }

@@ -12,7 +12,7 @@
 //!   「色をつくる」ボタンと色スウォッチの右クリックで開くモーダル `color_edit_modal`)
 //! - [`layers`] — 左パネル上部のレイヤースタック(選択=ツール系統の切替・可視性・並べ替え・合成方式。
 //!   `layer_stack_panel`)
-//! - [`tuning`] — 乾燥・筆圧・味付けスライダー・診断・シミュ制御(`tuning_panel`)
+//! - [`tuning`] — 乾燥・筆圧・味付けスライダー・診断・シミュ制御(`tuning_dev_panel`)
 //! - [`panels`] — 記録再生 / シェーダー状態 / 操作結果表示(`replay_panel` / `shader_status` / `status_bar`)
 //! - [`file_menu`] — 上部「ファイル」メニューバー+モーダル(作品保存/開く・設定プリセット・新規キャンバス・全部消す。`menu_bar` / `file_modals`)
 //! - [`canvas`] — キャンバス描画とエラーオーバーレイ(`canvas_ui` / `error_overlay`)

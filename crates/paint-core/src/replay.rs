@@ -25,7 +25,7 @@ pub struct TimedPoint {
 }
 
 /// 1 ストローク = ドラッグ開始〜終了。channel はそのとき選ばれていた顔料スロット、
-/// tool はツール(0=描画/1=リフト/2=消去。M3)、load は筆を下ろした時点の筆の中身。
+/// tool はツール(0=描画/1=リフト/2=消去/3=吸い取り)、load は筆を下ろした時点の筆の中身。
 /// load の無い記録は channel の色を標準の1回分含んだ筆で再生する
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecordedStroke {

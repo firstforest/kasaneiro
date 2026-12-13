@@ -138,10 +138,10 @@ const WRITES_ALL: WetWrites = WRITES_WATER | WRITES_SUSP | WRITES_DEP;
 const PARITIES: usize = 1 << TEX_KINDS;
 
 /// compute パイプラインの定義表。**シェーダー追加 = ここに1行**。
-/// キーは WGSL ファイル名で、`Pipelines::compute()` の名前引きと prepare() の
+/// キーは WGSL ファイル名で、`Pipelines::compute()` の名前引きと encode_frame() の
 /// パス実行順(ハードコード)が同じ名前を参照する。ここが持つのは「どのファイルを
 /// どのレイアウトでビルドするか」と「湿レイヤーのどのテクスチャを書くか」で、実行順は
-/// 心臓部なので prepare() 側に残す。書くテクスチャはシェーダーの `textureStore` と揃える
+/// 心臓部なので encode_frame() 側に置く。書くテクスチャはシェーダーの `textureStore` と揃える
 /// (ずれると古い面が最新扱いになる。`wet_writes_match_shaders` が検査する)。
 /// アクティブタイルの COPY が1フレームで3枚とも揃うのは、シミュが進むフレームに必ず
 /// 3枚とも書くパス(splat か transfer)が入るため
@@ -361,7 +361,7 @@ pub struct GpuCanvas {
     raster_bind_groups: [wgpu::BindGroup; 3],
     raster_layout: wgpu::PipelineLayout,
     /// アクティブタイル(M6): タイル走査/膨張の bind group。実体のバッファ
-    /// (raw_active / active、array<u32, NUM_TILES>)は bind group が保持する。
+    /// (raw_active / active、TILES_X×TILES_Y 要素の array<u32>)は bind group が保持する。
     /// tilescan の bind group は水・浮遊顔料の最新の面を読むので `current` で引く
     tilescan_bind_groups: [wgpu::BindGroup; PARITIES],
     /// tiledilate の bind group(raw→active。バッファ固定なので1つ)

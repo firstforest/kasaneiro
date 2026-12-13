@@ -1,5 +1,4 @@
 //! 上部「ファイル」メニューバーと、そこから開くモーダル群(作品・設定プリセット・新規キャンバス・全部消す)。
-//! 旧 save_panel / preset_panel(左パネル内インライン)を、画面上部メニュー + モーダル(egui::Modal)へ再構成した。
 //! 破壊操作(新規キャンバス・全部消す・同名作品への上書き保存・描いた絵を破棄する作品読込)はモーダル内の明示ボタンで確認する。
 
 use crate::app::{FileModal, PaintApp};
@@ -26,7 +25,7 @@ impl PaintApp {
                     self.file_modal = Some(FileModal::Work);
                 }
                 // パレット(4色一式)・色ライブラリ(1色)はメイン機能なので左パネルに常時表示
-                // (palette.rs。旧モーダルは廃止)。メニューにはファイル操作だけを残す。
+                // (palette.rs)。メニューにはファイル操作だけを置く。
                 // 設定プリセット(SimParams)も名前付き保存/読込。開く前に一覧を最新化
                 if ui.button("設定プリセット…").clicked() {
                     self.preset_ui.store.list = preset::list();
@@ -68,7 +67,7 @@ impl PaintApp {
     }
 
     /// 作品モーダル(統合): 上段=名前付き保存、下段=保存済み一覧から読込。
-    /// 旧 work_panel の中身をほぼそのまま移設(save_work/load_work は &mut self なので直書き)
+    /// (save_work/load_work は &mut self なので直書き)
     fn work_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_work")).show(ctx, |ui| {
             ui.heading("作品");
@@ -219,7 +218,7 @@ impl PaintApp {
     }
 
     /// 設定プリセット モーダル(統合): 上段=名前付き保存、下段=保存済み一覧から読込。
-    /// 旧 preset_panel の中身を移設(preset::save は params 値だけ要るので save_controls の closure に載る)
+    /// (preset::save は params 値だけ要るので save_controls の closure に載る)
     fn preset_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_preset")).show(ctx, |ui| {
             ui.heading("設定プリセット");
@@ -398,7 +397,6 @@ impl PaintApp {
     }
 
     /// 全部消す モーダル(破壊・確認): 赤い[はい、全部消す]/[キャンセル]。
-    /// 旧 save_panel の confirm_button(ClearCanvas)を明示ボタンへ移植した
     fn clear_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_clear")).show(ctx, |ui| {
             ui.heading("全部消す");

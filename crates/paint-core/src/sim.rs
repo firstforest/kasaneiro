@@ -9,7 +9,7 @@
 //! 乾いた紙との境界は壁として扱う(にじみがストローク領域の外へ広がらない)。
 //! これに加えて紙ハイトテクスチャ(M1d、r32float 1枚。ping-pong しない静的な紙の凹凸。
 //! 生成は paper.rs)があり、速度勾配・にじみ拡張・吸着の3箇所を変調する。
-//! パス順序の正典は src/gpu/callback.rs の prepare():
+//! パス順序の正典は src/gpu/callback.rs の encode_frame():
 //!   tilescan → tiledilate(アクティブタイル)→ splat(水+初速+顔料の注入)
 //!   → [速度更新 → 発散緩和 × relax_iters → FlowOutward(edge_eta > 0 のとき)
 //!   → 移流(水+浮遊顔料)→ 顔料+水の拡散 × diffuse_iters → 吸着/脱着+蒸発(transfer)] × sim_steps
@@ -515,10 +515,6 @@ impl SimParams {
         self.radius_at_base(self.brush_radius, pressure)
     }
 
-    /// 塗る筆が乾いた紙に1 splat 置いたとき、穂先の中身が減る割合の上限(splat.wgsl の受け渡しと同じ式)。
-    /// 乾いた紙(s_p = 0)では出る水が穂先の濡れ具合に比例するので、濡れ具合に依らない割合になる。
-    /// 実際は先に置いた splat で紙が濡れている分と、腹からの補充の分だけ少ない。
-    /// BrushFrame::drag がフレーム内の残りの予測に使う
     /// 半径 BRUSH_REF_RADIUS で測った室の大きさ(brush_tip / brush_hold)を、今のブラシ半径の筆が
     /// 満タンで乾いた紙を塗って半分になる長さ(テクセル)に直す(brush.wgsl の capacity と同じ式)
     pub fn brush_length(&self, half_length: f32) -> f32 {
@@ -526,6 +522,10 @@ impl SimParams {
         half_length * (base / BRUSH_REF_RADIUS).powf(self.brush_size_hold.max(0.0))
     }
 
+    /// 塗る筆が乾いた紙に1 splat 置いたとき、穂先の中身が減る割合の上限(splat.wgsl の受け渡しと同じ式)。
+    /// 乾いた紙(s_p = 0)では出る水が穂先の濡れ具合に比例するので、濡れ具合に依らない割合になる。
+    /// 実際は先に置いた splat で紙が濡れている分と、腹からの補充の分だけ少ない。
+    /// BrushFrame::drag がフレーム内の残りの予測に使う
     pub fn brush_release_max(&self, pressure: f32) -> f32 {
         if self.brush_hold <= 0.0 || self.brush_tip <= 0.0 {
             return 0.0;

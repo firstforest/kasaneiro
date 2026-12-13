@@ -62,7 +62,6 @@ pub fn shader_prelude(spec: &CanvasSpec) -> String {
          const LIVE_PALETTE: u32 = {LIVE_PALETTE}u;\n\
          const LATENT_TOTAL: u32 = {LATENT_TOTAL}u;\n\
          const PIGMENT_MAX: f32 = {pigment_max:?};\n\
-         const FOOTPRINT_RATIO: f32 = {footprint:?};\n\
          const CROSS_RATIO: f32 = {cross:?};\n\
          const BRUSH_REF_RADIUS: f32 = {brush_ref:?};\n\
          const SAT_RATIO: f32 = {sat:?};\n\
@@ -72,7 +71,6 @@ pub fn shader_prelude(spec: &CanvasSpec) -> String {
         global = pigment::GLOBAL_LATENTS,
         pigment = pigment::PIGMENT_LATENTS,
         pigment_max = paint_core::load::PIGMENT_MAX,
-        footprint = paint_core::sim::FOOTPRINT_RATIO,
         cross = paint_core::sim::CROSS_RATIO,
         brush_ref = paint_core::sim::BRUSH_REF_RADIUS,
         sat = paint_core::sim::SAT_RATIO,

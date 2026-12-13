@@ -64,7 +64,7 @@ struct SimParams {
     tool: u32,           // 0=描画 / 1=リフト(削り) / 2=消去 / 3=吸い取り
     lift_strength: f32,  // M3: リフトの基準強度
     compose_mode: u32,   // M3: 0=multiply / 1=KM(R/T 光学合成)
-    line_mode: u32,        // M4.5a: ラスタ線画 0=鉛筆 / 1=ペン / 2=ハイライト(予約)
+    line_mode: u32,        // M4.5a: ラスタ線画 0=鉛筆 / 1=ペン / 2=ハイライト
     line_eraser: u32,      // M4.5a: ラスタ消しゴム 0=描画 / 1=減算
     pencil_radius: f32,    // M4.5a: 鉛筆の半径(brush_radius と独立)
     pencil_strength: f32,  // M4.5a: 鉛筆のインク濃度基準(筆圧で変調)

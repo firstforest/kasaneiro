@@ -68,12 +68,6 @@ impl WetTool {
         }
     }
 
-    /// GPU 値 → enum。記録(replay)は on-disk では互換のため u32 のままなので、
-    /// 読み戻し時にここで変換する(不正値は None)。
-    pub fn from_gpu_id(id: u32) -> Option<WetTool> {
-        WetTool::ALL.into_iter().find(|t| t.gpu_id() == id)
-    }
-
     /// 選択中ツールの常時1行表示(F16)用の短い説明。左パネル幅で折り返さないよう
     /// 全角 25〜30 字以内に収める。詳しい説明はツールボタンのホバー([`ToolInfo::hint`])に温存
     pub fn short_hint(self) -> &'static str {
@@ -83,14 +77,6 @@ impl WetTool {
             WetTool::Erase => "水・顔料を消して紙の白まで戻す完全消去",
             WetTool::Absorb => "乾いた筆で浮いた色水を吸い取る",
         }
-    }
-}
-
-/// GPU 値(u32)からの変換。replay の `RecordedStroke.tool` など on-disk 互換のため u32 を残す箇所で使う。
-impl TryFrom<u32> for WetTool {
-    type Error = u32;
-    fn try_from(id: u32) -> Result<Self, Self::Error> {
-        WetTool::from_gpu_id(id).ok_or(id)
     }
 }
 
@@ -174,17 +160,6 @@ impl ToolInfo for RasterTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// gpu_id ⇄ WetTool の往復(replay の on-disk u32 互換の土台)
-    #[test]
-    fn gpu_id_roundtrip() {
-        for t in WetTool::ALL {
-            assert_eq!(WetTool::from_gpu_id(t.gpu_id()), Some(t));
-            assert_eq!(WetTool::try_from(t.gpu_id()), Ok(t));
-        }
-        assert_eq!(WetTool::from_gpu_id(99), None);
-        assert_eq!(WetTool::try_from(99u32), Err(99));
-    }
 
     /// ラスタツールは流体経路に流れない(wet() が None)= 型が経路を保証する
     #[test]
