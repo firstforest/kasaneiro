@@ -19,29 +19,16 @@ pub(crate) const EXT: &str = "kasane";
 pub struct StoredLayer {
     pub slot: u32,
     pub visible: bool,
-    /// 濃度倍率。省略時 1(倍率を持たない作品は乾かしたときのままで読む)
-    #[serde(default = "unit_density")]
+    /// 濃度倍率
     pub density: f32,
-}
-
-fn unit_density() -> f32 {
-    1.0
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 struct WorkMeta {
-    /// 欄がない作品は canvas_size から読む
-    #[serde(default)]
     width: u32,
-    #[serde(default)]
     height: u32,
-    #[serde(default)]
     render_width: u32,
-    #[serde(default)]
     render_height: u32,
-    /// width がない作品の欄。正方形・比 1 として読む
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    canvas_size: Option<u32>,
     /// 生ブロブの個数を決める
     layer_count: u32,
     params: SimParams,
@@ -51,21 +38,17 @@ struct WorkMeta {
     /// index = slot。decode が layer_count との個数一致を検査する
     layer_palettes: Vec<Palette>,
     /// true のときだけ latent の後ろに下地のブロブが続く
-    #[serde(default)]
     has_base: bool,
 }
 
 impl WorkMeta {
     /// 検査前の値
     fn spec(&self) -> CanvasSpec {
-        match self.canvas_size {
-            Some(size) if self.width == 0 => CanvasSpec::square(size),
-            _ => CanvasSpec {
-                width: self.width,
-                height: self.height,
-                render_width: self.render_width,
-                render_height: self.render_height,
-            },
+        CanvasSpec {
+            width: self.width,
+            height: self.height,
+            render_width: self.render_width,
+            render_height: self.render_height,
         }
     }
 }
@@ -112,7 +95,6 @@ pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
         height: work.canvas.height,
         render_width: work.canvas.render_width,
         render_height: work.canvas.render_height,
-        canvas_size: None,
         layer_count: work.textures.dried.len() as u32,
         params: work.params,
         palette: work.palette.clone(),
@@ -365,7 +347,6 @@ mod tests {
             height: 512,
             render_width: 512,
             render_height: 512,
-            canvas_size: None,
             layer_count: 2,
             params: SimParams::default(),
             palette: Palette::default_palette(),
@@ -424,7 +405,6 @@ mod tests {
             height: 512,
             render_width: 512,
             render_height: 512,
-            canvas_size: None,
             layer_count,
             params: SimParams::default(),
             palette: Palette::default_palette(),
@@ -446,44 +426,6 @@ mod tests {
         );
         expect_err(&meta_only(&layered(2, &[0])), "レイヤー構成の個数");
         expect_err(&meta_only(&layered(2, &[0, 2])), "スロット番号");
-    }
-
-    #[test]
-    fn reads_meta_without_base_field() {
-        let texels = 512 * 512;
-        let work = WorkFile {
-            canvas: CanvasSpec::square(512),
-            params: SimParams::default(),
-            palette: Palette::default_palette(),
-            layers: Vec::new(),
-            layer_palettes: Vec::new(),
-            textures: WorkTextures {
-                wet: [
-                    vec![0.0; texels * 4],
-                    vec![0.0; texels * 4],
-                    vec![0.0; texels * 4],
-                ],
-                dried: Vec::new(),
-                lines: [vec![0.0; texels], vec![0.0; texels], vec![0.0; texels]],
-                latents: vec![0.0; crate::gpu::LATENT_TOTAL * 4],
-                base: None,
-            },
-        };
-        let bytes = encode(&work).unwrap();
-        let meta_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
-        let mut meta: serde_json::Value = serde_json::from_slice(&bytes[8..8 + meta_len]).unwrap();
-        meta.as_object_mut()
-            .unwrap()
-            .remove("has_base")
-            .expect("has_base 欄がある");
-        let meta = serde_json::to_vec(&meta).unwrap();
-        let mut old = Vec::new();
-        old.extend_from_slice(MAGIC);
-        old.extend_from_slice(&(meta.len() as u32).to_le_bytes());
-        old.extend_from_slice(&meta);
-        old.extend_from_slice(&bytes[8 + meta_len..]);
-        let back = decode(&old).unwrap();
-        assert!(back.textures.base.is_none());
     }
 
     #[test]
@@ -526,7 +468,6 @@ mod tests {
             height,
             render_width,
             render_height,
-            canvas_size: None,
             layer_count: 0,
             params: SimParams::default(),
             palette: Palette::default_palette(),
@@ -538,49 +479,5 @@ mod tests {
         expect_err(&meta_only(&with(520, 512, 520, 512)), "倍数");
         expect_err(&meta_only(&with(256, 384, 384, 512)), "縦横比");
         expect_err(&meta_only(&with(0, 0, 0, 0)), "0 です");
-        let old_bad = WorkMeta {
-            canvas_size: Some(123_456),
-            ..with(0, 0, 0, 0)
-        };
-        expect_err(&meta_only(&old_bad), "上限");
-    }
-
-    #[test]
-    fn reads_square_canvas_size_meta() {
-        let texels = 512 * 512;
-        let work = WorkFile {
-            canvas: CanvasSpec::square(512),
-            params: SimParams::default(),
-            palette: Palette::default_palette(),
-            layers: Vec::new(),
-            layer_palettes: Vec::new(),
-            textures: WorkTextures {
-                wet: [
-                    vec![0.0; texels * 4],
-                    vec![0.0; texels * 4],
-                    vec![0.0; texels * 4],
-                ],
-                dried: Vec::new(),
-                lines: [vec![0.0; texels], vec![0.0; texels], vec![0.0; texels]],
-                latents: vec![0.0; crate::gpu::LATENT_TOTAL * 4],
-                base: None,
-            },
-        };
-        let bytes = encode(&work).unwrap();
-        let meta_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
-        let mut meta: serde_json::Value = serde_json::from_slice(&bytes[8..8 + meta_len]).unwrap();
-        let obj = meta.as_object_mut().unwrap();
-        for key in ["width", "height", "render_width", "render_height"] {
-            obj.remove(key).expect("寸法の欄がある");
-        }
-        obj.insert("canvas_size".to_owned(), 512.into());
-        let meta = serde_json::to_vec(&meta).unwrap();
-        let mut old = Vec::new();
-        old.extend_from_slice(MAGIC);
-        old.extend_from_slice(&(meta.len() as u32).to_le_bytes());
-        old.extend_from_slice(&meta);
-        old.extend_from_slice(&bytes[8 + meta_len..]);
-        let back = decode(&old).unwrap();
-        assert_eq!(back.canvas, CanvasSpec::square(512));
     }
 }

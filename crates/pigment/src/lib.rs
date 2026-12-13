@@ -31,13 +31,7 @@ pub struct Pigment {
     pub granulation: f32,
     /// 粒の細かさ μ: 顔料拡散の倍率(>1 で遠くまで運ばれ、<1 でその場に残る)。μ の差が分離色を生む。
     /// diffuse.wgsl が per-channel で流束に掛け、安定上限 0.2 はチャンネルごとにクランプ。
-    /// mobility のない JSON は default 1.0 で読む
-    #[serde(default = "default_mobility")]
     pub mobility: f32,
-}
-
-fn default_mobility() -> f32 {
-    1.0
 }
 
 impl Pigment {
@@ -196,14 +190,6 @@ mod tests {
             pal.pigments[1].mobility > pal.pigments[3].mobility,
             "フタロブルーはバーントシェンナより粒が細かい(拡散が速い)はず"
         );
-    }
-
-    #[test]
-    fn pigment_json_without_mobility_defaults_to_one() {
-        let json =
-            r#"{"name":"旧顔料","rgb":[1,2,3],"density":1.0,"staining":0.5,"granulation":0.1}"#;
-        let p: Pigment = serde_json::from_str(json).expect("旧形式の顔料 JSON が読めません");
-        assert_eq!(p.mobility, 1.0);
     }
 
     #[test]

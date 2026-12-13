@@ -45,19 +45,19 @@
 
 | 対象 | 場所 | 形式 |
 |---|---|---|
-| 作品 | `works/*.kasane`(git 管理外) | 独自バイナリ: `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)+ 生ブロブ(f32 の湿3 → 乾燥 → 線画3(レンダ格子の寸法)→ 顔料 latent、下地があれば続けて f16 の下地2スライス(レンダ格子の寸法))。`has_base` は省略時 false なので下地のない作品は同じ並びのまま。読込時に寸法(`CanvasSpec::validate`。選択肢とは照合しない)・層数・構成・ブロブの長さ・末尾の余分なバイトを検査し、寸法が違えばその寸法でキャンバスを作り直す。寸法を1辺の `canvas_size` だけで持つ作品は正方形として読む([src/work.rs](../src/work.rs)) |
+| 作品 | `works/*.kasane`(git 管理外) | 独自バイナリ: `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)+ 生ブロブ(f32 の湿3 → 乾燥 → 線画3(レンダ格子の寸法)→ 顔料 latent、下地があれば続けて f16 の下地2スライス(レンダ格子の寸法))。読込時に寸法(`CanvasSpec::validate`。選択肢とは照合しない)・層数・構成・ブロブの長さ・末尾の余分なバイトを検査し、寸法が違えばその寸法でキャンバスを作り直す([src/work.rs](../src/work.rs)) |
 | 設定プリセット | `assets/presets/*.json`(git 管理) | SimParams の JSON。`#[serde(default)]` で足したパラメータは既定値で埋まる |
 | パレット(4色一式) | `assets/palettes/*.json`(git 管理) | `pigment::Palette`。同梱 4件(`default` は `default_palette()` と同値=テストで検査) |
 | 色ライブラリ | `assets/pigments/*.json`(git 管理) | `pigment::Pigment` 1個 = 1ファイル、保存名 = 顔料名。同梱 24色 |
 | ストローク記録 | `assets/strokes/*.json`(git 管理) | 生ポインタ入力+記録時パレット(`StoredRecording`)。同梱 [two-color-adjacent.json](../assets/strokes/two-color-adjacent.json)・[washed-brush-over-dense.json](../assets/strokes/washed-brush-over-dense.json)・[dark-pool-notches.json](../assets/strokes/dark-pool-notches.json)(e2e の再現用) |
 | PNG 書き出し | `snapshots/`(git 管理外) | キャンバス全体・無回転をレンダ格子の解像度で焼く(A4 縦は 2496×3528。切り抜かない)。A6 縦・A4 縦は印刷の解像度(pHYs。A4 縦は約 302dpi)を書く。ファイル名はタイムスタンプ+プリセット名 |
 | リプレイ動画 | `videos/`(git 管理外) | 保存済みストローク記録を裏で再生した MP4(H.264・60fps・キャンバス全体・無回転)。ファイル名はタイムスタンプ+ストローク名。外部の ffmpeg を使う([src/video.rs](../src/video.rs)) |
-| 解析用キャプチャ | `target/capture/<日時>/`(起動した checkout の target。git 管理外) | `--capture` 付きで起動したときだけ。`log.txt`(標準エラーと同じログ。キャプチャ中は自前クレートを debug まで。ストローク開始・終了と筆の中身、ツール・パラメータ(止まってから差分をまとめて)・乾燥操作・ステータス表示の変化を、記録の刻み番号付きで)・`strokes.json`(起動直後からの全ストローク。`StoredRecording`)・`params_start.json` / `params_end.json`・`session.json`(終了までの刻み数・キャンバスの寸法。1辺の `canvas_size` だけのものは正方形として読む)・終了時の `ui.png`(画面全体)/ `canvas.png`(シミュ格子の解像度)/ `work.kasane`(作品ファイル)。閉じる要求を一度止めて書き出し、UI スクショが届いてから閉じる(60 フレーム待って届かなければそのまま閉じる)。[tests/capture_replay.rs](../tests/capture_replay.rs)(ignored、`mise run replay:capture`)がいちばん新しいキャプチャ(`KASANEIRO_CAPTURE` があればそれ)を headless 再生して `replay.png` を書く |
+| 解析用キャプチャ | `target/capture/<日時>/`(起動した checkout の target。git 管理外) | `--capture` 付きで起動したときだけ。`log.txt`(標準エラーと同じログ。キャプチャ中は自前クレートを debug まで。ストローク開始・終了と筆の中身、ツール・パラメータ(止まってから差分をまとめて)・乾燥操作・ステータス表示の変化を、記録の刻み番号付きで)・`strokes.json`(起動直後からの全ストローク。`StoredRecording`)・`params_start.json` / `params_end.json`・`session.json`(終了までの刻み数・キャンバスの寸法)・終了時の `ui.png`(画面全体)/ `canvas.png`(シミュ格子の解像度)/ `work.kasane`(作品ファイル)。閉じる要求を一度止めて書き出し、UI スクショが届いてから閉じる(60 フレーム待って届かなければそのまま閉じる)。[tests/capture_replay.rs](../tests/capture_replay.rs)(ignored、`mise run replay:capture`)がいちばん新しいキャプチャ(`KASANEIRO_CAPTURE` があればそれ)を headless 再生して `replay.png` を書く |
 | 混色皿 | eframe の保存先の `mixpad.bin`(Windows では `%APPDATA%\kasaneiro\data\`) | `MAGIC "KSM1"` + 1辺(u32)+ f32 の湿レイヤー3枚(水・浮遊・沈着)。終了時と eframe の自動保存のたびに書き、起動時に戻す。パレットは持たない(今のパレットで発色する)。1辺が今の皿と違えば白い皿で始める([src/mixpad_store.rs](../src/mixpad_store.rs))。保存先を持たない起動(e2e)では読み書きしない |
 | UI スクショ | `screenshots/ui-latest.png`(git 管理外) | 画面全体。`screenshots/request-shot` を書くと実行中アプリが撮影する |
 
 - 保存名はすべて [src/assets.rs](../src/assets.rs) の `sanitize_name` を通し(パス区切り・Windows 禁止文字・制御文字を `_`、予約デバイス名は `_` 前置、空なら保存しない)、`{name}.{ext}.tmp` → rename のアトミック書き込みで保存する
-- 後方互換を持つのは SimParams(プリセット)の `serde(default)` と、作品・キャプチャの寸法欄(1辺の `canvas_size` を正方形として読む)だけ。それ以外の作品・ストローク記録・パレットは現行形式のみ読む
+- 古い形式との互換は持たない。例外は SimParams の `serde(default)` で、パラメータを足しても既存のプリセット・作品が読めるようにするため(足したフィールドは既定値で埋まる)。作品・ストローク記録・パレット・顔料・キャプチャは現行形式のみ読む
 - 配布ビルド(feature `embed-assets`)は WGSL と既定 JSON を埋め込み、パス基準を exe のディレクトリにする([architecture.md](architecture.md) §11)
 
 ### 1.4 主要な仕組み
