@@ -4,6 +4,8 @@
 
 ## エントリ
 
+**陳腐化したドキュメント・コメント・未使用コードを片付ける(2026-12-13)**: ユーザーの依頼「ドキュメントやソースコードの中の陳腐化しているものを消したい」から。docs とコードを突き合わせ、事実と食い違う記述と規則違反の経緯記述を直した。docs: SimParams のサイズ(architecture / status の古い 67・70 フィールドをやめ parameters.md §11 へリンク)、実在しない `BrushIntake` → `BrushFlow`、パス順序(合成キャッシュは line_pass より先)、レイヤーパネルの位置(左パネル上部)、parameters.md の M番号タグ・古い Undo / タイル素通しの説明(architecture §7・§8 へリンク)、色ライブラリの色数、note/02 §7 の受け渡し方式より前の濃さの式、design.md の「以前は」系の経緯と `brush_contact` と矛盾する一文、混色の差し替え先の表記(design.md §4 に揃える)、status.md の要目視確認の確認済み部分と旧値の比較。テスト件数の内訳は書くたびに古くなるので数字をやめた。コード: 参照のないフォント `MPLUS1p-Medium.ttf`、テストからしか使われない `WetTool::from_gpu_id` / `TryFrom<u32>`、WGSL で使われないプレリュード定数 `FOOTPRINT_RATIO` を削除。`km::composite` は参照実装として残し、`composite_over` と一致するテストで使う。コメントは「旧〜を移設」の経緯、存在しない関数名(`tuning_panel` / `preset_panel` / `NUM_TILES`)、パス順序の正典を `prepare()` とする記述、離れていた doc コメント(`brush_release_max`)を直した。互換コード(古い .kasane・パレット・記録の serde default)と古い `default` プリセットは判断待ちで触っていない。
+
 **Release の添付を zip にする(2026-12-12)**: ユーザーの報告「Chrome に DL がブロックされますね」から。署名のない exe を直接添付すると Chrome の Safe Browsing がダウンロードを止めるので、対処を3案(zip で配る / コード署名 / 何もしない)で出し、ユーザーが zip を選んだ。exe とサードパーティのライセンス一覧を `kasaneiro-<タグ>/` フォルダごと zip にして添付する。あわせて mise-action を v2 → v5 に上げた(v2 は Windows のランナーで unzip が無く mise の導入に失敗した)。起動時の SmartScreen の警告は残る
 
 **mixbox の差し替えのきっかけを「商用化するとき」にする(2026-12-12)**: GitHub Release での exe 配布にあわせ、ユーザーの指示「商用の時に考えるに直しておいて」から。CC BY-NC 4.0 は非商用の無料配布を認めるので、mixbox のままツールを配る。描いた絵そのものにライセンスは及ばないと読めるが、商用の制作に使うことは作者の公式見解がなくグレーなので、README では絵の商用利用を保証しないと書いた。差し替え先は単定数スペクトラル WGM に限らず、二定数 K-M(ML で作った顔料データ)も候補として design.md §4 に挙げた
