@@ -1,0 +1,24 @@
+name: ci
+
+# PR と main への push で、GPU の要らない検査だけを回す(e2e は GPU 必須なので手元で `mise run test`)。
+# eframe を wayland / x11 なしで使っていて Linux ではビルドできないので Windows で回す。
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v5
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: crate 構成の検査と clippy
+        run: mise run lint
+
+      - name: GPU 不要のテスト
+        run: mise run test:quick

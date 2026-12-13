@@ -20,7 +20,7 @@ run = "cargo test --workspace"
 [tasks."test:quick"]
 description = "GPU 不要のテストだけ(純関数クレート + シェーダー検証 + SimParams レイアウト)"
 run = [
-  "cargo test -p km -p pigment -p canvas -p params -p tool -p brush -p paper -p clock -p replay -p lineart -p geom -p layers -p history -p gpu-wire -p work -p store",
+  "cargo test -p km -p pigment -p canvas -p params -p tool -p brush -p paper -p clock -p replay -p lineart -p geom -p layers -p history -p gpu-wire -p work -p store -p arch-check",
   "cargo test --test shader_compile --test sim_params_layout",
 ]
 
@@ -33,8 +33,11 @@ description = "512/1024/2048 のフレーム時間を計測(GPU 必須)"
 run = "cargo test --test perf_bench -- --ignored --nocapture"
 
 [tasks.lint]
-description = "clippy"
-run = "cargo clippy --workspace"
+description = "crate 構成の検査(依存の向き・層ごとの外部 crate・ドメイン層の純粋さ)+ clippy(警告もエラー)"
+run = [
+  "cargo test -p arch-check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+]
 
 [tasks.release]
 description = "配布用リリースビルド(WGSL と既定 JSON を exe に埋め込む)"
