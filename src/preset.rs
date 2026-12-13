@@ -40,6 +40,12 @@ mod tests {
         assert_eq!(partial.evap_rate, SimParams::default().evap_rate);
     }
 
+    /// default.json はアプリの既定値へ戻す入口なので `SimParams::default()` と揃える
+    #[test]
+    fn bundled_default_matches_code() {
+        assert_eq!(load("default").unwrap(), SimParams::default());
+    }
+
     #[test]
     fn bundled_presets_load() {
         for name in list() {
