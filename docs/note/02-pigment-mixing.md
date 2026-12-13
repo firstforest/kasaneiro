@@ -162,4 +162,4 @@ cover = 1 − exp(−pigment_density × 総顔料量)
 
 - **画面の濃さは `pigment_density × brush_pigment` の積だけで決まる**。他の顔料系パラメータ(deposit_rate / lift / pigment_diffuse / evap)は濃度に対する比率・拡散なのでスケール不変で、絶対量には効かない。よって発色の濃淡調整は**実質1自由度**で、片方のスライダーだけ動かせば追い込める。
 - 紙の上の顔料量は筆と紙の受け渡しで決まり、満タンの筆の穂先の濃さ(浮遊顔料 ÷ 水)は `brush_pigment` ÷ `brush_water`。紙が穂先と同じ濡れ具合になると受け渡しが止まるので、**同じストロークの splat の重なりや往復では顔料が積み上がらない**。濃くするのは乾かして重ねる(グレージング、N 回で `cover = 1 − exp(−D·N)`)か、筆の中身を濃くする(色を足す・拭う)操作になる。
-- 既定値は `brush_pigment 0.11 / pigment_density 1.0`。プリセットは [assets/presets/default.json](../../assets/presets/default.json)、既定値は [crates/paint-core/src/sim.rs](../../crates/paint-core/src/sim.rs) の `SimParams::default`。
+- 既定値は `brush_pigment 0.11 / pigment_density 1.0`。プリセットは [assets/presets/default.json](../../assets/presets/default.json)、既定値は [crates/params/src/lib.rs](../../crates/params/src/lib.rs) の `SimParams::default`。

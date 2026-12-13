@@ -13,7 +13,7 @@
 //   12 = 塗る筆の中身(Brush、read_write)
 //   13 = 穂先と紙が受け渡した量の集計(BrushFlow、atomic)
 // ping-pong の反転はテクスチャごと。パスは自分が変えるテクスチャだけを dst に書き、Rust 側がその分だけ反転する
-// (src/gpu/mod.rs の COMPUTE_SHADERS が正典。シェーダーの textureStore と揃える)。
+// (crates/gpu/src/lib.rs の COMPUTE_SHADERS が正典。シェーダーの textureStore と揃える)。
 // 書くテクスチャは TILE_ACTIVE と TILE_COPY のタイルの全テクセルを書くこと。
 // TILE_COLD のタイルは2枚が一致しているので書かない
 // 乾燥レイヤー: rgba32float の texture array(1 スライス = 1 乾燥レイヤー)。bake.wgsl だけが binding 9 に書く
@@ -95,7 +95,7 @@ struct SimParams {
 
 // アクティブタイル: tilescan + tiledilate がタイルの状態(binding 11。TILE_COLD / TILE_COPY / TILE_ACTIVE)を作る。
 // 各シミュパスは ACTIVE だけ計算し、COPY は自分が書くテクスチャを素通しでコピー、COLD は何も書かない。
-// TILE_SIZE / TILES_X / TILES_Y / RENDER_SCALE など Rust と共有する定数は src/gpu/prelude.rs の
+// TILE_SIZE / TILES_X / TILES_Y / RENDER_SCALE など Rust と共有する定数は crates/gpu/src/prelude.rs の
 // shader_prelude が生成し、このファイルの前に連結する
 
 fn tile_index_of(p: vec2u) -> u32 {

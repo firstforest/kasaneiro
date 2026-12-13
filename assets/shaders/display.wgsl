@@ -40,7 +40,7 @@ fn pal_base(pal: u32) -> u32 { return GLOBAL_LATENTS + pal * PIGMENT_LATENTS; }
 @group(0) @binding(5) var paper_tex: texture_2d<f32>;
 // スライス = レイヤースロット(dried_cache_main だけが読む)
 @group(0) @binding(6) var dried_tex: texture_2d_array<f32>;
-// src/gpu/mod.rs の LayerUniform と同レイアウト。添字 k は下から k 番目のレイヤー
+// crates/gpu/src/lib.rs の LayerUniform と同レイアウト。添字 k は下から k 番目のレイヤー
 // (order = スロット番号、visible_mask の bit k = 可視性、density = 濃度倍率)。
 // has_base = 1 なら合成を紙ではなく下地(base_tex)から始める。
 // force_mode = 0 は params.compose_mode に従い、1 / 2 は乗算 / KM で焼く(下地の統合が両方式を焼くため)

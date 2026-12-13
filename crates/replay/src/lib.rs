@@ -159,7 +159,7 @@ impl Player {
                     brush.set_load(stroke.brush_load());
                 }
             }
-            // ライブ描画(src/app/mod.rs)と同じ式
+            // ライブ描画(crates/app/src/lib.rs)と同じ式
             let base = params.brush_radius;
             let start = out.len();
             self.stroke_state.add_motion(

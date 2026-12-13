@@ -1,6 +1,6 @@
 # パラメータリファレンス
 
-全シミュレーションパラメータ(`SimParams`、[crates/paint-core/src/sim.rs](../crates/paint-core/src/sim.rs))と顔料個性の意味・既定値・UI 範囲の一覧。**定義の正典はコード側のフィールドコメント**(SimParams)と [crates/pigment/src/lib.rs](../crates/pigment/src/lib.rs)(顔料個性)であり、本書は一覧性のためのリファレンス。プリセットは `assets/presets/*.json`(serde default で足りないフィールドは既定値で埋まる)。
+全シミュレーションパラメータ(`SimParams`、[crates/params/src/lib.rs](../crates/params/src/lib.rs))と顔料個性の意味・既定値・UI 範囲の一覧。**定義の正典はコード側のフィールドコメント**(SimParams)と [crates/pigment/src/lib.rs](../crates/pigment/src/lib.rs)(顔料個性)であり、本書は一覧性のためのリファレンス。プリセットは `assets/presets/*.json`(serde default で足りないフィールドは既定値で埋まる)。
 
 最終更新: 2026-12-13
 
@@ -25,7 +25,7 @@
 | `brush_tip` | 80 | 10〜1000 px | 筆の穂先の大きさ(容量の式・長さの測り方は腹と同じ)。穂先が紙と受け渡す。小さいほど吸った色ですぐ満ち、その色を短く運ぶ。80px で吸った色を 100px ほど運ぶ |
 | `brush_refill_time` | 0.05 秒 | 0〜2 秒(開発モード) | 腹から穂先へ送る時定数: 腹が穂先より濡れていれば、濡れ具合の差(2室が揃う量)を `1 − exp(−dt/τ)` だけ詰める。顔料は腹の濃さで一緒に動く。一方向(穂先 → 腹へは戻さない)。dt は前回の brush パスからの経過(筆を上げていた間の分は次に塗るフレームでまとめて、上限 2 秒)。0.05 秒で、ふつうの速さ(300px/秒)で描いても穂先が 9 割近くを保つ |
 
-**筆の中身**([crates/paint-core/src/load.rs](../crates/paint-core/src/load.rs) の `BrushLoad`): 塗る筆は穂先と腹の2室で、各室が水 W(1 = その室が満タン)と4スロットの顔料 c(1 = 標準の1回分)を持つ。中身は GPU の筆バッファにあり、穂先と紙が受け渡す(`brush_exchange`)。次に置く色の濃さ = 穂先の Σc ÷ W。中身を作るのはツールバーの色・水・拭う・洗う(穂先と腹の両方にかける。色は顔料だけを変え、水は水と拭うで決める。洗うは水も顔料も 0 の空の筆にする。空の筆は紙に何も置かず、濡れた所の色水を吸うだけ)で、量は SimParams ではなく load.rs の定数で決まる:
+**筆の中身**([crates/brush/src/load.rs](../crates/brush/src/load.rs) の `BrushLoad`): 塗る筆は穂先と腹の2室で、各室が水 W(1 = その室が満タン)と4スロットの顔料 c(1 = 標準の1回分)を持つ。中身は GPU の筆バッファにあり、穂先と紙が受け渡す(`brush_exchange`)。次に置く色の濃さ = 穂先の Σc ÷ W。中身を作るのはツールバーの色・水・拭う・洗う(穂先と腹の両方にかける。色は顔料だけを変え、水は水と拭うで決める。洗うは水も顔料も 0 の空の筆にする。空の筆は紙に何も置かず、濡れた所の色水を吸うだけ)で、量は SimParams ではなく load.rs の定数で決まる:
 
 | 定数 | 値 | 意味 |
 |---|---|---|
@@ -107,20 +107,20 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `WATER_DIFFUSE` | 0.15 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 水の毛細管拡散の速さ(per-iter 上限 0.2、×diffuse_iters)。置いた水が濡れた紙を伝って広がる(note/05) |
 | `WATER_GAMMA` | 2.0 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 水の毛細管の水依存カーブ: 流束の重み = max(両セル水量)^γ。max なのは乾きかけへ吸い込まれる向きを殺さないため |
 | `DIFFUSE_GAMMA` | 4.0 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 顔料の混ざりの水依存 γ: 拡散流束の重み = (水量平均)^γ。水たっぷり=自由に混ざる/引くと止まる |
-| `FOOTPRINT_RATIO` | 1.25 | [sim.rs](../crates/paint-core/src/sim.rs) | 塗る筆の 1 splat の触れ方 touch = clamp(r − d + 0.5, 0, 1) × min(1/√(1−(u/r)²), `CHORD_MAX`) を円で積分した面積 ÷ πr²(u = 進行方向と直交する中心線からの距離)。CPU の「乾いた紙での減りの上限」の予測に使う |
-| `CROSS_RATIO` | 2.0 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 1回なぞって濡れる帯の幅 ÷ r(塗る筆は円の内側が一様に触れ、弦の補正で幅のどこでも同じだけ受け渡すので 2r)。穂先・腹の容量の式に使う |
-| `BRUSH_REF_RADIUS` | 16.0 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 穂先・腹の大きさ(`brush_tip` / `brush_hold`)を測る基準の半径(既定のブラシ半径)。この半径の筆はその長さ塗ると半分になり、ほかの半径では `brush_size_hold` に従って長さが変わる |
-| `CHORD_MAX` | 3.0 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 弦の補正の上限。筆跡の縁のセルほど 1 回なぞる間に触れる splat が少ない分(弦 ∝ √(1−(u/r)²))を 1 splat あたりに掛け戻す倍率が、縁で発散しないよう頭打ちにする |
-| `SAT_RATIO` | 4.3 | [sim.rs](../crates/paint-core/src/sim.rs)(プレリュードで WGSL へ) | 紙が満タンに濡れた水位 = `brush_water` × これ。満タンの筆で乾いた紙を1回なぞり、筆跡の幅の中で均された後の水位の計測値([memo](memo/2026-11-01-brush-exchange.md) §6) |
-| `SPLAT_SPACING` | 0.25 | [sim.rs](../crates/paint-core/src/sim.rs) | splat の間隔 = 実効半径 × これ(下限 0.25px。`SimParams::splat_spacing`)。ポインタ点の間の1区間でも、各地点の補間した筆圧の半径で間隔を決める(筆圧が大きく変わる払いの区間で、太い所に細い筆用の間隔で splat が詰まらない)。ライブ描画・記録の再生・ラスタ線画の履歴のストローク補間が使う。下限を 1px にすると細い線ほど1セルをなぞる回数が減り、紙が穂先の濡れ具合まで濡れきらず線だけ薄くなる |
-| `CHUNK_MIN_SCALE` | 0.9 | [load.rs](../crates/paint-core/src/load.rs) | 塗る筆の受け渡しの塊を切る、穂先の残りの予測の下限。予測がこれを下回る splat から新しい塊にし、GPU はその前までの受け渡しを穂先へ集計してから置く(`BrushFrame::drag`)。上げるほど塊が細かくなり、太い筆を速く動かしたときのフレームごとの濃淡(数珠)が消えるが、塊ごとに splat / brush パスが増える |
-| `MAX_BRUSH_CHUNKS` | 16 | [load.rs](../crates/paint-core/src/load.rs) | 1フレームの受け渡しの塊の数の上限。超える分は最後の塊に入れる(予測はそのまま減っていく) |
+| `FOOTPRINT_RATIO` | 1.25 | [params](../crates/params/src/lib.rs) | 塗る筆の 1 splat の触れ方 touch = clamp(r − d + 0.5, 0, 1) × min(1/√(1−(u/r)²), `CHORD_MAX`) を円で積分した面積 ÷ πr²(u = 進行方向と直交する中心線からの距離)。CPU の「乾いた紙での減りの上限」の予測に使う |
+| `CROSS_RATIO` | 2.0 | [params](../crates/params/src/lib.rs)(プレリュードで WGSL へ) | 1回なぞって濡れる帯の幅 ÷ r(塗る筆は円の内側が一様に触れ、弦の補正で幅のどこでも同じだけ受け渡すので 2r)。穂先・腹の容量の式に使う |
+| `BRUSH_REF_RADIUS` | 16.0 | [params](../crates/params/src/lib.rs)(プレリュードで WGSL へ) | 穂先・腹の大きさ(`brush_tip` / `brush_hold`)を測る基準の半径(既定のブラシ半径)。この半径の筆はその長さ塗ると半分になり、ほかの半径では `brush_size_hold` に従って長さが変わる |
+| `CHORD_MAX` | 3.0 | [params](../crates/params/src/lib.rs)(プレリュードで WGSL へ) | 弦の補正の上限。筆跡の縁のセルほど 1 回なぞる間に触れる splat が少ない分(弦 ∝ √(1−(u/r)²))を 1 splat あたりに掛け戻す倍率が、縁で発散しないよう頭打ちにする |
+| `SAT_RATIO` | 4.3 | [params](../crates/params/src/lib.rs)(プレリュードで WGSL へ) | 紙が満タンに濡れた水位 = `brush_water` × これ。満タンの筆で乾いた紙を1回なぞり、筆跡の幅の中で均された後の水位の計測値([memo](memo/2026-11-01-brush-exchange.md) §6) |
+| `SPLAT_SPACING` | 0.25 | [params](../crates/params/src/lib.rs) | splat の間隔 = 実効半径 × これ(下限 0.25px。`SimParams::splat_spacing`)。ポインタ点の間の1区間でも、各地点の補間した筆圧の半径で間隔を決める(筆圧が大きく変わる払いの区間で、太い所に細い筆用の間隔で splat が詰まらない)。ライブ描画・記録の再生・ラスタ線画の履歴のストローク補間が使う。下限を 1px にすると細い線ほど1セルをなぞる回数が減り、紙が穂先の濡れ具合まで濡れきらず線だけ薄くなる |
+| `CHUNK_MIN_SCALE` | 0.9 | [load.rs](../crates/brush/src/load.rs) | 塗る筆の受け渡しの塊を切る、穂先の残りの予測の下限。予測がこれを下回る splat から新しい塊にし、GPU はその前までの受け渡しを穂先へ集計してから置く(`BrushFrame::drag`)。上げるほど塊が細かくなり、太い筆を速く動かしたときのフレームごとの濃淡(数珠)が消えるが、塊ごとに splat / brush パスが増える |
+| `MAX_BRUSH_CHUNKS` | 16 | [load.rs](../crates/brush/src/load.rs) | 1フレームの受け渡しの塊の数の上限。超える分は最後の塊に入れる(予測はそのまま減っていく) |
 | `DEPOSIT_WET_FLOOR` | 0.1 | [transfer.wgsl](../assets/shaders/transfer.wgsl) | 水膜がある間(w ≥ DRY_POINT)の吸着倍率。0 にすると濡れている間は全く沈まない |
 | `DEPOSIT_DRY_POINT` | 0.35 | [transfer.wgsl](../assets/shaders/transfer.wgsl) | 吸着が立ち上がる水量しきい値(=水膜が切れる点)。上げるほど早く沈み始め、下げるほど流れている間は浮遊し続ける |
 | `DRIFT_MAX` | 0.25 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 顔料の寄り(φ の差)による流束の偏り d の上限。陽解法の安定条件(4 近傍 × 0.2 × (1+d) ≦ 1)から決まる |
 | `MOTTLE_MIX` | 0°/90°/45°/135° | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 混ざりムラの場2枚 (g, b) を顔料スロットごとに組み合わせる向き。どの2顔料も向きが違うので混ぜた色の比率が揺れる |
 
-## 5. 紙([crates/paint-core/src/paper.rs](../crates/paint-core/src/paper.rs))
+## 5. 紙([crates/paper/src/lib.rs](../crates/paper/src/lib.rs))
 
 紙は起動時に CPU 生成する静的な rgba32float テクスチャ。r = 紙ハイト(値ノイズ4成分: 低周波の沈殿ムラ+中周波の紙目+微細なざらつき+横方向の繊維ストリーク)、g, b = 混ざりムラの場2枚(グラディエントノイズ3オクターブ、周期 48 / 21 / 9px、オクターブごとに座標を回して格子の向きを散らす)。
 
@@ -224,12 +224,12 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 |---|---|---|---|
 | `active_tiles` | 1 | チェックボックス | **アクティブタイル最適化**。0=全面計算 / 1=動きうる濡れたセルを含むタイル+ブラシ近傍のタイルだけシミュレーションを走らせる。シミュコストを「紙の広さ」比例から「濡れ面積」比例へ。0 で全面計算(A/B・不具合時の退避)。診断表示(H4)の「アクティブタイル」モードで計算中の範囲を目視できる |
 
-`tilescan.wgsl` がタイル(16×16 テクセル)ごとに濡れマスクとブラシ位置(流体へ流す splat)を走査して生の有効フラグを作り、`tiledilate.wgsl` が1タイル分ふくらませて `active` を確定する(にじみ前線の余裕)。各シミュパス(splat/velocity/relax/flowout/advect/diffuse/transfer)は共通レイアウトの binding 11 で `active` を読み、計算しないタイルは書くテクスチャを素通しするか何もせずに戻る(3状態と ping-pong の揃え方は [architecture.md](architecture.md) §8)。タイルサイズ・タイル数の WGSL 定数(`TILE_SIZE`/`TILES_X`/`TILES_Y`)はキャンバスの寸法に依存するため、[src/gpu/prelude.rs](../src/gpu/prelude.rs) の `shader_prelude` が生成して各シェーダーの先頭に連結する(Rust 側定義が唯一の正典)。**view(パン/ズーム)と同じく最適化トグルは SimParams だが、これは表示でなく計算範囲を絞るノブ**。
+`tilescan.wgsl` がタイル(16×16 テクセル)ごとに濡れマスクとブラシ位置(流体へ流す splat)を走査して生の有効フラグを作り、`tiledilate.wgsl` が1タイル分ふくらませて `active` を確定する(にじみ前線の余裕)。各シミュパス(splat/velocity/relax/flowout/advect/diffuse/transfer)は共通レイアウトの binding 11 で `active` を読み、計算しないタイルは書くテクスチャを素通しするか何もせずに戻る(3状態と ping-pong の揃え方は [architecture.md](architecture.md) §8)。タイルサイズ・タイル数の WGSL 定数(`TILE_SIZE`/`TILES_X`/`TILES_Y`)はキャンバスの寸法に依存するため、[crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs) の `shader_prelude` が生成して各シェーダーの先頭に連結する(Rust 側定義が唯一の正典)。**view(パン/ズーム)と同じく最適化トグルは SimParams だが、これは表示でなく計算範囲を絞るノブ**。
 
 ## 11. パラメータを追加するときの手順(H2 の定型作業)
 
-1. [crates/paint-core/src/sim.rs](../crates/paint-core/src/sim.rs) の `SimParams` にフィールド1行 + `Default` に既定値(16 バイト整列の扱いは下記)
-2. [src/app/ui/](../src/app/ui/) の該当パネルにスライダー1行
+1. [crates/params/src/lib.rs](../crates/params/src/lib.rs) の `SimParams` にフィールド1行 + `Default` に既定値(16 バイト整列の扱いは下記)
+2. [crates/app/src/ui/](../crates/app/src/ui/) の該当パネルにスライダー1行
 3. [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) の `struct SimParams` に1行(Rust 側と同レイアウト。名前・順序・型の不一致は [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) が検出する)
 
 **現在のレイアウト**: `SimParams` は 71 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 1]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
