@@ -39,6 +39,7 @@ pub struct MixCanvas(pub GpuCanvas);
 const LINE_REDRAW_CHUNK: usize = 256;
 
 const _: () = assert!(LINE_REDRAW_CHUNK <= MAX_SPLATS);
+use lineart::LineLayer;
 use prelude::{LIVE_PALETTE, PALETTE_SLOTS, shader_prelude, tile_counts};
 
 use ::brush::Splat;
@@ -78,25 +79,6 @@ enum ComputeLayout {
     Raster,
     TileScan,
     TileDilate,
-}
-
-/// 流体を通らず linesplat.wgsl が対応する read_write 線画テクスチャへ直接書く
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LineTarget {
-    Pencil,
-    Pen,
-    /// 流体は通らず、合成の最上段に白を重ねる
-    Highlight,
-}
-
-impl LineTarget {
-    pub(crate) fn index(self) -> usize {
-        match self {
-            LineTarget::Pencil => 0,
-            LineTarget::Pen => 1,
-            LineTarget::Highlight => 2,
-        }
-    }
 }
 
 /// 湿レイヤー3枚([水, 浮遊, 沈着])のうち、パスが dst へ書くものの集合(ビット = テクスチャの種類)。
@@ -309,7 +291,7 @@ pub struct GpuCanvas {
     pen_base: wgpu::Texture,
     /// splat の足跡の範囲でなく全面で回す(検査・計測用。false が通常)
     pub(crate) line_full_dispatch: bool,
-    /// LineTarget::index の順
+    /// LineLayer::index の順
     raster_bind_groups: [wgpu::BindGroup; 3],
     raster_layout: wgpu::PipelineLayout,
     /// 実体のバッファ(raw_active / active)は bind group が保持する。
@@ -497,17 +479,17 @@ impl GpuCanvas {
         queue.submit([encoder.finish()]);
     }
 
-    pub(crate) fn raster_bind_group(&self, target: LineTarget) -> &wgpu::BindGroup {
+    pub(crate) fn raster_bind_group(&self, target: LineLayer) -> &wgpu::BindGroup {
         &self.raster_bind_groups[target.index()]
     }
 
     /// Undo で対象を再ラスタライズする前に呼ぶ
-    pub fn clear_line(&self, device: &wgpu::Device, queue: &wgpu::Queue, target: LineTarget) {
+    pub fn clear_line(&self, device: &wgpu::Device, queue: &wgpu::Queue, target: LineLayer) {
         self.zero_textures(device, queue, &[&self.line_textures[target.index()]]);
     }
 
     pub fn snapshot_pen_base(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        self.snapshot_line_base(device, queue, LineTarget::Pen);
+        self.snapshot_line_base(device, queue, LineLayer::Pen);
     }
 
     /// 変形を始める前に呼ぶ
@@ -515,7 +497,7 @@ impl GpuCanvas {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        target: LineTarget,
+        target: LineLayer,
     ) {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("snapshot_line_base"),
@@ -528,12 +510,7 @@ impl GpuCanvas {
         queue.submit([encoder.finish()]);
     }
 
-    pub fn restore_line_base(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        target: LineTarget,
-    ) {
+    pub fn restore_line_base(&self, device: &wgpu::Device, queue: &wgpu::Queue, target: LineLayer) {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("restore_line_base"),
         });
@@ -568,7 +545,7 @@ impl GpuCanvas {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        target: LineTarget,
+        target: LineLayer,
         transform: &LineTransform,
     ) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
@@ -598,7 +575,7 @@ impl GpuCanvas {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        target: LineTarget,
+        target: LineLayer,
         transform: &LineTransform,
     ) -> Result<(), String> {
         self.snapshot_line_base(device, queue, target);
@@ -613,13 +590,13 @@ impl GpuCanvas {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        target: LineTarget,
+        target: LineLayer,
         params: &SimParams,
         splats: &[Splat],
     ) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         queue.write_buffer(&self.params_buffer, 0, bytemuck::bytes_of(params));
-        if target == LineTarget::Pen {
+        if target == LineLayer::Pen {
             self.snapshot_pen_base(device, queue);
         }
         // 足跡がキャンバスの外の塊は回さない

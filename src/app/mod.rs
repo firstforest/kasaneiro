@@ -1,12 +1,10 @@
 //! [`PaintApp`] の状態・ライフサイクルと eframe::App の描画エントリ。パネルの描画は [`ui`] 配下。
 
-mod linehist;
 mod lineselect;
 mod ui;
 
 use crate::capture::{self, Capture, Closing};
 use crate::gpu::DriedLayer;
-use crate::gpu::LineTarget;
 use crate::gpu::hot_reload::{ScreenshotWatcher, ShaderWatcher, screenshots_dir, shader_dir};
 use crate::gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, MixCanvas, ViewUniform};
 use crate::input::{MouseSource, PenSource, PointerEvent, PointerPhase};
@@ -20,13 +18,13 @@ use ::brush::Splat;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
 use ::brush::{LineSmoother, StrokeState};
 use ::clock::{FAST_FORWARD_SPEED, SimClock};
-use ::tool::{RasterTool, Tool, WetTool};
+use ::tool::{Tool, WetTool};
 use canvas::CanvasSpec;
 use canvas::DEFAULT_CANVAS;
 use eframe::egui;
 use eframe::egui_wgpu;
-use linehist::{LineHistory, LineOp, line_smoother, stroke_splats};
-use lineselect::LineSelect;
+use lineart::{LineHistory, LineLayer, LineOp, line_smoother, stroke_splats};
+
 use params::SimParams;
 use std::path::PathBuf;
 use ui::{Eyedropper, NamedStore, PaletteUi, PresetUi, ReplayUi, WorkUi};
@@ -170,7 +168,7 @@ pub struct PaintApp {
     /// 湿レイヤーは対象外
     line_history: LineHistory,
     /// 動かした分は線画テクスチャへプレビューとして書いてあり、確定で line_history に載る
-    line_select: Option<LineSelect>,
+    line_select: Option<lineart::Selection>,
     /// 湿レイヤーの退避実体は GpuCanvas::wet_backup
     undo_stack: Vec<UndoKind>,
     /// 「このレイヤーをクリア」で水彩を空にしてから、水彩に何も載っていない間 true。
@@ -575,19 +573,19 @@ impl PaintApp {
             ActiveLayer::Wet => self.tool = Tool::Wet(self.last_wet_tool),
             ActiveLayer::Pencil => {
                 self.tool = Tool::Raster {
-                    kind: RasterTool::Pencil,
+                    kind: LineLayer::Pencil,
                     eraser,
                 };
             }
             ActiveLayer::Pen => {
                 self.tool = Tool::Raster {
-                    kind: RasterTool::Pen,
+                    kind: LineLayer::Pen,
                     eraser,
                 };
             }
             ActiveLayer::Highlight => {
                 self.tool = Tool::Raster {
-                    kind: RasterTool::Highlight,
+                    kind: LineLayer::Highlight,
                     eraser,
                 };
             }
@@ -675,9 +673,9 @@ impl PaintApp {
         }
         self.commit_line_select();
         let (target, name) = match self.active_layer {
-            ActiveLayer::Pencil => (LineTarget::Pencil, "下書き(鉛筆)"),
-            ActiveLayer::Pen => (LineTarget::Pen, "清書(ペン)"),
-            ActiveLayer::Highlight => (LineTarget::Highlight, "ハイライト(白)"),
+            ActiveLayer::Pencil => (LineLayer::Pencil, "下書き(鉛筆)"),
+            ActiveLayer::Pen => (LineLayer::Pen, "清書(ペン)"),
+            ActiveLayer::Highlight => (LineLayer::Highlight, "ハイライト(白)"),
             ActiveLayer::Wet => {
                 if self.wet_cleared {
                     return;
@@ -999,7 +997,7 @@ impl PaintApp {
     }
 
     /// マウスとペンの共通経路。座標はウィンドウ論理ピクセル → キャンバステクセルに変換。
-    /// 線画の点 → splat の変換は `linehist::stroke_splats`(Undo の引き直し)と揃える
+    /// 線画の点 → splat の変換は `lineart::stroke_splats`(Undo の引き直し)と揃える
     fn apply_pointer_events(
         &mut self,
         events: &[PointerEvent],
@@ -1039,7 +1037,7 @@ impl PaintApp {
                     self.line_smoother = line_target.and_then(|t| line_smoother(t, &self.params));
                     if let Some(target) = line_target {
                         self.line_history.begin(target, self.params);
-                        if target == LineTarget::Pen {
+                        if target == LineLayer::Pen {
                             self.run_canvas_action(|c, d, q| {
                                 c.snapshot_pen_base(d, q);
                                 Ok(())
@@ -1166,20 +1164,9 @@ impl PaintApp {
     }
 
     /// Some なら splat を linesplat.wgsl へ流す
-    fn line_target(&self) -> Option<LineTarget> {
+    fn line_target(&self) -> Option<LineLayer> {
         match self.tool {
-            Tool::Raster {
-                kind: RasterTool::Pencil,
-                ..
-            } => Some(LineTarget::Pencil),
-            Tool::Raster {
-                kind: RasterTool::Pen,
-                ..
-            } => Some(LineTarget::Pen),
-            Tool::Raster {
-                kind: RasterTool::Highlight,
-                ..
-            } => Some(LineTarget::Highlight),
+            Tool::Raster { kind, .. } => Some(kind),
             _ => None,
         }
     }

@@ -14,8 +14,8 @@ use ::replay::RecordedStroke;
 use ::tool::WetTool;
 use canvas::CanvasSpec;
 use common::*;
-use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, Image};
+use lineart::LineLayer;
 use lineart::LineTransform;
 use params::SimParams;
 
@@ -1551,12 +1551,12 @@ const PORTRAIT_X15: CanvasSpec = CanvasSpec {
 };
 
 /// 線画ツールのパラメータ(line_mode を target に合わせる)
-fn line_params(base: &SimParams, target: LineTarget) -> SimParams {
+fn line_params(base: &SimParams, target: LineLayer) -> SimParams {
     SimParams {
         line_mode: match target {
-            LineTarget::Pencil => 0,
-            LineTarget::Pen => 1,
-            LineTarget::Highlight => 2,
+            LineLayer::Pencil => 0,
+            LineLayer::Pen => 1,
+            LineLayer::Highlight => 2,
         },
         ..*base
     }
@@ -1610,37 +1610,37 @@ fn ink_in(line: &[f32], spec: CanvasSpec, [x0, y0, x1, y1]: [u32; 4]) -> f32 {
 }
 
 /// 鉛筆・ペン・ハイライト・ペンの消しゴムで引く線(キャンバスの端をはみ出す線と交差を含む)
-fn line_strokes(base: &SimParams) -> Vec<(LineTarget, SimParams, Vec<Splat>)> {
-    let pencil = line_params(base, LineTarget::Pencil);
-    let pen = line_params(base, LineTarget::Pen);
-    let highlight = line_params(base, LineTarget::Highlight);
+fn line_strokes(base: &SimParams) -> Vec<(LineLayer, SimParams, Vec<Splat>)> {
+    let pencil = line_params(base, LineLayer::Pencil);
+    let pen = line_params(base, LineLayer::Pen);
+    let highlight = line_params(base, LineLayer::Highlight);
     let eraser = SimParams {
         line_eraser: 1,
         ..pen
     };
     vec![
         (
-            LineTarget::Pencil,
+            LineLayer::Pencil,
             pencil,
             line_splats(&pencil, &[[20.0, 40.0], [230.0, 90.0], [-10.0, 150.0]], 0.8),
         ),
         (
-            LineTarget::Pen,
+            LineLayer::Pen,
             pen,
             line_splats(&pen, &[[30.0, 200.0], [240.0, 210.0], [250.0, 400.0]], 1.0),
         ),
         (
-            LineTarget::Pen,
+            LineLayer::Pen,
             pen,
             line_splats(&pen, &[[128.0, 160.0], [131.0, 300.0]], 0.4),
         ),
         (
-            LineTarget::Pen,
+            LineLayer::Pen,
             eraser,
             line_splats(&eraser, &[[100.0, 190.0], [150.0, 230.0]], 1.0),
         ),
         (
-            LineTarget::Highlight,
+            LineLayer::Highlight,
             highlight,
             line_splats(&highlight, &[[60.0, 300.0], [200.0, 330.0]], 0.7),
         ),
@@ -1654,8 +1654,8 @@ fn line_strokes(base: &SimParams) -> Vec<(LineTarget, SimParams, Vec<Splat>)> {
 fn line_transform_moves_and_scales_selection() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
         let mut c = canvas_with(spec);
-        let pencil = line_params(&c.params, LineTarget::Pencil);
-        let target = LineTarget::Pencil;
+        let pencil = line_params(&c.params, LineLayer::Pencil);
+        let target = LineLayer::Pencil;
         // 選ぶ線(y = 100)と、範囲の外に残る線(y = 300)
         c.line_stroke(
             target,
@@ -1751,8 +1751,8 @@ fn line_transform_moves_and_scales_selection() {
 fn line_transform_rotates_selection() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
         let mut c = canvas_with(spec);
-        let pencil = line_params(&c.params, LineTarget::Pencil);
-        let target = LineTarget::Pencil;
+        let pencil = line_params(&c.params, LineLayer::Pencil);
+        let target = LineLayer::Pencil;
         c.line_stroke(
             target,
             &pencil,
@@ -1799,8 +1799,8 @@ fn line_transform_rotates_selection() {
 fn line_transform_preview_and_redraw_match() {
     let spec = PORTRAIT_X15;
     let mut c = canvas_with(spec);
-    let pen = line_params(&c.params, LineTarget::Pen);
-    let target = LineTarget::Pen;
+    let pen = line_params(&c.params, LineLayer::Pen);
+    let target = LineLayer::Pen;
     let first = line_splats(&pen, &[[60.0, 100.0], [180.0, 140.0]], 1.0);
     let second = line_splats(&pen, &[[100.0, 60.0], [110.0, 400.0]], 0.7);
     let last = LineTransform {
@@ -1856,7 +1856,7 @@ fn line_transform_preview_and_redraw_match() {
 
 /// 3枚の線画をまとめて読む([鉛筆, ペン, ハイライト])
 fn read_lines(c: &HeadlessCanvas) -> [Vec<f32>; 3] {
-    [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight].map(|t| c.read_line(t).unwrap())
+    [LineLayer::Pencil, LineLayer::Pen, LineLayer::Highlight].map(|t| c.read_line(t).unwrap())
 }
 
 /// 線画パスを splat の足跡の範囲だけ回しても、全面を回したのと同じ線になる。
@@ -1869,7 +1869,7 @@ fn line_bbox_dispatch_matches_full_dispatch() {
         let mut live = Vec::new();
         for full in [false, true] {
             c.set_line_full_dispatch(full);
-            for target in [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight] {
+            for target in [LineLayer::Pencil, LineLayer::Pen, LineLayer::Highlight] {
                 c.redraw_lines(target, &[]).unwrap();
             }
             for (target, params, splats) in &strokes {
@@ -1880,7 +1880,7 @@ fn line_bbox_dispatch_matches_full_dispatch() {
         let mut redraw = Vec::new();
         for full in [false, true] {
             c.set_line_full_dispatch(full);
-            for target in [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight] {
+            for target in [LineLayer::Pencil, LineLayer::Pen, LineLayer::Highlight] {
                 let mine: Vec<(SimParams, Vec<Splat>)> = strokes
                     .iter()
                     .filter(|(t, ..)| *t == target)
@@ -1948,15 +1948,15 @@ fn pen_line_downscales_to_same_coverage() {
         for case in &cases {
             let params = SimParams {
                 pen_radius: case.radius,
-                ..line_params(&c.params, LineTarget::Pen)
+                ..line_params(&c.params, LineLayer::Pen)
             };
             c.line_stroke(
-                LineTarget::Pen,
+                LineLayer::Pen,
                 &params,
                 &line_splats(&params, &case.path, 1.0),
             );
         }
-        let line = c.read_line(LineTarget::Pen).unwrap();
+        let line = c.read_line(LineLayer::Pen).unwrap();
         ink.push(
             cases
                 .iter()
@@ -2005,10 +2005,10 @@ fn line_block_stops_water_at_render_scale() {
             let pen = SimParams {
                 pen_radius: 2.5,
                 pen_strength: 1.0,
-                ..line_params(&c.params, LineTarget::Pen)
+                ..line_params(&c.params, LineLayer::Pen)
             };
             c.line_stroke(
-                LineTarget::Pen,
+                LineLayer::Pen,
                 &pen,
                 &line_splats(&pen, &[[140.0, -10.0], [140.0, 394.0]], 1.0),
             );
@@ -2078,15 +2078,15 @@ fn layered_scene(c: &mut HeadlessCanvas, scale: f32, extras: bool) {
     )]));
     c.idle(30);
     if extras {
-        let pencil = line_params(&c.params, LineTarget::Pencil);
+        let pencil = line_params(&c.params, LineLayer::Pencil);
         c.line_stroke(
-            LineTarget::Pencil,
+            LineLayer::Pencil,
             &pencil,
             &line_splats(&pencil, &[at([20.0, 30.0]), at([236.0, 140.0])], 0.8),
         );
-        let pen = line_params(&c.params, LineTarget::Pen);
+        let pen = line_params(&c.params, LineLayer::Pen);
         c.line_stroke(
-            LineTarget::Pen,
+            LineLayer::Pen,
             &pen,
             &line_splats(
                 &pen,

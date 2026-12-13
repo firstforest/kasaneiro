@@ -11,9 +11,9 @@ use ::tool::WetTool;
 use canvas::CANVAS_PRESETS;
 use canvas::CanvasSpec;
 use common::*;
-use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, LINE_FRAME_SPLATS};
 use kasaneiro::replay::{RecordedStroke, Recording, TimedPoint};
+use lineart::LineLayer;
 use params::SimParams;
 use std::time::Instant;
 
@@ -130,12 +130,12 @@ fn time_line_frame(c: &mut HeadlessCanvas, params: &SimParams, frames: u32) -> f
         pen_splats(params, [x, y], [x + seg, y])
     };
     for i in 0..WARMUP {
-        c.line_stroke(LineTarget::Pen, params, &frame_splats(i));
+        c.line_stroke(LineLayer::Pen, params, &frame_splats(i));
     }
     c.wait_idle();
     let t = Instant::now();
     for i in 0..frames {
-        c.line_stroke(LineTarget::Pen, params, &frame_splats(i));
+        c.line_stroke(LineLayer::Pen, params, &frame_splats(i));
     }
     c.wait_idle();
     t.elapsed().as_secs_f64() * 1000.0 / frames as f64
@@ -143,12 +143,12 @@ fn time_line_frame(c: &mut HeadlessCanvas, params: &SimParams, frames: u32) -> f
 
 /// 線画の Undo(ペン層を消して `strokes` 本を引き直す)の ms
 fn time_line_redraw(c: &mut HeadlessCanvas, strokes: &[(SimParams, Vec<Splat>)]) -> f64 {
-    c.redraw_lines(LineTarget::Pen, strokes).unwrap();
+    c.redraw_lines(LineLayer::Pen, strokes).unwrap();
     c.wait_idle();
     let t = Instant::now();
     const REPEAT: u32 = 3;
     for _ in 0..REPEAT {
-        c.redraw_lines(LineTarget::Pen, strokes).unwrap();
+        c.redraw_lines(LineLayer::Pen, strokes).unwrap();
     }
     c.wait_idle();
     t.elapsed().as_secs_f64() * 1000.0 / REPEAT as f64

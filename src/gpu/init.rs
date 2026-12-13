@@ -242,7 +242,7 @@ impl GpuCanvas {
                 view_formats: &[],
             })
         };
-        // LineTarget::index と同じ順
+        // LineLayer::index と同じ順
         let line_textures = [
             make_line_texture("line_pencil"),
             make_line_texture("line_pen"),

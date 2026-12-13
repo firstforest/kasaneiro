@@ -4,4 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+brush = { path = "../brush" }
 canvas = { path = "../canvas" }
+geom = { path = "../geom" }
+params = { path = "../params" }

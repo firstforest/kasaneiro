@@ -1,15 +1,14 @@
 //! フレーム描画コールバック(egui-wgpu)。パス実行順は [`GpuCanvas::encode_frame`] が正典
 //! (headless 駆動の e2e も同じ経路を通る)。
 
-use super::{
-    GpuCanvas, LineTarget, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, MixCanvas, ViewUniform, wet_writes,
-};
+use super::{GpuCanvas, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, MixCanvas, ViewUniform, wet_writes};
 use ::brush::Splat;
 use ::brush::load::{BrushFrame, MAX_BRUSH_CHUNKS};
 use ::tool::WetTool;
 use eframe::egui_wgpu::{self, wgpu};
 use gpu_wire::MAX_SPLATS;
 use gpu_wire::SplatHeader;
+use lineart::LineLayer;
 use params::SimParams;
 use std::sync::atomic::Ordering;
 
@@ -19,7 +18,7 @@ pub struct CanvasCallback {
     /// 0 = 一時停止中
     pub sim_steps: u32,
     /// Some のときは splat を流体でなく対応する線画テクスチャへ直描きする(水は注入しない)
-    pub line_target: Option<LineTarget>,
+    pub line_target: Option<LineLayer>,
     /// display の画面 uv → キャンバス uv 変換
     pub view: ViewUniform,
     pub brush: BrushFrame,

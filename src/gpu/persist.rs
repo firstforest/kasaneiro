@@ -104,7 +104,7 @@ impl GpuCanvas {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        target: super::LineTarget,
+        target: lineart::LineLayer,
     ) -> Result<Vec<f32>, String> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("line_readback_encoder"),
@@ -205,7 +205,7 @@ impl GpuCanvas {
     pub fn write_line(
         &self,
         queue: &wgpu::Queue,
-        target: super::LineTarget,
+        target: lineart::LineLayer,
         data: &[f32],
     ) -> Result<(), String> {
         if data.len() != self.spec.render_texels() {

@@ -1,14 +1,16 @@
 //! ツールの階層 enum。トップレベルの分岐 = 描画経路の分岐で、
 //! [`SimParams::tool`](params::SimParams::tool) へ渡す値は [`WetTool::gpu_id`] だけが持つ。
 
+use lineart::LineLayer;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
     /// 流体シミュ経由(splat バッファ → splat.wgsl)
     Wet(WetTool),
     /// 線画テクスチャ直描き(流体を通らない)。`eraser` は splat を減算に反転
-    Raster { kind: RasterTool, eraser: bool },
+    Raster { kind: LineLayer, eraser: bool },
     /// 線画レイヤーの範囲選択(選んだ範囲の拡大縮小・移動)。描かないので splat を出さない
-    Select { kind: RasterTool },
+    Select { kind: LineLayer },
 }
 
 impl Tool {
@@ -62,28 +64,6 @@ impl WetTool {
     }
 }
 
-/// 線画テクスチャへ直接描くツール(流体を通らないので gpu_id を持たない)。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum RasterTool {
-    /// 下書き鉛筆(グレー粒状線、紙目で濃度変調)
-    Pencil,
-    /// 清書ペン(濃色スムーズ線、水の境界にもなる)
-    Pen,
-    /// 白ハイライト(不透明、最上段、流体なし)
-    Highlight,
-}
-
-impl RasterTool {
-    /// linesplat.wgsl の分岐に渡す `SimParams::line_mode`
-    pub fn line_mode(self) -> u32 {
-        match self {
-            RasterTool::Pencil => 0,
-            RasterTool::Pen => 1,
-            RasterTool::Highlight => 2,
-        }
-    }
-}
-
 pub trait ToolInfo {
     fn label(&self) -> &'static str;
     fn hint(&self) -> &'static str;
@@ -115,20 +95,20 @@ impl ToolInfo for WetTool {
     }
 }
 
-impl ToolInfo for RasterTool {
+impl ToolInfo for LineLayer {
     fn label(&self) -> &'static str {
         match self {
-            RasterTool::Pencil => "鉛筆",
-            RasterTool::Pen => "ペン",
-            RasterTool::Highlight => "ハイライト",
+            LineLayer::Pencil => "鉛筆",
+            LineLayer::Pen => "ペン",
+            LineLayer::Highlight => "ハイライト",
         }
     }
 
     fn hint(&self) -> &'static str {
         match self {
-            RasterTool::Pencil => "下書き用のグレー粒状線(紙目で濃度変調、筆圧→濃さ)。",
-            RasterTool::Pen => "清書用の濃色スムーズ線(筆圧→太さ)。水の境界にもなる。",
-            RasterTool::Highlight => "不透明な白ブラシ(流体なし、最上段。筆圧→不透明度)。",
+            LineLayer::Pencil => "下書き用のグレー粒状線(紙目で濃度変調、筆圧→濃さ)。",
+            LineLayer::Pen => "清書用の濃色スムーズ線(筆圧→太さ)。水の境界にもなる。",
+            LineLayer::Highlight => "不透明な白ブラシ(流体なし、最上段。筆圧→不透明度)。",
         }
     }
 }
@@ -142,7 +122,7 @@ mod tests {
         assert_eq!(Tool::Wet(WetTool::Paint).wet(), Some(WetTool::Paint));
         assert_eq!(
             Tool::Raster {
-                kind: RasterTool::Pen,
+                kind: LineLayer::Pen,
                 eraser: false
             }
             .wet(),

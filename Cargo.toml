@@ -18,6 +18,7 @@ embed-assets = ["dep:include_dir"]
 brush = { path = "crates/brush" }
 canvas = { path = "crates/canvas" }
 clock = { path = "crates/clock" }
+geom = { path = "crates/geom" }
 gpu-wire = { path = "crates/gpu-wire" }
 lineart = { path = "crates/lineart" }
 paper = { path = "crates/paper" }

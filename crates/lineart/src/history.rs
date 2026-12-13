@@ -5,17 +5,17 @@
 //! 履歴は3種の線画で1本の時系列。Undo は対象テクスチャを履歴の起点の絵(作品を読み込んだ直後の線画。無ければゼロ)へ
 //! 戻し、その target の最後のクリアより後の操作だけを順に引き直す(他の線種は無傷)。
 
-use crate::gpu::LineTarget;
+use crate::LineLayer;
+use crate::LineTransform;
 use ::brush::Splat;
 use ::brush::{LineSmoother, StrokeState};
-use lineart::LineTransform;
 use params::SimParams;
 use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct RasterStroke {
     /// 消しゴムも同じ target(減算として引き直す)
-    pub target: LineTarget,
+    pub target: LineLayer,
     /// 描画時点の実効 SimParams。再ラスタライズはこの値で linesplat を回す
     pub params: SimParams,
     /// 生ポインタ点(テクセル座標, 筆圧)。再生時に StrokeState で補間し直す
@@ -49,7 +49,7 @@ pub struct LineHistory {
 
 impl LineHistory {
     /// ストローク開始(Down)。描画時の実効パラメータをスナップショットする
-    pub fn begin(&mut self, target: LineTarget, params: SimParams) {
+    pub fn begin(&mut self, target: LineLayer, params: SimParams) {
         self.building = Some(RasterStroke {
             target,
             params,
@@ -59,16 +59,16 @@ impl LineHistory {
     }
 
     /// レイヤーのクリアを1件として積む(Redo 履歴は破棄する)。テクスチャは呼び出し側がゼロにする
-    pub fn push_clear(&mut self, target: LineTarget) {
+    pub fn push_clear(&mut self, target: LineLayer) {
         self.push_op(target, LineOp::Clear);
     }
 
     /// 範囲の変形を1件として積む(Redo 履歴は破棄する)。テクスチャは呼び出し側が変形済み
-    pub fn push_transform(&mut self, target: LineTarget, transform: LineTransform) {
+    pub fn push_transform(&mut self, target: LineLayer, transform: LineTransform) {
         self.push_op(target, LineOp::Transform(transform));
     }
 
-    fn push_op(&mut self, target: LineTarget, op: LineOp) {
+    fn push_op(&mut self, target: LineLayer, op: LineOp) {
         self.done.push(RasterStroke {
             target,
             params: SimParams::default(),
@@ -79,7 +79,7 @@ impl LineHistory {
     }
 
     /// 最後のクリアの次の位置(クリアが無ければ None)
-    fn after_last_clear(&self, target: LineTarget) -> Option<usize> {
+    fn after_last_clear(&self, target: LineLayer) -> Option<usize> {
         self.done
             .iter()
             .rposition(|s| s.target == target && s.op == LineOp::Clear)
@@ -87,7 +87,7 @@ impl LineHistory {
     }
 
     /// target のテクスチャを引き直すのに使う操作(最後のクリアより後、古い順)
-    pub fn live_strokes(&self, target: LineTarget) -> impl Iterator<Item = &RasterStroke> {
+    pub fn live_strokes(&self, target: LineLayer) -> impl Iterator<Item = &RasterStroke> {
         let start = self.after_last_clear(target).unwrap_or(0);
         self.done[start..]
             .iter()
@@ -95,7 +95,7 @@ impl LineHistory {
     }
 
     /// target の引き直しを始める絵。None ならゼロから(起点の絵が無いか、クリアを挟んでいる)
-    pub fn redraw_base(&self, target: LineTarget) -> Option<Arc<Vec<f32>>> {
+    pub fn redraw_base(&self, target: LineLayer) -> Option<Arc<Vec<f32>>> {
         match self.after_last_clear(target) {
             Some(_) => None,
             None => self.base[target.index()].clone(),
@@ -139,8 +139,8 @@ impl LineHistory {
 
 /// 線画ストロークの手ぶれ補正。清書ペンだけに掛ける(下書き鉛筆・ハイライトは入力点をそのまま使う)。
 /// ライブ描画と引き直しの両方がこれで作るので、同じ生ポインタ点から同じ線になる
-pub fn line_smoother(target: LineTarget, params: &SimParams) -> Option<LineSmoother> {
-    (target == LineTarget::Pen)
+pub fn line_smoother(target: LineLayer, params: &SimParams) -> Option<LineSmoother> {
+    (target == LineLayer::Pen)
         .then(|| LineSmoother::new(params.pen_smooth, params.pen_smooth_speed, params.pen_tail))
 }
 
@@ -180,7 +180,7 @@ pub fn stroke_splats(stroke: &RasterStroke) -> Vec<Splat> {
 mod tests {
     use super::*;
 
-    fn draw(history: &mut LineHistory, target: LineTarget, x: f32) {
+    fn draw(history: &mut LineHistory, target: LineLayer, x: f32) {
         history.begin(target, SimParams::default());
         history.push_point([x, 0.0], 1.0);
         history.finish();
@@ -189,55 +189,55 @@ mod tests {
     #[test]
     fn live_strokes_start_after_last_clear_of_same_target() {
         let mut h = LineHistory::default();
-        draw(&mut h, LineTarget::Pen, 1.0);
-        draw(&mut h, LineTarget::Pencil, 2.0);
-        h.push_clear(LineTarget::Pen);
-        draw(&mut h, LineTarget::Pen, 3.0);
-        h.push_clear(LineTarget::Highlight);
-        draw(&mut h, LineTarget::Pen, 4.0);
+        draw(&mut h, LineLayer::Pen, 1.0);
+        draw(&mut h, LineLayer::Pencil, 2.0);
+        h.push_clear(LineLayer::Pen);
+        draw(&mut h, LineLayer::Pen, 3.0);
+        h.push_clear(LineLayer::Highlight);
+        draw(&mut h, LineLayer::Pen, 4.0);
 
         let xs = |h: &LineHistory, t| -> Vec<f32> {
             h.live_strokes(t).map(|s| s.points[0].0[0]).collect()
         };
-        assert_eq!(xs(&h, LineTarget::Pen), [3.0, 4.0]);
-        assert_eq!(xs(&h, LineTarget::Pencil), [2.0]);
-        assert!(xs(&h, LineTarget::Highlight).is_empty());
+        assert_eq!(xs(&h, LineLayer::Pen), [3.0, 4.0]);
+        assert_eq!(xs(&h, LineLayer::Pencil), [2.0]);
+        assert!(xs(&h, LineLayer::Highlight).is_empty());
 
         // クリアを取り消せば、その前の線がまた引き直しの対象に戻る
         h.done
-            .retain(|s| !(s.op == LineOp::Clear && s.target == LineTarget::Pen));
-        assert_eq!(xs(&h, LineTarget::Pen), [1.0, 3.0, 4.0]);
+            .retain(|s| !(s.op == LineOp::Clear && s.target == LineLayer::Pen));
+        assert_eq!(xs(&h, LineLayer::Pen), [1.0, 3.0, 4.0]);
     }
 
     #[test]
     fn push_clear_drops_redo() {
         let mut h = LineHistory::default();
-        draw(&mut h, LineTarget::Pen, 1.0);
+        draw(&mut h, LineLayer::Pen, 1.0);
         let stroke = h.done.pop().unwrap();
         h.redo.push(stroke);
-        h.push_clear(LineTarget::Pen);
+        h.push_clear(LineLayer::Pen);
         assert!(h.redo.is_empty());
     }
 
     #[test]
     fn redraw_base_follows_load_and_clear() {
         let mut h = LineHistory::default();
-        assert!(h.redraw_base(LineTarget::Pencil).is_none());
+        assert!(h.redraw_base(LineLayer::Pencil).is_none());
         h.reset_with_base([vec![0.0, 0.5], vec![0.0, 0.0], vec![1.0, 0.0]]);
-        assert_eq!(*h.redraw_base(LineTarget::Pencil).unwrap(), vec![0.0, 0.5]);
-        assert!(h.redraw_base(LineTarget::Pen).is_none());
-        assert!(h.redraw_base(LineTarget::Highlight).is_some());
+        assert_eq!(*h.redraw_base(LineLayer::Pencil).unwrap(), vec![0.0, 0.5]);
+        assert!(h.redraw_base(LineLayer::Pen).is_none());
+        assert!(h.redraw_base(LineLayer::Highlight).is_some());
 
-        h.push_clear(LineTarget::Pencil);
-        assert!(h.redraw_base(LineTarget::Pencil).is_none());
-        assert!(h.redraw_base(LineTarget::Highlight).is_some());
+        h.push_clear(LineLayer::Pencil);
+        assert!(h.redraw_base(LineLayer::Pencil).is_none());
+        assert!(h.redraw_base(LineLayer::Highlight).is_some());
         // クリアを元に戻せば、また読み込んだ線画から引き直す
         let clear = h.done.pop().unwrap();
         h.redo.push(clear);
-        assert!(h.redraw_base(LineTarget::Pencil).is_some());
+        assert!(h.redraw_base(LineLayer::Pencil).is_some());
 
         h.clear();
-        assert!(h.redraw_base(LineTarget::Highlight).is_none());
+        assert!(h.redraw_base(LineLayer::Highlight).is_none());
     }
 
     #[test]
@@ -248,12 +248,12 @@ mod tests {
             angle: 0.0,
         };
         let mut h = LineHistory::default();
-        h.push_transform(LineTarget::Pen, t);
-        h.push_clear(LineTarget::Pen);
-        h.push_transform(LineTarget::Pencil, t);
-        h.push_transform(LineTarget::Pen, t);
-        let pen: Vec<LineOp> = h.live_strokes(LineTarget::Pen).map(|s| s.op).collect();
+        h.push_transform(LineLayer::Pen, t);
+        h.push_clear(LineLayer::Pen);
+        h.push_transform(LineLayer::Pencil, t);
+        h.push_transform(LineLayer::Pen, t);
+        let pen: Vec<LineOp> = h.live_strokes(LineLayer::Pen).map(|s| s.op).collect();
         assert!(pen == [LineOp::Transform(t)]);
-        assert_eq!(h.live_strokes(LineTarget::Pencil).count(), 1);
+        assert_eq!(h.live_strokes(LineLayer::Pencil).count(), 1);
     }
 }

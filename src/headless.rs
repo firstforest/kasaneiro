@@ -2,7 +2,7 @@
 //! wgpu の Device / Queue は呼び出し側が用意する。
 
 use crate::gpu::hot_reload::shader_dir;
-use crate::gpu::{CanvasCallback, DriedLayer, GpuCanvas, LineTarget, ViewUniform, WorkTextures};
+use crate::gpu::{CanvasCallback, DriedLayer, GpuCanvas, ViewUniform, WorkTextures};
 use crate::replay::{Player, Recording};
 use crate::work;
 use ::brush::Splat;
@@ -10,6 +10,7 @@ use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
 use ::tool::WetTool;
 use canvas::CanvasSpec;
 use eframe::egui_wgpu::wgpu;
+use lineart::LineLayer;
 use lineart::LineTransform;
 use params::SimParams;
 use pigment::Palette;
@@ -95,8 +96,8 @@ impl HeadlessCanvas {
 
     /// アプリのライブ描画と同じ経路。ペンは描き始めに下地を複製し、`splats` を [`LINE_FRAME_SPLATS`] 個ずつの
     /// フレームに分けて線画パスへ流す。シミュは進めない(sim_steps = 0)
-    pub fn line_stroke(&mut self, target: LineTarget, params: &SimParams, splats: &[Splat]) {
-        if target == LineTarget::Pen {
+    pub fn line_stroke(&mut self, target: LineLayer, params: &SimParams, splats: &[Splat]) {
+        if target == LineLayer::Pen {
             self.canvas.snapshot_pen_base(&self.device, &self.queue);
         }
         for chunk in splats.chunks(LINE_FRAME_SPLATS) {
@@ -121,7 +122,7 @@ impl HeadlessCanvas {
     /// アプリの線画の Undo と同じ経路
     pub fn redraw_lines(
         &mut self,
-        target: LineTarget,
+        target: LineLayer,
         strokes: &[(SimParams, Vec<Splat>)],
     ) -> Result<(), String> {
         self.canvas.clear_line(&self.device, &self.queue, target);
@@ -135,7 +136,7 @@ impl HeadlessCanvas {
     /// アプリの線画の Undo/Redo の引き直しと同じ経路
     pub fn transform_line(
         &mut self,
-        target: LineTarget,
+        target: LineLayer,
         transform: &LineTransform,
     ) -> Result<(), String> {
         self.canvas
@@ -145,7 +146,7 @@ impl HeadlessCanvas {
     /// アプリの範囲選択と同じ経路: 元の絵を1回だけ複製し、行き先が変わるたびに複製から作り直す
     pub fn preview_line_transform(
         &mut self,
-        target: LineTarget,
+        target: LineLayer,
         steps: &[LineTransform],
     ) -> Result<(), String> {
         self.canvas
@@ -158,7 +159,7 @@ impl HeadlessCanvas {
     }
 
     /// 複製した元の絵へ戻す(アプリの取り消しと同じ経路)
-    pub fn cancel_line_transform(&mut self, target: LineTarget) {
+    pub fn cancel_line_transform(&mut self, target: LineLayer) {
         self.canvas
             .restore_line_base(&self.device, &self.queue, target);
     }
@@ -169,7 +170,7 @@ impl HeadlessCanvas {
     }
 
     /// レンダ格子、行連続
-    pub fn read_line(&self, target: LineTarget) -> Result<Vec<f32>, String> {
+    pub fn read_line(&self, target: LineLayer) -> Result<Vec<f32>, String> {
         self.canvas.read_line(&self.device, &self.queue, target)
     }
 

@@ -1,13 +1,13 @@
-//! 線画レイヤーの範囲選択と変形(拡大縮小・移動・回転)。
-//! 動かしている間は、変形を始めたときの線画の複製(`GpuCanvas` の pen_base)から線画テクスチャを
-//! 毎回作り直してプレビューにする。確定で線画の履歴へ1件積み、取り消しで複製へ戻す。
+//! 線画の範囲選択([`lineart::Selection`])のポインタ入力・カーソル・枠とボタンの描画。
+//! 動かしている間のプレビューは `GpuCanvas` の pen_base に取った元の絵から作り直す。
 
 use crate::app::{PaintApp, UndoKind};
-use crate::gpu::LineTarget;
 use crate::input::{PointerEvent, PointerPhase};
-use ::tool::{RasterTool, Tool};
+use ::tool::Tool;
 use eframe::egui;
-use lineart::LineTransform;
+use geom::Rect;
+use lineart::LineLayer;
+use lineart::select::{Grab, Selection};
 
 /// 隅のハンドルをつかめる距離(画面 px)
 const HANDLE_HIT: f32 = 12.0;
@@ -17,143 +17,40 @@ const HANDLE_HALF: f32 = 4.0;
 const ROTATE_OFFSET: f32 = 24.0;
 /// 回転のハンドルの丸の半径(画面 px)
 const ROTATE_RADIUS: f32 = 5.0;
-/// Shift を押しながら回すときの刻み
-const ROTATE_SNAP: f32 = std::f32::consts::PI / 12.0;
 /// 確定・取り消しのボタンを枠の下端から離す距離(画面 px)
 const BAR_GAP: f32 = 12.0;
 /// これより小さく囲んだ範囲は選択にしない(画面 px。クリックだけで選択が残らないように)
 const MIN_SELECT_PX: f32 = 4.0;
-/// 縮小した範囲の短い辺の下限(シミュのテクセル)
-const MIN_SIZE: f32 = 2.0;
-/// 拡大の上限(倍)
-const MAX_SCALE: f32 = 16.0;
 
-pub(in crate::app) struct LineSelect {
-    target: LineTarget,
-    /// 選んだ範囲(シミュのテクセル座標)
-    src: egui::Rect,
-    /// 中身の行き先(回す前の矩形)。src と同じで angle が 0 なら何も動かしていない
-    dst: egui::Rect,
-    /// dst の中心まわりの回転(ラジアン。[`LineTransform::angle`] と同じ向き)
-    angle: f32,
-    /// 線画テクスチャへ書いてあるプレビューの行き先と回転。None = まだ元の絵のまま(複製も取っていない)
-    applied: Option<(egui::Rect, f32)>,
-    drag: Option<Drag>,
+fn pos(v: geom::Vec2) -> egui::Pos2 {
+    egui::pos2(v.x, v.y)
 }
 
-enum Drag {
-    /// 範囲を引いている(起点のテクセル)
-    New(egui::Pos2),
-    /// 中身を動かしている(つかんだ点 − dst の中心)
-    Move(egui::Vec2),
-    /// 隅をつかんで拡大縮小している。anchor = 動かない対角の隅、
-    /// dir = 回す前の枠で anchor から見たつかんだ隅の向き(±1)
-    Scale { anchor: egui::Pos2, dir: egui::Vec2 },
-    /// 回転のハンドルをつかんで回している(回転角 − 中心から見たポインタの向き)
-    Rotate(f32),
-}
-
-/// ベクトルを `angle` だけ回す([`LineTransform::angle`] と同じ向き)
-fn rotate(v: egui::Vec2, angle: f32) -> egui::Vec2 {
-    let (s, c) = angle.sin_cos();
-    egui::vec2(v.x * c - v.y * s, v.x * s + v.y * c)
-}
-
-impl LineSelect {
-    fn transform(&self) -> LineTransform {
-        let flat = |r: egui::Rect| [r.min.x, r.min.y, r.max.x, r.max.y];
-        LineTransform {
-            src: flat(self.src),
-            dst: flat(self.dst),
-            angle: self.angle,
-        }
-    }
-
-    fn changed(&self) -> bool {
-        self.dst != self.src || self.angle != 0.0
-    }
-
-    /// 回した行き先の四隅(回す前の左上から時計回り)
-    fn corners(&self) -> [egui::Pos2; 4] {
-        let center = self.dst.center();
-        [
-            self.dst.left_top(),
-            self.dst.right_top(),
-            self.dst.right_bottom(),
-            self.dst.left_bottom(),
-        ]
-        .map(|c| center + rotate(c - center, self.angle))
-    }
-
-    /// 回した行き先の上辺の中点(回転のハンドルの根元)
-    fn top_mid(&self) -> egui::Pos2 {
-        let center = self.dst.center();
-        center + rotate(self.dst.center_top() - center, self.angle)
-    }
-
-    fn contains(&self, p: egui::Pos2) -> bool {
-        let center = self.dst.center();
-        self.dst.contains(center + rotate(p - center, -self.angle))
-    }
-}
-
-/// anchor を止めたまま、つかんだ隅を `p` へ寄せた行き先(回す前の矩形)。縦横比は src のまま保ち、
-/// 2軸のうち大きく引いた方に倍率を合わせる。枠が `angle` だけ回っていても anchor は動かない
-fn scaled_rect(
-    src: egui::Rect,
-    anchor: egui::Pos2,
-    dir: egui::Vec2,
-    angle: f32,
-    p: egui::Pos2,
-) -> egui::Rect {
-    let reach = rotate(p - anchor, -angle) * dir;
-    let size = src.size();
-    let min_scale = MIN_SIZE / size.min_elem();
-    let scale = (reach.x / size.x)
-        .max(reach.y / size.y)
-        .clamp(min_scale.min(1.0), MAX_SCALE);
-    let size = size * scale;
-    egui::Rect::from_center_size(anchor + rotate(dir * size * 0.5, angle), size)
-}
-
-/// 中心から見た点の向き(ラジアン)
-fn direction(center: egui::Pos2, p: egui::Pos2) -> f32 {
-    let d = p - center;
-    d.y.atan2(d.x)
-}
-
-/// 角度を (−π, π] に収める
-fn wrap_angle(angle: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    let a = angle.rem_euclid(TAU);
-    if a > PI { a - TAU } else { a }
+fn texel(v: egui::Vec2) -> geom::Vec2 {
+    geom::vec2(v.x, v.y)
 }
 
 impl PaintApp {
-    pub(in crate::app) fn select_target(&self) -> Option<LineTarget> {
+    pub(in crate::app) fn select_target(&self) -> Option<LineLayer> {
         match self.tool {
-            Tool::Select { kind } => Some(match kind {
-                RasterTool::Pencil => LineTarget::Pencil,
-                RasterTool::Pen => LineTarget::Pen,
-                RasterTool::Highlight => LineTarget::Highlight,
-            }),
+            Tool::Select { kind } => Some(kind),
             _ => None,
         }
     }
 
     fn has_line_select(&self) -> bool {
-        self.line_select.as_ref().is_some_and(|s| s.drag.is_none())
+        self.line_select.as_ref().is_some_and(|s| !s.is_dragging())
     }
 
     /// 確定すると履歴に載る変形があるか
     pub(in crate::app) fn line_select_changed(&self) -> bool {
-        self.line_select.as_ref().is_some_and(LineSelect::changed)
+        self.line_select.as_ref().is_some_and(Selection::changed)
     }
 
     /// 選択の対象でないツール・レイヤーへ移っていたら、動かした分を確定して選択を外す
     pub(in crate::app) fn sync_line_select(&mut self) {
         if let Some(sel) = &self.line_select
-            && self.select_target() != Some(sel.target)
+            && self.select_target() != Some(sel.layer())
         {
             self.commit_line_select();
         }
@@ -164,9 +61,9 @@ impl PaintApp {
         let Some(sel) = self.line_select.take() else {
             return;
         };
-        if sel.applied.is_some() && sel.changed() {
+        if sel.is_applied() && sel.changed() {
             self.line_history
-                .push_transform(sel.target, sel.transform());
+                .push_transform(sel.layer(), sel.transform());
             self.undo_stack.push(UndoKind::Line);
             self.status_msg = Some("選んだ範囲を変形しました".to_owned());
         }
@@ -177,10 +74,10 @@ impl PaintApp {
         let Some(sel) = self.line_select.take() else {
             return false;
         };
-        if sel.applied.is_none() {
+        if !sel.is_applied() {
             return false;
         }
-        let target = sel.target;
+        let target = sel.layer();
         self.run_canvas_action(move |c, d, q| {
             c.restore_line_base(d, q, target);
             Ok(())
@@ -189,9 +86,9 @@ impl PaintApp {
     }
 
     /// 回転のハンドルの画面上の位置(上辺の中点から、枠の外へ ROTATE_OFFSET だけ離した所)と、その根元
-    fn rotate_handle(&self, sel: &LineSelect, rect: egui::Rect) -> (egui::Pos2, egui::Pos2) {
-        let root = self.texel_to_screen(sel.top_mid(), rect);
-        let center = self.texel_to_screen(sel.dst.center(), rect);
+    fn rotate_handle(&self, sel: &Selection, rect: egui::Rect) -> (egui::Pos2, egui::Pos2) {
+        let root = self.texel_to_screen(pos(sel.top_mid()), rect);
+        let center = self.texel_to_screen(pos(sel.dst().center()), rect);
         let out = (root - center).normalized();
         // 枠が潰れて向きが決まらないときは画面の上へ出す
         let out = if out.is_finite() {
@@ -200,6 +97,22 @@ impl PaintApp {
             egui::vec2(0.0, -1.0)
         };
         (root + out * ROTATE_OFFSET, root)
+    }
+
+    /// 画面上の `at` が選択のどこに当たるか
+    fn grab_at(&self, sel: &Selection, at: egui::Pos2, rect: egui::Rect) -> Option<Grab> {
+        let corners = sel.corners();
+        if let Some(k) =
+            (0..4).find(|&k| self.texel_to_screen(pos(corners[k]), rect).distance(at) <= HANDLE_HIT)
+        {
+            return Some(Grab::Corner(k));
+        }
+        let (knob, _) = self.rotate_handle(sel, rect);
+        if knob.distance(at) <= HANDLE_HIT {
+            return Some(Grab::Rotate);
+        }
+        sel.contains(texel(self.screen_to_texel(at, rect)))
+            .then_some(Grab::Inside)
     }
 
     /// 選択を、絵に触れずに捨てる(キャンバスごと作り直す・読み込むとき)
@@ -230,65 +143,31 @@ impl PaintApp {
     /// 選択の外を押す = 確定して引き直す
     pub(in crate::app) fn line_select_input(
         &mut self,
-        target: LineTarget,
+        target: LineLayer,
         events: &[PointerEvent],
         rect: egui::Rect,
         snap: bool,
     ) {
-        let bounds = egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(self.canvas.width as f32, self.canvas.height as f32),
+        let bounds = Rect::from_min_size(
+            geom::Vec2::ZERO,
+            geom::vec2(self.canvas.width as f32, self.canvas.height as f32),
         );
         for ev in events {
-            let p = self.screen_to_texel(ev.pos, rect).to_pos2();
+            let p = texel(self.screen_to_texel(ev.pos, rect));
             match ev.phase {
                 PointerPhase::Down => {
                     if !rect.contains(ev.pos) {
                         continue;
                     }
-                    let grab = self.line_select.as_ref().and_then(|sel| {
-                        let corners = sel.corners();
-                        let hit = (0..4).find(|&k| {
-                            self.texel_to_screen(corners[k], rect).distance(ev.pos) <= HANDLE_HIT
-                        });
-                        // 回す前の枠での隅の向き(corners の並び = 左上から時計回り)
-                        const DIRS: [egui::Vec2; 4] = [
-                            egui::vec2(-1.0, -1.0),
-                            egui::vec2(1.0, -1.0),
-                            egui::vec2(1.0, 1.0),
-                            egui::vec2(-1.0, 1.0),
-                        ];
-                        let (knob, _) = self.rotate_handle(sel, rect);
-                        match hit {
-                            Some(k) => Some(Drag::Scale {
-                                anchor: corners[(k + 2) % 4],
-                                dir: DIRS[k],
-                            }),
-                            None if knob.distance(ev.pos) <= HANDLE_HIT => {
-                                Some(Drag::Rotate(sel.angle - direction(sel.dst.center(), p)))
-                            }
-                            None if sel.contains(p) => Some(Drag::Move(p - sel.dst.center())),
-                            None => None,
-                        }
-                    });
-                    match grab {
-                        Some(drag) => {
-                            if let Some(sel) = &mut self.line_select {
-                                sel.drag = Some(drag);
-                            }
-                        }
-                        None => {
+                    let grab = self
+                        .line_select
+                        .as_ref()
+                        .and_then(|sel| self.grab_at(sel, ev.pos, rect));
+                    match (grab, &mut self.line_select) {
+                        (Some(grab), Some(sel)) => sel.grab(grab, p),
+                        _ => {
                             self.commit_line_select();
-                            let start = bounds.clamp(p);
-                            let empty = egui::Rect::from_min_max(start, start);
-                            self.line_select = Some(LineSelect {
-                                target,
-                                src: empty,
-                                dst: empty,
-                                angle: 0.0,
-                                applied: None,
-                                drag: Some(Drag::New(start)),
-                            });
+                            self.line_select = Some(Selection::start(target, bounds.clamp(p)));
                         }
                     }
                 }
@@ -296,8 +175,7 @@ impl PaintApp {
                 PointerPhase::Up => {
                     let texel_px = rect.width() / self.canvas.width as f32 * self.view_zoom;
                     let keep = self.line_select.as_mut().is_some_and(|sel| {
-                        let drawn = matches!(sel.drag.take(), Some(Drag::New(_)));
-                        !drawn || (sel.src.size() * texel_px).min_elem() >= MIN_SELECT_PX
+                        !sel.release() || (sel.src().size() * texel_px).min_elem() >= MIN_SELECT_PX
                     });
                     if !keep {
                         self.line_select = None;
@@ -305,28 +183,8 @@ impl PaintApp {
                     continue;
                 }
             }
-            let Some(sel) = &mut self.line_select else {
-                continue;
-            };
-            match sel.drag {
-                Some(Drag::New(start)) => {
-                    sel.src = egui::Rect::from_two_pos(start, bounds.clamp(p));
-                    sel.dst = sel.src;
-                }
-                Some(Drag::Move(grab)) => {
-                    sel.dst = egui::Rect::from_center_size(p - grab, sel.dst.size());
-                }
-                Some(Drag::Scale { anchor, dir }) => {
-                    sel.dst = scaled_rect(sel.src, anchor, dir, sel.angle, p);
-                }
-                Some(Drag::Rotate(offset)) => {
-                    let mut angle = direction(sel.dst.center(), p) + offset;
-                    if snap {
-                        angle = (angle / ROTATE_SNAP).round() * ROTATE_SNAP;
-                    }
-                    sel.angle = wrap_angle(angle);
-                }
-                None => {}
+            if let Some(sel) = &mut self.line_select {
+                sel.drag_to(p, bounds, snap);
             }
         }
         self.preview_line_select();
@@ -337,15 +195,10 @@ impl PaintApp {
         let Some(sel) = &self.line_select else {
             return;
         };
-        let pose = (sel.dst, sel.angle);
-        let moved = match sel.applied {
-            Some(applied) => applied != pose,
-            None => sel.changed(),
-        };
-        if !moved {
+        let Some((transform, first)) = sel.pending_preview() else {
             return;
-        }
-        let (target, transform, first) = (sel.target, sel.transform(), sel.applied.is_none());
+        };
+        let target = sel.layer();
         let ok = self.run_canvas_action(move |c, d, q| {
             if first {
                 c.snapshot_line_base(d, q, target);
@@ -353,7 +206,7 @@ impl PaintApp {
             c.apply_line_transform(d, q, target, &transform)
         });
         if ok && let Some(sel) = &mut self.line_select {
-            sel.applied = Some(pose);
+            sel.mark_applied();
         }
     }
 
@@ -361,20 +214,20 @@ impl PaintApp {
     /// 枠と回転のハンドルに重ならない位置に置き、キャンバスの枠からはみ出す分は内側へ寄せる。
     /// ドラッグ中は邪魔にならないよう出さない
     pub(in crate::app) fn line_select_bar(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        let Some(sel) = self.line_select.as_ref().filter(|s| s.drag.is_none()) else {
+        let Some(sel) = self.line_select.as_ref().filter(|s| !s.is_dragging()) else {
             return;
         };
         let (knob, _) = self.rotate_handle(sel, rect);
         let mut bounds = egui::Rect::from_min_max(knob, knob);
         for c in sel.corners() {
-            bounds.extend_with(self.texel_to_screen(c, rect));
+            bounds.extend_with(self.texel_to_screen(pos(c), rect));
         }
-        let pos = egui::pos2(bounds.center().x, bounds.bottom() + BAR_GAP);
+        let at = egui::pos2(bounds.center().x, bounds.bottom() + BAR_GAP);
         let (mut commit, mut cancel) = (false, false);
         egui::Area::new(egui::Id::new("line_select_bar"))
             .order(egui::Order::Middle)
             .pivot(egui::Align2::CENTER_TOP)
-            .fixed_pos(pos)
+            .fixed_pos(at)
             .constrain_to(rect)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -401,24 +254,20 @@ impl PaintApp {
     /// それ以外 = 範囲を引く十字。拡大縮小の矢印の向きは、表示も枠も回していないときだけ隅の向きに合わせる
     pub(in crate::app) fn line_select_cursor(
         &self,
-        pos: egui::Pos2,
+        at: egui::Pos2,
         rect: egui::Rect,
     ) -> egui::CursorIcon {
-        let Some(sel) = self.line_select.as_ref().filter(|s| s.drag.is_none()) else {
+        let Some(sel) = self.line_select.as_ref().filter(|s| !s.is_dragging()) else {
             return egui::CursorIcon::Crosshair;
         };
-        let corners = sel.corners();
-        let hit =
-            (0..4).find(|&k| self.texel_to_screen(corners[k], rect).distance(pos) <= HANDLE_HIT);
-        let (knob, _) = self.rotate_handle(sel, rect);
-        match hit {
-            Some(_) if self.view_angle != 0.0 || sel.angle != 0.0 => egui::CursorIcon::Grab,
-            Some(k) if k % 2 == 0 => egui::CursorIcon::ResizeNwSe,
-            Some(_) => egui::CursorIcon::ResizeNeSw,
-            None if knob.distance(pos) <= HANDLE_HIT => egui::CursorIcon::Grab,
-            None if sel.contains(self.screen_to_texel(pos, rect).to_pos2()) => {
-                egui::CursorIcon::Move
+        match self.grab_at(sel, at, rect) {
+            Some(Grab::Corner(_)) if self.view_angle != 0.0 || sel.angle() != 0.0 => {
+                egui::CursorIcon::Grab
             }
+            Some(Grab::Corner(k)) if k % 2 == 0 => egui::CursorIcon::ResizeNwSe,
+            Some(Grab::Corner(_)) => egui::CursorIcon::ResizeNeSw,
+            Some(Grab::Rotate) => egui::CursorIcon::Grab,
+            Some(Grab::Inside) => egui::CursorIcon::Move,
             None => egui::CursorIcon::Crosshair,
         }
     }
@@ -429,7 +278,7 @@ impl PaintApp {
             return;
         };
         let painter = ui.painter().with_clip_rect(rect);
-        let corners = sel.corners().map(|c| self.texel_to_screen(c, rect));
+        let corners = sel.corners().map(|c| self.texel_to_screen(pos(c), rect));
         for (width, color) in [
             (3.0, egui::Color32::from_black_alpha(140)),
             (1.0, egui::Color32::from_white_alpha(230)),
@@ -440,7 +289,7 @@ impl PaintApp {
             ));
         }
         // 範囲を引いている間はハンドルを出さない(まだつかめない)
-        if sel.drag.as_ref().is_some_and(|d| matches!(d, Drag::New(_))) {
+        if sel.is_drawing() {
             return;
         }
         let (knob, root) = self.rotate_handle(sel, rect);
@@ -462,75 +311,5 @@ impl PaintApp {
                 egui::StrokeKind::Outside,
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn close(a: egui::Pos2, b: egui::Pos2) -> bool {
-        a.distance(b) < 1e-3
-    }
-
-    #[test]
-    fn scaled_rect_keeps_anchor_and_aspect() {
-        let src = egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(50.0, 40.0));
-        // 右下の隅を引く(左上が動かない)
-        let (anchor, dir) = (src.left_top(), egui::vec2(1.0, 1.0));
-        let r = scaled_rect(src, anchor, dir, 0.0, egui::pos2(90.0, 30.0));
-        assert!(
-            close(r.min, anchor) && close(r.max, egui::pos2(90.0, 60.0)),
-            "{r:?}"
-        );
-        // 左上の隅を引く(右下が動かない)
-        let (anchor, dir) = (src.right_bottom(), egui::vec2(-1.0, -1.0));
-        let r = scaled_rect(src, anchor, dir, 0.0, egui::pos2(30.0, 35.0));
-        assert!(
-            close(r.min, egui::pos2(30.0, 30.0)) && close(r.max, anchor),
-            "{r:?}"
-        );
-        // 対角の向こうまで寄せても裏返らず、短い辺が MIN_SIZE で止まる
-        let r = scaled_rect(src, anchor, dir, 0.0, egui::pos2(80.0, 80.0));
-        assert!(close(r.max, anchor), "{r:?}");
-        assert!((r.height() - MIN_SIZE).abs() < 1e-3, "{r:?}");
-        assert!((r.width() - MIN_SIZE * 2.0).abs() < 1e-3, "{r:?}");
-        let r = scaled_rect(src, anchor, dir, 0.0, egui::pos2(-10000.0, 0.0));
-        assert!((r.width() - src.width() * MAX_SCALE).abs() < 1e-2, "{r:?}");
-    }
-
-    #[test]
-    fn scaled_rect_keeps_rotated_anchor() {
-        let mut sel = LineSelect {
-            target: LineTarget::Pencil,
-            src: egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(50.0, 40.0)),
-            dst: egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(50.0, 40.0)),
-            angle: std::f32::consts::FRAC_PI_2,
-            applied: None,
-            drag: None,
-        };
-        // 90° 回すと、回す前の左上は右上へ、右下は左下へ来る
-        let corners = sel.corners();
-        assert!(close(corners[0], egui::pos2(40.0, 10.0)), "{corners:?}");
-        assert!(close(corners[2], egui::pos2(20.0, 50.0)), "{corners:?}");
-        assert!(close(sel.top_mid(), egui::pos2(40.0, 30.0)));
-        assert!(sel.contains(egui::pos2(25.0, 45.0)) && !sel.contains(egui::pos2(45.0, 25.0)));
-
-        // 回す前の右下の隅(いまは左下)を、対角から2倍の所まで引く
-        let anchor = corners[0];
-        let pull = anchor + (corners[2] - anchor) * 2.0;
-        sel.dst = scaled_rect(sel.src, anchor, egui::vec2(1.0, 1.0), sel.angle, pull);
-        assert!((sel.dst.width() - 80.0).abs() < 1e-3, "{:?}", sel.dst);
-        let corners = sel.corners();
-        assert!(close(corners[0], anchor), "{corners:?}");
-        assert!(close(corners[2], pull), "{corners:?}");
-    }
-
-    #[test]
-    fn wrap_angle_stays_in_half_turn() {
-        use std::f32::consts::PI;
-        assert!((wrap_angle(1.5 * PI) + 0.5 * PI).abs() < 1e-5);
-        assert!((wrap_angle(-1.5 * PI) - 0.5 * PI).abs() < 1e-5);
-        assert_eq!(wrap_angle(0.0), 0.0);
     }
 }

@@ -3,8 +3,9 @@
 use crate::app::{ActiveLayer, PaintApp};
 use crate::gpu::{DriedLayer, GpuCanvas};
 use ::brush::load::{self, BrushLoad};
-use ::tool::{RasterTool, Tool, ToolInfo, WetTool};
+use ::tool::{Tool, ToolInfo, WetTool};
 use eframe::egui;
+use lineart::LineLayer;
 
 impl PaintApp {
     pub(in crate::app) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
@@ -401,7 +402,7 @@ impl PaintApp {
 
     /// ツール状態を params.line_mode / line_eraser へ同期し linesplat.wgsl の分岐に渡す。
     /// 太さは描くときと消しゴムで別に持つので、スライダーはいま使っている方を動かす
-    fn raster_tool_header(&mut self, ui: &mut egui::Ui, kind: RasterTool) {
+    fn raster_tool_header(&mut self, ui: &mut egui::Ui, kind: LineLayer) {
         ui.label(egui::RichText::new(kind.hint()).weak());
         let mut eraser = self.params.line_eraser == 1;
         if let Tool::Raster { eraser: e, .. } = self.tool {
@@ -457,7 +458,7 @@ impl PaintApp {
 
     pub(in crate::app) fn pencil_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("下書き鉛筆");
-        self.raster_tool_header(ui, RasterTool::Pencil);
+        self.raster_tool_header(ui, LineLayer::Pencil);
         ui.add(egui::Slider::new(&mut self.params.pencil_strength, 0.0..=1.0).text("濃さ"));
         ui.add(egui::Slider::new(&mut self.params.pencil_gran, 0.0..=1.0).text("粒状感"));
         self.raster_tool_footer(ui);
@@ -465,7 +466,7 @@ impl PaintApp {
 
     pub(in crate::app) fn pen_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("清書ペン");
-        self.raster_tool_header(ui, RasterTool::Pen);
+        self.raster_tool_header(ui, LineLayer::Pen);
         ui.add(egui::Slider::new(&mut self.params.pen_strength, 0.0..=1.0).text("濃さ"))
             .on_hover_text("1本の線の濃さ。別のストロークを重ねた所はさらに濃くなる");
         ui.add(egui::Slider::new(&mut self.params.pen_smooth, 0.0..=1.0).text("手ぶれ補正"))
@@ -495,7 +496,7 @@ impl PaintApp {
 
     pub(in crate::app) fn highlight_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("ハイライト");
-        self.raster_tool_header(ui, RasterTool::Highlight);
+        self.raster_tool_header(ui, LineLayer::Highlight);
         ui.add(egui::Slider::new(&mut self.params.highlight_strength, 0.0..=1.0).text("不透明度"));
         self.raster_tool_footer(ui);
     }
