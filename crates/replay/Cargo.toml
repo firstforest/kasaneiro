@@ -7,6 +7,7 @@ edition = "2024"
 serde = { version = "1.0.228", features = ["derive"] }
 brush = { path = "../brush" }
 params = { path = "../params" }
+pigment = { path = "../pigment" }
 tool = { path = "../tool" }
 
 [dev-dependencies]

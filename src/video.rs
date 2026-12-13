@@ -2,8 +2,8 @@
 //! 1シミュレーションフレーム = 動画の1フレームとして ffmpeg の stdin へ生の RGBA で流して MP4(H.264)にする。
 
 use crate::headless::HeadlessCanvas;
-use crate::replay::{Player, Recording};
 use ::brush::load::BrushFrame;
+use ::replay::{Player, Recording};
 use canvas::CanvasSpec;
 use eframe::egui_wgpu::wgpu;
 use params::SimParams;
@@ -35,7 +35,7 @@ pub struct VideoSettings {
 }
 
 pub fn videos_dir() -> PathBuf {
-    crate::assets::base_dir().join("videos")
+    store::assets::base_dir().join("videos")
 }
 
 /// 環境変数 [`FFMPEG_ENV`] → exe(開発時はリポジトリ)隣の ffmpeg → PATH の ffmpeg
@@ -43,7 +43,7 @@ pub fn ffmpeg_path() -> PathBuf {
     if let Some(p) = std::env::var_os(FFMPEG_ENV) {
         return PathBuf::from(p);
     }
-    let local = crate::assets::base_dir().join(if cfg!(windows) {
+    let local = store::assets::base_dir().join(if cfg!(windows) {
         "ffmpeg.exe"
     } else {
         "ffmpeg"

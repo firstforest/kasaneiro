@@ -24,7 +24,7 @@ pub fn save(state: &MixpadState) -> Result<PathBuf, String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
     }
-    crate::assets::write_atomic(&path, &encode(state))?;
+    store::assets::write_atomic(&path, &encode(state))?;
     Ok(path)
 }
 

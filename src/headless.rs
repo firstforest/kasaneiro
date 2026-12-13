@@ -3,10 +3,9 @@
 
 use crate::gpu::hot_reload::shader_dir;
 use crate::gpu::{CanvasCallback, GpuCanvas, ViewUniform, WorkTextures};
-use crate::replay::{Player, Recording};
-use crate::work;
 use ::brush::Splat;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
+use ::replay::{Player, Recording};
 use ::tool::WetTool;
 use canvas::CanvasSpec;
 use eframe::egui_wgpu::wgpu;
@@ -364,6 +363,6 @@ impl Image {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
         }
-        crate::export::save_png(path, self.width, self.height, &self.rgba, pixels_per_meter)
+        store::export::save_png(path, self.width, self.height, &self.rgba, pixels_per_meter)
     }
 }

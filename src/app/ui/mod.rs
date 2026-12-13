@@ -30,7 +30,7 @@ impl NamedStore {
 
     /// 欄にも書き戻す。空になるなら Err で、欄は変えない
     pub fn sanitize_input(&mut self) -> Result<String, String> {
-        let clean = crate::assets::sanitize_name(&self.name)?;
+        let clean = store::assets::sanitize_name(&self.name)?;
         self.name = clean.clone();
         Ok(clean)
     }

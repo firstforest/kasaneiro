@@ -2,7 +2,7 @@
 //! `target/capture/<日時>/` に残す。ログの刻み番号(`frame`)は記録([`Recorder`])の刻みと同じなので、
 //! ログの行と `strokes.json` の点を突き合わせられる。
 
-use crate::replay::{Recorder, StoredRecording};
+use ::replay::{Recorder, StoredRecording};
 use canvas::CanvasSpec;
 use params::SimParams;
 use pigment::Palette;
@@ -34,7 +34,7 @@ fn capture_root() -> PathBuf {
                 .find(|p| p.file_name().is_some_and(|n| n == "target"))
                 .map(Path::to_path_buf)
         })
-        .unwrap_or_else(|| crate::assets::base_dir().to_path_buf())
+        .unwrap_or_else(|| store::assets::base_dir().to_path_buf())
         .join("capture")
 }
 
@@ -260,7 +260,7 @@ impl Capture {
         }
         match work {
             Ok(bytes) => {
-                let path = self.dir.join(format!("work.{}", crate::work::EXT));
+                let path = self.dir.join(format!("work.{}", work::EXT));
                 if let Err(e) = std::fs::write(&path, bytes) {
                     log::warn!("{} を書けません: {e}", path.display());
                 }

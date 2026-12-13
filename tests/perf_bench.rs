@@ -12,9 +12,9 @@ use canvas::CANVAS_PRESETS;
 use canvas::CanvasSpec;
 use common::*;
 use kasaneiro::headless::{HeadlessCanvas, LINE_FRAME_SPLATS};
-use kasaneiro::replay::{RecordedStroke, Recording, TimedPoint};
 use lineart::LineLayer;
 use params::SimParams;
+use replay::{RecordedStroke, Recording, TimedPoint};
 use std::time::Instant;
 
 const WARMUP: u32 = 10;

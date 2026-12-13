@@ -1457,6 +1457,7 @@ dependencies = [
  "layers",
  "lineart",
  "params",
+ "pigment",
 ]
 
 [[package]]
@@ -1901,7 +1902,9 @@ dependencies = [
  "replay",
  "serde",
  "serde_json",
+ "store",
  "tool",
+ "work",
 ]
 
 [[package]]
@@ -2994,6 +2997,7 @@ version = "0.1.0"
 dependencies = [
  "brush",
  "params",
+ "pigment",
  "serde",
  "serde_json",
  "tool",
@@ -3332,6 +3336,21 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "store"
+version = "0.1.0"
+dependencies = [
+ "include_dir",
+ "log",
+ "params",
+ "pigment",
+ "png",
+ "replay",
+ "serde",
+ "serde_json",
+ "work",
+]
 
 [[package]]
 name = "syn"
@@ -4438,6 +4457,20 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "work"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "canvas",
+ "gpu-wire",
+ "layers",
+ "params",
+ "pigment",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "writeable"

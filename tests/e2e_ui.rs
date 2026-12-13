@@ -724,7 +724,7 @@ fn capture_writes_session_on_close() {
     ] {
         assert!(dir.join(name).is_file(), "{name} が書き出されていない");
     }
-    let stored: kasaneiro::replay::StoredRecording =
+    let stored: replay::StoredRecording =
         serde_json::from_slice(&std::fs::read(dir.join("strokes.json")).unwrap()).unwrap();
     assert_eq!(
         stored.recording.strokes.len(),

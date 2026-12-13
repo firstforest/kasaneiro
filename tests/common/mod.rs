@@ -6,7 +6,7 @@ use canvas::CanvasSpec;
 use eframe::egui::mutex::RwLock;
 use eframe::egui_wgpu;
 use kasaneiro::headless::{HeadlessCanvas, Image};
-use kasaneiro::replay::{RecordedStroke, Recording, TimedPoint};
+use replay::{RecordedStroke, Recording, TimedPoint};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 

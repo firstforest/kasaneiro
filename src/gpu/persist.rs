@@ -1,4 +1,4 @@
-//! 作品保存のための GPU ⇄ f32 配列の読み戻し / 書き戻し(ファイル入出力は [`crate::work`])。
+//! 作品保存のための GPU ⇄ f32 配列の読み戻し / 書き戻し(ファイル形式は `work` crate)。
 //!
 //! ping-pong の parity は保存しない。復元時は常に parity 0 側へ書き込み `current = 0` に正規化する
 //! (次フレームの sim が 0 を読んで 1 へ書くので ping-pong の一貫性は保たれる)。
@@ -6,21 +6,7 @@
 use super::{BASE_SLICES, GpuCanvas, LATENT_TOTAL, TEX_KINDS};
 use eframe::egui_wgpu::wgpu;
 use layers::LayerStack;
-
-/// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
-#[derive(Clone, PartialEq)]
-pub struct WorkTextures {
-    /// [水, 浮遊, 沈着]。rgba32float、現在表示中の parity
-    pub wet: [Vec<f32>; TEX_KINDS],
-    /// 使用スロットのみ、slot 昇順。rgba32float
-    pub dried: Vec<Vec<f32>>,
-    /// [鉛筆, ペン, ハイライト]。r32float
-    pub lines: [Vec<f32>; 3],
-    /// LATENT_TOTAL·4 f32
-    pub latents: Vec<f32>,
-    /// BASE_SLICES 枚の rgba16float の生ビット。下地がなければ None
-    pub base: Option<Vec<u16>>,
-}
+use work::WorkTextures;
 
 const RGBA32: u32 = 16;
 const R32: u32 = 4;

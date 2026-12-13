@@ -1,20 +1,34 @@
-//! 作品保存: 描きかけの全状態を1ファイル(`works/*.kasane`、git 管理外)へ保存/読込する。
+//! 作品: 描きかけの全状態([`WorkFile`])と、その1ファイルの形式(encode / decode)。
 //! 数十 MB の生 f32 を持つので独自バイナリにする: 先頭にメタ JSON、続けて生ブロブを固定順で並べる。
-//! GPU ⇄ f32 配列の変換は [`crate::gpu::WorkTextures`] が受け持ち、ここはファイル形式だけを扱う。
+//! GPU ⇄ f32 配列の変換は GPU 側が受け持ち、ここはファイル形式だけを扱う。
 
-use crate::gpu::{BASE_SLICES, WorkTextures};
 use canvas::CanvasSpec;
+use gpu_wire::{BASE_SLICES, LATENT_TOTAL};
 use layers::{DriedLayer, LayerStack};
 use params::SimParams;
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 /// 形式バージョン 1。リリース前は互換を持たない方針なので、形式を変えたらここを上げて
 /// 古いファイルは拒否する
 const MAGIC: &[u8; 4] = b"KSN1";
 
-pub(crate) const EXT: &str = "kasane";
+pub const EXT: &str = "kasane";
+
+/// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
+#[derive(Clone, PartialEq)]
+pub struct WorkTextures {
+    /// [水, 浮遊, 沈着]。rgba32float、現在表示中の parity
+    pub wet: [Vec<f32>; 3],
+    /// 使用スロットのみ、slot 昇順。rgba32float
+    pub dried: Vec<Vec<f32>>,
+    /// [鉛筆, ペン, ハイライト]。r32float
+    pub lines: [Vec<f32>; 3],
+    /// LATENT_TOTAL·4 f32
+    pub latents: Vec<f32>,
+    /// BASE_SLICES 枚の rgba16float の生ビット。下地がなければ None
+    pub base: Option<Vec<u16>>,
+}
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 struct WorkMeta {
@@ -54,33 +68,8 @@ pub struct WorkFile {
     pub textures: WorkTextures,
 }
 
-pub fn works_dir() -> PathBuf {
-    // ユーザーの制作物なので assets/ でなく基準ディレクトリ直下に置く(.gitignore 済み)
-    crate::assets::base_dir().join("works")
-}
-
-pub fn list() -> Vec<String> {
-    crate::assets::list_names(&works_dir(), EXT)
-}
-
-/// 名前は保存時と同じく正規化して判定する
-pub fn exists(name: &str) -> bool {
-    crate::assets::named_exists(&works_dir(), name, EXT)
-}
-
-/// `{name}.kasane.tmp` に書いてから rename で置き換える(書き込み途中で落ちても既存の作品は壊れない)
-pub fn save(name: &str, work: &WorkFile) -> Result<PathBuf, String> {
-    let bytes = encode(work)?;
-    crate::assets::save_named(&works_dir(), name, EXT, &bytes)
-}
-
-pub fn load(name: &str) -> Result<WorkFile, String> {
-    let bytes = crate::assets::read_named(&works_dir(), name, EXT)?;
-    decode(&bytes).map_err(|e| format!("{name}.{EXT} の形式が不正です: {e}"))
-}
-
 /// MAGIC + メタ長 + メタ JSON + 生 f32 ブロブ(固定順)
-pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
+pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     let meta = WorkMeta {
         width: work.canvas.width,
         height: work.canvas.height,
@@ -117,7 +106,7 @@ pub(crate) fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
 }
 
 /// ブロブの並びはメタのキャンバス寸法 / layer_count から決まる
-pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
+pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     let mut cur = 0usize;
     if bytes.len() < 8 || &bytes[0..4] != MAGIC {
         return Err("識別子が一致しません(作品ファイルではありません)".to_owned());
@@ -147,7 +136,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
 
     let texels = canvas.texels();
     let rgba = texels * 4;
-    let latent_len = crate::gpu::LATENT_TOTAL * 4;
+    let latent_len = LATENT_TOTAL * 4;
 
     let wet = [
         take_f32(bytes, &mut cur, rgba)?,
@@ -258,7 +247,7 @@ mod tests {
                     ramp(7.0, canvas.render_texels()),
                     ramp(8.0, canvas.render_texels()),
                 ],
-                latents: ramp(9.0, crate::gpu::LATENT_TOTAL * 4),
+                latents: ramp(9.0, LATENT_TOTAL * 4),
                 base: Some(
                     (0..BASE_SLICES * canvas.render_texels() * 4)
                         .map(|i| i as u16)
@@ -406,7 +395,7 @@ mod tests {
                 ],
                 dried: Vec::new(),
                 lines: [vec![0.0; texels], vec![0.0; texels], vec![0.0; texels]],
-                latents: vec![0.0; crate::gpu::LATENT_TOTAL * 4],
+                latents: vec![0.0; LATENT_TOTAL * 4],
                 base: None,
             },
         };

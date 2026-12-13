@@ -5,8 +5,6 @@
 
 use crate::app::PaintApp;
 use crate::app::ui::Eyedropper;
-use crate::palette_store;
-use crate::pigment_store;
 use eframe::egui;
 
 /// クリック不可の小さな色角丸
@@ -190,12 +188,12 @@ impl PaintApp {
     /// 顔料名もその名前に揃える
     pub(in crate::app) fn save_pigment_to_library(&mut self, slot: usize) {
         let pigment = self.palette.pigments[slot].clone();
-        self.status_msg = Some(match pigment_store::save(&pigment.name, &pigment) {
+        self.status_msg = Some(match store::pigments::save(&pigment.name, &pigment) {
             Ok((path, saved_name)) => {
                 if saved_name != pigment.name {
                     self.palette.pigments[slot].name = saved_name;
                 }
-                self.palette_ui.pigment_cache = pigment_store::load_all();
+                self.palette_ui.pigment_cache = store::pigments::load_all();
                 format!("保存: {}", path.display())
             }
             Err(e) => e,
@@ -211,7 +209,7 @@ impl PaintApp {
                 self.palette_ui.pigment_cache.len()
             ));
             if ui.button("↻").on_hover_text("一覧を再読込").clicked() {
-                self.palette_ui.pigment_cache = pigment_store::load_all();
+                self.palette_ui.pigment_cache = store::pigments::load_all();
             }
         });
         if self.palette_ui.pigment_cache.is_empty() {
@@ -306,9 +304,9 @@ impl PaintApp {
                 self.status_msg = Some(format!("スロット #{} ← {name}", slot + 1));
             }
             Some(Act::Delete(name)) => {
-                self.status_msg = Some(match pigment_store::delete(&name) {
+                self.status_msg = Some(match store::pigments::delete(&name) {
                     Ok(()) => {
-                        self.palette_ui.pigment_cache = pigment_store::load_all();
+                        self.palette_ui.pigment_cache = store::pigments::load_all();
                         format!("色「{name}」を削除しました")
                     }
                     Err(e) => e,
@@ -364,17 +362,17 @@ impl PaintApp {
                     .palette_ui
                     .store
                     .sanitize_input()
-                    .and_then(|clean| palette_store::save(&clean, &self.palette));
+                    .and_then(|clean| store::palettes::save(&clean, &self.palette));
                 self.status_msg = Some(match result {
                     Ok(path) => {
-                        self.palette_ui.palette_cache = palette_store::load_all();
+                        self.palette_ui.palette_cache = store::palettes::load_all();
                         format!("保存: {}", path.display())
                     }
                     Err(e) => e,
                 });
             }
             if ui.button("↻").on_hover_text("一覧を再読込").clicked() {
-                self.palette_ui.palette_cache = palette_store::load_all();
+                self.palette_ui.palette_cache = store::palettes::load_all();
             }
         });
 
@@ -429,9 +427,9 @@ impl PaintApp {
                 self.status_msg = Some(format!("パレット読込: {name}"));
             }
             Some(Act::Delete(name)) => {
-                self.status_msg = Some(match palette_store::delete(&name) {
+                self.status_msg = Some(match store::palettes::delete(&name) {
                     Ok(()) => {
-                        self.palette_ui.palette_cache = palette_store::load_all();
+                        self.palette_ui.palette_cache = store::palettes::load_all();
                         format!("パレット「{name}」を削除しました")
                     }
                     Err(e) => e,

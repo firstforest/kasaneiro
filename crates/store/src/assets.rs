@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 /// 通常ビルドはリポジトリ直下(どこから起動しても効く)。
 #[cfg(not(feature = "embed-assets"))]
 pub fn base_dir() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
 /// 配布ビルドは exe のあるディレクトリ。CWD 基準にしない(ショートカットやターミナルからの起動で
@@ -33,19 +33,19 @@ pub fn asset_dir(sub: &str) -> PathBuf {
 static EMBEDDED_JSON_ASSETS: [(&str, include_dir::Dir<'static>); 4] = [
     (
         "pigments",
-        include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/pigments"),
+        include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/pigments"),
     ),
     (
         "palettes",
-        include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/palettes"),
+        include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/palettes"),
     ),
     (
         "presets",
-        include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/presets"),
+        include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/presets"),
     ),
     (
         "strokes",
-        include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/strokes"),
+        include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/strokes"),
     ),
 ];
 

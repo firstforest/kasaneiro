@@ -8,15 +8,11 @@ use crate::gpu::hot_reload::{ScreenshotWatcher, ShaderWatcher, screenshots_dir, 
 use crate::gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, MixCanvas, ViewUniform};
 use crate::input::{MouseSource, PenSource, PointerEvent, PointerPhase};
 use crate::mixpad_store::{self, MixpadState};
-use crate::palette_store;
-use crate::pigment_store;
-use crate::preset;
-use crate::replay::{self, Player, Recording};
-use crate::work;
 use ::brush::Splat;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
 use ::brush::{LineSmoother, StrokeState};
 use ::clock::{FAST_FORWARD_SPEED, SimClock};
+use ::replay::{Player, Recording};
 use ::tool::{ActiveLayer, Tool, ToolState, WetTool};
 use canvas::CanvasSpec;
 use canvas::DEFAULT_CANVAS;
@@ -322,14 +318,14 @@ impl PaintApp {
             sim_clock: SimClock::default(),
             fast_forward: false,
             preset_ui: PresetUi {
-                store: NamedStore::new(preset::list()),
+                store: NamedStore::new(store::presets::list()),
             },
             work_ui: WorkUi {
-                store: NamedStore::new(work::list()),
+                store: NamedStore::new(store::works::list()),
                 pending: None,
             },
             replay_ui: ReplayUi {
-                store: NamedStore::new(replay::list()),
+                store: NamedStore::new(store::strokes::list()),
                 recorder: None,
                 pending_recording: None,
                 player: None,
@@ -343,13 +339,13 @@ impl PaintApp {
             palette,
             palette_ui: PaletteUi {
                 store: {
-                    let mut store = NamedStore::new(palette_store::list());
+                    let mut store = NamedStore::new(store::palettes::list());
                     store.name = palette_name;
                     store
                 },
                 eyedropper: None,
-                pigment_cache: pigment_store::load_all(),
-                palette_cache: palette_store::load_all(),
+                pigment_cache: store::pigments::load_all(),
+                palette_cache: store::palettes::load_all(),
                 color_modal: false,
             },
             view: canvas::View::new(&DEFAULT_CANVAS),
@@ -1113,7 +1109,7 @@ impl PaintApp {
                     &crate::gpu::ViewUniform::default(),
                 )?
             };
-            let dir = crate::assets::base_dir().join("snapshots");
+            let dir = store::assets::base_dir().join("snapshots");
             std::fs::create_dir_all(&dir)
                 .map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
             let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
@@ -1124,7 +1120,7 @@ impl PaintApp {
                 format!("{stamp}_{preset}.png")
             };
             let path = dir.join(name);
-            crate::export::save_png(
+            store::export::save_png(
                 &path,
                 self.canvas.render_width,
                 self.canvas.render_height,
@@ -1195,7 +1191,7 @@ impl PaintApp {
         }
     }
 
-    fn recorders(&mut self) -> impl Iterator<Item = &mut crate::replay::Recorder> {
+    fn recorders(&mut self) -> impl Iterator<Item = &mut ::replay::Recorder> {
         self.replay_ui
             .recorder
             .iter_mut()
@@ -1263,7 +1259,7 @@ impl PaintApp {
     }
 
     fn save_work(&mut self, name: &str) -> Result<PathBuf, String> {
-        work::save(name, &self.export_work()?)
+        store::works::save(name, &self.export_work()?)
     }
 
     fn export_work(&self) -> Result<work::WorkFile, String> {
@@ -1284,7 +1280,7 @@ impl PaintApp {
     }
 
     fn load_work(&mut self, name: &str) {
-        let file = match work::load(name) {
+        let file = match store::works::load(name) {
             Ok(f) => f,
             Err(e) => {
                 self.status_msg = Some(e);

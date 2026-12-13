@@ -7,8 +7,8 @@ mod common;
 
 use common::*;
 use kasaneiro::capture::Session;
-use kasaneiro::replay::StoredRecording;
 use params::SimParams;
+use replay::StoredRecording;
 use std::path::PathBuf;
 
 #[test]

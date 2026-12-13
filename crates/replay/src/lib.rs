@@ -5,6 +5,7 @@ use brush::Splat;
 use brush::StrokeState;
 use brush::load::{BrushFrame, BrushLoad};
 use params::SimParams;
+use pigment::Palette;
 use serde::{Deserialize, Serialize};
 use tool::WetTool;
 
@@ -177,6 +178,16 @@ impl Player {
     }
 }
 
+/// ファイルに保存するストローク記録。再生は常に記録時のパレットへ切り替える
+/// (スロット番号だけだと、後から顔料を編集したとき色が変わる)。
+/// `#[serde(flatten)]` により JSON は `{"strokes":[...],"palette":{...}}`。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StoredRecording {
+    #[serde(flatten)]
+    pub recording: Recording,
+    pub palette: Palette,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +279,29 @@ mod tests {
         let mut brush = BrushFrame::default();
         player.advance(&mut SimParams::default(), &mut Vec::new(), &mut brush);
         assert_eq!(brush, BrushFrame::default());
+    }
+
+    #[test]
+    fn stored_recording_roundtrip_with_palette() {
+        let mut rec = Recording::default();
+        rec.strokes.push(RecordedStroke {
+            channel: 1,
+            tool: 0,
+            load: None,
+            points: vec![TimedPoint {
+                frame: 0,
+                pos: [1.0, 2.0],
+                pressure: 1.0,
+            }],
+        });
+        let pal = pigment::Palette::default_palette();
+        let stored = StoredRecording {
+            recording: rec,
+            palette: pal.clone(),
+        };
+        let json = serde_json::to_string(&stored).unwrap();
+        let back: StoredRecording = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.palette, pal);
+        assert_eq!(back.recording.strokes.len(), 1);
     }
 }

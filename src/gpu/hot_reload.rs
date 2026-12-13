@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 pub fn shader_dir() -> PathBuf {
-    crate::assets::asset_dir("shaders")
+    store::assets::asset_dir("shaders")
 }
 
 pub fn screenshots_dir() -> PathBuf {
-    crate::assets::base_dir().join("screenshots")
+    store::assets::base_dir().join("screenshots")
 }
 
 /// 外部(AI の Bash)から撮影を指示するトリガーファイル名(screenshots/ 直下)。

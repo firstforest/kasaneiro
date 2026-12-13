@@ -2,8 +2,8 @@
 
 use crate::app::PaintApp;
 use crate::gpu::hot_reload::shader_dir;
-use crate::replay::{self, Recorder, Recording};
 use crate::video::{self, VideoJob, VideoSettings};
+use ::replay::{Recorder, Recording};
 use eframe::egui;
 
 impl PaintApp {
@@ -53,8 +53,8 @@ impl PaintApp {
             if let Some(status) = self.replay_ui.store.save_controls(
                 ui,
                 "ストローク名",
-                |name| replay::save(name, &recording, &palette),
-                replay::list,
+                |name| store::strokes::save(name, &recording, &palette),
+                store::strokes::list,
             ) {
                 self.status_msg = Some(status);
             }
@@ -67,7 +67,7 @@ impl PaintApp {
         for name in &self.replay_ui.store.list {
             ui.horizontal(|ui| {
                 if ui.button("▶ 再生").clicked() {
-                    match replay::load(name) {
+                    match store::strokes::load(name) {
                         Ok(stored) => replay_now = Some((stored.recording, stored.palette)),
                         Err(e) => self.status_msg = Some(e),
                     }
@@ -106,7 +106,7 @@ impl PaintApp {
     /// キャンバスの寸法・パラメータは今の値、パレットは記録時のもの(画面の再生と同じ条件)。
     /// 書き出しは別スレッドの別キャンバスで行う
     fn start_video_export(&mut self, name: String) {
-        let stored = match replay::load(&name) {
+        let stored = match store::strokes::load(&name) {
             Ok(s) => s,
             Err(e) => {
                 self.status_msg = Some(e);

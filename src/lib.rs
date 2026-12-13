@@ -4,16 +4,10 @@
 pub const APP_ID: &str = "kasaneiro";
 
 pub mod app;
-pub mod assets;
+pub use store::assets;
 pub mod capture;
-pub mod export;
 pub mod gpu;
 pub mod headless;
 mod input;
 mod mixpad_store;
-mod palette_store;
-mod pigment_store;
-mod preset;
-pub mod replay;
 pub mod video;
-mod work;

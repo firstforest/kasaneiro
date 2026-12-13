@@ -2,8 +2,6 @@
 //! 破壊操作(新規キャンバス・全部消す・同名作品への上書き保存・描いた絵を破棄する作品読込)はモーダル内の明示ボタンで確認する。
 
 use crate::app::{FileModal, PaintApp};
-use crate::preset;
-use crate::work;
 use canvas::CANVAS_PRESETS;
 use canvas::CanvasSpec;
 use eframe::egui;
@@ -19,11 +17,11 @@ impl PaintApp {
                     self.file_modal = Some(FileModal::NewCanvas);
                 }
                 if ui.button("作品…").clicked() {
-                    self.work_ui.store.list = work::list();
+                    self.work_ui.store.list = store::works::list();
                     self.file_modal = Some(FileModal::Work);
                 }
                 if ui.button("設定プリセット…").clicked() {
-                    self.preset_ui.store.list = preset::list();
+                    self.preset_ui.store.list = store::presets::list();
                     self.file_modal = Some(FileModal::Preset);
                 }
                 ui.separator();
@@ -79,12 +77,12 @@ impl PaintApp {
                     do_save = true;
                 }
                 if ui.button("↻").on_hover_text("一覧を再読込").clicked() {
-                    self.work_ui.store.list = work::list();
+                    self.work_ui.store.list = store::works::list();
                 }
             });
             if do_save {
                 match self.work_ui.store.sanitize_input() {
-                    Ok(name) if work::exists(&name) => {
+                    Ok(name) if store::works::exists(&name) => {
                         self.work_ui.pending = Some(name);
                         self.file_modal = Some(FileModal::WorkOverwrite);
                     }
@@ -127,7 +125,7 @@ impl PaintApp {
     fn save_work_with_status(&mut self, name: &str) {
         self.status_msg = Some(match self.save_work(name) {
             Ok(path) => {
-                self.work_ui.store.list = work::list();
+                self.work_ui.store.list = store::works::list();
                 format!("保存: {}", path.display())
             }
             Err(e) => e,
@@ -212,13 +210,13 @@ impl PaintApp {
                 .small(),
             );
 
-            // preset::save は params 値だけ要るので save_controls の closure に載る
+            // store::presets::save は params 値だけ要るので save_controls の closure に載る
             let params = self.params;
             if let Some(status) = self.preset_ui.store.save_controls(
                 ui,
                 "プリセット名",
-                |name| preset::save(name, &params),
-                preset::list,
+                |name| store::presets::save(name, &params),
+                store::presets::list,
             ) {
                 self.status_msg = Some(status);
             }
@@ -237,7 +235,7 @@ impl PaintApp {
                     }
                 });
             if let Some(name) = do_load {
-                match preset::load(&name) {
+                match store::presets::load(&name) {
                     Ok(params) => {
                         self.params = params;
                         self.preset_ui.store.name = name;

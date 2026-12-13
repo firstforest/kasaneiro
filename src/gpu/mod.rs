@@ -20,13 +20,10 @@ mod snapshot;
 
 pub use callback::{CanvasCallback, MixCallback};
 use gpu_wire::LayerUniform;
-pub use gpu_wire::ViewUniform;
+pub use gpu_wire::{BASE_SLICES, ViewUniform};
 use layers::{LayerStack, MAX_LAYERS, SlotMoves};
-pub use persist::WorkTextures;
 pub use prelude::LATENT_TOTAL;
-
-/// 下地テクスチャのスライス数(0 = 乗算 / 1 = KM)
-pub const BASE_SLICES: usize = 2;
+pub use work::WorkTextures;
 
 /// 右パネルの幅に 1 テクセル ≒ 1 画面 px で収まる大きさ
 pub const MIX_CANVAS_SIZE: u32 = 256;
@@ -42,8 +39,9 @@ pub struct MixCanvas(pub GpuCanvas);
 const LINE_REDRAW_CHUNK: usize = 256;
 
 const _: () = assert!(LINE_REDRAW_CHUNK <= MAX_SPLATS);
+use gpu_wire::PALETTE_SLOTS;
 use lineart::LineLayer;
-use prelude::{LIVE_PALETTE, PALETTE_SLOTS, shader_prelude, tile_counts};
+use prelude::{LIVE_PALETTE, shader_prelude, tile_counts};
 
 use ::brush::Splat;
 use canvas::CanvasSpec;

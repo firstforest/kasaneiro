@@ -8,13 +8,7 @@ use canvas::CanvasSpec;
 /// LayerUniform.order を vec4u 単位で詰めるため 4 の倍数に限る
 pub use layers::MAX_LAYERS;
 
-/// latents uniform が持つパレット枠数。dried スロット 0..MAX_LAYERS は乾かした瞬間のパレットを固定し、
-/// 末尾の `LIVE_PALETTE` は編集のたびに書き替える
-pub const PALETTE_SLOTS: usize = MAX_LAYERS + 1;
-
-pub const LIVE_PALETTE: usize = MAX_LAYERS;
-
-pub const LATENT_TOTAL: usize = pigment::GLOBAL_LATENTS + PALETTE_SLOTS * pigment::PIGMENT_LATENTS;
+pub use gpu_wire::{LATENT_TOTAL, LIVE_PALETTE};
 
 pub const TILE_SIZE: u32 = 16;
 

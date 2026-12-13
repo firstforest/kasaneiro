@@ -35,7 +35,7 @@ fn paper(c: &HeadlessCanvas) -> [f32; 3] {
 #[test]
 fn wet_on_wet_blends_into_green_gradient() {
     let mut c = canvas();
-    let stored = kasaneiro::replay::load("two-color-adjacent").unwrap();
+    let stored = store::strokes::load("two-color-adjacent").unwrap();
     c.set_palette(stored.palette);
     c.play(stored.recording);
     c.idle(120);
@@ -461,10 +461,10 @@ fn staining_pigment_resists_lift() {
 /// 同梱の記録ストローク(assets/strokes/*.json)がすべて再生でき、何かが描かれる
 #[test]
 fn recorded_strokes_replay() {
-    for name in kasaneiro::replay::list() {
+    for name in store::strokes::list() {
         let mut c = canvas();
         let paper = paper(&c);
-        let stored = kasaneiro::replay::load(&name).unwrap();
+        let stored = store::strokes::load(&name).unwrap();
         c.set_palette(stored.palette);
         c.play(stored.recording);
         c.idle(60);
@@ -973,7 +973,7 @@ fn washed_brush_lifts_wet_paint() {
 /// すべての画素で、中心(3×3 の平均)と周りの輪(半径 6..10、紙の地を除く)の中央値の明度の差の最大を見る
 #[test]
 fn dark_pool_notches_do_not_glow() {
-    let stored = kasaneiro::replay::load("dark-pool-notches").unwrap();
+    let stored = store::strokes::load("dark-pool-notches").unwrap();
     let mut c = canvas();
     c.set_palette(stored.palette.clone());
     let played = c.play(stored.recording.clone());
@@ -1030,7 +1030,7 @@ fn dark_pool_notches_do_not_glow() {
 /// 15px の移動平均からの揺れを見る
 #[test]
 fn washed_brush_trail_has_no_beads() {
-    let stored = kasaneiro::replay::load("washed-brush-over-dense").unwrap();
+    let stored = store::strokes::load("washed-brush-over-dense").unwrap();
     let last = stored.recording.strokes.last().unwrap();
     let path: Vec<[f32; 2]> = last.points.iter().map(|p| p.pos).collect();
     let mut c = canvas();
