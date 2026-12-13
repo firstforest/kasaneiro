@@ -1,14 +1,14 @@
 //! ストローク記録再生・シェーダー状態・操作結果表示・ビューのパネル。
 
-use crate::app::PaintApp;
-use crate::gpu::hot_reload::shader_dir;
-use crate::video::{self, VideoJob, VideoSettings};
+use crate::PaintApp;
 use ::replay::{Recorder, Recording};
 use eframe::egui;
+use gpu::hot_reload::shader_dir;
+use video::{self, VideoJob, VideoSettings};
 
 impl PaintApp {
     /// 左パネルのスクロール外・常時可視の位置で呼び、どの操作の結果も同じ場所に出す
-    pub(in crate::app) fn status_bar(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
         if let Some(msg) = &self.status_msg {
             ui.add_space(2.0);
             ui.add(egui::Label::new(msg.clone()).wrap());
@@ -16,7 +16,7 @@ impl PaintApp {
         }
     }
 
-    pub(in crate::app) fn replay_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn replay_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("ストローク記録・再生 (H5)");
         ui.horizontal(|ui| {
@@ -134,7 +134,7 @@ impl PaintApp {
     }
 
     /// 開発モードでパネルを閉じていても拾えるよう、毎フレーム ui() から呼ぶ
-    pub(in crate::app) fn poll_video_export(&mut self) {
+    pub(crate) fn poll_video_export(&mut self) {
         let Some(job) = &mut self.replay_ui.video else {
             return;
         };
@@ -148,7 +148,7 @@ impl PaintApp {
     }
 
     /// 拡大/パンの実操作はキャンバス上のホイール・中ボタンドラッグで行う(canvas.rs)
-    pub(in crate::app) fn view_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn view_panel(&mut self, ui: &mut egui::Ui) {
         // 呼び出し側の直前に区切り線があるので、先頭の区切り線は付けない
         ui.add_space(4.0);
         ui.heading("表示(ズーム・回転)");
@@ -194,10 +194,10 @@ impl PaintApp {
             });
     }
 
-    pub(in crate::app) fn shader_status(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn shader_status(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("シェーダー(開発)");
-        if cfg!(feature = "embed-assets") {
+        if gpu::hot_reload::EMBEDDED_SHADERS {
             ui.label("埋め込みシェーダー使用中(ホットリロード無効)");
         } else {
             ui.label(format!("{} を監視中", shader_dir().display()));

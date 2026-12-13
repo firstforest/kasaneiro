@@ -1,11 +1,11 @@
 //! ストローク記録の動画書き出し。別の [`HeadlessCanvas`] でアプリの再生と同じ経路で記録を流し、
 //! 1シミュレーションフレーム = 動画の1フレームとして ffmpeg の stdin へ生の RGBA で流して MP4(H.264)にする。
 
-use crate::headless::HeadlessCanvas;
 use ::brush::load::BrushFrame;
 use ::replay::{Player, Recording};
 use canvas::CanvasSpec;
-use eframe::egui_wgpu::wgpu;
+use gpu::headless::HeadlessCanvas;
+use gpu::wgpu;
 use params::SimParams;
 use pigment::Palette;
 use std::io::{Read, Write};

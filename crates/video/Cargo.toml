@@ -1,0 +1,14 @@
+[package]
+name = "video"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+log = "0.4.33"
+brush = { path = "../brush" }
+canvas = { path = "../canvas" }
+gpu = { path = "../gpu" }
+params = { path = "../params" }
+pigment = { path = "../pigment" }
+replay = { path = "../replay" }
+store = { path = "../store" }

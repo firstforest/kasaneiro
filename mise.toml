@@ -20,7 +20,7 @@ run = "cargo test --workspace"
 [tasks."test:quick"]
 description = "GPU 不要のテストだけ(純関数クレート + シェーダー検証 + SimParams レイアウト)"
 run = [
-  "cargo test -p km -p pigment -p canvas -p params -p tool -p brush -p paper -p clock -p replay -p lineart -p gpu-wire",
+  "cargo test -p km -p pigment -p canvas -p params -p tool -p brush -p paper -p clock -p replay -p lineart -p geom -p layers -p history -p gpu-wire -p work -p store",
   "cargo test --test shader_compile --test sim_params_layout",
 ]
 

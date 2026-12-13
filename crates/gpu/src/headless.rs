@@ -1,8 +1,8 @@
 //! ウィンドウなしでキャンバスを駆動する(e2e テスト用)。各操作はアプリの同名操作と同じ経路を通る。
 //! wgpu の Device / Queue は呼び出し側が用意する。
 
-use crate::gpu::hot_reload::shader_dir;
-use crate::gpu::{CanvasCallback, GpuCanvas, ViewUniform, WorkTextures};
+use crate::hot_reload::shader_dir;
+use crate::{CanvasCallback, GpuCanvas, ViewUniform, WorkTextures};
 use ::brush::Splat;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
 use ::replay::{Player, Recording};

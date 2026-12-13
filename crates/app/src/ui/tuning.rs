@@ -1,6 +1,6 @@
 //! 開発モードのセクション: 調整パラメータ・診断表示・シミュ制御。
 
-use crate::app::PaintApp;
+use crate::PaintApp;
 use eframe::egui;
 
 /// 値は SimParams::display_mode / display.wgsl の分岐と対応
@@ -16,7 +16,7 @@ const DISPLAY_MODES: [(u32, &str); 8] = [
 ];
 
 impl PaintApp {
-    pub(in crate::app) fn tuning_dev_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn tuning_dev_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         egui::CollapsingHeader::new("調整パラメータ(味付け)")
             .default_open(false)

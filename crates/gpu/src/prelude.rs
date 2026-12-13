@@ -1,6 +1,5 @@
 //! Rust と WGSL で共有する定数と、それを WGSL の const として生成するプレリュード。
 //! WGSL 側はここの名前を参照し、値をベタ書きしない。
-//! tests/shader_compile.rs が `#[path]` で取り込むので、crate 内の他モジュールに依存しない。
 
 use canvas::CanvasSpec;
 

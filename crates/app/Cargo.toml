@@ -1,0 +1,30 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytemuck = { version = "1.25.0", features = ["derive"] }
+chrono = "0.4.42"
+eframe = { version = "0.35.0", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
+env_logger = "0.11.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+log = "0.4.33"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+brush = { path = "../brush" }
+canvas = { path = "../canvas" }
+clock = { path = "../clock" }
+geom = { path = "../geom" }
+gpu = { path = "../gpu" }
+gpu-wire = { path = "../gpu-wire" }
+history = { path = "../history" }
+layers = { path = "../layers" }
+lineart = { path = "../lineart" }
+params = { path = "../params" }
+pigment = { path = "../pigment" }
+replay = { path = "../replay" }
+store = { path = "../store" }
+tool = { path = "../tool" }
+video = { path = "../video" }
+work = { path = "../work" }

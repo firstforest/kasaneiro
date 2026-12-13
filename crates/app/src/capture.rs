@@ -48,7 +48,9 @@ pub fn init_logging(dir: Option<&Path>) {
             .filter_level(log::LevelFilter::Warn)
             .filter_module("wgpu_hal", log::LevelFilter::Error)
             .filter_module("wgpu_core", log::LevelFilter::Error)
-            .filter_module("kasaneiro", log::LevelFilter::Debug)
+            .filter_module("app", log::LevelFilter::Debug)
+            .filter_module("gpu", log::LevelFilter::Debug)
+            .filter_module("video", log::LevelFilter::Debug)
             .filter_module("brush", log::LevelFilter::Debug);
     }
     if let Ok(spec) = std::env::var("RUST_LOG") {

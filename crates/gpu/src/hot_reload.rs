@@ -4,6 +4,9 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
+/// WGSL をバイナリに埋め込んだ配布ビルドか(このときディスクの .wgsl は読まず、ホットリロードもしない)
+pub const EMBEDDED_SHADERS: bool = cfg!(feature = "embed-assets");
+
 pub fn shader_dir() -> PathBuf {
     store::assets::asset_dir("shaders")
 }
@@ -87,7 +90,7 @@ impl ShaderWatcher {
     pub fn new(dir: &Path) -> Self {
         // embed-assets ではディスク上の .wgsl を使わないので監視しない
         // (編集が反映されないのに再ビルドだけ走る、という誤解を防ぐ)
-        if cfg!(feature = "embed-assets") {
+        if EMBEDDED_SHADERS {
             return Self {
                 _watcher: None,
                 rx: None,

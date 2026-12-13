@@ -3,8 +3,8 @@
 //! スウォッチのクリックは筆に色を取る操作なので、「色をつくる」(選択中スロットの編集)は
 //! クリックと別の入口(ボタン・右クリックメニュー)から開くモーダルに分ける。
 
-use crate::app::PaintApp;
-use crate::app::ui::Eyedropper;
+use crate::PaintApp;
+use crate::ui::Eyedropper;
 use eframe::egui;
 
 /// クリック不可の小さな色角丸
@@ -43,7 +43,7 @@ fn hue_order(cache: &[(String, pigment::Pigment)]) -> Vec<usize> {
 }
 
 impl PaintApp {
-    pub(in crate::app) fn palette_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn palette_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         self.pigment_library_section(ui);
         ui.separator();
@@ -51,7 +51,7 @@ impl PaintApp {
     }
 
     /// 編集対象は選択中スロット(最後に押した色スウォッチ)
-    pub(in crate::app) fn color_edit_button(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn color_edit_button(&mut self, ui: &mut egui::Ui) {
         let ch = self.params.brush_channel.min(3) as usize;
         if ui
             .button(format!("色をつくる(#{})…", ch + 1))
@@ -67,7 +67,7 @@ impl PaintApp {
         }
     }
 
-    pub(in crate::app) fn eyedropper_control(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn eyedropper_control(&mut self, ui: &mut egui::Ui) {
         let armed = self.palette_ui.eyedropper == Some(Eyedropper::Brush);
         if ui
             .selectable_label(armed, "💧 スポイト")
@@ -83,7 +83,7 @@ impl PaintApp {
         }
     }
 
-    pub(in crate::app) fn eyedropper_status(&self, ui: &mut egui::Ui) {
+    pub(crate) fn eyedropper_status(&self, ui: &mut egui::Ui) {
         let text = match self.palette_ui.eyedropper {
             Some(Eyedropper::Brush) => "スポイト待機中… クリックした所の絵の具を筆に取ります",
             Some(Eyedropper::Slot) => {
@@ -95,7 +95,7 @@ impl PaintApp {
     }
 
     /// 編集対象は brush_channel。編集は即時反映済みなので閉じても失われない
-    pub(in crate::app) fn color_edit_modal(&mut self, ctx: &egui::Context) {
+    pub(crate) fn color_edit_modal(&mut self, ctx: &egui::Context) {
         if !self.palette_ui.color_modal {
             return;
         }
@@ -186,7 +186,7 @@ impl PaintApp {
 
     /// 保存名 = 顔料名。保存名はファイル名として正規化されるので、変わった場合はパレット上の
     /// 顔料名もその名前に揃える
-    pub(in crate::app) fn save_pigment_to_library(&mut self, slot: usize) {
+    pub(crate) fn save_pigment_to_library(&mut self, slot: usize) {
         let pigment = self.palette.pigments[slot].clone();
         self.status_msg = Some(match store::pigments::save(&pigment.name, &pigment) {
             Ok((path, saved_name)) => {

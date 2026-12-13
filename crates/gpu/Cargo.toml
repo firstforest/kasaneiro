@@ -1,0 +1,28 @@
+[package]
+name = "gpu"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# 配布ビルド: WGSL をバイナリへ埋め込む(通常ビルドは実行時ロードでホットリロードする)
+embed-assets = ["dep:include_dir"]
+
+[dependencies]
+bytemuck = { version = "1.25.0", features = ["derive"] }
+eframe = { version = "0.35.0", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
+include_dir = { version = "0.7", optional = true }
+log = "0.4.33"
+notify = "8.2.0"
+pollster = "0.4.0"
+brush = { path = "../brush" }
+canvas = { path = "../canvas" }
+gpu-wire = { path = "../gpu-wire" }
+layers = { path = "../layers" }
+lineart = { path = "../lineart" }
+paper = { path = "../paper" }
+params = { path = "../params" }
+pigment = { path = "../pigment" }
+replay = { path = "../replay" }
+store = { path = "../store" }
+tool = { path = "../tool" }
+work = { path = "../work" }

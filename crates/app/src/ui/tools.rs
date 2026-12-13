@@ -1,15 +1,15 @@
 //! 乾燥ボタン・元に戻す(常時表示)と、アクティブレイヤーごとのツールパネル。
 
-use crate::app::PaintApp;
-use crate::gpu::GpuCanvas;
+use crate::PaintApp;
 use ::brush::load::{self, BrushLoad};
 use ::tool::{ActiveLayer, Tool, ToolInfo, WetTool};
 use eframe::egui;
+use gpu::GpuCanvas;
 use layers::DriedLayer;
 use lineart::LineLayer;
 
 impl PaintApp {
-    pub(in crate::app) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             match self.tools.active() {
                 ActiveLayer::Wet => self.brush_panel(ui),
@@ -56,7 +56,7 @@ impl PaintApp {
     }
 
     /// 乾燥操作は「にじみを止めたい瞬間」に間に合う必要があるため、スクロール領域の外に常時表示する
-    pub(in crate::app) fn dry_controls(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn dry_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui
@@ -101,7 +101,7 @@ impl PaintApp {
         ));
     }
 
-    pub(in crate::app) fn undo_controls(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn undo_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let can_undo =
@@ -125,7 +125,7 @@ impl PaintApp {
     }
 
     /// 誤操作しにくいよう、左パネルの下端へ固定して置く(mod.rs の Panel::bottom)
-    pub(in crate::app) fn dev_mode_toggle(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn dev_mode_toggle(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.checkbox(&mut self.dev_mode, "🔧 開発モード")
             .on_hover_text(
@@ -135,7 +135,7 @@ impl PaintApp {
         ui.add_space(4.0);
     }
 
-    pub(in crate::app) fn wet_palette_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn wet_palette_panel(&mut self, ui: &mut egui::Ui) {
         if self.tools.active() != ActiveLayer::Wet {
             return;
         }
@@ -301,7 +301,7 @@ impl PaintApp {
         });
     }
 
-    pub(in crate::app) fn brush_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn brush_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("水彩ブラシ");
         // 左パネル幅で折り返さないよう常時表示は short_hint、詳しい説明はホバーに出す
         if let Some(wt) = self.tools.tool().wet() {
@@ -449,7 +449,7 @@ impl PaintApp {
         );
     }
 
-    pub(in crate::app) fn pencil_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn pencil_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("下書き鉛筆");
         self.raster_tool_header(ui, LineLayer::Pencil);
         ui.add(egui::Slider::new(&mut self.params.pencil_strength, 0.0..=1.0).text("濃さ"));
@@ -457,7 +457,7 @@ impl PaintApp {
         self.raster_tool_footer(ui);
     }
 
-    pub(in crate::app) fn pen_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn pen_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("清書ペン");
         self.raster_tool_header(ui, LineLayer::Pen);
         ui.add(egui::Slider::new(&mut self.params.pen_strength, 0.0..=1.0).text("濃さ"))
@@ -487,7 +487,7 @@ impl PaintApp {
         self.raster_tool_footer(ui);
     }
 
-    pub(in crate::app) fn highlight_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn highlight_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("ハイライト");
         self.raster_tool_header(ui, LineLayer::Highlight);
         ui.add(egui::Slider::new(&mut self.params.highlight_strength, 0.0..=1.0).text("不透明度"));
@@ -505,7 +505,7 @@ impl PaintApp {
         self.line_history_status(ui);
     }
 
-    pub(in crate::app) fn dried_info_panel(&mut self, ui: &mut egui::Ui, index: usize) {
+    pub(crate) fn dried_info_panel(&mut self, ui: &mut egui::Ui, index: usize) {
         // slot 解決と記録時パレットの clone は renderer.read() の間に済ませる
         // (取り込みの apply_palette は renderer.write() を取るためロックを跨げない)
         let (slot, recorded) = {
@@ -628,7 +628,7 @@ impl PaintApp {
         Some(first)
     }
 
-    pub(in crate::app) fn after_brush_take(&mut self) {
+    pub(crate) fn after_brush_take(&mut self) {
         self.edit_tools(|t| t.select_wet(WetTool::Paint));
         self.brush_refill = self.brush_load;
     }

@@ -1,13 +1,17 @@
 //! [`PaintApp`] の状態・ライフサイクルと eframe::App の描画エントリ。パネルの描画は [`ui`] 配下。
 
+pub mod capture;
+mod input;
 mod lineselect;
+mod mixpad_store;
 mod ui;
 
-use crate::capture::{self, Capture, Closing};
-use crate::gpu::hot_reload::{ScreenshotWatcher, ShaderWatcher, screenshots_dir, shader_dir};
-use crate::gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, MixCanvas, ViewUniform};
+/// eframe のアプリ ID(保存先のフォルダ名にもなる)
+pub const APP_ID: &str = "kasaneiro";
+
+use crate::capture::{Capture, Closing};
 use crate::input::{MouseSource, PenSource, PointerEvent, PointerPhase};
-use crate::mixpad_store::{self, MixpadState};
+use crate::mixpad_store::MixpadState;
 use ::brush::Splat;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
 use ::brush::{LineSmoother, StrokeState};
@@ -18,6 +22,8 @@ use canvas::CanvasSpec;
 use canvas::DEFAULT_CANVAS;
 use eframe::egui;
 use eframe::egui_wgpu;
+use gpu::hot_reload::{ScreenshotWatcher, ShaderWatcher, screenshots_dir, shader_dir};
+use gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, MixCanvas, ViewUniform};
 use history::{History, UndoKind};
 use lineart::{LineLayer, LineOp, line_smoother, stroke_splats};
 
@@ -45,7 +51,7 @@ fn install_japanese_font(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "mplus1p".to_owned(),
-        egui::FontData::from_static(include_bytes!("../../assets/fonts/MPLUS1p-Regular.ttf"))
+        egui::FontData::from_static(include_bytes!("../../../assets/fonts/MPLUS1p-Regular.ttf"))
             .into(),
     );
 
@@ -70,7 +76,7 @@ fn install_japanese_font(ctx: &egui::Context) {
 
 /// 破壊操作(新規キャンバス・全部消す)はモーダル内の明示ボタンで確認する
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum FileModal {
+pub(crate) enum FileModal {
     Work,
     /// 対象名は WorkUi::pending
     WorkOverwrite,
@@ -171,7 +177,7 @@ struct MixPad {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum Surface {
+pub(crate) enum Surface {
     Canvas,
     MixPad,
 }
@@ -210,7 +216,7 @@ fn restore_mixpad(mix: &mut GpuCanvas, queue: &egui_wgpu::wgpu::Queue) {
 }
 
 /// 皿は回転・拡大しない
-pub(in crate::app) fn mixpad_texel(pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
+pub(crate) fn mixpad_texel(pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
     (pos - rect.min) / rect.width().max(1.0) * MIX_CANVAS_SIZE as f32
 }
 
@@ -932,7 +938,7 @@ impl PaintApp {
 
     /// 塗る筆を置いたまま動かさないフレームでも splat を1つ積む(`Splat.feed` = 1。初速なし)。
     /// 筆と紙の受け渡しは動いているときと同じ式なので、紙と釣り合うまで色水が出続ける
-    pub(in crate::app) fn hold_still(&mut self, splats: &mut Vec<Splat>) {
+    pub(crate) fn hold_still(&mut self, splats: &mut Vec<Splat>) {
         if !self.painting || self.tools.tool() != Tool::Wet(WetTool::Paint) || !splats.is_empty() {
             return;
         }
@@ -1106,7 +1112,7 @@ impl PaintApp {
                 canvas.export_image(
                     &self.render_state.device,
                     &self.render_state.queue,
-                    &crate::gpu::ViewUniform::default(),
+                    &gpu::ViewUniform::default(),
                 )?
             };
             let dir = store::assets::base_dir().join("snapshots");
@@ -1208,7 +1214,7 @@ impl PaintApp {
         canvas.snapshot(
             &self.render_state.device,
             &self.render_state.queue,
-            &crate::gpu::ViewUniform::default(),
+            &gpu::ViewUniform::default(),
         )
     }
 

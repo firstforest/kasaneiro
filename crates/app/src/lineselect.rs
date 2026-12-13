@@ -1,7 +1,7 @@
 //! 線画の範囲選択([`lineart::Selection`])のポインタ入力・カーソル・枠とボタンの描画。
 //! 動かしている間のプレビューは `GpuCanvas` の pen_base に取った元の絵から作り直す。
 
-use crate::app::PaintApp;
+use crate::PaintApp;
 use crate::input::{PointerEvent, PointerPhase};
 use eframe::egui;
 use geom::Rect;
@@ -30,7 +30,7 @@ fn texel(v: egui::Vec2) -> geom::Vec2 {
 }
 
 impl PaintApp {
-    pub(in crate::app) fn select_target(&self) -> Option<LineLayer> {
+    pub(crate) fn select_target(&self) -> Option<LineLayer> {
         self.tools.select_target()
     }
 
@@ -39,12 +39,12 @@ impl PaintApp {
     }
 
     /// 確定すると履歴に載る変形があるか
-    pub(in crate::app) fn line_select_changed(&self) -> bool {
+    pub(crate) fn line_select_changed(&self) -> bool {
         self.line_select.as_ref().is_some_and(Selection::changed)
     }
 
     /// 選択の対象でないツール・レイヤーへ移っていたら、動かした分を確定して選択を外す
-    pub(in crate::app) fn sync_line_select(&mut self) {
+    pub(crate) fn sync_line_select(&mut self) {
         if let Some(sel) = &self.line_select
             && self.select_target() != Some(sel.layer())
         {
@@ -53,7 +53,7 @@ impl PaintApp {
     }
 
     /// 選択を外す。動かしてあれば線画の履歴へ1件積む(線画テクスチャはプレビューのまま確定)
-    pub(in crate::app) fn commit_line_select(&mut self) {
+    pub(crate) fn commit_line_select(&mut self) {
         let Some(sel) = self.line_select.take() else {
             return;
         };
@@ -64,7 +64,7 @@ impl PaintApp {
     }
 
     /// 選択を外し、動かした分を元の絵へ戻す。絵を戻したら true
-    pub(in crate::app) fn cancel_line_select(&mut self) -> bool {
+    pub(crate) fn cancel_line_select(&mut self) -> bool {
         let Some(sel) = self.line_select.take() else {
             return false;
         };
@@ -110,12 +110,12 @@ impl PaintApp {
     }
 
     /// 選択を、絵に触れずに捨てる(キャンバスごと作り直す・読み込むとき)
-    pub(in crate::app) fn drop_line_select(&mut self) {
+    pub(crate) fn drop_line_select(&mut self) {
         self.line_select = None;
     }
 
     /// Enter = 確定 / Esc = 取り消し(テキスト入力中は奪わない)
-    pub(in crate::app) fn line_select_keys(&mut self, ctx: &egui::Context) {
+    pub(crate) fn line_select_keys(&mut self, ctx: &egui::Context) {
         if !self.has_line_select() || ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -135,7 +135,7 @@ impl PaintApp {
     /// 範囲選択ツールのポインタ入力: 何もない所のドラッグ = 範囲を引く、隅のドラッグ = 拡大縮小、
     /// 丸いハンドルのドラッグ = 回転(`snap` で 15° 刻み)、内側のドラッグ = 移動、
     /// 選択の外を押す = 確定して引き直す
-    pub(in crate::app) fn line_select_input(
+    pub(crate) fn line_select_input(
         &mut self,
         target: LineLayer,
         events: &[PointerEvent],
@@ -207,7 +207,7 @@ impl PaintApp {
     /// 確定・取り消しのボタンを、選択の枠のすぐ下に浮かせて出す(キーボードなしでも終えられるように)。
     /// 枠と回転のハンドルに重ならない位置に置き、キャンバスの枠からはみ出す分は内側へ寄せる。
     /// ドラッグ中は邪魔にならないよう出さない
-    pub(in crate::app) fn line_select_bar(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+    pub(crate) fn line_select_bar(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let Some(sel) = self.line_select.as_ref().filter(|s| !s.is_dragging()) else {
             return;
         };
@@ -246,11 +246,7 @@ impl PaintApp {
 
     /// 範囲選択ツールのカーソル: 隅の上 = 拡大縮小、丸いハンドルの上 = 回転、選択の内側 = 移動、
     /// それ以外 = 範囲を引く十字。拡大縮小の矢印の向きは、表示も枠も回していないときだけ隅の向きに合わせる
-    pub(in crate::app) fn line_select_cursor(
-        &self,
-        at: egui::Pos2,
-        rect: egui::Rect,
-    ) -> egui::CursorIcon {
+    pub(crate) fn line_select_cursor(&self, at: egui::Pos2, rect: egui::Rect) -> egui::CursorIcon {
         let Some(sel) = self.line_select.as_ref().filter(|s| !s.is_dragging()) else {
             return egui::CursorIcon::Crosshair;
         };
@@ -267,7 +263,7 @@ impl PaintApp {
     }
 
     /// 選択の枠と隅のハンドルをキャンバスに重ねる。明暗どちらの下地でも見えるよう黒と白で二重に引く
-    pub(in crate::app) fn draw_line_select(&self, ui: &egui::Ui, rect: egui::Rect) {
+    pub(crate) fn draw_line_select(&self, ui: &egui::Ui, rect: egui::Rect) {
         let Some(sel) = &self.line_select else {
             return;
         };

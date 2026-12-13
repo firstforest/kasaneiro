@@ -1,9 +1,9 @@
 //! 左パネル上部(スクロール外)のレイヤースタックと合成方式。上から合成順(手前 → 奥)に並べる。
 
-use crate::app::PaintApp;
-use crate::gpu::GpuCanvas;
+use crate::PaintApp;
 use ::tool::ActiveLayer;
 use eframe::egui;
+use gpu::GpuCanvas;
 use layers::MAX_LAYERS;
 
 /// 値は SimParams::compose_mode / display.wgsl の分岐と対応
@@ -51,7 +51,7 @@ fn layer_row(
 }
 
 impl PaintApp {
-    pub(in crate::app) fn layer_stack_panel(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn layer_stack_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("レイヤー");
         // パネル幅で読みやすいよう短い2行に手動で分け、.small() は小さすぎて読めないので使わない
         ui.label(egui::RichText::new("上=手前。選んだレイヤーのツールが下に出ます").weak());

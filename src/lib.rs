@@ -1,13 +1,6 @@
-//! かさねいろ本体のライブラリ部。e2e テスト(tests/)も同じモジュールをウィンドウなしで駆動する。
+//! かさねいろ本体。起動(main.rs)と、e2e テスト(tests/)がウィンドウなしで同じ部品を駆動するための入口。
 
-/// eframe のアプリ ID(保存先のフォルダ名にもなる)
-pub const APP_ID: &str = "kasaneiro";
-
-pub mod app;
+pub use app::{APP_ID, capture};
+pub use gpu::headless;
 pub use store::assets;
-pub mod capture;
-pub mod gpu;
-pub mod headless;
-mod input;
-mod mixpad_store;
-pub mod video;
+pub use {app, gpu, video};

@@ -1,13 +1,10 @@
 //! assets/shaders/ の WGSL がコンパイル可能かの検査(実行時ロードのため cargo build では捕まらない)。
-//! 連結ルールは src/gpu/mod.rs の rebuild_pipelines() と同じ。プレリュードはキャンバスの仕様に依存する
+//! 連結ルールは crates/gpu の rebuild_pipelines() と同じ。プレリュードはキャンバスの仕様に依存する
 //! 定数(タイル数・RENDER_SCALE)を持つので、全選択肢(CANVAS_PRESETS)とレンダ格子が比 1 でない仕様で検証する。
-
-#[path = "../src/gpu/prelude.rs"]
-#[allow(dead_code)]
-mod prelude;
 
 use canvas::CANVAS_PRESETS;
 use canvas::CanvasSpec;
+use gpu::prelude;
 use std::path::Path;
 
 #[test]

@@ -237,6 +237,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "bytemuck",
+ "canvas",
+ "chrono",
+ "clock",
+ "eframe",
+ "env_logger",
+ "geom",
+ "gpu",
+ "gpu-wire",
+ "history",
+ "image",
+ "layers",
+ "lineart",
+ "log",
+ "params",
+ "pigment",
+ "replay",
+ "serde",
+ "serde_json",
+ "store",
+ "tool",
+ "video",
+ "work",
+]
+
+[[package]]
 name = "arboard"
 version = "3.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1414,6 +1444,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpu"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "bytemuck",
+ "canvas",
+ "eframe",
+ "gpu-wire",
+ "include_dir",
+ "layers",
+ "lineart",
+ "log",
+ "notify",
+ "paper",
+ "params",
+ "pigment",
+ "pollster",
+ "replay",
+ "store",
+ "tool",
+ "work",
+]
+
+[[package]]
 name = "gpu-allocator"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1876,35 +1930,22 @@ dependencies = [
 name = "kasaneiro"
 version = "0.1.0"
 dependencies = [
+ "app",
  "brush",
- "bytemuck",
  "canvas",
- "chrono",
- "clock",
  "eframe",
  "egui_kittest",
- "env_logger",
- "geom",
- "gpu-wire",
- "history",
- "image",
- "include_dir",
- "layers",
+ "gpu",
  "lineart",
- "log",
  "naga",
- "notify",
- "paper",
  "params",
  "pigment",
  "png",
- "pollster",
  "replay",
- "serde",
  "serde_json",
  "store",
  "tool",
- "work",
+ "video",
 ]
 
 [[package]]
@@ -3672,6 +3713,20 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "video"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "canvas",
+ "gpu",
+ "log",
+ "params",
+ "pigment",
+ "replay",
+ "store",
+]
 
 [[package]]
 name = "walkdir"

@@ -1,15 +1,15 @@
 //! 中央のキャンバス描画とシェーダーエラーのオーバーレイ。
 
-use crate::app::{PaintApp, Surface};
-use crate::gpu::CanvasCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
+use crate::{PaintApp, Surface};
 use ::brush::Splat;
 use ::tool::WetTool;
 use eframe::egui;
 use eframe::egui_wgpu;
+use gpu::CanvasCallback;
 
 impl PaintApp {
-    pub(in crate::app) fn canvas_ui(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn canvas_ui(&mut self, ui: &mut egui::Ui) {
         let available = ui.available_size();
         let canvas = egui::vec2(self.canvas.width as f32, self.canvas.height as f32);
         let fit = (available / canvas).min_elem();
@@ -67,7 +67,7 @@ impl PaintApp {
             && scroll_y != 0.0
             && let Some(cursor) = hover
         {
-            let at = crate::app::screen_uv(cursor, rect);
+            let at = crate::screen_uv(cursor, rect);
             self.view
                 .zoom_at(geom::vec2(at.x, at.y), (scroll_y * 0.0015).exp());
         }
@@ -265,7 +265,7 @@ impl PaintApp {
         }
     }
 
-    pub(in crate::app) fn error_overlay(&self, ui: &mut egui::Ui) {
+    pub(crate) fn error_overlay(&self, ui: &mut egui::Ui) {
         let Some(error) = &self.shader_error else {
             return;
         };

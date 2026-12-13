@@ -1,14 +1,14 @@
 //! 上部「ファイル」メニューバーと、そこから開くモーダル群。
 //! 破壊操作(新規キャンバス・全部消す・同名作品への上書き保存・描いた絵を破棄する作品読込)はモーダル内の明示ボタンで確認する。
 
-use crate::app::{FileModal, PaintApp};
+use crate::{FileModal, PaintApp};
 use canvas::CANVAS_PRESETS;
 use canvas::CanvasSpec;
 use eframe::egui;
 
 impl PaintApp {
     /// 項目クリックで menu_button は自動で閉じる(既定 PopupCloseBehavior=CloseOnClick)ので明示 close は不要
-    pub(in crate::app) fn menu_bar(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("ファイル", |ui| {
                 // コンボの初期表示を現在の仕様に合わせてからモーダルへ
@@ -43,7 +43,7 @@ impl PaintApp {
     }
 
     /// 背景クリック/Esc/[キャンセル] はいずれも「実行せず閉じる」=安全側
-    pub(in crate::app) fn file_modals(&mut self, ctx: &egui::Context) {
+    pub(crate) fn file_modals(&mut self, ctx: &egui::Context) {
         match self.file_modal {
             Some(FileModal::Work) => self.work_modal(ctx),
             Some(FileModal::WorkOverwrite) => self.work_overwrite_modal(ctx),
@@ -340,9 +340,11 @@ impl PaintApp {
                         .default_open(false)
                         .show(ui, |ui| {
                             ui.label(
-                                egui::RichText::new(include_str!("../../../assets/fonts/OFL.txt"))
-                                    .weak()
-                                    .small(),
+                                egui::RichText::new(include_str!(
+                                    "../../../../assets/fonts/OFL.txt"
+                                ))
+                                .weak()
+                                .small(),
                             );
                         });
                     ui.add_space(8.0);
@@ -353,7 +355,7 @@ impl PaintApp {
                         .show(ui, |ui| {
                             ui.label(
                                 egui::RichText::new(include_str!(
-                                    "../../../assets/licenses/third-party.txt"
+                                    "../../../../assets/licenses/third-party.txt"
                                 ))
                                 .weak()
                                 .small(),

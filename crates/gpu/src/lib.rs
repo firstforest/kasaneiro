@@ -8,17 +8,19 @@
 //! テクスチャだけをもう片方の面へ書き、その分だけ反転する。どのパスがどれを書くかは
 //! `COMPUTE_SHADERS` が正典。
 
+pub mod headless;
 pub mod hot_reload;
+pub mod prelude;
 
 mod brush;
 mod callback;
 mod init;
 mod persist;
-mod prelude;
 mod shader_error;
 mod snapshot;
 
 pub use callback::{CanvasCallback, MixCallback};
+pub use eframe::egui_wgpu::wgpu;
 use gpu_wire::LayerUniform;
 pub use gpu_wire::{BASE_SLICES, ViewUniform};
 use layers::{LayerStack, MAX_LAYERS, SlotMoves};
@@ -45,7 +47,6 @@ use prelude::{LIVE_PALETTE, shader_prelude, tile_counts};
 
 use ::brush::Splat;
 use canvas::CanvasSpec;
-use eframe::egui_wgpu::wgpu;
 use gpu_wire::LineDispatch;
 use gpu_wire::MAX_SPLATS;
 use gpu_wire::SplatHeader;
@@ -152,7 +153,7 @@ impl Pipelines {
 /// 通常ビルドは実行時ロード(ホットリロード)のままにして試行錯誤の速度を守る
 #[cfg(feature = "embed-assets")]
 static EMBEDDED_SHADERS: include_dir::Dir<'static> =
-    include_dir::include_dir!("$CARGO_MANIFEST_DIR/assets/shaders");
+    include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/shaders");
 
 pub struct GpuCanvas {
     // embed-assets では実行時ロードしないため未読になる
@@ -1003,7 +1004,7 @@ mod tests {
     /// 最新の面を上書きできずに結果が捨てられる(どちらもコンパイルは通る)
     #[test]
     fn wet_writes_match_shaders() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/shaders");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shaders");
         for &(name, _, writes) in COMPUTE_SHADERS {
             let source = std::fs::read_to_string(dir.join(name)).unwrap();
             let stored = ["dst_water", "dst_susp", "dst_dep"]
