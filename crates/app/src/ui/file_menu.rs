@@ -36,7 +36,9 @@ impl PaintApp {
             });
             ui.menu_button("ヘルプ", |ui| {
                 if ui
-                    .add(egui::Button::new("操作説明…").shortcut_text(keymap::HELP_KEY))
+                    .add(egui::Button::new("操作説明…").shortcut_text(
+                        keymap::binding(keymap::Action::ToggleHelp).chords[0].label(),
+                    ))
                     .clicked()
                 {
                     self.file_modal = Some(FileModal::Shortcuts);
@@ -330,14 +332,14 @@ impl PaintApp {
                                 ui.end_row();
                                 for binding in section.bindings {
                                     ui.horizontal(|ui| {
-                                        for (k, key) in binding.keys.iter().enumerate() {
+                                        for (k, chord) in binding.chords.iter().enumerate() {
                                             if k > 0 {
                                                 ui.label(egui::RichText::new("/").weak());
                                             }
-                                            ui.label(egui::RichText::new(*key).code());
+                                            ui.label(egui::RichText::new(chord.label()).code());
                                         }
                                     });
-                                    ui.label(binding.action);
+                                    ui.label(binding.description);
                                     ui.end_row();
                                 }
                             }

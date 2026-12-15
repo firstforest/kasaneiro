@@ -42,7 +42,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │                      筆の中身 load::BrushLoad(穂先と腹の2室。取る・浸す・拭う・洗う)・BrushFrame / BrushClock
 │  ├─ paper/              紙テクスチャの CPU 生成(紙ハイト = 値ノイズ4成分、混ざりムラの場2枚 = グラディエントノイズ)
 │  ├─ clock/              SimClock(フレームの経過時間 → 固定刻みの数)
-│  ├─ keymap/             操作説明に出すキー・マウスの割り当ての表(SECTIONS。入力の判定は app が持つので、割り当てを変えたら表も直す)
+│  ├─ keymap/             キー・マウスの割り当ての表(Action ↔ Chord の SECTIONS。修飾キーの一致規則と表示の文字もここ)
 │  ├─ lineart/            LineLayer(鉛筆・ペン・ハイライト)・LineTransform(範囲の変形)・
 │  │                      history(線画の多段 Undo/Redo と再ラスタライズの splat 列 stroke_splats)・select(範囲選択の状態機械)
 │  ├─ layers/             LayerStack(乾いた層の重ね順・表示・濃度倍率・層ごとパレット・下地。統合と削除の詰め直し SlotMoves)
@@ -81,6 +81,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │     └─ src/
 │        ├─ lib.rs        PaintApp の状態・ライフサイクル・Undo の振り分け・App::ui / save
 │        ├─ input.rs      PointerSource trait(MouseSource / PenSource = egui Touch)
+│        ├─ keys.rs       keymap の割り当てを egui の入力と照らす(pressed / held / mouse_mods)
 │        ├─ capture.rs    解析用キャプチャ(--capture): 保存先・ログの二重出力・起動直後からの記録・終了時の書き出し
 │        ├─ mixpad_store.rs  混色皿の中身 ⇄ eframe の保存先の mixpad.bin
 │        ├─ lineselect.rs 線画の範囲選択の画面側(枠と取っ手のヒットテスト・カーソル・描画・ボタン)
@@ -340,6 +341,7 @@ paint:
 
 - winit(Windows)は筆圧 0 を `force: None` で送る。PenSource は `None` を常に筆圧 0 と読む(筆圧を返さない指タッチは最も細い線になる)
 - winit は1メッセージにまとまった過去の位置すべてに受け取った時点の筆圧を付ける。PenSource は同じ筆圧で続けて届いた Move を1つのまとまりとみなし、直前のまとまりの筆圧からこのまとまりの筆圧へ線形に割り振る(`spread_bundles`。記録・再生はこの後の値を使う)
+- **キーと修飾キー**: app のキー判定はすべて `keys::pressed` / `keys::held`(`keymap::Action` の割り当てを引く)を通す。マウス操作はホイール・ドラッグ・押下の判定をキャンバスやボタンの処理が持ち、修飾キー(回転の Shift、太さの Ctrl+Alt、持ち替えの Shift、15° 刻みの Shift)だけ `keys::mouse_mods` で表から引く。操作説明のモーダルも同じ表を描く
 - `PointerSource` trait で Mouse / Pen を抽象化する。ペン接地中はマウス入力を無視する(egui-winit が Touch からポインタをエミュレートするため二重ストロークになる)
 - 筆圧マッピングは `実効値 = 基準値 × mix(1, 筆圧^γ, 効き)` を半径・水量・顔料量に適用(splat.wgsl と CPU 側で同式)
 - **筆の中身**: 正典は GPU の筆バッファ(`GpuBrush`)。`PaintApp` は `brush_load`(フレーム頭に読み戻した値。描いている間は数フレーム遅れる)と `brush_refill`(自動補充の戻り先 = 最後に色・水・洗うで作った中身)を持つ。色・水・拭う・洗う・自動補充・再生の停止は、`sync_brush`(GPU の完了を待って最新の値を得る。読み戻しが追いついていれば待たない)→ CPU で `BrushLoad` を変える → `set_brush` で筆バッファへその場で write_buffer、の順で置き換える。置き換えをフレームのコールバックに載せないのは、egui が UI を組み直したパスのコールバックを捨てるため。ツールバーの色・水スウォッチと拭うは押した瞬間と押し続けている間の2段で中身を変える。`brush_refill` と自動補充の on/off は eframe storage に保存する

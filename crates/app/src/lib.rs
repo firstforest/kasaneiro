@@ -2,6 +2,7 @@
 
 pub mod capture;
 mod input;
+mod keys;
 mod lineselect;
 mod mixpad_store;
 mod ui;
@@ -25,6 +26,7 @@ use eframe::egui_wgpu;
 use gpu::hot_reload::{ScreenshotWatcher, ShaderWatcher, screenshots_dir, shader_dir};
 use gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, MixCanvas, ViewUniform};
 use history::{History, UndoKind};
+use keymap::Action;
 use lineart::{LineLayer, LineOp, line_smoother, stroke_splats};
 
 use params::SimParams;
@@ -711,11 +713,10 @@ impl PaintApp {
             return;
         }
         let (undo, redo) = ctx.input(|i| {
-            let cmd = i.modifiers.command;
-            let z = i.key_pressed(egui::Key::Z);
-            let undo = cmd && !i.modifiers.shift && z;
-            let redo = cmd && ((i.modifiers.shift && z) || i.key_pressed(egui::Key::Y));
-            (undo, redo)
+            (
+                keys::pressed(i, Action::Undo),
+                keys::pressed(i, Action::Redo),
+            )
         });
         if undo {
             self.undo();
@@ -727,7 +728,7 @@ impl PaintApp {
 
     /// 他のモーダルを開いている間は奪わない
     fn handle_help_shortcut(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || !ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+        if ctx.egui_wants_keyboard_input() || !ctx.input(|i| keys::pressed(i, Action::ToggleHelp)) {
             return;
         }
         match self.file_modal {
@@ -744,8 +745,8 @@ impl PaintApp {
         let typing = ctx.egui_wants_keyboard_input();
         let (i_down, e_down) = ctx.input(|i| {
             (
-                !typing && i.key_down(egui::Key::I),
-                !typing && i.key_down(egui::Key::E),
+                !typing && keys::held(i, Action::HoldEyedropper),
+                !typing && keys::held(i, Action::HoldErase),
             )
         });
 
@@ -1366,7 +1367,7 @@ impl PaintApp {
         // 早送りは時計そのものを速めるので、乾燥・にじみ・筆の補充がそろって速まり、
         // 記録も刻み単位のまま残る(再生すると等速で同じ結果になる)
         let fast_forward =
-            !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(egui::Key::F));
+            !ctx.egui_wants_keyboard_input() && ctx.input(|i| keys::held(i, Action::FastForward));
         if fast_forward != self.fast_forward {
             log::info!("早送り: {}", if fast_forward { "開始" } else { "終了" });
             self.fast_forward = fast_forward;

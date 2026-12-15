@@ -933,6 +933,39 @@ fn pen_undo_redo_restores_same_lines_a6() {
     check_pen_undo_redo_restores_same_lines(app_with_canvas(A6), "pen-undo-a6");
 }
 
+/// キーボードの元に戻す / やり直しは keymap の割り当てどおりに効き、修飾キーが違えば効かない
+#[test]
+fn undo_redo_keys_follow_keymap() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
+    frames(&mut harness, 2);
+    let inked = |h: &mut Harness<'_, PaintApp>, name: &str| -> bool {
+        let c = canvas_color(h, name, &[(0.5, 0.5), (0.1, 0.1)]);
+        luma(c[1]) - luma(c[0]) > 0.05
+    };
+    let ctrl_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    let press = |h: &mut Harness<'_, PaintApp>, mods: egui::Modifiers, key: egui::Key| {
+        h.key_press_modifiers(mods, key);
+        frames(h, 2);
+    };
+    assert!(inked(&mut harness, "undo-keys-0"));
+
+    press(&mut harness, egui::Modifiers::NONE, egui::Key::Z);
+    assert!(inked(&mut harness, "undo-keys-1"), "Z だけで元に戻った");
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert!(!inked(&mut harness, "undo-keys-2"), "Ctrl+Z で戻らない");
+    press(&mut harness, ctrl_shift, egui::Key::Z);
+    assert!(
+        inked(&mut harness, "undo-keys-3"),
+        "Ctrl+Shift+Z でやり直さない"
+    );
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Y);
+    assert!(inked(&mut harness, "undo-keys-4"), "Ctrl+Y でやり直さない");
+}
+
 /// 線画の「このレイヤーをクリア」は選んだレイヤーだけを消し、元に戻す / やり直しで行き来できる。
 /// クリアの後に描いた線を元に戻しても、クリア前の線は戻らない
 #[test]

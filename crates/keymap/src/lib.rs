@@ -1,11 +1,142 @@
-//! キー・マウスの割り当ての一覧(操作説明に出す表)。実際の入力の判定は app が egui で行うので、
-//! 割り当てを足したり変えたりしたら、この表も同じコミットで直す。
+//! キー・マウスの割り当ての正典。app はキーの判定をこの表から引き(`binding`)、操作説明もこの表を描く。
+//! マウス操作はホイール・ドラッグ・押下の判定がキャンバスやボタンの処理と絡むので、表から引くのは修飾キーだけで、
+//! 入力そのものの判定は app の各所が持つ。
 
-/// 1つの操作。`keys` は同じ操作になる別の押し方を並べる(「Ctrl+Shift+Z」と「Ctrl+Y」など)
+/// 割り当てられる操作。1つの操作は表にちょうど1回出る
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Action {
+    ToggleHelp,
+    Undo,
+    Redo,
+    HoldEyedropper,
+    HoldErase,
+    FastForward,
+    Zoom,
+    RotateView,
+    Pan,
+    ResizeBrush,
+    AddColor,
+    SwitchColor,
+    ConfirmSelect,
+    CancelSelect,
+    SnapRotate,
+}
+
+impl Action {
+    pub const ALL: [Action; 15] = [
+        Action::ToggleHelp,
+        Action::Undo,
+        Action::Redo,
+        Action::HoldEyedropper,
+        Action::HoldErase,
+        Action::FastForward,
+        Action::Zoom,
+        Action::RotateView,
+        Action::Pan,
+        Action::ResizeBrush,
+        Action::AddColor,
+        Action::SwitchColor,
+        Action::ConfirmSelect,
+        Action::CancelSelect,
+        Action::SnapRotate,
+    ];
+}
+
+/// `ctrl` は macOS では Cmd に当たる(app が egui の `command` から作る)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+impl Mods {
+    pub const NONE: Mods = Mods {
+        ctrl: false,
+        shift: false,
+        alt: false,
+    };
+    pub const SHIFT: Mods = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
+    pub const CTRL: Mods = Mods {
+        ctrl: true,
+        ..Mods::NONE
+    };
+    pub const CTRL_SHIFT: Mods = Mods {
+        ctrl: true,
+        shift: true,
+        alt: false,
+    };
+    pub const CTRL_ALT: Mods = Mods {
+        ctrl: true,
+        shift: false,
+        alt: true,
+    };
+
+    fn contains(self, other: Mods) -> bool {
+        (self.ctrl || !other.ctrl) && (self.shift || !other.shift) && (self.alt || !other.alt)
+    }
+}
+
+/// キー名は egui の `Key::from_name` が受け付ける名前で、操作説明にもそのまま出す
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// 押した瞬間に1回
+    Press(&'static str),
+    /// 押している間ずっと
+    Hold(&'static str),
+    /// マウス操作の説明。判定は app 側で、表からは修飾キーだけ引く
+    Mouse(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chord {
+    pub mods: Mods,
+    pub input: Input,
+    /// キーを押しながらするマウス操作(Space+ドラッグの「ドラッグ」)。なければ空
+    pub then: &'static str,
+}
+
+impl Chord {
+    /// 押した瞬間の割り当ては修飾キーが一致するときだけ(Ctrl+Z と Ctrl+Shift+Z を分ける)。
+    /// 押している間の割り当てとマウス操作は、割り当ての修飾キーが押されていれば他が加わってもよい
+    /// (Shift で色を持ち替えながら E で消す、などを妨げない)
+    pub fn accepts(&self, pressed: Mods) -> bool {
+        match self.input {
+            Input::Press(_) => pressed == self.mods,
+            Input::Hold(_) | Input::Mouse(_) => pressed.contains(self.mods),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        let mut parts = Vec::new();
+        if self.mods.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.mods.shift {
+            parts.push("Shift");
+        }
+        if self.mods.alt {
+            parts.push("Alt");
+        }
+        parts.push(match self.input {
+            Input::Press(k) | Input::Hold(k) | Input::Mouse(k) => k,
+        });
+        if !self.then.is_empty() {
+            parts.push(self.then);
+        }
+        parts.join("+")
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Binding {
-    pub keys: &'static [&'static str],
-    pub action: &'static str,
+    pub action: Action,
+    /// 同じ操作になる別の押し方を並べる(「Ctrl+Shift+Z」と「Ctrl+Y」など)
+    pub chords: &'static [Chord],
+    pub description: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,11 +147,36 @@ pub struct Section {
     pub bindings: &'static [Binding],
 }
 
-/// 操作説明を開くキー。app はこの表示と同じキーで開く
-pub const HELP_KEY: &str = "F1";
+const fn press(mods: Mods, key: &'static str) -> Chord {
+    Chord {
+        mods,
+        input: Input::Press(key),
+        then: "",
+    }
+}
 
-const fn b(keys: &'static [&'static str], action: &'static str) -> Binding {
-    Binding { keys, action }
+const fn hold(key: &'static str) -> Chord {
+    Chord {
+        mods: Mods::NONE,
+        input: Input::Hold(key),
+        then: "",
+    }
+}
+
+const fn mouse(mods: Mods, gesture: &'static str) -> Chord {
+    Chord {
+        mods,
+        input: Input::Mouse(gesture),
+        then: "",
+    }
+}
+
+const fn b(action: Action, chords: &'static [Chord], description: &'static str) -> Binding {
+    Binding {
+        action,
+        chords,
+        description,
+    }
 }
 
 pub const SECTIONS: &[Section] = &[
@@ -28,9 +184,17 @@ pub const SECTIONS: &[Section] = &[
         title: "全体",
         note: "",
         bindings: &[
-            b(&[HELP_KEY], "この操作説明を開く / 閉じる"),
-            b(&["Ctrl+Z"], "元に戻す"),
-            b(&["Ctrl+Shift+Z", "Ctrl+Y"], "やり直し"),
+            b(
+                Action::ToggleHelp,
+                &[press(Mods::NONE, "F1")],
+                "この操作説明を開く / 閉じる",
+            ),
+            b(Action::Undo, &[press(Mods::CTRL, "Z")], "元に戻す"),
+            b(
+                Action::Redo,
+                &[press(Mods::CTRL_SHIFT, "Z"), press(Mods::CTRL, "Y")],
+                "やり直し",
+            ),
         ],
     },
     Section {
@@ -38,21 +202,41 @@ pub const SECTIONS: &[Section] = &[
         note: "離すと元のツールへ戻る",
         bindings: &[
             b(
-                &["I"],
+                Action::HoldEyedropper,
+                &[hold("I")],
                 "筆へのスポイト(水彩レイヤーのとき)。キャンバスを押すとその色を筆に取る",
             ),
-            b(&["E"], "いまのレイヤーの消しゴム"),
-            b(&["F"], "早送り(乾燥・にじみ・筆の補充がそろって速まる)"),
+            b(Action::HoldErase, &[hold("E")], "いまのレイヤーの消しゴム"),
+            b(
+                Action::FastForward,
+                &[hold("F")],
+                "早送り(乾燥・にじみ・筆の補充がそろって速まる)",
+            ),
         ],
     },
     Section {
         title: "表示",
         note: "",
         bindings: &[
-            b(&["ホイール"], "カーソルを中心に拡大・縮小"),
-            b(&["Shift+ホイール"], "15° ずつ回転"),
             b(
-                &["中ボタン+ドラッグ", "Space+ドラッグ"],
+                Action::Zoom,
+                &[mouse(Mods::NONE, "ホイール")],
+                "カーソルを中心に拡大・縮小",
+            ),
+            b(
+                Action::RotateView,
+                &[mouse(Mods::SHIFT, "ホイール")],
+                "15° ずつ回転",
+            ),
+            b(
+                Action::Pan,
+                &[
+                    mouse(Mods::NONE, "中ボタン+ドラッグ"),
+                    Chord {
+                        then: "ドラッグ",
+                        ..hold("Space")
+                    },
+                ],
                 "表示を動かす(拡大か回転しているとき)",
             ),
         ],
@@ -62,59 +246,125 @@ pub const SECTIONS: &[Section] = &[
         note: "",
         bindings: &[
             b(
-                &["Ctrl+Alt+ドラッグ"],
+                Action::ResizeBrush,
+                &[mouse(Mods::CTRL_ALT, "ドラッグ")],
                 "いまのツールの太さを変える(横に動かす)",
             ),
-            b(&["色スウォッチを押す"], "今の筆の色に足して混ぜる"),
-            b(&["Shift+色スウォッチを押す"], "その色に持ち替える"),
+            b(
+                Action::AddColor,
+                &[mouse(Mods::NONE, "色スウォッチを押す")],
+                "今の筆の色に足して混ぜる",
+            ),
+            b(
+                Action::SwitchColor,
+                &[mouse(Mods::SHIFT, "色スウォッチを押す")],
+                "その色に持ち替える",
+            ),
         ],
     },
     Section {
         title: "範囲選択(線画)",
         note: "",
         bindings: &[
-            b(&["Enter"], "確定"),
-            b(&["Esc"], "取り消し(動かす前へ戻す)"),
-            b(&["Shift+回転ハンドルのドラッグ"], "15° 刻みで回す"),
+            b(Action::ConfirmSelect, &[press(Mods::NONE, "Enter")], "確定"),
+            b(
+                Action::CancelSelect,
+                &[press(Mods::NONE, "Esc")],
+                "取り消し(動かす前へ戻す)",
+            ),
+            b(
+                Action::SnapRotate,
+                &[mouse(Mods::SHIFT, "回転ハンドルのドラッグ")],
+                "15° 刻みで回す",
+            ),
         ],
     },
 ];
+
+pub fn binding(action: Action) -> &'static Binding {
+    SECTIONS
+        .iter()
+        .flat_map(|s| s.bindings)
+        .find(|b| b.action == action)
+        .expect("すべての Action は SECTIONS に載っている(テスト every_action_is_listed_once)")
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    fn all_bindings() -> impl Iterator<Item = &'static Binding> {
+        SECTIONS.iter().flat_map(|s| s.bindings)
+    }
+
+    #[test]
+    fn every_action_is_listed_once() {
+        for action in Action::ALL {
+            let n = all_bindings().filter(|b| b.action == action).count();
+            assert_eq!(n, 1, "{action:?} が表に {n} 回");
+        }
+    }
+
     #[test]
     fn every_section_and_binding_is_filled() {
         for section in SECTIONS {
             assert!(!section.title.is_empty());
             assert!(!section.bindings.is_empty(), "{} が空", section.title);
-            for binding in section.bindings {
-                assert!(!binding.action.is_empty());
-                assert!(!binding.keys.is_empty(), "{} にキーがない", binding.action);
-                assert!(binding.keys.iter().all(|k| !k.trim().is_empty()));
+        }
+        for binding in all_bindings() {
+            assert!(!binding.description.is_empty(), "{:?}", binding.action);
+            assert!(!binding.chords.is_empty(), "{:?}", binding.action);
+        }
+    }
+
+    /// キーの割り当て(押した瞬間・押している間)は、同じキーと修飾キーで2つの操作を起こさない
+    #[test]
+    fn no_key_chord_is_bound_twice() {
+        let mut seen = HashSet::new();
+        for binding in all_bindings() {
+            for chord in binding.chords {
+                let key = match chord.input {
+                    Input::Press(k) | Input::Hold(k) => k,
+                    Input::Mouse(_) => continue,
+                };
+                assert!(
+                    seen.insert((key, chord.mods.ctrl, chord.mods.shift, chord.mods.alt)),
+                    "{} が2回割り当てられている",
+                    chord.label()
+                );
             }
         }
     }
 
     #[test]
-    fn no_key_is_listed_twice_in_a_section() {
-        for section in SECTIONS {
-            let mut seen = HashSet::new();
-            for key in section.bindings.iter().flat_map(|b| b.keys) {
-                assert!(seen.insert(*key), "{} に {key} が2回ある", section.title);
-            }
-        }
-    }
-
-    #[test]
-    fn help_key_is_listed() {
-        assert!(
-            SECTIONS
-                .iter()
-                .flat_map(|s| s.bindings)
-                .any(|b| b.keys.contains(&HELP_KEY))
+    fn labels_join_modifiers_and_input() {
+        assert_eq!(binding(Action::Redo).chords[0].label(), "Ctrl+Shift+Z");
+        assert_eq!(binding(Action::Pan).chords[1].label(), "Space+ドラッグ");
+        assert_eq!(
+            binding(Action::ResizeBrush).chords[0].label(),
+            "Ctrl+Alt+ドラッグ"
         );
+    }
+
+    #[test]
+    fn press_needs_exact_modifiers() {
+        let undo = binding(Action::Undo).chords[0];
+        assert!(undo.accepts(Mods::CTRL));
+        assert!(
+            !undo.accepts(Mods::CTRL_SHIFT),
+            "Ctrl+Shift+Z で元に戻すが走る"
+        );
+        assert!(!undo.accepts(Mods::NONE));
+    }
+
+    #[test]
+    fn hold_and_mouse_allow_extra_modifiers() {
+        let erase = binding(Action::HoldErase).chords[0];
+        assert!(erase.accepts(Mods::NONE));
+        assert!(erase.accepts(Mods::SHIFT));
+        let resize = binding(Action::ResizeBrush).chords[0];
+        assert!(resize.accepts(Mods::CTRL_ALT));
+        assert!(!resize.accepts(Mods::CTRL), "Alt なしで太さが変わる");
     }
 }

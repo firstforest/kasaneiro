@@ -190,7 +190,9 @@ impl PaintApp {
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
                 match self.swatch_press(i, resp.is_pointer_button_down_on()) {
                     Some(true) => {
-                        let switch = ui.input(|inp| inp.modifiers.shift);
+                        let switch = ui.input(|inp| {
+                            crate::keys::mouse_mods(inp.modifiers, keymap::Action::SwitchColor)
+                        });
                         self.edit_brush(|b| {
                             if switch {
                                 b.clear_pigment();

@@ -121,8 +121,8 @@ impl PaintApp {
         }
         let (enter, escape) = ctx.input(|i| {
             (
-                i.key_pressed(egui::Key::Enter),
-                i.key_pressed(egui::Key::Escape),
+                crate::keys::pressed(i, keymap::Action::ConfirmSelect),
+                crate::keys::pressed(i, keymap::Action::CancelSelect),
             )
         });
         if enter {

@@ -1,12 +1,14 @@
 //! 中央のキャンバス描画とシェーダーエラーのオーバーレイ。
 
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
+use crate::keys;
 use crate::{PaintApp, Surface};
 use ::brush::Splat;
 use ::tool::WetTool;
 use eframe::egui;
 use eframe::egui_wgpu;
 use gpu::CanvasCallback;
+use keymap::Action;
 
 impl PaintApp {
     pub(crate) fn canvas_ui(&mut self, ui: &mut egui::Ui) {
@@ -28,9 +30,9 @@ impl PaintApp {
         let (
             scroll_y,
             wheel_notch,
-            shift,
-            ctrl,
-            alt,
+            rotate_mods,
+            resize_mods,
+            snap_mods,
             space,
             middle_down,
             primary_down,
@@ -48,10 +50,10 @@ impl PaintApp {
             (
                 i.smooth_scroll_delta.y,
                 wheel_notch,
-                i.modifiers.shift,
-                i.modifiers.ctrl,
-                i.modifiers.alt,
-                i.key_down(egui::Key::Space),
+                keys::mouse_mods(i.modifiers, Action::RotateView),
+                keys::mouse_mods(i.modifiers, Action::ResizeBrush),
+                keys::mouse_mods(i.modifiers, Action::SnapRotate),
+                keys::held(i, Action::Pan),
                 i.pointer.middle_down(),
                 i.pointer.primary_down(),
                 i.pointer.delta(),
@@ -59,7 +61,7 @@ impl PaintApp {
             )
         });
         let over_canvas = hover.is_some_and(|p| rect.contains(p));
-        if over_canvas && shift && wheel_notch != 0.0 {
+        if over_canvas && rotate_mods && wheel_notch != 0.0 {
             // 上=時計回り / 下=反時計回り
             self.view
                 .rotate_by(-wheel_notch.signum() * canvas::ROTATE_STEP);
@@ -82,7 +84,7 @@ impl PaintApp {
 
         // 横ドラッグ量(画面px)を px/scale でテクセル半径へ加算すると、リングの縁がカーソルに
         // ぴたり追従し、拡大率やキャンバスの寸法に依らず一定の手応えになる
-        let resizing = ctrl && alt && primary_down && over_canvas && select_target.is_none();
+        let resizing = resize_mods && primary_down && over_canvas && select_target.is_none();
         if resizing && ptr_delta.x != 0.0 {
             let scale = rect.width() / self.canvas.width as f32 * self.view.zoom();
             self.adjust_active_radius(ptr_delta.x / scale.max(1e-3));
@@ -130,7 +132,7 @@ impl PaintApp {
             }
         } else if !panning && !resizing {
             match select_target {
-                Some(target) => self.line_select_input(target, &events, rect, shift),
+                Some(target) => self.line_select_input(target, &events, rect, snap_mods),
                 None => {
                     self.apply_pointer_events(&events, rect, &mut splats);
                     self.hold_still(&mut splats);
