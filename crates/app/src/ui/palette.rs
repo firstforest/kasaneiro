@@ -72,8 +72,9 @@ impl PaintApp {
         if ui
             .selectable_label(armed, "💧 スポイト")
             .on_hover_text(
-                "押してからキャンバスをクリックすると、その点の濡れた絵の具の配合を筆に取ります\
-                 (筆の色を捨てて、その配合で1回分。水はその点の濡れ具合まで増えます。パレットの色は変わりません)。\
+                "押してからキャンバスをクリックすると、その点の濡れた絵の具の配合で1回分を今の筆に足します\
+                 (Shift+クリックなら筆の色を捨ててその配合に持ち替え。水はその点の濡れ具合まで増えます。\
+                 パレットの色は変わりません)。\
                  乾いた層の色は拾えません。\n\
                  I キーを押している間だけ一時的にスポイトにもできます(ペンタブレットのキーに I を割り当て)",
             )
@@ -85,7 +86,9 @@ impl PaintApp {
 
     pub(crate) fn eyedropper_status(&self, ui: &mut egui::Ui) {
         let text = match self.palette_ui.eyedropper {
-            Some(Eyedropper::Brush) => "スポイト待機中… クリックした所の絵の具を筆に取ります",
+            Some(Eyedropper::Brush) => {
+                "スポイト待機中… クリックした所の絵の具を筆に足します(Shift+クリックで持ち替え)"
+            }
             Some(Eyedropper::Slot) => {
                 "スポイト待機中… クリックした所の見た目の色を、つくっている色に入れます"
             }

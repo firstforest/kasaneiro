@@ -989,9 +989,17 @@ impl PaintApp {
         self.tools.line_target()
     }
 
-    fn pick(&mut self, target: Eyedropper, surface: Surface, pos: egui::Pos2, rect: egui::Rect) {
+    /// `switch` は筆へ取るときだけ効く(Shift+クリック = 持ち替え、スウォッチと同じ割り当て)
+    fn pick(
+        &mut self,
+        target: Eyedropper,
+        surface: Surface,
+        pos: egui::Pos2,
+        rect: egui::Rect,
+        switch: bool,
+    ) {
         match target {
-            Eyedropper::Brush => self.pick_to_brush(surface, pos, rect),
+            Eyedropper::Brush => self.pick_to_brush(surface, pos, rect, switch),
             Eyedropper::Slot => {
                 self.pick_to_slot(surface, pos, rect);
                 // 「色をつくる」モーダルから来たので、拾った色を見られるよう開き直す
@@ -1000,10 +1008,10 @@ impl PaintApp {
         }
     }
 
-    /// 筆の顔料を捨てて、カーソル下の湿レイヤーの顔料比で合計1回分を取る。水は紙の濡れ具合まで
-    /// 増やす(減らさない)。乾いた層は乾かした時点のパレットで記録されていて今の4スロットへ
-    /// 写せないので拾わない
-    fn pick_to_brush(&mut self, surface: Surface, pos: egui::Pos2, rect: egui::Rect) {
+    /// カーソル下の湿レイヤーの顔料比で合計1回分を筆に足す(`switch` なら筆の顔料を捨ててから取る)。
+    /// 水は紙の濡れ具合まで増やす(減らさない)。乾いた層は乾かした時点のパレットで記録されていて
+    /// 今の4スロットへ写せないので拾わない
+    fn pick_to_brush(&mut self, surface: Surface, pos: egui::Pos2, rect: egui::Rect, switch: bool) {
         let (t, spec) = match surface {
             Surface::Canvas => (self.screen_to_texel(pos, rect), self.canvas),
             Surface::MixPad => (mixpad_texel(pos, rect), MIX_CANVAS),
@@ -1048,7 +1056,9 @@ impl PaintApp {
             }
         }
         self.edit_brush(|b| {
-            b.clear_pigment();
+            if switch {
+                b.clear_pigment();
+            }
             b.take_mix(amounts, ::brush::load::TAKE_DOSE);
             b.fill_water_to(wetness);
         });
@@ -1068,7 +1078,8 @@ impl PaintApp {
                 )
             })
             .collect();
-        self.status_msg = Some(format!("スポイト: 筆 ← {}", parts.join(" / ")));
+        let verb = if switch { "持ち替え" } else { "足す" };
+        self.status_msg = Some(format!("スポイト: 筆に{verb} ← {}", parts.join(" / ")));
     }
 
     /// 表示色を拾うので、混ざってできた見た目の色や乾いた層の色がそのまま顔料の基本色になる

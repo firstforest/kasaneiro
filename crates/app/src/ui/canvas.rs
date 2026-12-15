@@ -120,7 +120,8 @@ impl PaintApp {
                 && rect.contains(pos)
             {
                 self.palette_ui.eyedropper = None;
-                self.pick(target, Surface::Canvas, pos, rect);
+                let switch = ui.input(|i| keys::mouse_mods(i.modifiers, Action::SwitchColor));
+                self.pick(target, Surface::Canvas, pos, rect, switch);
             }
         } else if self.drawing_locked() {
             let pressed = ui.input(|i| i.pointer.primary_pressed());

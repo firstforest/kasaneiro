@@ -59,7 +59,9 @@ impl PaintApp {
                 && let Some(pos) = hover
             {
                 self.palette_ui.eyedropper = None;
-                self.pick(target, Surface::MixPad, pos, rect);
+                let switch =
+                    ui.input(|i| crate::keys::mouse_mods(i.modifiers, keymap::Action::SwitchColor));
+                self.pick(target, Surface::MixPad, pos, rect, switch);
             }
         } else if self.tools.tool().wet().is_some() && !self.painting {
             self.mixpad_pointer_events(&events, rect, &mut splats);

@@ -252,12 +252,18 @@ pub const SECTIONS: &[Section] = &[
             ),
             b(
                 Action::AddColor,
-                &[mouse(Mods::NONE, "色スウォッチを押す")],
+                &[
+                    mouse(Mods::NONE, "色スウォッチを押す"),
+                    mouse(Mods::NONE, "スポイトでクリック"),
+                ],
                 "今の筆の色に足して混ぜる",
             ),
             b(
                 Action::SwitchColor,
-                &[mouse(Mods::SHIFT, "色スウォッチを押す")],
+                &[
+                    mouse(Mods::SHIFT, "色スウォッチを押す"),
+                    mouse(Mods::SHIFT, "スポイトでクリック"),
+                ],
                 "その色に持ち替える",
             ),
         ],

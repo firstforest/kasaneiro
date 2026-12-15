@@ -295,20 +295,8 @@ fn eyedropper_copies_pigment_to_brush() {
     frames(&mut harness, 30);
 
     harness.get_by_label("洗う").click();
-    harness.get_by_label("💧 スポイト").click();
-    frames(&mut harness, 2);
-    let at = canvas_rect(&harness).lerp_inside(egui::vec2(0.5, 0.2));
-    let button = |pressed| egui::Event::PointerButton {
-        pos: at,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    harness.event(egui::Event::PointerMoved(at));
-    harness.event(button(true));
-    frame(&mut harness);
-    harness.event(button(false));
-    frames(&mut harness, 2);
+    let rect = canvas_rect(&harness);
+    eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::NONE);
     mouse_drag(&mut harness, 0.2, 0.8, 0.5);
 
     harness
@@ -339,6 +327,79 @@ fn eyedropper_copies_pigment_to_brush() {
     );
 }
 
+/// ツールバーのスポイトを待機させ、`rect` の中の `uv` を `modifiers` を押しながらクリックする
+fn eyedropper_click(
+    harness: &mut Harness<'_, PaintApp>,
+    rect: egui::Rect,
+    uv: (f32, f32),
+    modifiers: egui::Modifiers,
+) {
+    harness.get_by_label("💧 スポイト").click();
+    frames(harness, 2);
+    let at = rect.lerp_inside(egui::vec2(uv.0, uv.1));
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    harness.event(egui::Event::PointerMoved(at));
+    harness.event_modifiers(button(true), modifiers);
+    frame(harness);
+    harness.event(button(false));
+    frames(harness, 2);
+}
+
+/// スポイトのクリックは拾った配合を今の筆に足し、Shift+クリックは持ち替える(スウォッチと同じ割り当て)。
+/// 青の所を黄の筆で拾うと、足した筆は黄と混ざって緑寄りに、持ち替えた筆は元の青のまま塗れる
+#[test]
+fn eyedropper_adds_and_shift_switches() {
+    let mut harness = app();
+    harness
+        .get_by_label_contains("塗る色 2:")
+        .click_modifiers(egui::Modifiers::SHIFT); // フタロブルー
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.2);
+    frames(&mut harness, 30);
+    let rect = canvas_rect(&harness);
+
+    harness
+        .get_by_label_contains("塗る色 1:")
+        .click_modifiers(egui::Modifiers::SHIFT); // ハンザイエロー
+    eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::NONE);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.5);
+
+    harness
+        .get_by_label_contains("塗る色 1:")
+        .click_modifiers(egui::Modifiers::SHIFT);
+    eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::SHIFT);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.8);
+    frames(&mut harness, 60);
+
+    let colors = canvas_color(
+        &mut harness,
+        "eyedropper-add",
+        &[(0.5, 0.2), (0.5, 0.5), (0.5, 0.8)],
+    );
+    let (source, added, switched) = (hsv(colors[0]), hsv(colors[1]), hsv(colors[2]));
+    let ctx = format!(
+        "元の青 {:?} {source:?} / 足した筆 {:?} {added:?} / 持ち替えた筆 {:?} {switched:?}",
+        colors[0], colors[1], colors[2]
+    );
+    assert!(
+        added.1 > 0.15 && switched.1 > 0.15,
+        "スポイトの筆で色が乗らない: {ctx}"
+    );
+    assert!(
+        (switched.0 - source.0).abs() < 20.0,
+        "持ち替えた筆の色相が元の青と違う(黄が残った?): {ctx}"
+    );
+    assert!(
+        (60.0..source.0 - 20.0).contains(&added.0),
+        "足した筆が黄と青の混ざった色になっていない: {ctx}"
+    );
+}
+
 /// 混色皿で混ぜた色をスポイトで拾ってキャンバスに塗れる。皿で黄を塗った上へ濡れているうちに青を重ねると
 /// 皿の中で黄より緑寄りに混ざり、そこを拾った筆の線は皿と同じ色相になる。皿に塗ってもキャンバスには何も乗らない
 #[test]
@@ -365,20 +426,8 @@ fn mixpad_mixes_and_eyedropper_picks() {
     let dish = rect_color(&mut harness, pad, "mixpad", &[(0.5, 0.5)]);
 
     harness.get_by_label("洗う").click();
-    harness.get_by_label("💧 スポイト").click();
-    frames(&mut harness, 2);
-    let at = mixpad_rect(&harness).lerp_inside(egui::vec2(0.5, 0.5));
-    let button = |pressed| egui::Event::PointerButton {
-        pos: at,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    harness.event(egui::Event::PointerMoved(at));
-    harness.event(button(true));
-    frame(&mut harness);
-    harness.event(button(false));
-    frames(&mut harness, 2);
+    let pad = mixpad_rect(&harness);
+    eyedropper_click(&mut harness, pad, (0.5, 0.5), egui::Modifiers::NONE);
     mouse_drag(&mut harness, 0.2, 0.8, 0.5);
     frames(&mut harness, 60);
 
