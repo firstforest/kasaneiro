@@ -1,4 +1,4 @@
-//! 上部「ファイル」メニューバーと、そこから開くモーダル群。
+//! 上部のメニューバー(ファイル・ヘルプ)と、そこから開くモーダル群。
 //! 破壊操作(新規キャンバス・全部消す・同名作品への上書き保存・描いた絵を破棄する作品読込)はモーダル内の明示ボタンで確認する。
 
 use crate::{FileModal, PaintApp};
@@ -35,6 +35,12 @@ impl PaintApp {
                 }
             });
             ui.menu_button("ヘルプ", |ui| {
+                if ui
+                    .add(egui::Button::new("操作説明…").shortcut_text(keymap::HELP_KEY))
+                    .clicked()
+                {
+                    self.file_modal = Some(FileModal::Shortcuts);
+                }
                 if ui.button("かさねいろについて…").clicked() {
                     self.file_modal = Some(FileModal::About);
                 }
@@ -51,6 +57,7 @@ impl PaintApp {
             Some(FileModal::Preset) => self.preset_modal(ctx),
             Some(FileModal::NewCanvas) => self.new_canvas_modal(ctx),
             Some(FileModal::Clear) => self.clear_modal(ctx),
+            Some(FileModal::Shortcuts) => self.shortcuts_modal(ctx),
             Some(FileModal::About) => self.about_modal(ctx),
             None => {}
         }
@@ -295,6 +302,51 @@ impl PaintApp {
                     self.file_modal = None;
                 }
             });
+        });
+        if response.should_close() {
+            self.file_modal = None;
+        }
+    }
+
+    fn shortcuts_modal(&mut self, ctx: &egui::Context) {
+        let response = egui::Modal::new(egui::Id::new("file_modal_shortcuts")).show(ctx, |ui| {
+            ui.set_max_width(560.0);
+            ui.heading("操作説明");
+            ui.separator();
+            // 節ごとに Grid を分けると列の位置が節ごとにずれるので、1つの Grid に見出し行を挟む
+            egui::ScrollArea::vertical()
+                .max_height(ctx.content_rect().height() * 0.7)
+                .show(ui, |ui| {
+                    egui::Grid::new("shortcuts")
+                        .num_columns(2)
+                        .spacing([16.0, 4.0])
+                        .show(ui, |ui| {
+                            for (i, section) in keymap::SECTIONS.iter().enumerate() {
+                                if i > 0 {
+                                    ui.end_row();
+                                }
+                                ui.label(egui::RichText::new(section.title).strong());
+                                ui.label(egui::RichText::new(section.note).weak().small());
+                                ui.end_row();
+                                for binding in section.bindings {
+                                    ui.horizontal(|ui| {
+                                        for (k, key) in binding.keys.iter().enumerate() {
+                                            if k > 0 {
+                                                ui.label(egui::RichText::new("/").weak());
+                                            }
+                                            ui.label(egui::RichText::new(*key).code());
+                                        }
+                                    });
+                                    ui.label(binding.action);
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+            ui.separator();
+            if ui.button("閉じる").clicked() {
+                self.file_modal = None;
+            }
         });
         if response.should_close() {
             self.file_modal = None;

@@ -85,6 +85,7 @@ pub(crate) enum FileModal {
     Preset,
     NewCanvas,
     Clear,
+    Shortcuts,
     About,
 }
 
@@ -721,6 +722,18 @@ impl PaintApp {
         }
         if redo {
             self.redo();
+        }
+    }
+
+    /// 他のモーダルを開いている間は奪わない
+    fn handle_help_shortcut(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() || !ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+            return;
+        }
+        match self.file_modal {
+            None => self.file_modal = Some(FileModal::Shortcuts),
+            Some(FileModal::Shortcuts) => self.file_modal = None,
+            Some(_) => {}
         }
     }
 
@@ -1413,6 +1426,7 @@ impl eframe::App for PaintApp {
         self.advance_clock(ui.ctx());
 
         self.handle_undo_shortcuts(ui.ctx());
+        self.handle_help_shortcut(ui.ctx());
 
         self.handle_tool_shortcuts(ui.ctx());
         self.sync_tool_params();

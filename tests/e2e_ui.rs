@@ -149,6 +149,45 @@ fn starts_with_blank_canvas() {
     }
 }
 
+/// ヘルプメニューと F1 で操作説明が開き、keymap の表がそのまま並ぶ
+#[test]
+fn shortcuts_help_opens_from_menu_and_f1() {
+    let mut harness = app();
+    let open = |h: &Harness<'_, PaintApp>| h.query_by_label("操作説明").is_some();
+    assert!(!open(&harness));
+
+    harness.get_by_label("ヘルプ").click();
+    frames(&mut harness, 2);
+    harness.get_by_label_contains("操作説明…").click();
+    // 表の列幅が決まってモーダルの大きさが落ち着くまで待つ(待たないと「閉じる」の位置が古い)
+    frames(&mut harness, 10);
+    assert!(open(&harness), "メニューから開かない");
+    for section in keymap::SECTIONS {
+        assert!(
+            harness.query_by_label(section.title).is_some(),
+            "{} が出ていない",
+            section.title
+        );
+    }
+    std::fs::create_dir_all("target/tmp/e2e").unwrap();
+    harness
+        .render()
+        .unwrap()
+        .save("target/tmp/e2e/ui-shortcuts.png")
+        .unwrap();
+    // モーダルは閉じてもしばらくフェードアウトで残る
+    harness.get_by_label("閉じる").click();
+    frames(&mut harness, 30);
+    assert!(!open(&harness), "閉じない");
+
+    harness.key_press(egui::Key::F1);
+    frames(&mut harness, 2);
+    assert!(open(&harness), "F1 で開かない");
+    harness.key_press(egui::Key::F1);
+    frames(&mut harness, 30);
+    assert!(!open(&harness), "F1 で閉じない");
+}
+
 /// マウスでドラッグすると、その線の上にだけ色が乗る(入力 → splat → シミュ → 表示の一周)
 #[test]
 fn mouse_drag_paints_on_canvas() {

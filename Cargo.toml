@@ -25,6 +25,7 @@ eframe = { version = "0.35.0", default-features = false, features = ["wgpu", "de
 # e2e・検査テストが直接触るドメイン crate
 brush = { path = "crates/brush" }
 canvas = { path = "crates/canvas" }
+keymap = { path = "crates/keymap" }
 lineart = { path = "crates/lineart" }
 params = { path = "crates/params" }
 pigment = { path = "crates/pigment" }

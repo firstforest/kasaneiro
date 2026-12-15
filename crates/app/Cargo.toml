@@ -15,6 +15,7 @@ serde_json = "1.0.150"
 brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 clock = { path = "../clock" }
+keymap = { path = "../keymap" }
 geom = { path = "../geom" }
 gpu = { path = "../gpu" }
 gpu-wire = { path = "../gpu-wire" }

@@ -42,6 +42,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │                      筆の中身 load::BrushLoad(穂先と腹の2室。取る・浸す・拭う・洗う)・BrushFrame / BrushClock
 │  ├─ paper/              紙テクスチャの CPU 生成(紙ハイト = 値ノイズ4成分、混ざりムラの場2枚 = グラディエントノイズ)
 │  ├─ clock/              SimClock(フレームの経過時間 → 固定刻みの数)
+│  ├─ keymap/             操作説明に出すキー・マウスの割り当ての表(SECTIONS。入力の判定は app が持つので、割り当てを変えたら表も直す)
 │  ├─ lineart/            LineLayer(鉛筆・ペン・ハイライト)・LineTransform(範囲の変形)・
 │  │                      history(線画の多段 Undo/Redo と再ラスタライズの splat 列 stroke_splats)・select(範囲選択の状態機械)
 │  ├─ layers/             LayerStack(乾いた層の重ね順・表示・濃度倍率・層ごとパレット・下地。統合と削除の詰め直し SlotMoves)
@@ -90,7 +91,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │           ├─ layers.rs  左パネル上部のレイヤースタック(選択・可視性・並べ替え・合成方式)
 │           ├─ tuning.rs  調整・診断・シミュ制御(開発モード時のみ)
 │           ├─ panels.rs  表示 / 記録再生 / シェーダー状態 / ステータスバー
-│           ├─ file_menu.rs  メニューバー(ファイル・ヘルプ)とそのモーダル
+│           ├─ file_menu.rs  メニューバー(ファイル・ヘルプ)とそのモーダル(操作説明は keymap の表を描く)
 │           ├─ mixpad.rs  右パネルの混色皿(皿のストローク・スポイト・洗う)
 │           └─ canvas.rs  キャンバス描画・初回ガイド・エラーオーバーレイ
 ├─ tests/
@@ -123,7 +124,7 @@ store ─→ work, replay, params, pigment          work ─→ gpu-wire, layers
 gpu-wire ─→ lineart, layers, brush, canvas, params, pigment
 history ─→ lineart      tool ─→ lineart, params      replay ─→ tool, brush, params, pigment
 lineart ─→ brush, canvas, geom, params      layers ─→ pigment      brush ─→ params      canvas ─→ geom
-km, pigment, geom, params, paper, clock      (ドメインの葉。pigment だけが mixbox に依存する)
+km, pigment, geom, params, paper, clock, keymap      (ドメインの葉。pigment だけが mixbox に依存する)
 ```
 
 - 仕様の概念(ツール・レイヤー・線画・Undo・表示・作品・記録)は各ドメイン crate の型が状態と規則を持ち、app はその型を操作して GPU と画面へつなぐだけ。GPU に送る形への変換は gpu-wire の `From` / コンストラクタに置く

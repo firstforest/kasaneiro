@@ -252,6 +252,7 @@ dependencies = [
  "gpu-wire",
  "history",
  "image",
+ "keymap",
  "layers",
  "lineart",
  "log",
@@ -1943,6 +1944,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "gpu",
+ "keymap",
  "lineart",
  "naga",
  "params",
@@ -1954,6 +1956,10 @@ dependencies = [
  "tool",
  "video",
 ]
+
+[[package]]
+name = "keymap"
+version = "0.1.0"
 
 [[package]]
 name = "khronos-egl"
