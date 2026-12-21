@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 const MAGIC: &[u8; 4] = b"KSM1";
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const FILE_NAME: &str = "mixpad.bin";
 
 /// 各 size²·4 f32、行連続
@@ -15,8 +16,15 @@ pub struct MixpadState {
     pub wet: [Vec<f32>; 3],
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn path() -> Option<PathBuf> {
     eframe::storage_dir(crate::APP_ID).map(|dir| dir.join(FILE_NAME))
+}
+
+/// Web 版はファイルの保存先を持たない(読まず、書かない)
+#[cfg(target_arch = "wasm32")]
+fn path() -> Option<PathBuf> {
+    None
 }
 
 pub fn save(state: &MixpadState) -> Result<PathBuf, String> {

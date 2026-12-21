@@ -29,3 +29,7 @@ store = { path = "../store" }
 tool = { path = "../tool" }
 video = { path = "../video" }
 work = { path = "../work" }
+
+# Web 版(wasm32): chrono の現在時刻をブラウザの Date から取る
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { version = "0.4.42", features = ["wasmbind"] }

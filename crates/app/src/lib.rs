@@ -2,6 +2,8 @@
 
 pub mod capture;
 mod input;
+#[cfg(target_arch = "wasm32")]
+pub use input::web_pen;
 mod keys;
 mod lineselect;
 mod mixpad_store;
@@ -290,8 +292,9 @@ impl PaintApp {
             log::error!("混色皿の WGSL の初回ビルドに失敗: {e}");
         }
         mix.set_palette(&render_state.queue, &palette);
-        // 保存先を持たない起動(e2e の egui_kittest)では読まず、書きもしない
-        let mixpad_persist = cc.storage.is_some();
+        // 保存先を持たない起動(e2e の egui_kittest)では読まず、書きもしない。Web 版は GPU の
+        // 読み戻しを同期で待てない(待つとタブが固まる)ので保存しない
+        let mixpad_persist = cc.storage.is_some() && cfg!(not(target_arch = "wasm32"));
         if mixpad_persist {
             restore_mixpad(&mut mix, &render_state.queue);
         }

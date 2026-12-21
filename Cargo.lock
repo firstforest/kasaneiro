@@ -1472,6 +1472,7 @@ dependencies = [
  "replay",
  "store",
  "tool",
+ "wasm-bindgen-futures",
  "work",
 ]
 
@@ -1946,6 +1947,7 @@ dependencies = [
  "gpu",
  "keymap",
  "lineart",
+ "log",
  "naga",
  "params",
  "pigment",
@@ -1955,6 +1957,8 @@ dependencies = [
  "store",
  "tool",
  "video",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

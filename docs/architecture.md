@@ -2,7 +2,7 @@
 
 実装の構造のリファレンス(モジュール・GPU リソース・パス順序・シェーダー・データの流れ)。**「どうなっているか」の正典**で、「なぜそうしたか」は [design.md](design.md)、要件は [requirements.md](requirements.md)、パラメータの意味は [parameters.md](parameters.md)、現在地は [status.md](status.md) を参照。
 
-最終更新: 2026-12-13
+最終更新: 2026-12-21
 
 ## 1. 技術スタック
 
@@ -16,7 +16,8 @@
 | シリアライズ | serde + serde_json(プリセット・パレット・色・ストローク記録・作品メタ) |
 | 画像 | png(作品の PNG 書き出し。印刷の解像度 pHYs を書く)/ image(検査・キャプチャ・UI スクショの PNG) |
 | 動画 | 外部の ffmpeg(子プロセス。生 RGBA を stdin に流して MP4 にする。クレート依存なし) |
-| 配布ビルド | include_dir(feature `embed-assets` のときだけ) |
+| 配布ビルド | include_dir(feature `embed-assets` のときと、Web 版) |
+| Web 版(試作) | `wasm32-unknown-unknown` + eframe の WebRunner(WebGPU のみ)/ trunk(ビルド)/ wasm-bindgen-futures |
 | テスト | naga(WGSL 検証)/ egui_kittest(UI の e2e) |
 
 依存バージョンは egui を起点にロックステップで固定する([design.md](design.md) §3.1)。Rust は mise 管理(`mise exec -- cargo run`)。
@@ -29,7 +30,7 @@ workspace = 仕様の概念ごとのドメイン crate(wgpu / egui をリンク�
 kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[profile.*] もここ)
 ├─ Cargo.toml             [workspace] + [package] kasaneiro(起動と、テストが部品を引く入口だけ)
 ├─ src/
-│  ├─ main.rs             eframe 起動(app::PaintApp を走らせるだけ)
+│  ├─ main.rs             eframe 起動(app::PaintApp を走らせるだけ。wasm32 では canvas#kasaneiro へ WebRunner で起動)
 │  └─ lib.rs              app / gpu / video / store::assets / gpu::headless の再エクスポート(tests/ が使う)
 ├─ crates/
 │  │  ── ドメイン(仕様の概念。wgpu / egui なし) ──
@@ -104,6 +105,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ capture_replay.rs     解析用キャプチャの headless 再生(#[ignore])
 │  ├─ perf_bench.rs         GPU の所要時間の計測(#[ignore])
 │  └─ common/mod.rs         e2e の共通部品(テスト用 wgpu・記録の組み立て・色の指標)
+├─ web/                 Web 版: index.html・Trunk.toml(trunk のビルド)・serve.sh / https_server.py(mise run web の https 配信)
 └─ assets/
    ├─ shaders/*.wgsl      実行時ロード(配布ビルドのみ埋め込み)
    ├─ presets/*.json      SimParams プリセット(git 管理)
@@ -376,6 +378,12 @@ paint:
   1. `assets/shaders/` を `include_dir!` で埋め込む(取得元の分岐は `GpuCanvas::shader_source` の1か所。ファイル監視は無効)
   2. 既定 JSON(pigments / palettes / presets / strokes)も埋め込み、初回起動時に `assets::seed_default_assets()` が exe 隣へ書き出す(ディレクトリ単位で「無ければ書く」— ユーザーの編集・削除を復活させない)
   3. パス基準が exe のディレクトリになる
+- **Web 版**(`wasm32-unknown-unknown`、試作): 埋め込みは配布ビルドと同じ `include_dir!` で、シェーダーと既定 JSON は feature なしで常に埋め込む。プラットフォーム依存の切り分けは `cfg(target_arch = "wasm32")` で、次の所だけにある
+  - store: `read_named` / `list_names` は埋め込みから読み、`write_atomic` は Err(保存できない)
+  - gpu: ファイル監視(`ShaderWatcher` / `ScreenshotWatcher`)は何もしないスタブ。`rebuild_pipelines` はエラースコープを待たずログへ出す。同期の読み戻し(`recv_mapped`)は待たずに Err、筆の `sync` は届いている最新の読み戻しを返す。notify / pollster はリンクしない
+  - app: 混色皿は保存しない。筆圧は `web_pen` が canvas の Pointer Events から拾い、`MouseSource` が使う。chrono は `wasmbind`
+  - ルート: `main` が WebGPU だけ(`Backends::BROWSER_WEBGPU`)の `WebRunner` を `canvas#kasaneiro` へ起動する
+  - ビルドと配信は `mise run web`([web/serve.sh](../web/serve.sh): `trunk watch` で `target/web-dist/` を作り直しつつ、LAN の IP を SAN に入れた自己署名証明書で 0.0.0.0 の https 配信)。リリースビルドは `mise run web:build`(`target/web-dist-release/`)
 - **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で windows-latest 上の mise から `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:quick` を回す。e2e は GPU が要るので手元で回す。Linux でないのは eframe を wayland / x11 なしで使っていて Linux ではビルドできないため
 - **リリース**: [.github/workflows/release.yml](../.github/workflows/release.yml)。`v*` タグの push で windows-latest 上の mise(`mise.toml` の rust)から `mise run release` を回し、`target/release/kasaneiro.exe` と `assets/licenses/third-party.txt` を `kasaneiro-<タグ>/` フォルダごと `kasaneiro-<タグ>-windows-x64.zip` にまとめて Release に添付する(本文は `--generate-notes`)。exe を直接添付しないのは、Chrome が署名のない実行ファイルのダウンロードを止めるため。`workflow_dispatch` は artifact のアップロードまでで Release は作らない
 

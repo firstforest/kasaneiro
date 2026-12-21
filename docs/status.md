@@ -2,7 +2,7 @@
 
 マイルストーン M0〜M8・装備(H1〜H6、狙いは [design.md](design.md) §2)の現在地。**現在の実装状況の正典**で、書くのは現状だけ。実装の経緯・日付ごとの記録は [changelog.md](changelog.md) に残す。マイルストーン・装備を進めたとき、ツール・UI・ファイル形式・主要な仕組みが変わったとき、要目視確認の項目が増えた/片付いたときに、コード変更と同じコミットで更新する。
 
-最終更新: 2026-12-13
+最終更新: 2026-12-21
 
 ## 1. 現在地
 
@@ -98,6 +98,11 @@
 ### 1.6 要目視確認
 
 変更で目視確認が要るものが出たら、ここに日付つきのまとまりで足し、確かめたら消す。
+
+**Web 版の試作(2026-12-21)**
+
+- `mise run web` が出す LAN の https の URL を別端末の Chrome で開き、自己署名証明書の警告を越えたあとに WebGPU が使えて描けるか
+- 実ペン(Wacom / Apple Pencil)で筆圧が太さ・濃さに効くか
 
 **操作説明(2026-12-15)**
 
@@ -322,4 +327,5 @@
 - 通常/開発モードの二層化: 通常は描くための UI だけを出し、味付け・診断・記録再生・シェーダー状態は開発モードのトグルの裏に置く
 - 配布ビルド(feature `embed-assets`): WGSL と既定 JSON を埋め込んだ exe 単体配布。「かさねいろについて」でライセンス一覧([assets/licenses/third-party.txt](../assets/licenses/third-party.txt))を表示する
 - CI: PR と main への push で [.github/workflows/ci.yml](../.github/workflows/ci.yml) が windows-latest で `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:quick` を回す(e2e は GPU が要るので手元)
+- Web 版(試作、WebGPU): `mise run web` で wasm にビルドし、0.0.0.0 の https(LAN の IP を入れた自己署名証明書)で配信する([web/](../web/))。描く・wet-on-wet・筆圧(ペンの Pointer Events)まで動く。保存・読み込み・動画・ホットリロードは無く、同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は Web 版では失敗する。確かめたブラウザは macOS の Chrome だけ。リリースビルド(`mise run web:build`)の wasm は 11.5 MB(gzip 5.1 MB)。詰まった点・残課題・保存方式の案は [memo/2026-12-21-web-prototype.md](memo/2026-12-21-web-prototype.md)
 - GitHub Release: `v*` タグを push すると [.github/workflows/release.yml](../.github/workflows/release.yml) が windows-latest で `mise run release` を回し、`kasaneiro-<タグ>-windows-x64.zip`(exe とサードパーティのライセンス一覧)を添付した Release を作る(手動実行は Actions の artifact だけ)

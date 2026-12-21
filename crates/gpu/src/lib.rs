@@ -150,14 +150,33 @@ impl Pipelines {
     }
 }
 
-/// 通常ビルドは実行時ロード(ホットリロード)のままにして試行錯誤の速度を守る
-#[cfg(feature = "embed-assets")]
+/// 通常ビルドは実行時ロード(ホットリロード)のままにして試行錯誤の速度を守る。
+/// Web 版はファイルを読めないので常に埋め込む
+#[cfg(any(feature = "embed-assets", target_arch = "wasm32"))]
 static EMBEDDED_SHADERS: include_dir::Dir<'static> =
     include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/shaders");
 
+/// map_async の結果を受け取る(コールバックが届くまで待つ)
+#[cfg(not(target_arch = "wasm32"))]
+fn recv_mapped<T>(rx: &std::sync::mpsc::Receiver<T>) -> Result<T, String> {
+    rx.recv()
+        .map_err(|e| format!("map コールバックが届きません: {e}"))
+}
+
+/// ブラウザでは map_async のコールバックがイベントループに戻るまで届かず、待つとタブが固まる。
+/// まだ届いていなければ Err にする(同期の読み戻しは Web 版では使えない)
+#[cfg(target_arch = "wasm32")]
+fn recv_mapped<T>(rx: &std::sync::mpsc::Receiver<T>) -> Result<T, String> {
+    rx.try_recv()
+        .map_err(|_| "Web 版では GPU の読み戻しを待てないため、この操作は使えません".to_owned())
+}
+
 pub struct GpuCanvas {
     // embed-assets では実行時ロードしないため未読になる
-    #[cfg_attr(feature = "embed-assets", allow(dead_code))]
+    #[cfg_attr(
+        any(feature = "embed-assets", target_arch = "wasm32"),
+        allow(dead_code)
+    )]
     shader_dir: PathBuf,
     target_format: wgpu::TextureFormat,
     /// 寸法の変更はキャンバスの作り直し(app::recreate_canvas)
@@ -878,13 +897,13 @@ impl GpuCanvas {
         Ok(())
     }
 
-    #[cfg(not(feature = "embed-assets"))]
+    #[cfg(not(any(feature = "embed-assets", target_arch = "wasm32")))]
     fn shader_source(&self, name: &str) -> Result<String, String> {
         let path = self.shader_dir.join(name);
         std::fs::read_to_string(&path).map_err(|e| format!("{} を読めません: {e}", path.display()))
     }
 
-    #[cfg(feature = "embed-assets")]
+    #[cfg(any(feature = "embed-assets", target_arch = "wasm32"))]
     fn shader_source(&self, name: &str) -> Result<String, String> {
         EMBEDDED_SHADERS
             .get_file(name)
@@ -981,8 +1000,24 @@ impl GpuCanvas {
             cache: None,
         });
 
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(remap_shader_error_lines(&error.to_string(), prefix_lines));
+        }
+        // ブラウザではスコープの結果を同期的に待てない(待つとイベントループが止まる)ので、
+        // 後から届いたエラーをログへ出すだけにする。pop は push と逆順に呼ぶ必要があるため、
+        // pop 自体はここで呼び、結果の待ちだけを後へ回す
+        #[cfg(target_arch = "wasm32")]
+        {
+            let popped = scope.pop();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Some(error) = popped.await {
+                    log::error!(
+                        "WGSL のビルドに失敗: {}",
+                        remap_shader_error_lines(&error.to_string(), prefix_lines)
+                    );
+                }
+            });
         }
         self.pipelines = Some(Pipelines {
             compute,

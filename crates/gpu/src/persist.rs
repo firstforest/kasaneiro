@@ -399,9 +399,7 @@ fn map_read_all(device: &wgpu::Device, stagings: &[&wgpu::Buffer]) -> Result<Vec
         .map_err(|e| format!("GPU の完了待ちに失敗: {e:?}"))?;
     let mut out = Vec::with_capacity(stagings.len());
     for (staging, rx) in stagings.iter().zip(receivers) {
-        rx.recv()
-            .map_err(|e| format!("map コールバックが届きません: {e}"))?
-            .map_err(|e| format!("読み戻しバッファの map に失敗: {e:?}"))?;
+        crate::recv_mapped(&rx)?.map_err(|e| format!("読み戻しバッファの map に失敗: {e:?}"))?;
         let data = staging.slice(..).get_mapped_range();
         out.push(data.to_vec());
         drop(data);

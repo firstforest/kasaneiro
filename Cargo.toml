@@ -21,6 +21,12 @@ video = { path = "crates/video" }
 
 eframe = { version = "0.35.0", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
 
+# Web 版(wasm32)の起動
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+log = "0.4.33"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+
 [dev-dependencies]
 # e2e・検査テストが直接触るドメイン crate
 brush = { path = "crates/brush" }

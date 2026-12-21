@@ -5,6 +5,9 @@
 //! https://github.com/Fuzzyzilla/octotablet/issues/18)。
 //! egui-winit は Touch からマウスのポインタもエミュレートするため、ペン接地中は PenSource を優先し
 //! MouseSource を無視する(二重ストローク防止)。
+//!
+//! Web 版の eframe はペンの Pointer Events をマウスとして渡し pressure を捨てるので、
+//! キャンバス要素に自前のリスナーを足して筆圧だけを拾い、MouseSource が使う(`web_pen`)。
 
 use eframe::egui;
 
@@ -32,7 +35,7 @@ pub trait PointerSource {
     fn is_active(&self) -> bool;
 }
 
-/// 筆圧は常に 1.0
+/// 筆圧はデスクトップでは常に 1.0。Web 版はペンの Pointer Events の pressure(`web_pen`)
 #[derive(Default)]
 pub struct MouseSource;
 
@@ -42,24 +45,28 @@ impl PointerSource for MouseSource {
         let Some(pos) = canvas.interact_pointer_pos() else {
             return events;
         };
+        #[cfg(target_arch = "wasm32")]
+        let pressure = web_pen::pressure().unwrap_or(1.0);
+        #[cfg(not(target_arch = "wasm32"))]
+        let pressure = 1.0;
         if canvas.drag_started() {
             events.push(PointerEvent {
                 phase: PointerPhase::Down,
                 pos,
-                pressure: 1.0,
+                pressure,
             });
         } else if canvas.dragged() {
             events.push(PointerEvent {
                 phase: PointerPhase::Move,
                 pos,
-                pressure: 1.0,
+                pressure,
             });
         }
         if canvas.drag_stopped() {
             events.push(PointerEvent {
                 phase: PointerPhase::Up,
                 pos,
-                pressure: 1.0,
+                pressure,
             });
         }
         events
@@ -259,5 +266,39 @@ mod tests {
         ];
         spread_bundles(&mut a, &mut prev);
         assert_eq!(pressures(&a), vec![0.5, 0.5, 0.5]);
+    }
+}
+
+/// Web 版の筆圧。eframe と同じ canvas 要素の Pointer Events から、ペンの pressure だけを覚えておく
+#[cfg(target_arch = "wasm32")]
+pub mod web_pen {
+    use eframe::wasm_bindgen::{JsCast, closure::Closure};
+    use eframe::web_sys;
+    use std::cell::Cell;
+
+    thread_local! {
+        static PRESSURE: Cell<Option<f32>> = const { Cell::new(None) };
+    }
+
+    /// 最後のペンの筆圧。マウス・タッチなら None
+    pub fn pressure() -> Option<f32> {
+        PRESSURE.with(Cell::get)
+    }
+
+    pub fn install(canvas: &web_sys::HtmlCanvasElement) {
+        let listener =
+            Closure::<dyn FnMut(web_sys::PointerEvent)>::new(|event: web_sys::PointerEvent| {
+                let pen = event.pointer_type() == "pen";
+                PRESSURE.with(|p| p.set(pen.then(|| event.pressure())));
+            });
+        for name in ["pointerdown", "pointermove"] {
+            // capture 段で受ける(eframe のリスナーより先に値を入れておく)
+            let _ = canvas.add_event_listener_with_callback_and_bool(
+                name,
+                listener.as_ref().unchecked_ref(),
+                true,
+            );
+        }
+        listener.forget();
     }
 }
