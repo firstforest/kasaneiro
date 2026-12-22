@@ -1,19 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// 本体はライブラリ部(lib.rs)。e2e テストも同じものをウィンドウなしで駆動する
+#[cfg(not(target_arch = "wasm32"))]
 use eframe::egui;
+#[cfg(not(target_arch = "wasm32"))]
 use kasaneiro::{app, assets};
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
-    // --capture: 解析用に起動直後から終了までを target/capture/<日時>/ へ記録する
     let capture_dir = kasaneiro::capture::dir_from_args();
     kasaneiro::capture::init_logging(capture_dir.as_deref());
     if let Some(dir) = &capture_dir {
         eprintln!("解析用に記録中: {}", dir.display());
     }
 
-    // 配布ビルド(embed-assets)の初回起動時、既定の顔料・パレット・プリセット等を
-    // exe 隣へ書き出す(通常ビルドでは何もしない)。ストア読込より前に呼ぶこと
+    // ストア読込より前に呼ぶ(配布ビルドの初回起動で既定の顔料・パレット等を exe 隣へ書き出す)
     assets::seed_default_assets();
 
     let options = eframe::NativeOptions {
@@ -31,9 +31,49 @@ fn main() -> eframe::Result {
     )
 }
 
-/// eframe 既定の wgpu 設定に、アダプタが対応していれば `CLEAR_TEXTURE` の要求を足す
-/// (「全部消す」・線画 Undo のテクスチャゼロ化を GPU 上で行う。gpu/mod.rs の zero_textures)。
-/// 非対応のアダプタでは要求せず、ゼロ埋めの write_texture で代替する(起動は妨げない)
+/// Web 版の入口(trunk が index.html の `<canvas id="kasaneiro">` へ起動する)。
+/// 水彩計算は compute シェーダーなので WebGPU だけを使い、WebGL には落とさない
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use eframe::wasm_bindgen::JsCast;
+
+    eframe::WebLogger::init(log::LevelFilter::Info).ok();
+    let mut wgpu_options = wgpu_options();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup {
+        setup.instance_descriptor.backends = eframe::egui_wgpu::wgpu::Backends::BROWSER_WEBGPU;
+    }
+    let web_options = eframe::WebOptions {
+        wgpu_options,
+        ..Default::default()
+    };
+    wasm_bindgen_futures::spawn_local(async {
+        let document = web_sys::window()
+            .and_then(|w| w.document())
+            .expect("document がありません");
+        let canvas = document
+            .get_element_by_id("kasaneiro")
+            .expect("canvas#kasaneiro がありません")
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .expect("#kasaneiro が canvas ではありません");
+        kasaneiro::app::web_pen::install(&canvas);
+        let result = eframe::WebRunner::new()
+            .start(
+                canvas,
+                web_options,
+                Box::new(|cc| Ok(Box::new(kasaneiro::app::PaintApp::new(cc)))),
+            )
+            .await;
+        if let Err(e) = result {
+            log::error!("起動に失敗: {e:?}");
+            if let Some(el) = document.get_element_by_id("status") {
+                el.set_text_content(Some(&format!("起動に失敗しました: {e:?}")));
+            }
+        }
+    });
+}
+
+/// アダプタが対応していれば `CLEAR_TEXTURE` を要求する。非対応なら要求せず、
+/// zero_textures はゼロ埋めの write_texture で代替する(起動は妨げない)
 fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, wgpu};
     let mut config = WgpuConfiguration::default();

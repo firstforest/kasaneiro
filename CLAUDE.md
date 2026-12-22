@@ -1,10 +1,8 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ## プロジェクト概要
 
-**かさねいろ(kasaneiro)** — Rust + wgpu 製の水彩シミュレーションペイントツール(Windows 個人用ツール)。名前は「色を重ねる」+ 襲の色目から。3つのコア要件 = **wet-on-wet**(色が馴染むグラデーション)/ **グレージング**(乾いた色の上に綺麗に重なる)/ **削り**(リフト+完全消去の2ツール)。ドキュメント・コミットメッセージは日本語。
+**かさねいろ(kasaneiro)** — Rust + wgpu 製の水彩シミュレーションペイントツール(個人用。本体は Windows 版で、WebGPU で動く Web 版の試作がある)。名前は「色を重ねる」+ 襲の色目から。3つのコア要件 = **wet-on-wet**(色が馴染むグラデーション)/ **グレージング**(乾いた色の上に綺麗に重なる)/ **削り**(リフト+完全消去の2ツール)。ドキュメント・コミットメッセージは日本語。
 
 ## ドキュメントの役割(作業開始時にまず status.md を確認する)
 
@@ -35,15 +33,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## コマンド
 
-Rust は mise で管理(`mise.toml`、rust 1.96.0)。ビルド・実行は mise タスク(`mise run run` / `test` / `test:quick` / `test:e2e` / `bench` / `lint` / `release`、定義は `mise.toml`)、直接なら `mise exec -- cargo run` / `cargo test --workspace` / `cargo clippy --workspace`。**workspace 構成**(km / pigment / paint-core の 3 crate + ルートの kasaneiro crate(lib + 起動だけの bin)。ルートが同時に package なので、下位 crate のテストまで回すには `--workspace` を付ける)。
-
-- 絞って回す: `cargo test -p km`(km / pigment / paint-core は wgpu をリンクしないので数秒)/ `cargo test --test shader_compile` / `cargo test --test e2e_watercolor wet_on_wet`(テスト名の部分一致)
+- Rust は mise で管理(`mise.toml`、rust 1.96.0)
+- ビルド・実行は mise タスク: `mise run run` / `test` / `test:quick` / `test:e2e` / `bench` / `lint` / `release` / `web` / `web:build`(定義は `mise.toml`)
+- 直接なら `mise exec -- cargo run` / `cargo test --workspace` / `cargo clippy --workspace`。ルートが同時に package なので、下位 crate のテストまで回すには `--workspace` を付ける
+- workspace 構成(crate の一覧と依存の向き)は [docs/architecture.md](docs/architecture.md) §2
+- **Web 版(試作)**: `mise run web` で wasm にビルドして 0.0.0.0 の https(自己署名証明書)で配信し、LAN の IP の URL を表示する。`mise run web:build` はリリースビルド(`target/web-dist-release/` に静的ファイル一式)。同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は失敗し、読み込み・動画・ホットリロードも無い。詰まった点と残課題は [docs/memo/2026-12-21-web-prototype.md](docs/memo/2026-12-21-web-prototype.md)
+- 絞って回す: `cargo test -p layers` など crate 単位(ドメイン crate と gpu-wire / work / journal / store は wgpu をリンクしないので数秒。まとめて回すのは `mise run test:quick`)/ `cargo test --test shader_compile` / `cargo test --test e2e_watercolor wet_on_wet`(テスト名の部分一致)
 - リリース配布だけ `cargo build --release --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
 - コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1 にしている(profile はルートでのみ有効)
 - `crates/km`(Kubelka-Munk 純関数)と `crates/pigment`(mixbox 混色)は CPU 参照実装 + `cargo test` の対象
 - WGSL は `cargo build` では検査されない。[tests/shader_compile.rs](tests/shader_compile.rs) が naga で全シェーダーをパース+検証し、[tests/sim_params_layout.rs](tests/sim_params_layout.rs) が `SimParams` の Rust 定義と `common.wgsl` の struct のフィールド名・順序・型の一致を検査する(uniform は bytemuck で生バイトのまま渡すので、ずれてもコンパイルは通る)
 - **性能の計測**(GPU 必須): `cargo test --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢のフレーム時間・表示時間と、線画のライブ描画1フレーム・Undo の引き直しの時間を表で出す([tests/perf_bench.rs](tests/perf_bench.rs))。性能に効く変更の前後で回す
-- **解析用キャプチャ**: 不具合の報告は `mise run run:capture`(= `cargo run -- --capture`)で起動して再現し、閉じてもらう。起動した checkout の `target/capture/<日時>/` に `log.txt`(ストローク・ツール・パラメータ・乾燥操作・表示の変化を刻み番号付きで)・`strokes.json`(起動直後からの全ストローク)・`params_start/end.json`・`session.json`・終了時の `ui.png` / `canvas.png` / `work.kasane`(湿レイヤーを含む全状態)が残る。`mise run replay:capture` でいちばん新しいキャプチャを headless 再生して `replay.png` を書く(別のものは `KASANEIRO_CAPTURE=<dir>`)([src/capture.rs](src/capture.rs))
+- **解析用キャプチャ**: 不具合の報告は `mise run run:capture`(= `cargo run -- --capture`)で起動して再現し、閉じてもらう。起動した checkout の `target/capture/<日時>/` に `log.txt`(ストローク・ツール・パラメータ・乾燥操作・表示の変化を刻み番号付きで)・`strokes.json`(起動直後からの全ストローク)・`params_start/end.json`・`session.json`・終了時の `ui.png` / `canvas.png` / `work.kasane`(湿レイヤーを含む全状態)が残る。`mise run replay:capture` でいちばん新しいキャプチャを headless 再生して `replay.png` を書く(別のものは `KASANEIRO_CAPTURE=<dir>`)([crates/app/src/capture.rs](crates/app/src/capture.rs))
 - **e2e**(GPU 必須): [tests/e2e_watercolor.rs](tests/e2e_watercolor.rs) = headless でストローク再生 → 3要件を色相・明度の帯で判定 / [tests/e2e_ui.rs](tests/e2e_ui.rs) = egui_kittest で PaintApp を実入力で操作。流体シェーダーの数値は固定せず「体験が壊れていないか」だけを見る回帰検知なので、調整で指標が外れたら `target/tmp/e2e/*.png` を見て、体験として正しければ閾値側を直す。UI 要素は AccessKit の名前で引くので、文字のないウィジェットを足すときは `widget_info` で名前を付ける
 
 ## 作業の効率化(この環境で詰まりやすい所)
@@ -52,19 +53,20 @@ Rust は mise で管理(`mise.toml`、rust 1.96.0)。ビルド・実行は mise 
 - **整形は hook が行う**([.claude/settings.json](.claude/settings.json))。Edit / Write の後は書き換えたファイル、Bash の後は作業ツリーで HEAD から変更・追加された `.rs` に rustfmt がかかるので、Python や sed で書き換えても整形される
 - **線画の確認は2通り**。描き味(手ぶれ補正・筆圧・Undo/Redo など、ポインタ入力から splat への変換を含む)は e2e_ui で見る: レイヤー名(「清書(ペン)」など)をクリックしてから `pen_path` / `pen_stroke` で引き、`canvas_color` の画像(`target/tmp/e2e/ui-*.png`)を Read で見る。ラスタライズそのもの(レンダ格子での太さ・濃さ・縁、bbox dispatch、`line_block`)は headless で見る: `HeadlessCanvas::line_stroke` に splat 列を直接渡し、`read_line` か `export_image`(レンダ格子の書き出し画像)で確かめる。headless はポインタ入力の変換を通らない
 - **見た目の検査はレンダ格子の書き出し(`export_image`)とシミュ格子のスナップショット(`snapshot`)を使い分ける**。比 ≠ 1 のキャンバス(A6 縦・A4 縦)で線画・乾いた層の縁を見るなら `export_image`、流体の挙動だけなら `snapshot` で足りる
-- **線画のストローク → splat の変換は2か所**(ライブ描画 `app::apply_pointer_events` と引き直し `linehist::stroke_splats`)。片方だけ変えると Undo/Redo で線が変わるので両方に通し、`pen_undo_redo_restores_same_lines` で一致を確かめる
-- **ワークツリーで作業するセッションでは git コマンドを1つずつ実行する**。`;` や `|` でつないだ git コマンドは、ワークツリー外を触らないか検証できず拒否される
+- **線画のストローク → splat の変換は2か所**(ライブ描画 `app::apply_pointer_events` と引き直し `lineart::stroke_splats`)。片方だけ変えると Undo/Redo で線が変わるので両方に通し、`pen_undo_redo_restores_same_lines` で一致を確かめる
+- **キー・マウスの割り当ては `crates/keymap` の表に足し、app からは `keys::pressed` / `held` / `mouse_mods` で引く**。`egui::Key` や `modifiers.shift` を app に直書きすると操作説明とずれる
 
 ## 設計の核心原則: 試行錯誤の速度を最優先
 
 品質はアルゴリズム選択ではなく**パラメータ調整の反復回数**で決まる。これを支える構造を壊さないこと:
 
+- **仕様に関わるものはすべてドメインモデルの型で扱い、crate を概念ごとに細かく分ける**(design.md §3.1)。ツール・レイヤー・線画・Undo・表示・作品・記録などの状態と規則は各ドメイン crate の型のメソッドに置き、app(egui)と gpu(wgpu)はそれを呼ぶだけにする。ドメイン crate は wgpu / egui / ファイルに依存させない(GPU に送る形は gpu-wire、ファイル形式は work、置き場所は store)。この制約は `cargo test -p arch-check`([crates/arch-check/tests/architecture.rs](crates/arch-check/tests/architecture.rs))が検査し、crate を足したらその `CRATES` 表に1行足す。新しい仕様は、まず該当するドメイン crate(なければ新しい crate)に型と単体テストを足してから UI と GPU につなぐ
 - **WGSL はビルドに埋め込まず `assets/shaders/` から実行時ロード**(ホットリロード H1)。シェーダーのコンパイルエラーでクラッシュさせず、オーバーレイ表示して直前の正常なパイプラインで続行する
 - 全シミュレーションパラメータは単一の `SimParams` 構造体に集約し uniform buffer 化。**パラメータ追加 = フィールド1行 + スライダー1行 + WGSL 1行**の定型作業を維持する(手順と 16 バイト整列の保ち方は parameters.md §11)
-- シェーダーは「Rust が生成する共有定数(`src/gpu/prelude.rs` の `shader_prelude`)+ `common.wgsl`(`SimParams` / `Splat` の struct)+ 本体」の3段連結でコンパイルする。compute シェーダーの追加は `src/gpu/mod.rs` の `COMPUTE_SHADERS` 表に1行、パスの実行順は `src/gpu/callback.rs` の `encode_frame()` が正典(headless の e2e も同じ経路を通る)
+- シェーダーは「Rust が生成する共有定数(`crates/gpu/src/prelude.rs` の `shader_prelude`)+ `common.wgsl`(`SimParams` / `Splat` の struct)+ 本体」の3段連結でコンパイルする。compute シェーダーの追加は `crates/gpu/src/lib.rs` の `COMPUTE_SHADERS` 表に1行、パスの実行順は `crates/gpu/src/callback.rs` の `encode_frame()` が正典(headless の e2e も同じ経路を通る)
 - `assets/presets/*.json`(SimParams プリセット)・`assets/palettes/*.json`(パレット=4色一式)・`assets/pigments/*.json`(色単体ライブラリ)・`assets/strokes/*.json`(テストストローク)は **git にコミットする**
 - マイルストーンの完了条件は数値ではなく「目で見て判定できる体験」(例: 黄+青を隣接させて緑に馴染むか)
 
 ## 先送り済みの判断(再検討トリガーが来るまで蒸し返さない)
 
-design.md §4 の表が正典。要点: 混色は mixbox クレート(CC BY-NC、商用化時に自作スペクトラル WGM へ — **mixbox 依存は `crates/pigment` に隔離**(依存グラフとして強制))/ 流体は Curtis 簡略版(不安定なら Stam、表情不足なら LBM)/ 同時顔料数は 4ch のまま(多色化はレイヤーごとパレット記録で)/ ペン入力は Windows Ink のみ(WinTab 非対応)/ Web 版はやらないが input・保存の trait 抽象だけ維持。
+design.md §4 の表が正典。要点: 混色は mixbox クレート(CC BY-NC、商用化時にライセンスフリーの混色(スペクトラル WGM / 二定数 K-M など)へ — **mixbox 依存は `crates/pigment` に隔離**(依存グラフとして強制))/ 流体は Curtis 簡略版(不安定なら Stam、表情不足なら LBM)/ 同時顔料数は 4ch のまま(多色化はレイヤーごとパレット記録で)/ ペン入力は Windows Ink のみ(WinTab 非対応)/ Web 版は試作だけ(配りたくなったら、先に同期の GPU 読み戻しの非同期化と保存方式の選択。input・保存の trait 抽象は維持)。

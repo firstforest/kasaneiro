@@ -4,10 +4,10 @@
 
 mod common;
 
+use ::tool::WetTool;
 use common::*;
 use kasaneiro::video::{self, Progress, VideoSettings};
-use paint_core::sim::SimParams;
-use paint_core::tool::WetTool;
+use params::SimParams;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
@@ -33,7 +33,7 @@ fn out_path(name: &str) -> PathBuf {
 
 fn settings() -> VideoSettings {
     VideoSettings {
-        canvas: paint_core::sim::CanvasSpec::square(512),
+        canvas: canvas::CanvasSpec::square(512),
         params: SimParams::default(),
         steps_per_frame: 1,
         fps: video::VIDEO_FPS,
@@ -108,7 +108,7 @@ fn exports_journal_timelapse() {
     )]));
     c.idle(200);
     let journal = c.journal_bytes().unwrap();
-    let total = kasaneiro::journal::total_steps(&journal).unwrap();
+    let total = ::journal::total_steps(&journal).unwrap();
     assert!(total > 300, "記録が短すぎる: {total}");
     // 2 秒の動画に収める: 60 コマで全体を映す
     let stride = video::timelapse_stride(total, 2);

@@ -1,0 +1,10 @@
+[package]
+name = "history"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+lineart = { path = "../lineart" }
+
+[dev-dependencies]
+params = { path = "../params" }

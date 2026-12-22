@@ -1,16 +1,10 @@
-//! assets/shaders/ の WGSL がコンパイル可能かの検査。
-//! シミュレーションの挙動はテストしない方針(デバッグ表示 H4 で診断)だが、
-//! 実行時ロードのため cargo build では捕まらない「壊れた WGSL のコミット」だけは防ぐ。
-//! 連結ルール(プレリュード + common.wgsl を先頭に足す)は src/gpu/mod.rs の
-//! rebuild_pipelines() と同じ。プレリュードは本体と同じ src/gpu/prelude.rs を取り込んで生成し、
-//! キャンバスの仕様に依存する定数(タイル数・RENDER_SCALE)があるので、全選択肢(CANVAS_PRESETS)と
-//! レンダ格子が比 1 でない仕様で検証する。
+//! assets/shaders/ の WGSL がコンパイル可能かの検査(実行時ロードのため cargo build では捕まらない)。
+//! 連結ルールは crates/gpu の rebuild_pipelines() と同じ。プレリュードはキャンバスの仕様に依存する
+//! 定数(タイル数・RENDER_SCALE)を持つので、全選択肢(CANVAS_PRESETS)とレンダ格子が比 1 でない仕様で検証する。
 
-#[path = "../src/gpu/prelude.rs"]
-#[allow(dead_code)]
-mod prelude;
-
-use paint_core::sim::{CANVAS_PRESETS, CanvasSpec};
+use canvas::CANVAS_PRESETS;
+use canvas::CanvasSpec;
+use gpu::prelude;
 use std::path::Path;
 
 #[test]

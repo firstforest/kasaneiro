@@ -161,6 +161,5 @@ cover = 1 − exp(−pigment_density × 総顔料量)
 パラメータを追う際に効いてくる非自明な性質:
 
 - **画面の濃さは `pigment_density × brush_pigment` の積だけで決まる**。他の顔料系パラメータ(deposit_rate / lift / pigment_diffuse / evap)は濃度に対する比率・拡散なのでスケール不変で、絶対量には効かない。よって発色の濃淡調整は**実質1自由度**で、片方のスライダーだけ動かせば追い込める。
-- 表示は濃度**総和**を使うので、ストロークの splat 重なりがそのまま効く。`spacing = 半径 × 0.25`([src/app/mod.rs](../../src/app/mod.rs) `add_motion` 呼び出し)だと**中心線の1テクセルに coverage 総和 ≈ 6.3 個分**の顔料が積まれる。「1 splat あたりの `brush_pigment`」の体感濃度はこの倍率込みで考える。
-- したがってフルストローク1回の光学的濃度は `D ≈ pigment_density × 6.3 × brush_pigment`、N回重ねで `cover = 1 − exp(−D·N)`。狙いの重なりカーブから逆算するのが早い(cover≈0.5/回 なら D≈0.7)。
-- 既定値 `brush_pigment 0.11 / pigment_density 1.0` は D≈0.70 で、1回のストロークで cover≈0.5(重ねるほど濃くなる中間)を狙っている。プリセットは [assets/presets/default.json](../../assets/presets/default.json)、既定値は [crates/paint-core/src/sim.rs](../../crates/paint-core/src/sim.rs) の `SimParams::default`。
+- 紙の上の顔料量は筆と紙の受け渡しで決まり、満タンの筆の穂先の濃さ(浮遊顔料 ÷ 水)は `brush_pigment` ÷ `brush_water`。紙が穂先と同じ濡れ具合になると受け渡しが止まるので、**同じストロークの splat の重なりや往復では顔料が積み上がらない**。濃くするのは乾かして重ねる(グレージング、N 回で `cover = 1 − exp(−D·N)`)か、筆の中身を濃くする(色を足す・拭う)操作になる。
+- 既定値は `brush_pigment 0.11 / pigment_density 1.0`。プリセットは [assets/presets/default.json](../../assets/presets/default.json)、既定値は [crates/params/src/lib.rs](../../crates/params/src/lib.rs) の `SimParams::default`。

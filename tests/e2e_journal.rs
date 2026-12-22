@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use paint_core::tool::WetTool;
+use tool::WetTool;
 
 /// 同じストロークを流した2枚のキャンバスは、湿レイヤー・乾いた層・筆の中身までビット単位で一致する
 /// (流体の計算が決定的であること。ジャーナルの再生が実際の絵を再現する前提)

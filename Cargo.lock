@@ -237,6 +237,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "bytemuck",
+ "canvas",
+ "chrono",
+ "clock",
+ "eframe",
+ "env_logger",
+ "geom",
+ "gpu",
+ "gpu-wire",
+ "history",
+ "image",
+ "journal",
+ "keymap",
+ "layers",
+ "lineart",
+ "log",
+ "params",
+ "pigment",
+ "replay",
+ "serde",
+ "serde_json",
+ "store",
+ "tool",
+ "video",
+ "work",
+]
+
+[[package]]
 name = "arboard"
 version = "3.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -254,6 +286,13 @@ dependencies = [
  "percent-encoding",
  "windows-sys 0.60.2",
  "x11rb",
+]
+
+[[package]]
+name = "arch-check"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -519,6 +558,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brush"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "params",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -608,6 +657,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "canvas"
+version = "0.1.0"
+dependencies = [
+ "geom",
+ "serde",
+]
+
+[[package]]
 name = "cc"
 version = "1.2.65"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -652,6 +709,10 @@ checksum = "bde03770d3df201d4fb868f2c9c59e66a3e4e2bd06692a0fe701e7103c7e84d4"
 dependencies = [
  "error-code",
 ]
+
+[[package]]
+name = "clock"
+version = "0.1.0"
 
 [[package]]
 name = "codespan-reporting"
@@ -1318,6 +1379,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "geom"
+version = "0.1.0"
+
+[[package]]
 name = "gethostname"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1388,6 +1453,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpu"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "bytemuck",
+ "canvas",
+ "eframe",
+ "gpu-wire",
+ "include_dir",
+ "journal",
+ "layers",
+ "lineart",
+ "log",
+ "notify",
+ "paper",
+ "params",
+ "pigment",
+ "pollster",
+ "replay",
+ "store",
+ "tool",
+ "wasm-bindgen-futures",
+ "work",
+]
+
+[[package]]
 name = "gpu-allocator"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1419,6 +1510,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fdf242682df893b86f33a73828fb09ca4b2d3bb6cc95249707fc684d27484b91"
 dependencies = [
  "bitflags 2.13.0",
+]
+
+[[package]]
+name = "gpu-wire"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "bytemuck",
+ "canvas",
+ "layers",
+ "lineart",
+ "params",
+ "pigment",
 ]
 
 [[package]]
@@ -1500,6 +1604,14 @@ name = "hexf-parse"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
+
+[[package]]
+name = "history"
+version = "0.1.0"
+dependencies = [
+ "lineart",
+ "params",
+]
 
 [[package]]
 name = "home"
@@ -1815,6 +1927,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "journal"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "bytemuck",
+ "canvas",
+ "flate2",
+ "layers",
+ "lineart",
+ "params",
+ "pigment",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.103"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1829,24 +1957,32 @@ dependencies = [
 name = "kasaneiro"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
- "chrono",
+ "app",
+ "brush",
+ "canvas",
  "eframe",
  "egui_kittest",
- "env_logger",
- "flate2",
- "image",
- "include_dir",
+ "gpu",
+ "journal",
+ "keymap",
+ "lineart",
  "log",
  "naga",
- "notify",
- "paint-core",
+ "params",
  "pigment",
  "png",
- "pollster",
- "serde",
+ "replay",
  "serde_json",
+ "store",
+ "tool",
+ "video",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
+
+[[package]]
+name = "keymap"
+version = "0.1.0"
 
 [[package]]
 name = "khronos-egl"
@@ -1912,6 +2048,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "layers"
+version = "0.1.0"
+dependencies = [
+ "pigment",
+ "serde",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.186"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1943,6 +2087,17 @@ dependencies = [
  "libc",
  "plain",
  "redox_syscall 0.9.0",
+]
+
+[[package]]
+name = "lineart"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "canvas",
+ "geom",
+ "params",
+ "serde",
 ]
 
 [[package]]
@@ -2526,12 +2681,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "paint-core"
+name = "paper"
+version = "0.1.0"
+
+[[package]]
+name = "params"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2912,6 +3070,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
+name = "replay"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "params",
+ "pigment",
+ "serde",
+ "serde_json",
+ "tool",
+]
+
+[[package]]
 name = "ron"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3246,6 +3416,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "store"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "include_dir",
+ "journal",
+ "log",
+ "params",
+ "pigment",
+ "png",
+ "replay",
+ "serde",
+ "serde_json",
+ "work",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.118"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3408,6 +3595,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tool"
+version = "0.1.0"
+dependencies = [
+ "lineart",
+ "params",
+]
+
+[[package]]
 name = "tracing"
 version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3557,6 +3752,21 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "video"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "canvas",
+ "gpu",
+ "journal",
+ "log",
+ "params",
+ "pigment",
+ "replay",
+ "store",
+]
 
 [[package]]
 name = "walkdir"
@@ -4342,6 +4552,20 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "work"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "canvas",
+ "gpu-wire",
+ "layers",
+ "params",
+ "pigment",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "writeable"

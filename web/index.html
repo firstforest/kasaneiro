@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+  <title>かさねいろ (Web 試作)</title>
+  <link data-trunk rel="rust" href="../Cargo.toml" data-bin="kasaneiro" data-wasm-opt="z" />
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #2a2a2a; }
+    /* ペン・タッチの既定動作(スクロール・ズーム)を止め、Pointer Events をそのまま egui へ渡す */
+    #kasaneiro { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; }
+    #status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+              color: #ddd; font: 16px sans-serif; text-align: center; padding: 2em; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <canvas id="kasaneiro"></canvas>
+  <div id="status">読み込み中…</div>
+  <script>
+    // 水彩計算は compute シェーダーなので WebGPU が必須(WebGL では動かない)
+    if (!("gpu" in navigator)) {
+      document.getElementById("status").textContent = window.isSecureContext
+        ? "このブラウザは WebGPU に対応していません(Chrome / Edge 113 以降で開いてください)"
+        : "WebGPU は https か localhost でしか使えません(mise run web が案内する https の URL で開いてください)";
+    }
+    // eframe がキャンバスを描き始めたら案内を消す
+    window.addEventListener("TrunkApplicationStarted", () => {
+      if ("gpu" in navigator) document.getElementById("status").textContent = "";
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+[package]
+name = "store"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# 配布ビルド: 既定 JSON をバイナリへ埋め込み、基準ディレクトリを exe 隣にする
+embed-assets = ["dep:include_dir"]
+
+[dependencies]
+chrono = "0.4.42"
+include_dir = { version = "0.7", optional = true }
+log = "0.4.33"
+png = "0.18"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+journal = { path = "../journal" }
+params = { path = "../params" }
+pigment = { path = "../pigment" }
+replay = { path = "../replay" }
+work = { path = "../work" }
+
+# Web 版(wasm32)は既定 JSON を埋め込みから読む
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+include_dir = "0.7"

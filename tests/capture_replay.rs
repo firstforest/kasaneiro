@@ -1,17 +1,14 @@
-//! 解析用キャプチャ(`--capture` で起動して残した `target/capture/<日時>/`)を headless で再生する。
-//!
-//! `cargo test --test capture_replay -- --ignored --nocapture`(`mise run replay:capture`)で、
-//! `target/capture/` のいちばん新しいキャプチャ(`KASANEIRO_CAPTURE=<ディレクトリ>` があればそれ)を、起動時のパラメータ・記録時のパレットで `strokes.json` を流し、終了時と同じ刻みまで進めて
-//! `replay.png` をそのディレクトリへ書く。アプリが終了時に撮った `canvas.png` と並べて、再生で再現できているかを見る
-//! (乾燥操作・スライダーの変更は記録に入らないので、log.txt を見て差を判断する)。
-//! headless は表示先を sRGB にしているので、非 sRGB の画面で撮った canvas.png より明るく写る。形と濃淡の並びで比べる
+//! 解析用キャプチャ(`target/capture/<日時>/`)を headless で再生し、`replay.png` をそのディレクトリへ書く
+//! (`mise run replay:capture`)。乾燥操作・スライダーの変更は記録に入らないので、終了時の `canvas.png` との差は
+//! log.txt を見て判断する。headless は表示先を sRGB にしているので、非 sRGB の画面で撮った canvas.png より
+//! 明るく写る。形と濃淡の並びで比べる
 
 mod common;
 
 use common::*;
 use kasaneiro::capture::Session;
-use kasaneiro::replay::StoredRecording;
-use paint_core::sim::SimParams;
+use params::SimParams;
+use replay::StoredRecording;
 use std::path::PathBuf;
 
 #[test]

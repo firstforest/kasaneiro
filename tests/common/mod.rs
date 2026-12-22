@@ -1,12 +1,12 @@
 //! e2e テストの共通部品: テスト用 GPU の用意、記録の組み立て、色の指標。
 #![allow(dead_code)] // テストファイルごとに使う部品が違う
 
+use ::tool::WetTool;
+use canvas::CanvasSpec;
 use eframe::egui::mutex::RwLock;
 use eframe::egui_wgpu;
 use kasaneiro::headless::{HeadlessCanvas, Image};
-use kasaneiro::replay::{RecordedStroke, Recording, TimedPoint};
-use paint_core::sim::CanvasSpec;
-use paint_core::tool::WetTool;
+use replay::{RecordedStroke, Recording, TimedPoint};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -62,7 +62,6 @@ pub fn canvas() -> HeadlessCanvas {
     canvas_with(CanvasSpec::square(512))
 }
 
-/// 既定パレット・既定パラメータの白紙キャンバス(寸法を指定)
 pub fn canvas_with(spec: CanvasSpec) -> HeadlessCanvas {
     let rs = render_state();
     HeadlessCanvas::new(rs.device, rs.queue, spec).expect("シェーダーのビルドに失敗")

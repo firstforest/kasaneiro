@@ -3,28 +3,18 @@
 //! ```sh
 //! mise exec -- cargo test --release --test perf_bench -- --ignored --nocapture
 //! ```
-//!
-//! headless のキャンバスでフレームを積んで GPU の完了を待ち、1フレームあたりの壁時計時間を出す。
-//! 見る場面:
-//! - 乾いた紙で待機(何も濡れていない = 計算するタイルがない)
-//! - 一部が濡れている(キャンバスの寸法によらず同じ面積を濡らす)
-//! - アクティブタイルを切った全面計算(active_tiles = 0。濡れているのは一部のまま)
-//! - 全面が濡れている(全タイルが計算中。蒸発を止めて測る)
-//! - 表示(display.wgsl をシミュ格子の解像度で描く)を乾燥レイヤー 0 枚 / 8 枚で
-//! - 乾燥レイヤーの合成キャッシュの焼き直し(8 枚、レンダ格子。層ごとに縁のアンチエイリアスを掛ける)
-//! - PNG 書き出しの画像づくり(8 枚。レンダ格子へ描いて読み戻す)
-//!
-//! 線画(perf_lines)は清書ペンのライブ描画1フレームと Undo の引き直しを、線画パスを splat の足跡の
-//! 範囲に絞ったときと全面で回したときで比べる。
 
 mod common;
 
+use ::brush::Splat;
+use ::tool::WetTool;
+use canvas::CANVAS_PRESETS;
+use canvas::CanvasSpec;
 use common::*;
-use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, LINE_FRAME_SPLATS};
-use kasaneiro::replay::{RecordedStroke, Recording, TimedPoint};
-use paint_core::sim::{CANVAS_PRESETS, CanvasSpec, SimParams, Splat};
-use paint_core::tool::WetTool;
+use lineart::LineLayer;
+use params::SimParams;
+use replay::{RecordedStroke, Recording, TimedPoint};
 use std::time::Instant;
 
 const WARMUP: u32 = 10;
@@ -140,12 +130,12 @@ fn time_line_frame(c: &mut HeadlessCanvas, params: &SimParams, frames: u32) -> f
         pen_splats(params, [x, y], [x + seg, y])
     };
     for i in 0..WARMUP {
-        c.line_stroke(LineTarget::Pen, params, &frame_splats(i));
+        c.line_stroke(LineLayer::Pen, params, &frame_splats(i));
     }
     c.wait_idle();
     let t = Instant::now();
     for i in 0..frames {
-        c.line_stroke(LineTarget::Pen, params, &frame_splats(i));
+        c.line_stroke(LineLayer::Pen, params, &frame_splats(i));
     }
     c.wait_idle();
     t.elapsed().as_secs_f64() * 1000.0 / frames as f64
@@ -153,12 +143,12 @@ fn time_line_frame(c: &mut HeadlessCanvas, params: &SimParams, frames: u32) -> f
 
 /// 線画の Undo(ペン層を消して `strokes` 本を引き直す)の ms
 fn time_line_redraw(c: &mut HeadlessCanvas, strokes: &[(SimParams, Vec<Splat>)]) -> f64 {
-    c.redraw_lines(LineTarget::Pen, strokes).unwrap();
+    c.redraw_lines(LineLayer::Pen, strokes).unwrap();
     c.wait_idle();
     let t = Instant::now();
     const REPEAT: u32 = 3;
     for _ in 0..REPEAT {
-        c.redraw_lines(LineTarget::Pen, strokes).unwrap();
+        c.redraw_lines(LineLayer::Pen, strokes).unwrap();
     }
     c.wait_idle();
     t.elapsed().as_secs_f64() * 1000.0 / REPEAT as f64
@@ -217,7 +207,6 @@ fn perf_bench() {
         "| キャンバス | 乾いた紙 | 一部濡れ(320²) | 全面計算 | 全面濡れ | 全面濡れの蒸発後 | 表示 層0 | 表示 層8 | キャッシュ焼き直し 層8 | 書き出し 層8 |"
     );
     println!("|---|---|---|---|---|---|---|---|---|---|");
-    // 新規キャンバスの選択肢(正方形 512 / 1024 / 2048 と A6 縦・A4 縦)を順に測る
     for preset in CANVAS_PRESETS {
         let spec = preset.spec;
         let (w, h) = (spec.width as f32, spec.height as f32);

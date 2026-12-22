@@ -1,5 +1,7 @@
 [tools]
-rust = "1.96.0"
+rust = { version = "1.96.0", targets = "wasm32-unknown-unknown" }
+# Web 版のビルドと配信(mise run web)
+"github:trunk-rs/trunk" = "0.22.2"
 
 [tasks.run]
 description = "アプリを起動する"
@@ -20,7 +22,7 @@ run = "cargo test --workspace"
 [tasks."test:quick"]
 description = "GPU 不要のテストだけ(純関数クレート + シェーダー検証 + SimParams レイアウト)"
 run = [
-  "cargo test -p km -p pigment -p paint-core",
+  "cargo test -p km -p pigment -p canvas -p params -p tool -p brush -p paper -p clock -p keymap -p replay -p lineart -p geom -p layers -p history -p gpu-wire -p work -p journal -p store -p arch-check",
   "cargo test --test shader_compile --test sim_params_layout",
 ]
 
@@ -33,9 +35,20 @@ description = "512/1024/2048 のフレーム時間を計測(GPU 必須)"
 run = "cargo test --test perf_bench -- --ignored --nocapture"
 
 [tasks.lint]
-description = "clippy"
-run = "cargo clippy --workspace"
+description = "crate 構成の検査(依存の向き・層ごとの外部 crate・ドメイン層の純粋さ)+ clippy(警告もエラー)"
+run = [
+  "cargo test -p arch-check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+]
 
 [tasks.release]
 description = "配布用リリースビルド(WGSL と既定 JSON を exe に埋め込む)"
 run = "cargo build --release --features embed-assets"
+
+[tasks.web]
+description = "Web 版(WebGPU)を trunk でビルドし、0.0.0.0 の https で配信する(LAN の IP の URL を表示)"
+run = "web/serve.sh"
+
+[tasks."web:build"]
+description = "Web 版のリリースビルド(target/web-dist-release/ に index.html・wasm・js。静的ファイルとしてどこにでも置ける)"
+run = "trunk build --release --config web/Trunk.toml --dist ../target/web-dist-release"

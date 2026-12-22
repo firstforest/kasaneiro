@@ -8,13 +8,16 @@
 
 mod common;
 
+use ::brush::Splat;
+use ::brush::load::BrushLoad;
+use ::replay::RecordedStroke;
+use ::tool::WetTool;
+use canvas::CanvasSpec;
 use common::*;
-use kasaneiro::gpu::LineTarget;
 use kasaneiro::headless::{HeadlessCanvas, Image};
-use paint_core::load::BrushLoad;
-use paint_core::replay::RecordedStroke;
-use paint_core::sim::{CanvasSpec, LineTransform, SimParams, Splat};
-use paint_core::tool::WetTool;
+use lineart::LineLayer;
+use lineart::LineTransform;
+use params::SimParams;
 
 const YELLOW: u32 = 0;
 const BLUE: u32 = 1;
@@ -32,7 +35,7 @@ fn paper(c: &HeadlessCanvas) -> [f32; 3] {
 #[test]
 fn wet_on_wet_blends_into_green_gradient() {
     let mut c = canvas();
-    let stored = kasaneiro::replay::load("two-color-adjacent").unwrap();
+    let stored = store::strokes::load("two-color-adjacent").unwrap();
     c.set_palette(stored.palette);
     c.play(stored.recording);
     c.idle(120);
@@ -458,10 +461,10 @@ fn staining_pigment_resists_lift() {
 /// 同梱の記録ストローク(assets/strokes/*.json)がすべて再生でき、何かが描かれる
 #[test]
 fn recorded_strokes_replay() {
-    for name in kasaneiro::replay::list() {
+    for name in store::strokes::list() {
         let mut c = canvas();
         let paper = paper(&c);
-        let stored = kasaneiro::replay::load(&name).unwrap();
+        let stored = store::strokes::load(&name).unwrap();
         c.set_palette(stored.palette);
         c.play(stored.recording);
         c.idle(60);
@@ -965,12 +968,12 @@ fn washed_brush_lifts_wet_paint() {
 
 /// 濃い色の溜まりに乾いた紙の切れ込みが残っても、切れ込みの先端が光る点(周りより明るい円)にならない。
 /// 記録 assets/strokes/dark-pool-notches.json = ユーザーが3色を何本も重ねて塗った溜まり(--capture の記録)。
-/// 流れを遡った先に乾いたセルが混じると、水も色もない値を取り込んで色が消えていた(advect.wgsl)。
+/// 流れを遡った先の乾いたセルから水も色もない値を取り込むと、色が消えて光る点になる(advect.wgsl)。
 /// 光る場所は流れのわずかな違いで移るので、決まった座標ではなく、塗りの内側(紙の地から 5px 以上離れた所)の
 /// すべての画素で、中心(3×3 の平均)と周りの輪(半径 6..10、紙の地を除く)の中央値の明度の差の最大を見る
 #[test]
 fn dark_pool_notches_do_not_glow() {
-    let stored = kasaneiro::replay::load("dark-pool-notches").unwrap();
+    let stored = store::strokes::load("dark-pool-notches").unwrap();
     let mut c = canvas();
     c.set_palette(stored.palette.clone());
     let played = c.play(stored.recording.clone());
@@ -1027,7 +1030,7 @@ fn dark_pool_notches_do_not_glow() {
 /// 15px の移動平均からの揺れを見る
 #[test]
 fn washed_brush_trail_has_no_beads() {
-    let stored = kasaneiro::replay::load("washed-brush-over-dense").unwrap();
+    let stored = store::strokes::load("washed-brush-over-dense").unwrap();
     let last = stored.recording.strokes.last().unwrap();
     let path: Vec<[f32; 2]> = last.points.iter().map(|p| p.pos).collect();
     let mut c = canvas();
@@ -1133,7 +1136,7 @@ fn fast_flick_tail_keeps_density() {
         pt.pressure = 0.8;
     }
     let last = s.points.last().unwrap().clone();
-    s.points.push(paint_core::replay::TimedPoint {
+    s.points.push(::replay::TimedPoint {
         frame: last.frame + 1,
         pos: [440.0, Y],
         pressure: 0.02,
@@ -1412,7 +1415,7 @@ fn dense_dry_brush_bleeds_into_wet_wash() {
 /// 線の中心に沿った明るさから、前後 48 テクセルの平均とのずれ(フレームの間隔 100 テクセルの濃淡)の最大を見る
 #[test]
 fn fast_thick_stroke_has_no_beads() {
-    let spec = paint_core::sim::CANVAS_PRESETS
+    let spec = canvas::CANVAS_PRESETS
         .iter()
         .find(|p| p.name == "A4 縦")
         .unwrap()
@@ -1427,7 +1430,7 @@ fn fast_thick_stroke_has_no_beads() {
         tool: WetTool::Paint.gpu_id(),
         load: Some(BrushLoad::standard(BLUE)),
         points: (0..=n)
-            .map(|i| paint_core::replay::TimedPoint {
+            .map(|i| ::replay::TimedPoint {
                 frame: i,
                 pos: [x, y0 + (y1 - y0) * i as f32 / n as f32],
                 pressure: 1.0,
@@ -1531,8 +1534,6 @@ fn paint_leaves_no_water_on_dry_cells() {
     assert_eq!(stray, 0, "乾いたセルに水か顔料が残っている({stray} セル)");
 }
 
-// ---- 線画(レンダ格子) ----
-
 /// 新規キャンバスの A6 縦(シミュ 768×1088 → レンダ 1152×1632、比 1.5)
 const A6: CanvasSpec = CanvasSpec {
     width: 768,
@@ -1550,12 +1551,12 @@ const PORTRAIT_X15: CanvasSpec = CanvasSpec {
 };
 
 /// 線画ツールのパラメータ(line_mode を target に合わせる)
-fn line_params(base: &SimParams, target: LineTarget) -> SimParams {
+fn line_params(base: &SimParams, target: LineLayer) -> SimParams {
     SimParams {
         line_mode: match target {
-            LineTarget::Pencil => 0,
-            LineTarget::Pen => 1,
-            LineTarget::Highlight => 2,
+            LineLayer::Pencil => 0,
+            LineLayer::Pen => 1,
+            LineLayer::Highlight => 2,
         },
         ..*base
     }
@@ -1609,37 +1610,37 @@ fn ink_in(line: &[f32], spec: CanvasSpec, [x0, y0, x1, y1]: [u32; 4]) -> f32 {
 }
 
 /// 鉛筆・ペン・ハイライト・ペンの消しゴムで引く線(キャンバスの端をはみ出す線と交差を含む)
-fn line_strokes(base: &SimParams) -> Vec<(LineTarget, SimParams, Vec<Splat>)> {
-    let pencil = line_params(base, LineTarget::Pencil);
-    let pen = line_params(base, LineTarget::Pen);
-    let highlight = line_params(base, LineTarget::Highlight);
+fn line_strokes(base: &SimParams) -> Vec<(LineLayer, SimParams, Vec<Splat>)> {
+    let pencil = line_params(base, LineLayer::Pencil);
+    let pen = line_params(base, LineLayer::Pen);
+    let highlight = line_params(base, LineLayer::Highlight);
     let eraser = SimParams {
         line_eraser: 1,
         ..pen
     };
     vec![
         (
-            LineTarget::Pencil,
+            LineLayer::Pencil,
             pencil,
             line_splats(&pencil, &[[20.0, 40.0], [230.0, 90.0], [-10.0, 150.0]], 0.8),
         ),
         (
-            LineTarget::Pen,
+            LineLayer::Pen,
             pen,
             line_splats(&pen, &[[30.0, 200.0], [240.0, 210.0], [250.0, 400.0]], 1.0),
         ),
         (
-            LineTarget::Pen,
+            LineLayer::Pen,
             pen,
             line_splats(&pen, &[[128.0, 160.0], [131.0, 300.0]], 0.4),
         ),
         (
-            LineTarget::Pen,
+            LineLayer::Pen,
             eraser,
             line_splats(&eraser, &[[100.0, 190.0], [150.0, 230.0]], 1.0),
         ),
         (
-            LineTarget::Highlight,
+            LineLayer::Highlight,
             highlight,
             line_splats(&highlight, &[[60.0, 300.0], [200.0, 330.0]], 0.7),
         ),
@@ -1653,8 +1654,8 @@ fn line_strokes(base: &SimParams) -> Vec<(LineTarget, SimParams, Vec<Splat>)> {
 fn line_transform_moves_and_scales_selection() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
         let mut c = canvas_with(spec);
-        let pencil = line_params(&c.params, LineTarget::Pencil);
-        let target = LineTarget::Pencil;
+        let pencil = line_params(&c.params, LineLayer::Pencil);
+        let target = LineLayer::Pencil;
         // 選ぶ線(y = 100)と、範囲の外に残る線(y = 300)
         c.line_stroke(
             target,
@@ -1750,8 +1751,8 @@ fn line_transform_moves_and_scales_selection() {
 fn line_transform_rotates_selection() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
         let mut c = canvas_with(spec);
-        let pencil = line_params(&c.params, LineTarget::Pencil);
-        let target = LineTarget::Pencil;
+        let pencil = line_params(&c.params, LineLayer::Pencil);
+        let target = LineLayer::Pencil;
         c.line_stroke(
             target,
             &pencil,
@@ -1798,8 +1799,8 @@ fn line_transform_rotates_selection() {
 fn line_transform_preview_and_redraw_match() {
     let spec = PORTRAIT_X15;
     let mut c = canvas_with(spec);
-    let pen = line_params(&c.params, LineTarget::Pen);
-    let target = LineTarget::Pen;
+    let pen = line_params(&c.params, LineLayer::Pen);
+    let target = LineLayer::Pen;
     let first = line_splats(&pen, &[[60.0, 100.0], [180.0, 140.0]], 1.0);
     let second = line_splats(&pen, &[[100.0, 60.0], [110.0, 400.0]], 0.7);
     let last = LineTransform {
@@ -1855,7 +1856,7 @@ fn line_transform_preview_and_redraw_match() {
 
 /// 3枚の線画をまとめて読む([鉛筆, ペン, ハイライト])
 fn read_lines(c: &HeadlessCanvas) -> [Vec<f32>; 3] {
-    [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight].map(|t| c.read_line(t).unwrap())
+    [LineLayer::Pencil, LineLayer::Pen, LineLayer::Highlight].map(|t| c.read_line(t).unwrap())
 }
 
 /// 線画パスを splat の足跡の範囲だけ回しても、全面を回したのと同じ線になる。
@@ -1868,7 +1869,7 @@ fn line_bbox_dispatch_matches_full_dispatch() {
         let mut live = Vec::new();
         for full in [false, true] {
             c.set_line_full_dispatch(full);
-            for target in [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight] {
+            for target in [LineLayer::Pencil, LineLayer::Pen, LineLayer::Highlight] {
                 c.redraw_lines(target, &[]).unwrap();
             }
             for (target, params, splats) in &strokes {
@@ -1879,7 +1880,7 @@ fn line_bbox_dispatch_matches_full_dispatch() {
         let mut redraw = Vec::new();
         for full in [false, true] {
             c.set_line_full_dispatch(full);
-            for target in [LineTarget::Pencil, LineTarget::Pen, LineTarget::Highlight] {
+            for target in [LineLayer::Pencil, LineLayer::Pen, LineLayer::Highlight] {
                 let mine: Vec<(SimParams, Vec<Splat>)> = strokes
                     .iter()
                     .filter(|(t, ..)| *t == target)
@@ -1947,15 +1948,15 @@ fn pen_line_downscales_to_same_coverage() {
         for case in &cases {
             let params = SimParams {
                 pen_radius: case.radius,
-                ..line_params(&c.params, LineTarget::Pen)
+                ..line_params(&c.params, LineLayer::Pen)
             };
             c.line_stroke(
-                LineTarget::Pen,
+                LineLayer::Pen,
                 &params,
                 &line_splats(&params, &case.path, 1.0),
             );
         }
-        let line = c.read_line(LineTarget::Pen).unwrap();
+        let line = c.read_line(LineLayer::Pen).unwrap();
         ink.push(
             cases
                 .iter()
@@ -2004,10 +2005,10 @@ fn line_block_stops_water_at_render_scale() {
             let pen = SimParams {
                 pen_radius: 2.5,
                 pen_strength: 1.0,
-                ..line_params(&c.params, LineTarget::Pen)
+                ..line_params(&c.params, LineLayer::Pen)
             };
             c.line_stroke(
-                LineTarget::Pen,
+                LineLayer::Pen,
                 &pen,
                 &line_splats(&pen, &[[140.0, -10.0], [140.0, 394.0]], 1.0),
             );
@@ -2047,8 +2048,6 @@ fn line_block_stops_water_at_render_scale() {
     }
 }
 
-// ---- 合成キャッシュ・下地・書き出し(レンダ格子) ----
-
 /// レンダ格子の検査に使う絵(座標は [`PORTRAIT`] 基準 × `scale`): 交差する斜めの帯を2枚乾かし、
 /// その上に濡れた横帯を置く。`extras` なら下の1枚を下地に統合し、鉛筆とペンの線も引く
 fn layered_scene(c: &mut HeadlessCanvas, scale: f32, extras: bool) {
@@ -2079,15 +2078,15 @@ fn layered_scene(c: &mut HeadlessCanvas, scale: f32, extras: bool) {
     )]));
     c.idle(30);
     if extras {
-        let pencil = line_params(&c.params, LineTarget::Pencil);
+        let pencil = line_params(&c.params, LineLayer::Pencil);
         c.line_stroke(
-            LineTarget::Pencil,
+            LineLayer::Pencil,
             &pencil,
             &line_splats(&pencil, &[at([20.0, 30.0]), at([236.0, 140.0])], 0.8),
         );
-        let pen = line_params(&c.params, LineTarget::Pen);
+        let pen = line_params(&c.params, LineLayer::Pen);
         c.line_stroke(
-            LineTarget::Pen,
+            LineLayer::Pen,
             &pen,
             &line_splats(
                 &pen,
@@ -2325,7 +2324,7 @@ fn work_roundtrip_keeps_export_at_render_scale() {
 /// 乾いた層・下地・湿レイヤー・線画を含む絵を target/tmp/e2e/a4_export.png に残す(目で縁と線を見る用)
 #[test]
 fn a4_export_has_print_size_and_resolution() {
-    let spec = paint_core::sim::CANVAS_PRESETS
+    let spec = canvas::CANVAS_PRESETS
         .iter()
         .find(|p| p.name == "A4 縦")
         .unwrap()
@@ -2337,7 +2336,7 @@ fn a4_export_has_print_size_and_resolution() {
     layered_scene(&mut c, 6.5, true);
     let img = c.export_image().unwrap();
     assert_eq!([img.width, img.height], [2496, 3528]);
-    let ppm = paint_core::sim::print_pixels_per_meter(&spec);
+    let ppm = canvas::print_pixels_per_meter(&spec);
     let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("e2e")
         .join("a4_export.png");

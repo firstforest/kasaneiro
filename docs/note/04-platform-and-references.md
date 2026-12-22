@@ -37,9 +37,17 @@ Rust + wgpu + egui で水彩シミュレーションのペイントツールを�
 
 ## 5. Web(wasm)へ持っていくときの注意
 
-- wgpu + egui/eframe は `wasm32-unknown-unknown` でビルドすればブラウザで動く。シェーダーとアルゴリズムはそのまま移る
+- wgpu + egui/eframe は `wasm32-unknown-unknown` でビルドすればブラウザで動く。シェーダーとアルゴリズムはそのまま移る(かさねいろの WGSL は無修正で Chrome の WebGPU を通った)。compute シェーダーを使うなら WebGPU だけに絞り(`Backends::BROWSER_WEBGPU`)、WebGL には落とさない
+- **WebGPU は安全なコンテキスト(https か localhost)でしか `navigator.gpu` が出ない**。LAN の別端末から開くには https が要る
+- **ブラウザでは GPU の結果を同期で待てない**。`map_async` のコールバックも `pop_error_scope` の future もイベントループに戻るまで解決しないので、`pollster::block_on` や `mpsc::recv` で待つとタブが永久に固まる(`device.poll(Wait)` は何もしない)。読み戻しは「要求して後のフレームで受け取る」形にする
+- wgpu の `push_error_scope` / `pop` は入れ子の順を守る必要があり、`pop()` を後回し(`spawn_local` の中)にすると別のスコープと交差して panic する。`pop()` はその場で呼び、返る future の待ちだけを後へ回す
+- eframe の自動保存(`App::save`)は Web でも定期的・ページを離れるときに呼ばれるので、その中で同期の読み戻しをすると固まる
+- **eframe(0.35)の Web 版はペンの Pointer Events をマウスとして渡し、`pressure` を捨てる**(Touch の `force` は渡す)。筆圧が要るなら canvas 要素に capture 段のリスナーを足して `PointerEvent.pressure` を拾う
 - ペン入力はブラウザの Pointer Events 経由に戻り、ファイル保存も Web API 経由になる。**入力とストレージを trait で抽象化しておく**と移植が単純になる
 - Web 側の筆入力は `PointerEvent.pressure` / `tiltX/Y`、間引かれた中間サンプルは [`getCoalescedEvents()`](https://developer.mozilla.org/en-US/docs/Web/API/PointerEvent/getCoalescedEvents)、低遅延は [`pointerrawupdate`](https://developer.mozilla.org/en-US/docs/Web/API/Element/pointerrawupdate_event) で取る
+- `std::fs` はコンパイルは通るが実行時に必ず失敗する(`Unsupported`)。同梱データは `include_dir` などで埋め込んで読む
+- trunk の `serve` の TLS は macOS では native-tls で、自己署名証明書を扱えなかった。trunk はビルド(`watch`)だけにして配信を別に立てると確実。trunk の変更監視は既定で Trunk.toml のディレクトリだけなので、ワークスペースの別の場所に置くなら `[watch]` を足す
+- 試作で確かめたことと残課題は [../memo/2026-12-21-web-prototype.md](../memo/2026-12-21-web-prototype.md)
 
 ## 6. 参考になるオープンソース実装
 

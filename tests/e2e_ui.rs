@@ -38,7 +38,6 @@ fn frames(harness: &mut Harness<'_, PaintApp>, n: usize) {
     }
 }
 
-/// キャンバスの画面上の矩形(論理座標)
 fn canvas_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
     harness.get_by_label("キャンバス").rect()
 }
@@ -52,7 +51,6 @@ fn click_in_panel(harness: &mut Harness<'_, PaintApp>, name: &str) {
     harness.get_by_label(name).click();
 }
 
-/// 混色皿の画面上の矩形(論理座標)
 fn mixpad_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
     harness.get_by_label("混色皿の紙").rect()
 }
@@ -149,6 +147,45 @@ fn starts_with_blank_canvas() {
             "紙の白でない: {colors:?}"
         );
     }
+}
+
+/// ヘルプメニューと F1 で操作説明が開き、keymap の表がそのまま並ぶ
+#[test]
+fn shortcuts_help_opens_from_menu_and_f1() {
+    let mut harness = app();
+    let open = |h: &Harness<'_, PaintApp>| h.query_by_label("操作説明").is_some();
+    assert!(!open(&harness));
+
+    harness.get_by_label("ヘルプ").click();
+    frames(&mut harness, 2);
+    harness.get_by_label_contains("操作説明…").click();
+    // 表の列幅が決まってモーダルの大きさが落ち着くまで待つ(待たないと「閉じる」の位置が古い)
+    frames(&mut harness, 10);
+    assert!(open(&harness), "メニューから開かない");
+    for section in keymap::SECTIONS {
+        assert!(
+            harness.query_by_label(section.title).is_some(),
+            "{} が出ていない",
+            section.title
+        );
+    }
+    std::fs::create_dir_all("target/tmp/e2e").unwrap();
+    harness
+        .render()
+        .unwrap()
+        .save("target/tmp/e2e/ui-shortcuts.png")
+        .unwrap();
+    // モーダルは閉じてもしばらくフェードアウトで残る
+    harness.get_by_label("閉じる").click();
+    frames(&mut harness, 30);
+    assert!(!open(&harness), "閉じない");
+
+    harness.key_press(egui::Key::F1);
+    frames(&mut harness, 2);
+    assert!(open(&harness), "F1 で開かない");
+    harness.key_press(egui::Key::F1);
+    frames(&mut harness, 30);
+    assert!(!open(&harness), "F1 で閉じない");
 }
 
 /// マウスでドラッグすると、その線の上にだけ色が乗る(入力 → splat → シミュ → 表示の一周)
@@ -726,7 +763,7 @@ fn capture_writes_session_on_close() {
     ] {
         assert!(dir.join(name).is_file(), "{name} が書き出されていない");
     }
-    let stored: kasaneiro::replay::StoredRecording =
+    let stored: replay::StoredRecording =
         serde_json::from_slice(&std::fs::read(dir.join("strokes.json")).unwrap()).unwrap();
     assert_eq!(
         stored.recording.strokes.len(),
@@ -894,6 +931,39 @@ fn pen_undo_redo_restores_same_lines() {
 #[test]
 fn pen_undo_redo_restores_same_lines_a6() {
     check_pen_undo_redo_restores_same_lines(app_with_canvas(A6), "pen-undo-a6");
+}
+
+/// キーボードの元に戻す / やり直しは keymap の割り当てどおりに効き、修飾キーが違えば効かない
+#[test]
+fn undo_redo_keys_follow_keymap() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
+    frames(&mut harness, 2);
+    let inked = |h: &mut Harness<'_, PaintApp>, name: &str| -> bool {
+        let c = canvas_color(h, name, &[(0.5, 0.5), (0.1, 0.1)]);
+        luma(c[1]) - luma(c[0]) > 0.05
+    };
+    let ctrl_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    let press = |h: &mut Harness<'_, PaintApp>, mods: egui::Modifiers, key: egui::Key| {
+        h.key_press_modifiers(mods, key);
+        frames(h, 2);
+    };
+    assert!(inked(&mut harness, "undo-keys-0"));
+
+    press(&mut harness, egui::Modifiers::NONE, egui::Key::Z);
+    assert!(inked(&mut harness, "undo-keys-1"), "Z だけで元に戻った");
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert!(!inked(&mut harness, "undo-keys-2"), "Ctrl+Z で戻らない");
+    press(&mut harness, ctrl_shift, egui::Key::Z);
+    assert!(
+        inked(&mut harness, "undo-keys-3"),
+        "Ctrl+Shift+Z でやり直さない"
+    );
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Y);
+    assert!(inked(&mut harness, "undo-keys-4"), "Ctrl+Y でやり直さない");
 }
 
 /// 線画の「このレイヤーをクリア」は選んだレイヤーだけを消し、元に戻す / やり直しで行き来できる。
@@ -1174,15 +1244,7 @@ fn line_select_rotates_a6() {
 fn ctrl_s_opens_work_modal_for_untitled() {
     let mut harness = app();
     assert!(harness.query_by_label("保存済みの作品").is_none());
-    for pressed in [true, false] {
-        harness.event(egui::Event::Key {
-            key: egui::Key::S,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::COMMAND,
-        });
-    }
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
     frames(&mut harness, 3);
     assert!(
         harness.query_by_label("保存済みの作品").is_some(),
@@ -1200,15 +1262,7 @@ fn ctrl_s_overwrites_and_backup_restores() {
         .join(format!("{name}.kasane"));
     let _ = std::fs::remove_file(&path);
     let ctrl_s = |harness: &mut Harness<'_, PaintApp>| {
-        for pressed in [true, false] {
-            harness.event(egui::Event::Key {
-                key: egui::Key::S,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers: egui::Modifiers::COMMAND,
-            });
-        }
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
         frames(harness, 3);
     };
 
@@ -1291,7 +1345,7 @@ fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str)
         base,
     } = harness.state().debug_journal().expect("記録");
     let state = render_state();
-    let (mut replay, mut canvas) = kasaneiro::journal::Replay::start(
+    let (mut replay, mut canvas) = kasaneiro::gpu::journal_replay::Replay::start(
         &journal,
         state.device.clone(),
         state.queue.clone(),
@@ -1393,15 +1447,7 @@ fn journal_replay_matches_canvas() {
 
 /// Ctrl+S を押す
 fn press_ctrl_s(harness: &mut Harness<'_, PaintApp>) {
-    for pressed in [true, false] {
-        harness.event(egui::Event::Key {
-            key: egui::Key::S,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::COMMAND,
-        });
-    }
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
     frames(harness, 3);
 }
 
@@ -1500,7 +1546,7 @@ fn journal_continues_across_save_and_load() {
         ..
     } = harness.state().debug_journal().unwrap();
     assert!(base_bytes.is_none(), "記録の続きなのに起点がある");
-    let (header, _) = kasaneiro::journal::read(&journal).unwrap();
+    let (header, _) = ::journal::read(&journal).unwrap();
     assert!(!header.base);
     assert_journal_reproduces_canvas(&harness, "resume");
     remove_work_files(name);
@@ -1531,7 +1577,7 @@ fn journal_starts_from_opened_work_without_record() {
         base: base_bytes,
         ..
     } = harness.state().debug_journal().unwrap();
-    assert!(kasaneiro::journal::read(&journal).unwrap().0.base);
+    assert!(::journal::read(&journal).unwrap().0.base);
     assert_eq!(
         base_bytes.as_deref(),
         Some(std::fs::read(&work).unwrap().as_slice()),
