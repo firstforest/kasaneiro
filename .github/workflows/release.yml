@@ -1,6 +1,7 @@
 name: release
 
-# v* タグの push で Windows 用の配布ビルド(embed-assets)を作り、GitHub Release に exe を添付する。
+# v* タグの push で Windows 用の配布ビルド(embed-assets)を作り、exe を zip にまとめて GitHub Release に添付する。
+# exe を直接添付すると、Chrome が署名のない実行ファイルとしてダウンロードを止める。
 # 手動実行(workflow_dispatch)はビルドして Actions の artifact に置くだけで、Release は作らない。
 on:
   push:
@@ -23,25 +24,30 @@ jobs:
       - name: 配布ビルド
         run: mise run release
 
-      - name: exe に名前を付ける
-        id: name
-        shell: bash
+      - name: 配布フォルダを zip にまとめる
+        id: pack
+        shell: pwsh
         run: |
-          ref="${GITHUB_REF_NAME//\//-}"
-          out="kasaneiro-${ref}-windows-x64.exe"
-          cp target/release/kasaneiro.exe "$out"
-          echo "file=$out" >> "$GITHUB_OUTPUT"
+          $ref = $env:GITHUB_REF_NAME -replace '/', '-'
+          $dir = "kasaneiro-$ref"
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Copy-Item target/release/kasaneiro.exe $dir/
+          Copy-Item assets/licenses/third-party.txt $dir/
+          Compress-Archive -Path $dir -DestinationPath "$dir-windows-x64.zip"
+          "dir=$dir" >> $env:GITHUB_OUTPUT
+          "zip=$dir-windows-x64.zip" >> $env:GITHUB_OUTPUT
 
+      # artifact は upload-artifact 自身が zip にするので、zip ではなくフォルダを渡す
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.name.outputs.file }}
-          path: ${{ steps.name.outputs.file }}
+          name: ${{ steps.pack.outputs.dir }}-windows-x64
+          path: ${{ steps.pack.outputs.dir }}
 
-      - name: Release を作って exe を添付
+      - name: Release を作って zip を添付
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "${{ steps.name.outputs.file }}" \
+          gh release create "$GITHUB_REF_NAME" "${{ steps.pack.outputs.zip }}" \
             --title "$GITHUB_REF_NAME" --generate-notes

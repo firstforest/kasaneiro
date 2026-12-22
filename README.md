@@ -44,14 +44,14 @@ mise run release      # 配布用リリースビルド(アセット埋め込み)
 
 ### リリース
 
-`v*` のタグを push すると GitHub Actions が配布ビルドを作り、Windows 用の exe を添付した GitHub Release を作る(`.github/workflows/release.yml`)。
+`v*` のタグを push すると GitHub Actions が配布ビルドを作り、Windows 用の zip(exe とサードパーティのライセンス一覧)を添付した GitHub Release を作る(`.github/workflows/release.yml`)。
 
 ```sh
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-exe は単体で動き、初回起動時に既定のパレット・プリセットなどを exe の隣に書き出す。
+zip を展開してできるフォルダの `kasaneiro.exe` を起動する。exe は単体で動き、初回起動時に既定のパレット・プリセットなどを exe の隣に書き出す。署名していないので、初回起動時に Windows の SmartScreen が出たら「詳細情報」→「実行」で起動する。
 
 workspace は `km`(Kubelka-Munk 純関数)・`pigment`(mixbox 混色)・`paint-core` の3クレート+ルートのバイナリクレートで構成。シェーダー(WGSL)は `assets/shaders/` から実行時ロードされ、保存すると即座にホットリロードされる。
 
