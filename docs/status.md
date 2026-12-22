@@ -101,7 +101,6 @@
 
 **Web 版の試作(2026-12-21)**
 
-- `mise run web` が出す LAN の https の URL を別端末の Chrome で開き、自己署名証明書の警告を越えたあとに WebGPU が使えて描けるか
 - 実ペン(Wacom / Apple Pencil)で筆圧が太さ・濃さに効くか
 
 **操作説明(2026-12-15)**
