@@ -1822,6 +1822,16 @@ impl Drop for PaintApp {
 }
 
 impl eframe::App for PaintApp {
+    /// eframe 0.35 の Web 版は、タブが隠れている間のフレームのテクスチャ更新を捨てる。裏のタブで開くと
+    /// フォントのテクスチャが確保されないまま部分更新が来て panic するので、常に見えている扱いにする
+    /// (emilk/egui#8228)
+    #[cfg(target_arch = "wasm32")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(viewport) = raw_input.viewports.get_mut(&egui::ViewportId::ROOT) {
+            viewport.occluded = Some(false);
+        }
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("dev_mode", self.dev_mode.to_string());
         if let Ok(json) = serde_json::to_string(&self.palette) {
