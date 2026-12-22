@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "1.96.0", targets = "wasm32-unknown-unknown" }
+rust = { version = "1.96.0", components = "clippy", targets = "wasm32-unknown-unknown" }
 # Web 版のビルドと配信(mise run web)
 "github:trunk-rs/trunk" = "0.22.2"
 
