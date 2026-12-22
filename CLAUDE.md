@@ -1,10 +1,8 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ## プロジェクト概要
 
-**かさねいろ(kasaneiro)** — Rust + wgpu 製の水彩シミュレーションペイントツール(Windows 個人用ツール)。名前は「色を重ねる」+ 襲の色目から。3つのコア要件 = **wet-on-wet**(色が馴染むグラデーション)/ **グレージング**(乾いた色の上に綺麗に重なる)/ **削り**(リフト+完全消去の2ツール)。ドキュメント・コミットメッセージは日本語。
+**かさねいろ(kasaneiro)** — Rust + wgpu 製の水彩シミュレーションペイントツール(個人用。本体は Windows 版で、WebGPU で動く Web 版の試作がある)。名前は「色を重ねる」+ 襲の色目から。3つのコア要件 = **wet-on-wet**(色が馴染むグラデーション)/ **グレージング**(乾いた色の上に綺麗に重なる)/ **削り**(リフト+完全消去の2ツール)。ドキュメント・コミットメッセージは日本語。
 
 ## ドキュメントの役割(作業開始時にまず status.md を確認する)
 
@@ -35,8 +33,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## コマンド
 
-Rust は mise で管理(`mise.toml`、rust 1.96.0)。ビルド・実行は mise タスク(`mise run run` / `test` / `test:quick` / `test:e2e` / `bench` / `lint` / `release`、定義は `mise.toml`)、直接なら `mise exec -- cargo run` / `cargo test --workspace` / `cargo clippy --workspace`。**workspace 構成**(`crates/` に仕様の概念ごとのドメイン crate と gpu-wire / work / store / gpu / video / app、ルートの kasaneiro crate は起動の bin とテスト用の再エクスポートだけ。一覧と依存の向きは architecture.md §2。ルートが同時に package なので、下位 crate のテストまで回すには `--workspace` を付ける)。
-
+- Rust は mise で管理(`mise.toml`、rust 1.96.0)
+- ビルド・実行は mise タスク: `mise run run` / `test` / `test:quick` / `test:e2e` / `bench` / `lint` / `release` / `web` / `web:build`(定義は `mise.toml`)
+- 直接なら `mise exec -- cargo run` / `cargo test --workspace` / `cargo clippy --workspace`。ルートが同時に package なので、下位 crate のテストまで回すには `--workspace` を付ける
+- workspace 構成(crate の一覧と依存の向き)は [docs/architecture.md](docs/architecture.md) §2
+- **Web 版(試作)**: `mise run web` で wasm にビルドして 0.0.0.0 の https(自己署名証明書)で配信し、LAN の IP の URL を表示する。`mise run web:build` はリリースビルド(`target/web-dist-release/` に静的ファイル一式)。同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は失敗し、読み込み・動画・ホットリロードも無い。詰まった点と残課題は [docs/memo/2026-12-21-web-prototype.md](docs/memo/2026-12-21-web-prototype.md)
 - 絞って回す: `cargo test -p layers` など crate 単位(ドメイン crate と gpu-wire / work / store は wgpu をリンクしないので数秒。まとめて回すのは `mise run test:quick`)/ `cargo test --test shader_compile` / `cargo test --test e2e_watercolor wet_on_wet`(テスト名の部分一致)
 - リリース配布だけ `cargo build --release --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
 - コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1 にしている(profile はルートでのみ有効)
@@ -54,7 +55,6 @@ Rust は mise で管理(`mise.toml`、rust 1.96.0)。ビルド・実行は mise 
 - **見た目の検査はレンダ格子の書き出し(`export_image`)とシミュ格子のスナップショット(`snapshot`)を使い分ける**。比 ≠ 1 のキャンバス(A6 縦・A4 縦)で線画・乾いた層の縁を見るなら `export_image`、流体の挙動だけなら `snapshot` で足りる
 - **線画のストローク → splat の変換は2か所**(ライブ描画 `app::apply_pointer_events` と引き直し `lineart::stroke_splats`)。片方だけ変えると Undo/Redo で線が変わるので両方に通し、`pen_undo_redo_restores_same_lines` で一致を確かめる
 - **キー・マウスの割り当ては `crates/keymap` の表に足し、app からは `keys::pressed` / `held` / `mouse_mods` で引く**。`egui::Key` や `modifiers.shift` を app に直書きすると操作説明とずれる
-- **ワークツリーで作業するセッションでは git コマンドを1つずつ実行する**。`;` や `|` でつないだ git コマンドは、ワークツリー外を触らないか検証できず拒否される
 
 ## 設計の核心原則: 試行錯誤の速度を最優先
 
@@ -69,4 +69,4 @@ Rust は mise で管理(`mise.toml`、rust 1.96.0)。ビルド・実行は mise 
 
 ## 先送り済みの判断(再検討トリガーが来るまで蒸し返さない)
 
-design.md §4 の表が正典。要点: 混色は mixbox クレート(CC BY-NC、商用化時にライセンスフリーの混色(スペクトラル WGM / 二定数 K-M など)へ — **mixbox 依存は `crates/pigment` に隔離**(依存グラフとして強制))/ 流体は Curtis 簡略版(不安定なら Stam、表情不足なら LBM)/ 同時顔料数は 4ch のまま(多色化はレイヤーごとパレット記録で)/ ペン入力は Windows Ink のみ(WinTab 非対応)/ Web 版はやらないが input・保存の trait 抽象だけ維持。
+design.md §4 の表が正典。要点: 混色は mixbox クレート(CC BY-NC、商用化時にライセンスフリーの混色(スペクトラル WGM / 二定数 K-M など)へ — **mixbox 依存は `crates/pigment` に隔離**(依存グラフとして強制))/ 流体は Curtis 簡略版(不安定なら Stam、表情不足なら LBM)/ 同時顔料数は 4ch のまま(多色化はレイヤーごとパレット記録で)/ ペン入力は Windows Ink のみ(WinTab 非対応)/ Web 版は試作だけ(配りたくなったら、先に同期の GPU 読み戻しの非同期化と保存方式の選択。input・保存の trait 抽象は維持)。
