@@ -20,6 +20,7 @@ geom = { path = "../geom" }
 gpu = { path = "../gpu" }
 gpu-wire = { path = "../gpu-wire" }
 history = { path = "../history" }
+journal = { path = "../journal" }
 layers = { path = "../layers" }
 lineart = { path = "../lineart" }
 params = { path = "../params" }

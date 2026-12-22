@@ -31,6 +31,7 @@ web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasEleme
 # e2e・検査テストが直接触るドメイン crate
 brush = { path = "crates/brush" }
 canvas = { path = "crates/canvas" }
+journal = { path = "crates/journal" }
 keymap = { path = "crates/keymap" }
 lineart = { path = "crates/lineart" }
 params = { path = "crates/params" }

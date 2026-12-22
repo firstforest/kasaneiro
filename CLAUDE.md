@@ -38,7 +38,7 @@
 - 直接なら `mise exec -- cargo run` / `cargo test --workspace` / `cargo clippy --workspace`。ルートが同時に package なので、下位 crate のテストまで回すには `--workspace` を付ける
 - workspace 構成(crate の一覧と依存の向き)は [docs/architecture.md](docs/architecture.md) §2
 - **Web 版(試作)**: `mise run web` で wasm にビルドして 0.0.0.0 の https(自己署名証明書)で配信し、LAN の IP の URL を表示する。`mise run web:build` はリリースビルド(`target/web-dist-release/` に静的ファイル一式)。同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は失敗し、読み込み・動画・ホットリロードも無い。詰まった点と残課題は [docs/memo/2026-12-21-web-prototype.md](docs/memo/2026-12-21-web-prototype.md)
-- 絞って回す: `cargo test -p layers` など crate 単位(ドメイン crate と gpu-wire / work / store は wgpu をリンクしないので数秒。まとめて回すのは `mise run test:quick`)/ `cargo test --test shader_compile` / `cargo test --test e2e_watercolor wet_on_wet`(テスト名の部分一致)
+- 絞って回す: `cargo test -p layers` など crate 単位(ドメイン crate と gpu-wire / work / journal / store は wgpu をリンクしないので数秒。まとめて回すのは `mise run test:quick`)/ `cargo test --test shader_compile` / `cargo test --test e2e_watercolor wet_on_wet`(テスト名の部分一致)
 - リリース配布だけ `cargo build --release --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
 - コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1 にしている(profile はルートでのみ有効)
 - `crates/km`(Kubelka-Munk 純関数)と `crates/pigment`(mixbox 混色)は CPU 参照実装 + `cargo test` の対象

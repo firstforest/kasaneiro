@@ -143,6 +143,13 @@ impl LayerStack {
         }
     }
 
+    /// 重ね順・表示・濃度倍率を `layers` に置き換える(スロットの中身と記録パレットはそのまま)。
+    /// 不変条件を満たさなければ Err
+    pub fn arrange(&mut self, layers: Vec<DriedLayer>) -> Result<(), String> {
+        *self = Self::from_parts(layers, self.palettes.clone(), self.has_base)?;
+        Ok(())
+    }
+
     /// 次に乾かす層の中身を置くスロット。満杯なら Err
     pub fn next_slot(&self) -> Result<usize, String> {
         if self.is_full() {
@@ -253,6 +260,19 @@ mod tests {
             s.push_dried(named(n)).unwrap();
         }
         s
+    }
+
+    #[test]
+    fn arrange_keeps_palettes_and_rejects_wrong_count() {
+        let mut s = stack(&["a", "b"]);
+        let mut layers = s.layers().to_vec();
+        layers.reverse();
+        layers[0].density = 0.5;
+        s.arrange(layers).unwrap();
+        assert_eq!(order(&s), ["b", "a"]);
+        assert_eq!(s.get(0).unwrap().density, 0.5);
+        assert!(s.arrange(vec![DriedLayer::new(0)]).is_err());
+        assert_eq!(order(&s), ["b", "a"]);
     }
 
     fn order(s: &LayerStack) -> Vec<String> {

@@ -252,6 +252,7 @@ dependencies = [
  "gpu-wire",
  "history",
  "image",
+ "journal",
  "keymap",
  "layers",
  "lineart",
@@ -1461,6 +1462,7 @@ dependencies = [
  "eframe",
  "gpu-wire",
  "include_dir",
+ "journal",
  "layers",
  "lineart",
  "log",
@@ -1925,6 +1927,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "journal"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "bytemuck",
+ "canvas",
+ "flate2",
+ "layers",
+ "lineart",
+ "params",
+ "pigment",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.103"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1945,6 +1963,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "gpu",
+ "journal",
  "keymap",
  "lineart",
  "log",
@@ -2078,6 +2097,7 @@ dependencies = [
  "canvas",
  "geom",
  "params",
+ "serde",
 ]
 
 [[package]]
@@ -3399,7 +3419,9 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "store"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "include_dir",
+ "journal",
  "log",
  "params",
  "pigment",
@@ -3738,6 +3760,7 @@ dependencies = [
  "brush",
  "canvas",
  "gpu",
+ "journal",
  "log",
  "params",
  "pigment",

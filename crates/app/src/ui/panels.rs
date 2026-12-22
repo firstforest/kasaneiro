@@ -14,6 +14,30 @@ impl PaintApp {
             ui.add(egui::Label::new(msg.clone()).wrap());
             ui.add_space(2.0);
         }
+        self.video_progress(ui);
+    }
+
+    /// 走っている動画の書き出しの進み具合と取り消し
+    fn video_progress(&mut self, ui: &mut egui::Ui) {
+        let Some(job) = &self.replay_ui.video else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            let done = job.done().min(job.total);
+            ui.add(
+                egui::ProgressBar::new(done as f32 / job.total.max(1) as f32)
+                    .desired_width(150.0)
+                    .text(format!(
+                        "{} {:.0}%",
+                        job.name,
+                        done as f32 / job.total.max(1) as f32 * 100.0
+                    )),
+            );
+            if ui.button("取り消し").clicked() {
+                job.cancel();
+            }
+        });
+        ui.add_space(2.0);
     }
 
     pub(crate) fn replay_panel(&mut self, ui: &mut egui::Ui) {
@@ -87,19 +111,6 @@ impl PaintApp {
         }
         if let Some(name) = video_name {
             self.start_video_export(name);
-        }
-        if let Some(job) = &self.replay_ui.video {
-            ui.horizontal(|ui| {
-                let done = job.done().min(job.total);
-                ui.add(
-                    egui::ProgressBar::new(done as f32 / job.total.max(1) as f32)
-                        .desired_width(160.0)
-                        .text(format!("{} {done}/{}", job.name, job.total)),
-                );
-                if ui.button("取り消し").clicked() {
-                    job.cancel();
-                }
-            });
         }
     }
 

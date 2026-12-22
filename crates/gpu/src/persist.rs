@@ -197,6 +197,7 @@ impl GpuCanvas {
         if data.len() != self.spec.render_texels() {
             return Err("線画のサイズが不正です".to_owned());
         }
+        self.rec(|j| j.write_line(target, data));
         self.write_texture(
             queue,
             &self.line_textures[target.index()],

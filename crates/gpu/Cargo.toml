@@ -15,6 +15,7 @@ log = "0.4.33"
 brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 gpu-wire = { path = "../gpu-wire" }
+journal = { path = "../journal" }
 layers = { path = "../layers" }
 lineart = { path = "../lineart" }
 paper = { path = "../paper" }

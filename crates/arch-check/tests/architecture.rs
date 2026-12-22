@@ -50,20 +50,29 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
         Format,
         &["gpu-wire", "layers", "canvas", "params", "pigment"],
     ),
-    ("store", Infra, &["work", "replay", "params", "pigment"]),
+    (
+        "journal",
+        Format,
+        &["layers", "lineart", "brush", "canvas", "params", "pigment"],
+    ),
+    (
+        "store",
+        Infra,
+        &["work", "journal", "replay", "params", "pigment"],
+    ),
     (
         "gpu",
         Infra,
         &[
-            "gpu-wire", "work", "store", "layers", "lineart", "tool", "replay", "paper", "brush",
-            "canvas", "params", "pigment",
+            "gpu-wire", "work", "journal", "store", "layers", "lineart", "tool", "replay", "paper",
+            "brush", "canvas", "params", "pigment",
         ],
     ),
     (
         "video",
         Infra,
         &[
-            "gpu", "store", "replay", "brush", "canvas", "params", "pigment",
+            "gpu", "store", "journal", "replay", "brush", "canvas", "params", "pigment",
         ],
     ),
     ("app", Infra, ANY),
@@ -73,7 +82,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
 
 /// ドメイン層が直接依存してよい外部 crate。SimParams / Splat は uniform にそのまま送る Pod なので bytemuck を許す
 const DOMAIN_EXTERNAL: &[&str] = &["serde", "bytemuck", "mixbox"];
-const FORMAT_EXTERNAL: &[&str] = &["serde", "bytemuck", "serde_json"];
+const FORMAT_EXTERNAL: &[&str] = &["serde", "bytemuck", "serde_json", "flate2"];
 /// ドメイン層・形式層が推移的にもリンクしてはいけない外部 crate
 const NEVER_BELOW_INFRA: &[&str] = &["wgpu", "egui", "eframe", "winit"];
 

@@ -5,6 +5,7 @@ use crate::{FileModal, PaintApp};
 use canvas::CANVAS_PRESETS;
 use canvas::CanvasSpec;
 use eframe::egui;
+use store::backup;
 
 impl PaintApp {
     /// 項目クリックで menu_button は自動で閉じる(既定 PopupCloseBehavior=CloseOnClick)ので明示 close は不要
@@ -20,6 +21,33 @@ impl PaintApp {
                     self.work_ui.store.list = store::works::list();
                     self.file_modal = Some(FileModal::Work);
                 }
+                // 上書き保存: 開いている作品へ確認なしで保存。まだ名前がなければ作品モーダルが開く
+                let save_hint = match &self.current_work {
+                    Some(name) => format!("作品「{name}」へ上書き保存"),
+                    None => "まだ名前がないので、作品の画面で名前を付けて保存".to_owned(),
+                };
+                if ui
+                    .add(egui::Button::new("上書き保存").shortcut_text(
+                        keymap::binding(keymap::Action::Save).chords[0].label(),
+                    ))
+                    .on_hover_text(save_hint)
+                    .clicked()
+                {
+                    self.save_current();
+                }
+                // 自動バックアップ(1世代)から戻す。残っているときだけ押せる
+                let found = backup::latest();
+                if ui
+                    .add_enabled(found.is_some(), egui::Button::new("バックアップから復元…"))
+                    .on_hover_text(format!(
+                        "描いている間 {} 分ごとと終了時に、保存していない絵を1つだけ自動で残しています",
+                        backup::INTERVAL.as_secs() / 60
+                    ))
+                    .clicked()
+                {
+                    self.backup_found = found;
+                    self.file_modal = Some(FileModal::BackupRestore);
+                }
                 if ui.button("設定プリセット…").clicked() {
                     self.preset_ui.store.list = store::presets::list();
                     self.file_modal = Some(FileModal::Preset);
@@ -28,6 +56,19 @@ impl PaintApp {
                 // 非破壊なので確認なしで即実行
                 if ui.button("画像を書き出す (PNG)").clicked() {
                     self.save_snapshot();
+                }
+                // 制作過程の動画: 描いている間ずっと取っている記録を、早回しの動画にする
+                if ui
+                    .add_enabled(
+                        self.replay_ui.video.is_none(),
+                        egui::Button::new("制作過程の動画を書き出す (MP4)…"),
+                    )
+                    .on_hover_text(
+                        "描き始めてからの操作の記録を別のキャンバスで流し直して、早回しの動画にする(ffmpeg を使う)",
+                    )
+                    .clicked()
+                {
+                    self.file_modal = Some(FileModal::Timelapse);
                 }
                 ui.separator();
                 if ui.button("全部消す…").clicked() {
@@ -61,6 +102,8 @@ impl PaintApp {
             Some(FileModal::Clear) => self.clear_modal(ctx),
             Some(FileModal::Shortcuts) => self.shortcuts_modal(ctx),
             Some(FileModal::About) => self.about_modal(ctx),
+            Some(FileModal::BackupRestore) => self.backup_restore_modal(ctx),
+            Some(FileModal::Timelapse) => self.timelapse_modal(ctx),
             None => {}
         }
     }
@@ -76,7 +119,10 @@ impl PaintApp {
                     egui::TextEdit::singleline(&mut self.work_ui.store.name)
                         .hint_text("作品名")
                         .desired_width(200.0),
-                );
+                )
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "作品名")
+                });
                 let has_name = !self.work_ui.store.name.trim().is_empty();
                 if ui
                     .add_enabled(has_name, egui::Button::new("保存"))
@@ -131,7 +177,7 @@ impl PaintApp {
         }
     }
 
-    fn save_work_with_status(&mut self, name: &str) {
+    pub(crate) fn save_work_with_status(&mut self, name: &str) {
         self.status_msg = Some(match self.save_work(name) {
             Ok(path) => {
                 self.work_ui.store.list = store::works::list();
@@ -205,6 +251,118 @@ impl PaintApp {
                 self.file_modal = Some(FileModal::Work);
             }
             None => {}
+        }
+    }
+
+    /// 自動バックアップから復元する確認。いまのキャンバスは破棄される。[キャンセル]・背景クリック・
+    /// Esc は復元せず閉じる
+    fn backup_restore_modal(&mut self, ctx: &egui::Context) {
+        let Some(info) = self.backup_found.clone() else {
+            self.file_modal = None;
+            return;
+        };
+        let mut decided = None;
+        let response =
+            egui::Modal::new(egui::Id::new("file_modal_backup_restore")).show(ctx, |ui| {
+                ui.heading("バックアップから復元");
+                ui.label(format!(
+                    "「{}」の自動バックアップ({})があります。",
+                    info.name,
+                    info.time_label()
+                ));
+                ui.label(
+                    egui::RichText::new(
+                        "復元すると、いまのキャンバスは破棄されます。復元した絵は、\
+                         作品の画面で名前を確かめて保存してください",
+                    )
+                    .weak()
+                    .small(),
+                );
+                ui.horizontal(|ui| {
+                    let restore = if self.canvas_has_content() {
+                        ui.add(danger_button("破棄して復元する"))
+                    } else {
+                        ui.button("復元する")
+                    };
+                    if restore.clicked() {
+                        decided = Some(true);
+                    }
+                    if ui.button("キャンセル").clicked() {
+                        decided = Some(false);
+                    }
+                });
+            });
+        if response.should_close() && decided.is_none() {
+            decided = Some(false);
+        }
+        if let Some(ok) = decided {
+            self.backup_found = None;
+            self.file_modal = None;
+            if ok {
+                self.restore_backup(&info);
+            }
+        }
+    }
+
+    /// 制作過程の動画の書き出し: 記録の長さを見せ、動画の長さを選んで始める
+    fn timelapse_modal(&mut self, ctx: &egui::Context) {
+        let steps = self.journal_steps();
+        let mut start = false;
+        let response = egui::Modal::new(egui::Id::new("file_modal_timelapse")).show(ctx, |ui| {
+            ui.heading("制作過程の動画");
+            match steps {
+                Some(steps) => {
+                    let secs = steps / 60;
+                    ui.label(format!(
+                        "記録の長さ: {}分{:02}秒",
+                        secs / 60,
+                        secs % 60
+                    ));
+                }
+                None => {
+                    ui.label("この絵は制作過程を記録していません");
+                }
+            }
+            if self.journal_base.is_some() {
+                ui.label(
+                    egui::RichText::new(
+                        "記録を持たない作品を開いて描き足した絵なので、動画は開いた時点の絵から始まります",
+                    )
+                    .weak()
+                    .small(),
+                );
+            }
+            ui.horizontal(|ui| {
+                ui.label("動画の長さ");
+                for (secs, label) in [(30, "30秒"), (60, "1分"), (120, "2分"), (300, "5分")] {
+                    ui.selectable_value(&mut self.timelapse_secs, secs, label);
+                }
+            });
+            ui.label(
+                egui::RichText::new(
+                    "描いたときの計算をやり直すので、長く描いた絵ほど書き出しに時間がかかります。\
+                     書き出しの間も描き続けられます(進み具合は左下に出ます)",
+                )
+                .weak()
+                .small(),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(steps.is_some(), egui::Button::new("書き出す"))
+                    .clicked()
+                {
+                    start = true;
+                }
+                if ui.button("キャンセル").clicked() {
+                    self.file_modal = None;
+                }
+            });
+        });
+        if start {
+            self.start_timelapse_export();
+            self.file_modal = None;
+        } else if response.should_close() {
+            self.file_modal = None;
         }
     }
 

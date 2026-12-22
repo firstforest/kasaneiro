@@ -967,10 +967,12 @@ impl GpuCanvas {
             snapshot_view,
             snapshot_buffer,
             clear_texture: device.features().contains(wgpu::Features::CLEAR_TEXTURE),
+            journal: std::sync::Mutex::new(None),
+            params_written: std::sync::Mutex::new(bytemuck::Zeroable::zeroed()),
         };
         // テクスチャ・バッファは wgpu が作成時にゼロ初期化する(= 乾いた白い紙・線なし)。
         // レイヤー uniform だけ空の構成で明示的に書いておく
-        canvas.sync_layers(queue);
+        canvas.sync_layers_quiet(queue);
         canvas
     }
 }

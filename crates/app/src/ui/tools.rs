@@ -605,6 +605,8 @@ impl PaintApp {
         });
         if changed {
             canvas.set_layer_density(&self.render_state.queue, index, density);
+            self.unsaved = true;
+            self.backup_stale = true;
         }
     }
 

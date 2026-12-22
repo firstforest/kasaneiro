@@ -28,11 +28,13 @@ use eframe::egui_wgpu;
 use gpu::hot_reload::{ScreenshotWatcher, ShaderWatcher, screenshots_dir, shader_dir};
 use gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, MixCanvas, ViewUniform};
 use history::{History, UndoKind};
+use journal::Journal;
 use keymap::Action;
 use lineart::{LineLayer, LineOp, line_smoother, stroke_splats};
 
 use params::SimParams;
 use std::path::PathBuf;
+use store::backup::{self, BackupInfo};
 use ui::{Eyedropper, NamedStore, PaletteUi, PresetUi, ReplayUi, WorkUi};
 
 /// uv は 0..1 で、縦横それぞれ枠の幅・高さで割る
@@ -91,7 +93,14 @@ pub(crate) enum FileModal {
     Clear,
     Shortcuts,
     About,
+    /// 対象は PaintApp::backup_found
+    BackupRestore,
+    /// 長さを選んで制作過程の動画の書き出しを始める
+    Timelapse,
 }
+
+/// 制作過程を記録するか。Web 版は起点の筆の中身を GPU から同期で読み戻せず、動画にも書き出せないので取らない
+const JOURNALING: bool = cfg!(not(target_arch = "wasm32"));
 
 pub struct PaintApp {
     render_state: egui_wgpu::RenderState,
@@ -169,6 +178,41 @@ pub struct PaintApp {
     frame_sim_steps: u32,
     /// まだ一度も描いていない間だけ空キャンバスにヒントを出す。最初の一筆・作品の読込・再生開始で true
     has_painted: bool,
+    /// いま開いている作品の名前(最後に保存・読込した作品)。Some なら Ctrl+S で確認なしに上書き保存する。
+    /// 新規キャンバス・全部消す・バックアップからの復元で None に戻る
+    current_work: Option<String>,
+    /// 最後の保存・読込から絵を変えたか(ウィンドウタイトルの印)
+    unsaved: bool,
+    /// 最後のバックアップ・保存・読込から絵を変えたか(自動バックアップを取る条件)
+    backup_stale: bool,
+    /// 自動バックアップを取るか(eframe の保存先があるときだけ。e2e では false)
+    auto_backup: bool,
+    /// 最後のバックアップ・保存・読込からの経過秒(次の自動バックアップまでの間隔を数える)
+    since_backup: f32,
+    /// 裏スレッドで書いている最中のバックアップ
+    backup_job: Option<std::thread::JoinHandle<Result<PathBuf, String>>>,
+    /// 復元の確認モーダルに出しているバックアップ
+    backup_found: Option<BackupInfo>,
+    /// 最後にウィンドウへ送ったタイトル
+    window_title: String,
+    /// 混色皿で塗って、GPU の筆の中身が本体のキャンバスの命令の外で変わった。次に本体へ筆を
+    /// 下ろすとき、筆の中身を読み戻して書き直す(制作過程の記録に、そのときの筆の中身を残す)
+    brush_external: bool,
+    /// 制作過程の記録の起点の作品ファイル(記録が白紙から始まっていれば None)
+    journal_base: Option<PathBuf>,
+    /// 制作過程の動画の長さ(秒)。書き出しのモーダルで選ぶ
+    timelapse_secs: u32,
+}
+
+/// テスト用: [`PaintApp::debug_journal`] の返す、キャンバスの状態と制作過程の記録
+#[doc(hidden)]
+pub struct JournalDebug {
+    /// いまのキャンバスの全テクスチャ
+    pub textures: gpu::WorkTextures,
+    /// ここまでの制作過程の記録
+    pub journal: Vec<u8>,
+    /// 記録の起点の作品ファイル(白紙から始まっていれば None)
+    pub base: Option<Vec<u8>>,
 }
 
 /// 本体のキャンバスとは別に持つ(記録・Undo・線画は通さない)
@@ -278,6 +322,11 @@ impl PaintApp {
         // GpuCanvas::new は既定パレットと空の筆で初期化する
         canvas.set_palette(&render_state.queue, &palette);
         canvas.set_brush(&render_state.queue, brush_refill);
+        // 制作過程の記録は起動した白紙から始める。前回までの起動が残した未保存の起点は消す
+        if JOURNALING {
+            store::journals::clean_sessions();
+            canvas.start_journal(&palette, brush_refill, false);
+        }
         // 混色皿は本体と同じ筆のバッファを使う
         let mut mix = GpuCanvas::with_brush(
             &render_state.device,
@@ -373,7 +422,28 @@ impl PaintApp {
             frame_ticks: 0,
             frame_sim_steps: 0,
             has_painted: false,
+            current_work: None,
+            unsaved: false,
+            backup_stale: false,
+            auto_backup: mixpad_persist,
+            since_backup: 0.0,
+            backup_job: None,
+            backup_found: None,
+            window_title: String::new(),
+            brush_external: false,
+            journal_base: None,
+            timelapse_secs: 60,
         };
+        // 保存していない描き足しを含むバックアップが残っていれば、起動時に知らせる
+        if app.auto_backup
+            && let Some(info) = backup::latest().filter(BackupInfo::newer_than_saved)
+        {
+            app.status_msg = Some(format!(
+                "保存していない作品のバックアップがあります:「{}」({})。ファイル → バックアップから復元…",
+                info.name,
+                info.time_label()
+            ));
+        }
         if let Some(dir) = capture_dir {
             app.status_msg = Some(format!("解析用に記録中: {}", dir.display()));
             app.capture = Some(Capture::new(dir, &app.params));
@@ -422,6 +492,7 @@ impl PaintApp {
         if self.tools.drawing_locked() {
             self.select_layer(ActiveLayer::Wet);
         }
+        self.forget_work();
     }
 
     fn view_uniform(&self) -> ViewUniform {
@@ -527,6 +598,7 @@ impl PaintApp {
         // 退避テクスチャは次の水彩ストロークで上書きされるので消さなくてよい
         self.history.clear();
         self.drop_line_select();
+        self.forget_work();
     }
 
     /// 乾いた層はクリアせず [`Self::delete_dried_layer`] で層ごと消す
@@ -613,7 +685,7 @@ impl PaintApp {
     /// CPU で中身を変える前・記録に残す前に呼ぶ
     fn sync_brush(&mut self) {
         let mut synced = None;
-        self.run_canvas_action(|c, d, q| {
+        self.with_canvas(|c, d, q| {
             synced = Some(c.sync_brush(d, q)?);
             Ok(())
         });
@@ -626,7 +698,7 @@ impl PaintApp {
     /// 捨てたパスの分が届かないため
     fn set_brush(&mut self, load: BrushLoad) {
         self.brush_load = load;
-        self.run_canvas_action(|c, _, q| {
+        self.with_canvas(|c, _, q| {
             c.set_brush(q, load);
             Ok(())
         });
@@ -647,7 +719,7 @@ impl PaintApp {
     }
 
     fn backup_wet_layer(&mut self) {
-        self.run_canvas_action(|c, d, q| {
+        self.with_canvas(|c, d, q| {
             c.backup_wet(d, q);
             Ok(())
         });
@@ -766,8 +838,24 @@ impl PaintApp {
         self.edit_tools(|t| t.hold_erase(e_down));
     }
 
-    /// 失敗はステータス表示に流す。成功したら true
+    /// 絵を変える操作を GpuCanvas 上で実行し、絵が変わった印を付ける。失敗はステータス表示に流す。成功したら true
     fn run_canvas_action(
+        &mut self,
+        action: impl FnOnce(
+            &mut GpuCanvas,
+            &egui_wgpu::wgpu::Device,
+            &egui_wgpu::wgpu::Queue,
+        ) -> Result<(), String>,
+    ) -> bool {
+        let ok = self.with_canvas(action);
+        if ok {
+            self.mark_changed();
+        }
+        ok
+    }
+
+    /// 絵を変えない操作(筆の中身の読み書き・退避)用。失敗はステータス表示に流す
+    fn with_canvas(
         &mut self,
         action: impl FnOnce(
             &mut GpuCanvas,
@@ -846,6 +934,12 @@ impl PaintApp {
                     }
                     self.painting = true;
                     self.has_painted = true;
+                    self.mark_changed();
+                    // 混色皿で変わった筆の中身を、本体の命令として書き直す(自動補充はこの後で書く)
+                    if std::mem::take(&mut self.brush_external) && JOURNALING && !self.auto_refill {
+                        self.sync_brush();
+                        self.set_brush(self.brush_load);
+                    }
                     self.stroke.begin();
                     if self.auto_refill {
                         self.set_brush(self.brush_refill);
@@ -1282,7 +1376,315 @@ impl PaintApp {
     }
 
     fn save_work(&mut self, name: &str) -> Result<PathBuf, String> {
-        store::works::save(name, &self.export_work()?)
+        let work = self.export_work()?;
+        let journal = self.journal_bytes();
+        // 記録の起点は、作品ファイルを上書きする前に取っておく(起点が上書き前の作品そのもののことがある)
+        let base_kept = match self.journal_base.clone() {
+            // keep_base が未保存の起点を作品の名前の起点へ置き換える(前の起点はそこで片付く)
+            Some(base) => store::journals::keep_base(name, &base)
+                .map(|kept| self.journal_base = Some(kept))
+                .map_err(|e| log::warn!("制作過程の記録の起点を残せません: {e}"))
+                .is_ok(),
+            None => true,
+        };
+        let path = store::works::save(name, &work)?;
+        if let Some(journal) = journal.filter(|_| base_kept)
+            && let Err(e) = store::journals::save(name, &journal)
+        {
+            log::warn!("制作過程の記録を保存できません: {e}");
+        }
+        self.current_work = Some(name.to_owned());
+        self.mark_saved();
+        Ok(path)
+    }
+
+    /// ここまでの制作過程の記録(ファイルへ書く形)。記録していなければ None
+    fn journal_bytes(&self) -> Option<Vec<u8>> {
+        let renderer = self.render_state.renderer.read();
+        renderer
+            .callback_resources
+            .get::<GpuCanvas>()
+            .and_then(GpuCanvas::journal_bytes)
+    }
+
+    /// 記録したシミュレーションのステップ数の合計(1 ステップ = 1/60 秒)。記録していなければ None
+    pub(crate) fn journal_steps(&self) -> Option<u64> {
+        let renderer = self.render_state.renderer.read();
+        renderer
+            .callback_resources
+            .get::<GpuCanvas>()
+            .and_then(GpuCanvas::journal_steps)
+    }
+
+    /// いまのキャンバスの状態を起点に、制作過程の記録を始める。`base` は起点の作品ファイル
+    /// (白紙から始めるなら None)
+    fn begin_journal(&mut self, base: Option<PathBuf>) {
+        if !JOURNALING {
+            return;
+        }
+        self.sync_brush();
+        let (palette, brush, has_base) = (self.palette.clone(), self.brush_load, base.is_some());
+        self.with_canvas(|c, _, _| {
+            c.start_journal(&palette, brush, has_base);
+            Ok(())
+        });
+        self.set_journal_base(base);
+        self.brush_external = false;
+    }
+
+    /// 記録の起点を差し替える。前の起点が未保存のものなら消す
+    fn set_journal_base(&mut self, base: Option<PathBuf>) {
+        if let Some(old) = self
+            .journal_base
+            .take()
+            .filter(|old| Some(old) != base.as_ref())
+        {
+            store::journals::release_base(&old);
+        }
+        self.journal_base = base;
+    }
+
+    /// 開いた作品ファイル `work_file` の状態を起点に記録を始める。起点を取っておけなければ記録しない
+    fn begin_journal_from(&mut self, work_file: &std::path::Path) {
+        match store::journals::keep_session_base(work_file) {
+            Ok(base) => self.begin_journal(Some(base)),
+            Err(e) => {
+                log::warn!("制作過程の記録の起点を残せないので、記録しません: {e}");
+                self.stop_journal();
+            }
+        }
+    }
+
+    fn stop_journal(&mut self) {
+        self.with_canvas(|c, _, _| {
+            c.set_journal(None);
+            Ok(())
+        });
+        self.set_journal_base(None);
+    }
+
+    /// 作品 `name` を開いた直後: 一緒に保存した記録があればその続きへ追記し、無ければ
+    /// 開いた作品を起点に新しく記録を始める
+    fn resume_journal(&mut self, name: &str) {
+        let canvas = self.canvas;
+        let loaded = store::journals::load(name).and_then(|(bytes, base)| {
+            let (header, _) = journal::read(&bytes).ok()?;
+            (header.canvas == canvas).then_some(())?;
+            Journal::resume(bytes).ok().map(|j| (j, base))
+        });
+        match loaded {
+            Some((journal, base)) => {
+                self.with_canvas(|c, _, _| {
+                    c.set_journal(Some(journal));
+                    Ok(())
+                });
+                self.set_journal_base(base);
+                self.brush_external = false;
+                // 記録の続きは、いまのパレットと筆の中身から(保存したときとは違いうる)
+                self.apply_palette();
+                self.sync_brush();
+                self.set_brush(self.brush_load);
+            }
+            None => {
+                let file = store::works::works_dir().join(format!("{name}.{}", work::EXT));
+                self.begin_journal_from(&file);
+            }
+        }
+    }
+
+    /// 制作過程の動画の書き出しを始める。記録を別のキャンバスへ流し直すので、いまの絵は変えない
+    pub(crate) fn start_timelapse_export(&mut self) {
+        let Some(journal) = self.journal_bytes() else {
+            self.status_msg = Some("制作過程の記録がありません".to_owned());
+            return;
+        };
+        let name = self
+            .current_work
+            .clone()
+            .unwrap_or_else(|| backup::UNTITLED.to_owned());
+        let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+        let path = video::videos_dir().join(format!("{stamp}_{name}_制作過程.mp4"));
+        self.replay_ui.video = Some(video::VideoJob::spawn_journal(
+            self.render_state.device.clone(),
+            self.render_state.queue.clone(),
+            self.render_state.target_format,
+            format!("制作過程「{name}」"),
+            journal,
+            self.journal_base.clone(),
+            self.timelapse_secs,
+            path,
+        ));
+    }
+
+    /// テスト用: いまのキャンバスの全テクスチャと、制作過程の記録(とその起点の作品ファイル)
+    #[doc(hidden)]
+    pub fn debug_journal(&self) -> Result<JournalDebug, String> {
+        let textures = self.export_work()?.textures;
+        let journal = self.journal_bytes().ok_or("記録していません")?;
+        let base = match &self.journal_base {
+            Some(p) => Some(std::fs::read(p).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        Ok(JournalDebug {
+            textures,
+            journal,
+            base,
+        })
+    }
+
+    /// 絵が変わった(保存・バックアップの対象ができた)
+    pub(crate) fn mark_changed(&mut self) {
+        self.unsaved = true;
+        self.backup_stale = true;
+    }
+
+    /// いまの絵がファイルにある状態になった(保存・読込の直後)。次の自動バックアップはここから数える
+    fn mark_saved(&mut self) {
+        self.unsaved = false;
+        self.backup_stale = false;
+        self.since_backup = 0.0;
+    }
+
+    /// 開いている作品との結び付きを外す(キャンバスを作り直した・全部消した)
+    fn forget_work(&mut self) {
+        self.current_work = None;
+        self.mark_saved();
+        self.begin_journal(None);
+    }
+
+    /// 上書き保存(Ctrl+S・メニュー): 開いている作品があれば確認なしで上書きし、
+    /// まだ名前がなければ作品モーダルを開いて名前を付けてもらう
+    pub(crate) fn save_current(&mut self) {
+        match self.current_work.clone() {
+            Some(name) => self.save_work_with_status(&name),
+            None => {
+                self.work_ui.store.list = store::works::list();
+                self.file_modal = Some(FileModal::Work);
+            }
+        }
+    }
+
+    /// モーダルを開いている間・ストローク中は受け付けない
+    fn handle_save_shortcut(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| keys::pressed(i, Action::Save)) {
+            return;
+        }
+        if self.file_modal.is_some() || self.palette_ui.color_modal || self.painting {
+            return;
+        }
+        self.save_current();
+    }
+
+    /// 自動バックアップ(毎フレーム呼ぶ): 書き終えたバックアップの結果を拾い、前回から
+    /// [`backup::INTERVAL`] 経っていて描き足しがあれば、手を止めている間に次を取る
+    fn poll_backup(&mut self, ctx: &egui::Context) {
+        if self.backup_job.as_ref().is_some_and(|j| j.is_finished()) {
+            self.finish_backup();
+        }
+        self.since_backup += ctx.input(|i| i.unstable_dt);
+        if !self.auto_backup
+            || !self.backup_stale
+            || self.backup_job.is_some()
+            || self.since_backup < backup::INTERVAL.as_secs_f32()
+        {
+            return;
+        }
+        // GPU からの読み戻しで一瞬止まるので、描いている・何かを押している・再生している間は待つ
+        let busy = self.painting
+            || self.mixpad.painting
+            || self.replay_ui.player.is_some()
+            || ctx.input(|i| i.pointer.any_down() || i.any_touches());
+        if busy {
+            return;
+        }
+        self.backup_stale = false;
+        self.since_backup = 0.0;
+        match self.export_work() {
+            Ok(work) => {
+                let name = self.backup_name();
+                self.backup_job = Some(std::thread::spawn(move || backup::write(&name, &work)));
+            }
+            Err(e) => log::warn!("自動バックアップを取れません: {e}"),
+        }
+    }
+
+    /// バックアップに付ける名前(開いている作品の名前。まだなければ「無題」)
+    fn backup_name(&self) -> String {
+        self.current_work
+            .clone()
+            .unwrap_or_else(|| backup::UNTITLED.to_owned())
+    }
+
+    /// 裏で書いていたバックアップの終わりを待って結果を残す。失敗だけステータスに出す
+    fn finish_backup(&mut self) {
+        let Some(job) = self.backup_job.take() else {
+            return;
+        };
+        match job.join() {
+            Ok(Ok(path)) => log::info!("自動バックアップ: {}", path.display()),
+            Ok(Err(e)) => {
+                log::warn!("自動バックアップに失敗: {e}");
+                self.status_msg = Some(format!("自動バックアップに失敗: {e}"));
+            }
+            Err(_) => log::warn!("自動バックアップのスレッドが異常終了しました"),
+        }
+    }
+
+    /// 終了時: 書いている途中のバックアップを待ち、保存もバックアップもしていない描き足しがあれば
+    /// 最後にもう一度取る(保存し忘れて閉じても次の起動で戻せる)
+    fn backup_on_exit(&mut self) {
+        self.finish_backup();
+        if !self.auto_backup || !self.backup_stale || !self.canvas_has_content() {
+            return;
+        }
+        let name = self.backup_name();
+        match self.export_work().and_then(|w| backup::write(&name, &w)) {
+            Ok(path) => log::info!("終了時のバックアップ: {}", path.display()),
+            Err(e) => log::warn!("終了時のバックアップに失敗: {e}"),
+        }
+    }
+
+    /// 自動バックアップをキャンバスへ読み込む。作品名欄はバックアップ元の名前にするが、
+    /// 開いている作品にはしない(Ctrl+S は名前の確認から。保存済みの作品を黙って上書きしない)
+    pub(crate) fn restore_backup(&mut self, info: &BackupInfo) {
+        let file = match backup::read(info) {
+            Ok(f) => f,
+            Err(e) => {
+                self.status_msg = Some(e);
+                return;
+            }
+        };
+        if !self.apply_work(file) {
+            self.stop_journal();
+            return;
+        }
+        self.begin_journal_from(&info.path);
+        self.current_work = None;
+        if info.is_untitled() {
+            self.work_ui.store.name.clear();
+        } else {
+            self.work_ui.store.name = info.name.clone();
+        }
+        // 復元した絵はまだ作品として保存されていない(バックアップにはあるので取り直しはしない)
+        self.unsaved = true;
+        self.status_msg = Some(format!(
+            "バックアップから復元:「{}」({})",
+            info.name,
+            info.time_label()
+        ));
+    }
+
+    /// ウィンドウのタイトルに開いている作品名と未保存の印(*)を出す
+    fn update_window_title(&mut self, ctx: &egui::Context) {
+        let mark = if self.unsaved { " *" } else { "" };
+        let title = match &self.current_work {
+            Some(name) => format!("かさねいろ — {name}{mark}"),
+            None => format!("かさねいろ{mark}"),
+        };
+        if title != self.window_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
     }
 
     fn export_work(&self) -> Result<work::WorkFile, String> {
@@ -1310,6 +1712,18 @@ impl PaintApp {
                 return;
             }
         };
+        if !self.apply_work(file) {
+            self.stop_journal();
+            return;
+        }
+        self.resume_journal(name);
+        self.work_ui.store.name = name.to_owned();
+        self.current_work = Some(name.to_owned());
+        self.status_msg = Some(format!("読込: {name}"));
+    }
+
+    /// 作品の中身でキャンバス全体を差し替える。失敗したらステータスに出して false
+    fn apply_work(&mut self, file: work::WorkFile) -> bool {
         // テクスチャ寸法が一致しないと書き戻せない(仕様は decode で validate 済み)
         if file.canvas != self.canvas {
             self.recreate_canvas(file.canvas);
@@ -1334,7 +1748,7 @@ impl PaintApp {
         };
         if let Err(e) = result {
             self.status_msg = Some(e);
-            return;
+            return false;
         }
         self.params = file.params;
         self.palette = file.palette;
@@ -1346,9 +1760,9 @@ impl PaintApp {
         self.drop_line_select();
         self.stroke.end();
         self.painting = false;
-        self.work_ui.store.name = name.to_owned();
         self.has_painted = true;
-        self.status_msg = Some(format!("読込: {name}"));
+        self.mark_saved();
+        true
     }
 
     fn canvas_has_content(&self) -> bool {
@@ -1400,6 +1814,13 @@ impl PaintApp {
     }
 }
 
+impl Drop for PaintApp {
+    /// 保存しなかった記録の起点(未保存の間だけ置くファイル)を片付ける
+    fn drop(&mut self) {
+        self.set_journal_base(None);
+    }
+}
+
 impl eframe::App for PaintApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("dev_mode", self.dev_mode.to_string());
@@ -1419,6 +1840,7 @@ impl eframe::App for PaintApp {
     /// ウィンドウの閉じる以外の経路で終わったときも、解析用キャプチャの記録は残す
     fn on_exit(&mut self) {
         self.flush_capture();
+        self.backup_on_exit();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1431,6 +1853,9 @@ impl eframe::App for PaintApp {
 
         self.handle_undo_shortcuts(ui.ctx());
         self.handle_help_shortcut(ui.ctx());
+        self.handle_save_shortcut(ui.ctx());
+        self.poll_backup(ui.ctx());
+        self.update_window_title(ui.ctx());
 
         self.handle_tool_shortcuts(ui.ctx());
         self.sync_tool_params();
@@ -1450,7 +1875,7 @@ impl eframe::App for PaintApp {
                 // 下端の帯はスクロール域より先に確保しないと、スクロール域が残りの高さを
                 // 取り切って下端の帯に重なる
                 egui::Panel::bottom("dev_toggle").show(ui, |ui| self.dev_mode_toggle(ui));
-                if self.status_msg.is_some() {
+                if self.status_msg.is_some() || self.replay_ui.video.is_some() {
                     egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
                 }
                 self.undo_controls(ui);

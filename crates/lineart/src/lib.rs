@@ -32,6 +32,11 @@ impl LineLayer {
         }
     }
 
+    /// [`Self::index`] の逆
+    pub fn from_index(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+
     /// linesplat.wgsl の分岐に渡す `SimParams::line_mode`
     pub fn line_mode(self) -> u32 {
         self.index() as u32
