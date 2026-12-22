@@ -37,7 +37,7 @@
 - ビルド・実行は mise タスク: `mise run run` / `test` / `test:quick` / `test:e2e` / `bench` / `lint` / `release` / `web` / `web:build`(定義は `mise.toml`)
 - 直接なら `mise exec -- cargo run` / `cargo test --workspace` / `cargo clippy --workspace`。ルートが同時に package なので、下位 crate のテストまで回すには `--workspace` を付ける
 - workspace 構成(crate の一覧と依存の向き)は [docs/architecture.md](docs/architecture.md) §2
-- **Web 版(試作)**: `mise run web` で wasm にビルドして 0.0.0.0 の https(自己署名証明書)で配信し、LAN の IP の URL を表示する。`mise run web:build` はリリースビルド(`target/web-dist-release/` に静的ファイル一式)。同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は失敗し、読み込み・動画・ホットリロードも無い。詰まった点と残課題は [docs/memo/2026-12-21-web-prototype.md](docs/memo/2026-12-21-web-prototype.md)
+- **Web 版(試作)**: `mise run web` で wasm にビルドして 0.0.0.0 の https(自己署名証明書)で配信し、LAN の IP の URL を表示する。`mise run web:build` はリリースビルド(`target/web-dist-release/` に静的ファイル一式)で、main への push で GitHub Pages に公開される(`.github/workflows/pages.yml`)。同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は失敗し、読み込み・動画・ホットリロードも無い。詰まった点と残課題は [docs/memo/2026-12-21-web-prototype.md](docs/memo/2026-12-21-web-prototype.md)
 - 絞って回す: `cargo test -p layers` など crate 単位(ドメイン crate と gpu-wire / work / journal / store は wgpu をリンクしないので数秒。まとめて回すのは `mise run test:quick`)/ `cargo test --test shader_compile` / `cargo test --test e2e_watercolor wet_on_wet`(テスト名の部分一致)
 - リリース配布だけ `cargo build --release --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
 - コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1 にしている(profile はルートでのみ有効)
@@ -69,4 +69,4 @@
 
 ## 先送り済みの判断(再検討トリガーが来るまで蒸し返さない)
 
-design.md §4 の表が正典。要点: 混色は mixbox クレート(CC BY-NC、商用化時にライセンスフリーの混色(スペクトラル WGM / 二定数 K-M など)へ — **mixbox 依存は `crates/pigment` に隔離**(依存グラフとして強制))/ 流体は Curtis 簡略版(不安定なら Stam、表情不足なら LBM)/ 同時顔料数は 4ch のまま(多色化はレイヤーごとパレット記録で)/ ペン入力は Windows Ink のみ(WinTab 非対応)/ Web 版は試作だけ(配りたくなったら、先に同期の GPU 読み戻しの非同期化と保存方式の選択。input・保存の trait 抽象は維持)。
+design.md §4 の表が正典。要点: 混色は mixbox クレート(CC BY-NC、商用化時にライセンスフリーの混色(スペクトラル WGM / 二定数 K-M など)へ — **mixbox 依存は `crates/pigment` に隔離**(依存グラフとして強制))/ 流体は Curtis 簡略版(不安定なら Stam、表情不足なら LBM)/ 同時顔料数は 4ch のまま(多色化はレイヤーごとパレット記録で)/ ペン入力は Windows Ink のみ(WinTab 非対応)/ Web 版は試作を GitHub Pages で公開するところまで(試し描き以上に使いたくなったら、先に同期の GPU 読み戻しの非同期化と保存方式の選択。input・保存の trait 抽象は維持)。
