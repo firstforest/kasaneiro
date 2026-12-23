@@ -1,18 +1,17 @@
-//! フレーム描画コールバック(egui-wgpu)。パス実行順は [`GpuCanvas::encode_frame`] が正典
-//! (headless 駆動の e2e も同じ経路を通る)。
+//! キャンバスの1フレーム。パス実行順は [`GpuCanvas::encode_frame`] が正典(アプリも headless も同じ経路を通る)。
 
-use super::{GpuCanvas, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, MixCanvas, ViewUniform, wet_writes};
+use super::{GpuCanvas, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, ViewUniform, wet_writes};
 use ::brush::Splat;
 use ::brush::load::{BrushFrame, MAX_BRUSH_CHUNKS};
 use ::tool::WetTool;
-use eframe::egui_wgpu::{self, wgpu};
 use gpu_wire::MAX_SPLATS;
 use gpu_wire::SplatHeader;
 use lineart::LineLayer;
 use params::SimParams;
 use std::sync::atomic::Ordering;
 
-pub struct CanvasCallback {
+/// 1フレーム分の入力
+pub struct Frame {
     pub params: SimParams,
     pub splats: Vec<Splat>,
     /// 0 = 一時停止中
@@ -24,52 +23,39 @@ pub struct CanvasCallback {
     pub brush: BrushFrame,
 }
 
-impl egui_wgpu::CallbackTrait for CanvasCallback {
-    fn prepare(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        _screen_descriptor: &egui_wgpu::ScreenDescriptor,
-        egui_encoder: &mut wgpu::CommandEncoder,
-        callback_resources: &mut egui_wgpu::CallbackResources,
-    ) -> Vec<wgpu::CommandBuffer> {
-        if let Some(canvas) = callback_resources.get_mut::<GpuCanvas>() {
-            // 前のフレームの読み戻しのコピーは submit 済み
-            canvas.poll_brush(device);
-            canvas.encode_frame(queue, egui_encoder, self);
-        }
-        Vec::new()
-    }
-
-    fn paint(
-        &self,
-        _info: eframe::egui::PaintCallbackInfo,
-        render_pass: &mut wgpu::RenderPass<'static>,
-        callback_resources: &egui_wgpu::CallbackResources,
-    ) {
-        let Some(canvas) = callback_resources.get::<GpuCanvas>() else {
-            return;
-        };
-        let Some(pipelines) = &canvas.pipelines else {
-            return;
-        };
-        // egui-wgpu がビューポートをコールバック矩形に設定済みなので、
-        // フルスクリーン三角形がそのままキャンバス領域に収まる
-        render_pass.set_pipeline(&pipelines.display);
-        render_pass.set_bind_group(0, &canvas.display_bind_groups[canvas.current], &[]);
-        render_pass.draw(0..3, 0..1);
-    }
-}
-
 impl GpuCanvas {
+    /// [`Self::encode_frame`] を積んで submit する(ウィンドウのない駆動用)
+    pub(crate) fn submit_frame(&mut self, frame: &Frame) {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("headless_frame"),
+            });
+        self.encode_frame(&mut encoder, frame);
+        self.queue.submit([encoder.finish()]);
+    }
+
+    /// `pass` のビューポートいっぱいにキャンバスを描く。シェーダーが一度も通っていなければ何もしない
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(pipelines) = &self.pipelines else {
+            return;
+        };
+        pass.set_pipeline(&pipelines.display);
+        pass.set_bind_group(0, &self.display_bind_groups[self.current], &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// 積んだ処理が GPU で終わるまで待つ
+    pub(crate) fn wait_idle(&self) {
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+    }
+
     /// submit は呼び出し側が行う。筆の中身を書き換えうるパス(brush.wgsl)を積んだら true
     #[expect(clippy::too_many_lines)]
-    pub fn encode_frame(
-        &mut self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &CanvasCallback,
-    ) -> bool {
+    pub fn encode_frame(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) -> bool {
         let canvas = self;
         canvas.rec(|j| {
             let splats = &frame.splats[..frame.splats.len().min(MAX_SPLATS)];
@@ -81,11 +67,13 @@ impl GpuCanvas {
                 &frame.brush,
             );
         });
-        canvas.write_params(queue, &frame.params);
-        queue.write_buffer(&canvas.view_buffer, 0, bytemuck::bytes_of(&frame.view));
+        canvas.write_params(&frame.params);
+        canvas
+            .queue
+            .write_buffer(&canvas.view_buffer, 0, bytemuck::bytes_of(&frame.view));
         // 筆の中身の置き換えはこのフレームの splat より前に効く
         if let Some(load) = frame.brush.set {
-            canvas.brush.set(queue, load);
+            canvas.brush.set(&canvas.queue, load);
         }
 
         if frame.splats.len() > MAX_SPLATS {
@@ -119,14 +107,14 @@ impl GpuCanvas {
         );
         bytes.extend_from_slice(bytemuck::bytes_of(&header));
         bytes.extend_from_slice(bytemuck::cast_slice(splats));
-        queue.write_buffer(&canvas.splat_buffer, 0, &bytes);
+        canvas.queue.write_buffer(&canvas.splat_buffer, 0, &bytes);
         let run_splat = splat_count > 0 && frame.line_target.is_none();
         let paint = frame.params.tool == WetTool::Paint.gpu_id();
         // 塗る筆の受け渡しの塊(splat の chunk 印で切る)。2つ以上なら、塊ごとのヘッダ + splat 列を
         // splat_chunks に並べ、塊ごとに splat_buffer の先頭へコピーして splat → brush パスを回す。
         // 補充の時間は塊に等分する。tilescan は上で書いたフレーム全体のヘッダを読む
         let chunk_copies = if run_splat && paint {
-            canvas.write_brush_chunks(queue, splats, frame.brush.dt)
+            canvas.write_brush_chunks(splats, frame.brush.dt)
         } else {
             Vec::new()
         };
@@ -263,12 +251,7 @@ impl GpuCanvas {
     /// 塊ごとの「ヘッダ + splat 列」を splat_chunks に書く。返すのは塊ごとの (オフセット, バイト数)。
     /// 塊が1つなら何も書かず空を返す(フレーム全体のヘッダのまま1回で置く)。塊の数は
     /// MAX_BRUSH_CHUNKS までで、それを超える印は前の塊に含める
-    fn write_brush_chunks(
-        &self,
-        queue: &wgpu::Queue,
-        splats: &[Splat],
-        brush_dt: f32,
-    ) -> Vec<(u64, u64)> {
+    fn write_brush_chunks(&self, splats: &[Splat], brush_dt: f32) -> Vec<(u64, u64)> {
         let mut starts: Vec<usize> = std::iter::once(0)
             .chain((1..splats.len()).filter(|&i| splats[i].chunk > 0.5))
             .collect();
@@ -295,48 +278,7 @@ impl GpuCanvas {
             bytes.extend_from_slice(bytemuck::cast_slice(chunk));
             copies.push((offset, bytes.len() as u64 - offset));
         }
-        queue.write_buffer(&self.splat_chunks, 0, &bytes);
+        self.queue.write_buffer(&self.splat_chunks, 0, &bytes);
         copies
-    }
-}
-
-/// 混色皿の1フレーム分。`brush.set` は使わない(筆の置き換えは本体のキャンバスが受け持つ)
-pub struct MixCallback(pub CanvasCallback);
-
-impl egui_wgpu::CallbackTrait for MixCallback {
-    fn prepare(
-        &self,
-        _device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        _screen_descriptor: &egui_wgpu::ScreenDescriptor,
-        egui_encoder: &mut wgpu::CommandEncoder,
-        callback_resources: &mut egui_wgpu::CallbackResources,
-    ) -> Vec<wgpu::CommandBuffer> {
-        let brush_ran = callback_resources
-            .get_mut::<MixCanvas>()
-            .is_some_and(|mix| mix.0.encode_frame(queue, egui_encoder, &self.0));
-        // 筆のバッファは本体と共有しているので、読み戻しは本体の側で積む(本体のコールバックは
-        // 右パネルの皿より後に積まれるので、同じフレームの本体の encode_frame が読み戻す)
-        if brush_ran && let Some(canvas) = callback_resources.get_mut::<GpuCanvas>() {
-            canvas.brush_touched_elsewhere();
-        }
-        Vec::new()
-    }
-
-    fn paint(
-        &self,
-        _info: eframe::egui::PaintCallbackInfo,
-        render_pass: &mut wgpu::RenderPass<'static>,
-        callback_resources: &egui_wgpu::CallbackResources,
-    ) {
-        let Some(MixCanvas(canvas)) = callback_resources.get::<MixCanvas>() else {
-            return;
-        };
-        let Some(pipelines) = &canvas.pipelines else {
-            return;
-        };
-        render_pass.set_pipeline(&pipelines.display);
-        render_pass.set_bind_group(0, &canvas.display_bind_groups[canvas.current], &[]);
-        render_pass.draw(0..3, 0..1);
     }
 }

@@ -2340,7 +2340,7 @@ fn a4_export_has_print_size_and_resolution() {
     let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("e2e")
         .join("a4_export.png");
-    img.save_png_at(&path, ppm).unwrap();
+    save_png(&img, &path, ppm);
     println!("{}", path.display());
 
     let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));

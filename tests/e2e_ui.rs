@@ -1463,6 +1463,7 @@ fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str)
         state.device.clone(),
         state.queue.clone(),
         state.target_format,
+        store::assets::shader_dir(),
         base.as_deref(),
     )
     .expect("再生の準備");

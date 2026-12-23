@@ -1,12 +1,13 @@
 //! 制作過程の記録(`journal` crate)を headless のキャンバスへ流し直す。
 
 use crate::headless::HeadlessCanvas;
-use crate::{CanvasCallback, GpuCanvas, ViewUniform, wgpu};
+use crate::{Frame, ViewUniform, wgpu};
 use ::brush::Splat;
 use ::brush::load::BrushFrame;
 use journal::{Event, Events, Op, read, target_from};
 use lineart::LineLayer;
 use params::SimParams;
+use std::path::PathBuf;
 
 /// 記録を headless のキャンバスへ流し直す
 pub struct Replay<'a> {
@@ -19,25 +20,28 @@ pub struct Replay<'a> {
 
 impl<'a> Replay<'a> {
     /// 記録の起点の状態のキャンバスを作る。起点が作品の状態(`header.base`)なら、その作品ファイルの
-    /// バイト列を `base` に渡す。`format` は表示先フォーマット(スナップショットの見た目を決める)
+    /// バイト列を `base` に渡す。`format` は表示先フォーマット(スナップショットの見た目を決める)、
+    /// `shader_dir` は WGSL の置き場
     pub fn start(
         bytes: &'a [u8],
         device: wgpu::Device,
         queue: wgpu::Queue,
         format: wgpu::TextureFormat,
+        shader_dir: PathBuf,
         base: Option<&[u8]>,
     ) -> Result<(Self, HeadlessCanvas), String> {
         let (header, events) = read(bytes)?;
-        let mut canvas = HeadlessCanvas::with_format(device, queue, header.canvas, format)?;
+        let mut canvas =
+            HeadlessCanvas::with_format(device, queue, shader_dir, header.canvas, format)?;
         if header.base {
             let base = base.ok_or("記録の起点の作品ファイルがありません")?;
             canvas.load_work(base)?;
         }
         canvas.set_palette(header.palette.clone());
         canvas.params = header.params;
-        let (gpu, _, queue) = canvas.parts();
-        gpu.set_brush(queue, header.brush);
-        gpu.write_params(queue, &header.params);
+        let gpu = canvas.gpu();
+        gpu.set_brush(header.brush);
+        gpu.write_params(&header.params);
         Ok((
             Self {
                 events,
@@ -88,8 +92,8 @@ impl<'a> Replay<'a> {
                     params,
                     splats,
                 } => {
-                    let (gpu, device, queue) = canvas.parts();
-                    gpu.rasterize_line(device, queue, target, &params, &splats)?;
+                    let gpu = canvas.gpu();
+                    gpu.rasterize_line(target, &params, &splats)?;
                 }
                 Event::Blob(data) => self.blobs.push(data),
                 Event::WriteLine { target, blob } => {
@@ -97,8 +101,8 @@ impl<'a> Replay<'a> {
                         .blobs
                         .get(blob as usize)
                         .ok_or("制作過程の記録が、まだ出ていない線画を指しています")?;
-                    let (gpu, _, queue) = canvas.parts();
-                    gpu.write_line(queue, target, data)?;
+                    let gpu = canvas.gpu();
+                    gpu.write_line(target, data)?;
                 }
             }
         }
@@ -122,7 +126,7 @@ impl<'a> Replay<'a> {
         brush: BrushFrame,
     ) {
         canvas.params = self.params;
-        canvas.raw_frame(&CanvasCallback {
+        canvas.raw_frame(&Frame {
             params: self.params,
             splats,
             sim_steps,
@@ -138,28 +142,26 @@ fn apply_op(canvas: &mut HeadlessCanvas, op: &Op) -> Result<(), String> {
         canvas.set_palette(palette.clone());
         return Ok(());
     }
-    let (gpu, device, queue): (&mut GpuCanvas, _, _) = canvas.parts();
+    let gpu = canvas.gpu();
     match op {
-        Op::Clear => gpu.clear(device, queue),
-        Op::ClearWet => gpu.clear_wet(device, queue),
-        Op::BackupWet => gpu.backup_wet(device, queue),
-        Op::RestoreWet => gpu.restore_wet(device, queue),
-        Op::ClearLine(t) => gpu.clear_line(device, queue, target_from(*t)?),
-        Op::SnapshotLineBase(t) => gpu.snapshot_line_base(device, queue, target_from(*t)?),
-        Op::RestoreLineBase(t) => gpu.restore_line_base(device, queue, target_from(*t)?),
-        Op::ApplyLineTransform(t, xf) => {
-            gpu.apply_line_transform(device, queue, target_from(*t)?, xf)?
-        }
-        Op::TransformLine(t, xf) => gpu.transform_line(device, queue, target_from(*t)?, xf)?,
-        Op::SetBrush(load) => gpu.set_brush(queue, *load),
+        Op::Clear => gpu.clear(),
+        Op::ClearWet => gpu.clear_wet(),
+        Op::BackupWet => gpu.backup_wet(),
+        Op::RestoreWet => gpu.restore_wet(),
+        Op::ClearLine(t) => gpu.clear_line(target_from(*t)?),
+        Op::SnapshotLineBase(t) => gpu.snapshot_line_base(target_from(*t)?),
+        Op::RestoreLineBase(t) => gpu.restore_line_base(target_from(*t)?),
+        Op::ApplyLineTransform(t, xf) => gpu.apply_line_transform(target_from(*t)?, xf)?,
+        Op::TransformLine(t, xf) => gpu.transform_line(target_from(*t)?, xf)?,
+        Op::SetBrush(load) => gpu.set_brush(*load),
         Op::Layers(layers) => {
-            gpu.arrange_layers(queue, layers.clone())?;
+            gpu.arrange_layers(layers.clone())?;
         }
-        Op::MergeIntoBase(count) => gpu.merge_into_base(device, queue, *count)?,
-        Op::DeleteDried(index) => gpu.delete_dried_layer(device, queue, *index)?,
-        Op::BakeDry(palette) => gpu.bake_dry(device, queue, palette)?,
-        Op::FastDry => gpu.fast_dry(device, queue)?,
-        Op::Rewet => gpu.rewet(device, queue)?,
+        Op::MergeIntoBase(count) => gpu.merge_into_base(*count)?,
+        Op::DeleteDried(index) => gpu.delete_dried_layer(*index)?,
+        Op::BakeDry(palette) => gpu.bake_dry(palette)?,
+        Op::FastDry => gpu.fast_dry()?,
+        Op::Rewet => gpu.rewet()?,
         Op::SetPalette(_) => {}
     }
     Ok(())

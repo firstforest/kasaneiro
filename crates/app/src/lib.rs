@@ -1,8 +1,10 @@
 //! [`PaintApp`] の状態・ライフサイクルと eframe::App の描画エントリ。パネルの描画は [`ui`] 配下。
 
+mod callback;
 pub mod capture;
 mod cues;
 mod input;
+mod shot_request;
 #[cfg(target_os = "macos")]
 pub use input::mac_pen;
 #[cfg(target_arch = "wasm32")]
@@ -24,18 +26,20 @@ use ::brush::{LineSmoother, StrokeState};
 use ::clock::{FAST_FORWARD_SPEED, SimClock};
 use ::replay::{Player, Recording};
 use ::tool::{ActiveLayer, Tool, ToolState, WetTool};
+use callback::MixCanvas;
 use canvas::CanvasSpec;
 use canvas::DEFAULT_CANVAS;
 use eframe::egui;
 use eframe::egui_wgpu;
-use gpu::hot_reload::{ScreenshotWatcher, ShaderWatcher, screenshots_dir, shader_dir};
-use gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, MixCanvas, ViewUniform};
+use gpu::hot_reload::ShaderWatcher;
+use gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, ViewUniform};
 use history::{History, UndoKind};
 use journal::Journal;
 use keymap::Action;
 use lineart::{LineLayer, LineOp, line_smoother, stroke_splats};
 
 use params::SimParams;
+use shot_request::{ScreenshotWatcher, screenshots_dir};
 use std::path::PathBuf;
 use store::backup::{self, BackupInfo};
 use ui::{Eyedropper, NamedStore, PaletteUi, PresetUi, ReplayUi, WorkUi};
@@ -254,10 +258,10 @@ fn surface_canvas(
     }
 }
 
-fn restore_mixpad(mix: &mut GpuCanvas, queue: &egui_wgpu::wgpu::Queue) {
+fn restore_mixpad(mix: &mut GpuCanvas) {
     match mixpad_store::load() {
         Ok(Some(state)) if state.size == MIX_CANVAS_SIZE => {
-            if let Err(e) = mix.import_wet(queue, &state.wet) {
+            if let Err(e) = mix.import_wet(&state.wet) {
                 log::warn!("混色皿を戻せません: {e}");
             }
         }
@@ -289,15 +293,15 @@ impl PaintApp {
             .clone()
             .expect("wgpu レンダラーが必要です(NativeOptions.renderer を確認)");
 
-        let dir = shader_dir();
+        let dir = store::assets::shader_dir();
         let mut canvas = GpuCanvas::new(
-            &render_state.device,
-            &render_state.queue,
+            render_state.device.clone(),
+            render_state.queue.clone(),
             render_state.target_format,
             dir.clone(),
             DEFAULT_CANVAS,
         );
-        let shader_error = canvas.rebuild_pipelines(&render_state.device).err();
+        let shader_error = canvas.rebuild_pipelines().err();
         if let Some(e) = &shader_error {
             log::error!("WGSL の初回ビルドに失敗: {e}");
         }
@@ -331,8 +335,8 @@ impl PaintApp {
             .and_then(|json| serde_json::from_str::<BrushLoad>(&json).ok())
             .unwrap_or_default();
         // GpuCanvas::new は既定パレットと空の筆で初期化する
-        canvas.set_palette(&render_state.queue, &palette);
-        canvas.set_brush(&render_state.queue, brush_refill);
+        canvas.set_palette(&palette);
+        canvas.set_brush(brush_refill);
         // 制作過程の記録は起動した白紙から始める。前回までの起動が残した未保存の起点は消す
         if JOURNALING {
             store::journals::clean_sessions();
@@ -340,23 +344,23 @@ impl PaintApp {
         }
         // 混色皿は本体と同じ筆のバッファを使う
         let mut mix = GpuCanvas::with_brush(
-            &render_state.device,
-            &render_state.queue,
+            render_state.device.clone(),
+            render_state.queue.clone(),
             render_state.target_format,
             dir.clone(),
             MIX_CANVAS,
             Some(canvas.brush_buffer()),
             false,
         );
-        if let Err(e) = mix.rebuild_pipelines(&render_state.device) {
+        if let Err(e) = mix.rebuild_pipelines() {
             log::error!("混色皿の WGSL の初回ビルドに失敗: {e}");
         }
-        mix.set_palette(&render_state.queue, &palette);
+        mix.set_palette(&palette);
         // 保存先を持たない起動(e2e の egui_kittest)では読まず、書きもしない。Web 版は GPU の
         // 読み戻しを同期で待てない(待つとタブが固まる)ので保存しない
         let mixpad_persist = cc.storage.is_some() && cfg!(not(target_arch = "wasm32"));
         if mixpad_persist {
-            restore_mixpad(&mut mix, &render_state.queue);
+            restore_mixpad(&mut mix);
         }
         {
             let resources = &mut render_state.renderer.write().callback_resources;
@@ -477,18 +481,18 @@ impl PaintApp {
             .get::<GpuCanvas>()
             .map(GpuCanvas::brush_buffer);
         let mut canvas = GpuCanvas::with_brush(
-            &self.render_state.device,
-            &self.render_state.queue,
+            self.render_state.device.clone(),
+            self.render_state.queue.clone(),
             self.render_state.target_format,
             self.shader_dir.clone(),
             spec,
             brush_buffer,
             true,
         );
-        self.shader_error = canvas.rebuild_pipelines(&self.render_state.device).err();
+        self.shader_error = canvas.rebuild_pipelines().err();
         // 新キャンバスは既定パレットで生成される
-        canvas.set_palette(&self.render_state.queue, &self.palette);
-        canvas.set_brush(&self.render_state.queue, self.brush_load);
+        canvas.set_palette(&self.palette);
+        canvas.set_brush(self.brush_load);
         self.render_state
             .renderer
             .write()
@@ -551,10 +555,10 @@ impl PaintApp {
         let mut renderer = self.render_state.renderer.write();
         let resources = &mut renderer.callback_resources;
         if let Some(canvas) = resources.get_mut::<GpuCanvas>() {
-            canvas.set_palette(&self.render_state.queue, &self.palette);
+            canvas.set_palette(&self.palette);
         }
         if let Some(MixCanvas(mix)) = resources.get_mut::<MixCanvas>() {
-            mix.set_palette(&self.render_state.queue, &self.palette);
+            mix.set_palette(&self.palette);
         }
     }
 
@@ -562,11 +566,11 @@ impl PaintApp {
         let mut renderer = self.render_state.renderer.write();
         let resources = &mut renderer.callback_resources;
         if let Some(canvas) = resources.get_mut::<GpuCanvas>() {
-            self.shader_error = canvas.rebuild_pipelines(&self.render_state.device).err();
+            self.shader_error = canvas.rebuild_pipelines().err();
         }
         // エラーは本体と同じ内容になるので、表示は本体のものだけにする
         if let Some(MixCanvas(mix)) = resources.get_mut::<MixCanvas>()
-            && let Err(e) = mix.rebuild_pipelines(&self.render_state.device)
+            && let Err(e) = mix.rebuild_pipelines()
         {
             log::warn!("混色皿のシェーダーの再ビルドに失敗: {e}");
         }
@@ -576,9 +580,7 @@ impl PaintApp {
         let wet = {
             let renderer = self.render_state.renderer.read();
             match renderer.callback_resources.get::<MixCanvas>() {
-                Some(MixCanvas(mix)) => {
-                    mix.export_wet(&self.render_state.device, &self.render_state.queue)
-                }
+                Some(MixCanvas(mix)) => mix.export_wet(),
                 None => return,
             }
         };
@@ -597,7 +599,7 @@ impl PaintApp {
     fn clear_mixpad(&mut self) {
         let mut renderer = self.render_state.renderer.write();
         if let Some(MixCanvas(mix)) = renderer.callback_resources.get_mut::<MixCanvas>() {
-            mix.clear(&self.render_state.device, &self.render_state.queue);
+            mix.clear();
         }
     }
 
@@ -605,7 +607,7 @@ impl PaintApp {
         {
             let mut renderer = self.render_state.renderer.write();
             if let Some(canvas) = renderer.callback_resources.get_mut::<GpuCanvas>() {
-                canvas.clear(&self.render_state.device, &self.render_state.queue);
+                canvas.clear();
             }
         }
         // 退避テクスチャは次の水彩ストロークで上書きされるので消さなくてよい
@@ -629,8 +631,8 @@ impl PaintApp {
                     return;
                 }
                 self.backup_wet_layer();
-                if self.run_canvas_action(|c, d, q| {
-                    c.clear_wet(d, q);
+                if self.run_canvas_action(|c| {
+                    c.clear_wet();
                     Ok(())
                 }) {
                     log::info!("水彩(乾く前)をクリア");
@@ -642,8 +644,8 @@ impl PaintApp {
             }
             ActiveLayer::Dried(_) => return,
         };
-        if self.run_canvas_action(move |c, d, q| {
-            c.clear_line(d, q, target);
+        if self.run_canvas_action(move |c| {
+            c.clear_line(target);
             Ok(())
         }) {
             log::info!("{name}をクリア");
@@ -655,10 +657,10 @@ impl PaintApp {
     /// 元に戻せない。水彩の 1 段 undo には触れない
     fn delete_dried_layer(&mut self, index: usize) {
         let mut kept = Vec::new();
-        if self.run_canvas_action(|c, d, q| {
+        if self.run_canvas_action(|c| {
             let layers = c.layers().layers();
             kept = layers.iter().map(|l| l.slot as usize).collect();
-            c.delete_dried_layer(d, q, index)
+            c.delete_dried_layer(index)
         }) {
             kept.remove(index);
             self.cues.ink().keep(&kept);
@@ -696,8 +698,8 @@ impl PaintApp {
     }
 
     fn wet_undo(&mut self) {
-        self.run_canvas_action(|c, d, q| {
-            c.restore_wet(d, q);
+        self.run_canvas_action(|c| {
+            c.restore_wet();
             Ok(())
         });
         self.history.wet_undone();
@@ -706,8 +708,8 @@ impl PaintApp {
     /// CPU で中身を変える前・記録に残す前に呼ぶ
     fn sync_brush(&mut self) {
         let mut synced = None;
-        self.with_canvas(|c, d, q| {
-            synced = Some(c.sync_brush(d, q)?);
+        self.with_canvas(|c| {
+            synced = Some(c.sync_brush()?);
             Ok(())
         });
         if let Some(load) = synced {
@@ -719,8 +721,8 @@ impl PaintApp {
     /// 捨てたパスの分が届かないため
     fn set_brush(&mut self, load: BrushLoad) {
         self.brush_load = load;
-        self.with_canvas(|c, _, q| {
-            c.set_brush(q, load);
+        self.with_canvas(|c| {
+            c.set_brush(load);
             Ok(())
         });
     }
@@ -740,8 +742,8 @@ impl PaintApp {
     }
 
     fn backup_wet_layer(&mut self) {
-        self.with_canvas(|c, d, q| {
-            c.backup_wet(d, q);
+        self.with_canvas(|c| {
+            c.backup_wet();
             Ok(())
         });
     }
@@ -758,15 +760,15 @@ impl PaintApp {
             .live_strokes(target)
             .map(|s| (s.op, s.params, stroke_splats(s)))
             .collect();
-        self.run_canvas_action(move |c, d, q| {
+        self.run_canvas_action(move |c| {
             match &base {
-                Some(lines) => c.write_line(q, target, lines)?,
-                None => c.clear_line(d, q, target),
+                Some(lines) => c.write_line(target, lines)?,
+                None => c.clear_line(target),
             }
             for (op, params, splats) in &ops {
                 match op {
-                    LineOp::Stroke => c.rasterize_line(d, q, target, params, splats)?,
-                    LineOp::Transform(transform) => c.transform_line(d, q, target, transform)?,
+                    LineOp::Stroke => c.rasterize_line(target, params, splats)?,
+                    LineOp::Transform(transform) => c.transform_line(target, transform)?,
                     // live_strokes は最後のクリアより後だけを返す
                     LineOp::Clear => {}
                 }
@@ -783,20 +785,18 @@ impl PaintApp {
         let target = stroke.target;
         match stroke.op {
             LineOp::Clear => {
-                self.run_canvas_action(move |c, d, q| {
-                    c.clear_line(d, q, target);
+                self.run_canvas_action(move |c| {
+                    c.clear_line(target);
                     Ok(())
                 });
             }
             LineOp::Transform(transform) => {
-                self.run_canvas_action(move |c, d, q| c.transform_line(d, q, target, &transform));
+                self.run_canvas_action(move |c| c.transform_line(target, &transform));
             }
             LineOp::Stroke => {
                 let params = stroke.params;
                 let splats = stroke_splats(&stroke);
-                self.run_canvas_action(move |c, d, q| {
-                    c.rasterize_line(d, q, target, &params, &splats)
-                });
+                self.run_canvas_action(move |c| c.rasterize_line(target, &params, &splats));
             }
         }
         true
@@ -861,11 +861,7 @@ impl PaintApp {
     /// 絵を変える操作を GpuCanvas 上で実行し、絵が変わった印を付ける。失敗はステータス表示に流す。成功したら true
     fn run_canvas_action(
         &mut self,
-        action: impl FnOnce(
-            &mut GpuCanvas,
-            &egui_wgpu::wgpu::Device,
-            &egui_wgpu::wgpu::Queue,
-        ) -> Result<(), String>,
+        action: impl FnOnce(&mut GpuCanvas) -> Result<(), String>,
     ) -> bool {
         let ok = self.with_canvas(action);
         if ok {
@@ -875,18 +871,11 @@ impl PaintApp {
     }
 
     /// 絵を変えない操作(筆の中身の読み書き・退避)用。失敗はステータス表示に流す
-    fn with_canvas(
-        &mut self,
-        action: impl FnOnce(
-            &mut GpuCanvas,
-            &egui_wgpu::wgpu::Device,
-            &egui_wgpu::wgpu::Queue,
-        ) -> Result<(), String>,
-    ) -> bool {
+    fn with_canvas(&mut self, action: impl FnOnce(&mut GpuCanvas) -> Result<(), String>) -> bool {
         let result = {
             let mut renderer = self.render_state.renderer.write();
             match renderer.callback_resources.get_mut::<GpuCanvas>() {
-                Some(canvas) => action(canvas, &self.render_state.device, &self.render_state.queue),
+                Some(canvas) => action(canvas),
                 None => Err("キャンバスが初期化されていません".to_owned()),
             }
         };
@@ -990,8 +979,8 @@ impl PaintApp {
                     if let Some(target) = line_target {
                         self.history.line_stroke_started(target, self.params);
                         if target == LineLayer::Pen {
-                            self.run_canvas_action(|c, d, q| {
-                                c.snapshot_pen_base(d, q);
+                            self.run_canvas_action(|c| {
+                                c.snapshot_pen_base();
                                 Ok(())
                             });
                         }
@@ -1150,13 +1139,7 @@ impl PaintApp {
         let read = {
             let renderer = self.render_state.renderer.read();
             match surface_canvas(&renderer.callback_resources, surface) {
-                Some(canvas) => canvas.read_wet_sample(
-                    &self.render_state.device,
-                    &self.render_state.queue,
-                    t.x as u32,
-                    t.y as u32,
-                    EYEDROPPER_RADIUS,
-                ),
+                Some(canvas) => canvas.read_wet_sample(t.x as u32, t.y as u32, EYEDROPPER_RADIUS),
                 None => Err("キャンバスが初期化されていません".to_owned()),
             }
         };
@@ -1222,9 +1205,7 @@ impl PaintApp {
         let data = {
             let renderer = self.render_state.renderer.read();
             match surface_canvas(&renderer.callback_resources, surface) {
-                Some(canvas) => {
-                    canvas.snapshot(&self.render_state.device, &self.render_state.queue, &view)
-                }
+                Some(canvas) => canvas.snapshot(&view),
                 None => Err("キャンバスが初期化されていません".to_owned()),
             }
         };
@@ -1259,11 +1240,7 @@ impl PaintApp {
                     .callback_resources
                     .get::<GpuCanvas>()
                     .ok_or("キャンバスが初期化されていません")?;
-                canvas.export_image(
-                    &self.render_state.device,
-                    &self.render_state.queue,
-                    &gpu::ViewUniform::default(),
-                )?
+                canvas.export_image(&gpu::ViewUniform::default())?
             };
             let dir = store::assets::base_dir().join("snapshots");
             std::fs::create_dir_all(&dir)
@@ -1364,11 +1341,7 @@ impl PaintApp {
             .callback_resources
             .get::<GpuCanvas>()
             .ok_or("キャンバスが初期化されていません")?;
-        canvas.snapshot(
-            &self.render_state.device,
-            &self.render_state.queue,
-            &gpu::ViewUniform::default(),
-        )
+        canvas.snapshot(&gpu::ViewUniform::default())
     }
 
     /// egui は次フレーム以降に `Event::Screenshot` で結果を返すので、ここでは要求だけ立て、
@@ -1469,7 +1442,7 @@ impl PaintApp {
         }
         self.sync_brush();
         let (palette, brush, has_base) = (self.palette.clone(), self.brush_load, base.is_some());
-        self.with_canvas(|c, _, _| {
+        self.with_canvas(|c| {
             c.start_journal(&palette, brush, has_base);
             Ok(())
         });
@@ -1501,7 +1474,7 @@ impl PaintApp {
     }
 
     fn stop_journal(&mut self) {
-        self.with_canvas(|c, _, _| {
+        self.with_canvas(|c| {
             c.set_journal(None);
             Ok(())
         });
@@ -1519,7 +1492,7 @@ impl PaintApp {
         });
         match loaded {
             Some((journal, base)) => {
-                self.with_canvas(|c, _, _| {
+                self.with_canvas(|c| {
                     c.set_journal(Some(journal));
                     Ok(())
                 });
@@ -1738,7 +1711,7 @@ impl PaintApp {
             .callback_resources
             .get::<GpuCanvas>()
             .ok_or("キャンバスが初期化されていません")?;
-        let textures = canvas.export_state(&self.render_state.device, &self.render_state.queue)?;
+        let textures = canvas.export_state()?;
         Ok(work::WorkFile {
             // app 側の写し self.canvas との取り違え防止
             canvas: canvas.spec(),
@@ -1778,14 +1751,10 @@ impl PaintApp {
             match renderer.callback_resources.get_mut::<GpuCanvas>() {
                 Some(canvas) => {
                     canvas
-                        .import_state(
-                            &self.render_state.queue,
-                            &file.textures,
-                            file.layers.clone(),
-                        )
+                        .import_state(&file.textures, file.layers.clone())
                         .map(|()| {
                             // 乾いた層の色は import_state が整えるので、ここは physics と live 枠を整える
-                            canvas.set_palette(&self.render_state.queue, &file.palette);
+                            canvas.set_palette(&file.palette);
                         })
                 }
                 None => Err("キャンバスが初期化されていません".to_owned()),

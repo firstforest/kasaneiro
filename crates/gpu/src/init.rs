@@ -8,7 +8,6 @@ use ::brush::Splat;
 use ::brush::load::MAX_BRUSH_CHUNKS;
 use ::paper;
 use canvas::CanvasSpec;
-use eframe::egui_wgpu::wgpu;
 use gpu_wire::MAX_SPLATS;
 use gpu_wire::SplatHeader;
 use params::SimParams;
@@ -18,8 +17,8 @@ use std::sync::atomic::AtomicBool;
 impl GpuCanvas {
     /// 全テクスチャ・バッファの寸法がここで固定されるため、寸法の変更はインスタンスの作り直しで行う
     pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
         target_format: wgpu::TextureFormat,
         shader_dir: PathBuf,
         spec: CanvasSpec,
@@ -31,8 +30,8 @@ impl GpuCanvas {
     /// うち1つだけが `readback` = true で読み戻し、置き換えもそのキャンバスから行う
     #[expect(clippy::too_many_lines)]
     pub fn with_brush(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
         target_format: wgpu::TextureFormat,
         shader_dir: PathBuf,
         spec: CanvasSpec,
@@ -647,7 +646,7 @@ impl GpuCanvas {
             ],
         });
 
-        let brush = super::brush::GpuBrush::new(device, brush_state, readback);
+        let brush = super::brush::GpuBrush::new(&device, brush_state, readback);
         // current の値ごと: 3枚それぞれ src = 最新の面 / dst = もう片方
         let make_compute_bg = |current: usize| {
             let mut entries = Vec::new();
@@ -966,10 +965,12 @@ impl GpuCanvas {
             clear_texture: device.features().contains(wgpu::Features::CLEAR_TEXTURE),
             journal: std::sync::Mutex::new(None),
             params_written: std::sync::Mutex::new(bytemuck::Zeroable::zeroed()),
+            device,
+            queue,
         };
         // テクスチャ・バッファは wgpu が作成時にゼロ初期化する(= 乾いた白い紙・線なし)。
         // レイヤー uniform だけ空の構成で明示的に書いておく
-        canvas.sync_layers_quiet(queue);
+        canvas.sync_layers_quiet();
         canvas
     }
 }

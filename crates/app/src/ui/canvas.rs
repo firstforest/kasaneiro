@@ -1,5 +1,6 @@
 //! 中央のキャンバス描画とシェーダーエラーのオーバーレイ。
 
+use crate::callback::CanvasCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
 use crate::keys;
 use crate::{PaintApp, Surface};
@@ -7,7 +8,6 @@ use ::brush::Splat;
 use ::tool::WetTool;
 use eframe::egui;
 use eframe::egui_wgpu;
-use gpu::CanvasCallback;
 use keymap::Action;
 
 impl PaintApp {
@@ -195,14 +195,14 @@ impl PaintApp {
 
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
-            CanvasCallback {
+            CanvasCallback(gpu::Frame {
                 params: self.params,
                 splats,
                 sim_steps,
                 line_target: self.line_target(),
                 view: self.view_uniform(),
                 brush: std::mem::take(&mut self.brush_frame),
-            },
+            }),
         ));
         ui.painter().rect_stroke(
             rect,

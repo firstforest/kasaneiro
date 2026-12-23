@@ -10,7 +10,7 @@
 //       (crates/km/src/lib.rs の簡約)、紙を最下層に光学合成する。リニア色空間で計算する
 //
 // 乾燥レイヤーの合成は湿レイヤーと無関係なので、compute の入口 dried_cache_main がレンダ格子の合成結果を
-// dried_cache へ焼き、fs_main はそれを読むだけにする(作り直す時機は gpu/callback.rs の encode_frame)
+// dried_cache へ焼き、fs_main はそれを読むだけにする(作り直す時機は gpu/frame.rs の encode_frame)
 
 struct VsOut {
     @builtin(position) pos: vec4f,

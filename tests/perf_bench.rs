@@ -53,7 +53,8 @@ fn fill_rect(x0: f32, x1: f32, y0: f32, y1: f32, r: f32, channel: u32) -> Record
 
 fn new_canvas(spec: CanvasSpec) -> HeadlessCanvas {
     let rs = render_state();
-    HeadlessCanvas::new(rs.device, rs.queue, spec).expect("シェーダーのビルドに失敗")
+    HeadlessCanvas::new(rs.device, rs.queue, store::assets::shader_dir(), spec)
+        .expect("シェーダーのビルドに失敗")
 }
 
 /// 入力なしで frames フレーム進めたときの 1 フレームあたり ms

@@ -68,7 +68,7 @@ impl PaintApp {
                 // 焼き込み時点のパレットを CPU 側にも記録する(抽出の正典)
                 let pal = self.palette.clone();
                 log::info!("乾かす(固定)");
-                if self.run_canvas_action(move |c, d, q| c.bake_dry(d, q, &pal)) {
+                if self.run_canvas_action(move |c| c.bake_dry(&pal)) {
                     self.history.wet_dried();
                     self.cues.dry(DryAction::Bake);
                 }
@@ -79,7 +79,7 @@ impl PaintApp {
                 .clicked()
                 && {
                     log::info!("にじみを止める");
-                    self.run_canvas_action(|c, d, q| c.fast_dry(d, q))
+                    self.run_canvas_action(|c| c.fast_dry())
                 }
             {
                 self.history.wet_dried();
@@ -87,7 +87,7 @@ impl PaintApp {
             }
             if ui.button("全体を濡らす").clicked() && {
                 log::info!("全体を濡らす");
-                self.run_canvas_action(|c, d, q| c.rewet(d, q))
+                self.run_canvas_action(|c| c.rewet())
             } {
                 self.history.wet_rewetted();
                 self.cues.dry(DryAction::Rewet);
@@ -507,7 +507,7 @@ impl PaintApp {
             }
         });
         if changed {
-            canvas.set_layer_density(&self.render_state.queue, index, density);
+            canvas.set_layer_density(index, density);
             self.unsaved = true;
             self.backup_stale = true;
         }

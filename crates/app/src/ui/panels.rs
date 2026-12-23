@@ -3,7 +3,6 @@
 use crate::PaintApp;
 use ::replay::{Recorder, Recording};
 use eframe::egui;
-use gpu::hot_reload::shader_dir;
 use video::{self, VideoJob, VideoSettings};
 
 impl PaintApp {
@@ -204,7 +203,10 @@ impl PaintApp {
         if gpu::hot_reload::EMBEDDED_SHADERS {
             ui.label("埋め込みシェーダー使用中(ホットリロード無効)");
         } else {
-            ui.label(format!("{} を監視中", shader_dir().display()));
+            ui.label(format!(
+                "{} を監視中",
+                store::assets::shader_dir().display()
+            ));
         }
         match &self.shader_error {
             None => {

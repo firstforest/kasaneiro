@@ -25,15 +25,20 @@ fn replay_capture() {
     let session: Session = serde_json::from_slice(&read("session.json")).unwrap();
 
     let rs = render_state();
-    let mut c = kasaneiro::headless::HeadlessCanvas::new(rs.device, rs.queue, session.canvas)
-        .expect("シェーダーのビルドに失敗");
+    let mut c = kasaneiro::headless::HeadlessCanvas::new(
+        rs.device,
+        rs.queue,
+        store::assets::shader_dir(),
+        session.canvas,
+    )
+    .expect("シェーダーのビルドに失敗");
     c.set_palette(stored.palette.clone());
     c.params = params;
     let strokes = stored.recording.strokes.len();
     let played = c.play(stored.recording);
     c.idle(session.frames.saturating_sub(played));
     let path = dir.join("replay.png");
-    c.snapshot().unwrap().save_png(&path).unwrap();
+    save_png(&c.snapshot().unwrap(), &path, None);
     eprintln!(
         "ストローク {strokes} 本・{} 刻みを再生 → {}",
         session.frames.max(played),

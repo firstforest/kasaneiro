@@ -35,6 +35,9 @@ tool = { path = "../tool" }
 video = { path = "../video" }
 work = { path = "../work" }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+notify = "8.2.0"
+
 # macOS のペンの筆圧(NSEvent)。バージョンは winit などが引いているものに揃える
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"

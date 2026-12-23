@@ -14,28 +14,25 @@ pub mod journal_replay;
 pub mod prelude;
 
 mod brush;
-mod callback;
+mod frame;
 mod init;
 mod persist;
 mod shader_error;
 mod snapshot;
 
-pub use callback::{CanvasCallback, MixCallback};
-pub use eframe::egui_wgpu::wgpu;
+pub use frame::Frame;
 use gpu_wire::LayerUniform;
 pub use gpu_wire::{BASE_SLICES, ViewUniform};
 use layers::{DriedLayer, LayerStack, MAX_LAYERS, SlotMoves};
 use prelude::MIX_DATA_VEC4S;
+pub use wgpu;
 pub use work::WorkTextures;
 
 /// 右パネルの幅に 1 テクセル ≒ 1 画面 px で収まる大きさ
 pub const MIX_CANVAS_SIZE: u32 = 256;
 
+/// 混色皿: 右パネルに置く小さな湿レイヤー。筆の中身のバッファを本体と共有する
 pub const MIX_CANVAS: CanvasSpec = CanvasSpec::square(MIX_CANVAS_SIZE);
-
-/// 混色皿: 右パネルに置く小さな湿レイヤー。筆の中身のバッファを本体と共有する。
-/// egui の callback_resources に本体の [`GpuCanvas`] と別の型で置くための包み
-pub struct MixCanvas(pub GpuCanvas);
 
 /// 線画の引き直し(rasterize_line)で1回の dispatch に渡す連続 splat の数。
 /// 塊ごとに足跡の範囲だけ回すので、小さいほど範囲が狭く、大きいほど dispatch が減る
@@ -175,6 +172,8 @@ fn recv_mapped<T>(rx: &std::sync::mpsc::Receiver<T>) -> Result<T, String> {
 }
 
 pub struct GpuCanvas {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
     // embed-assets では実行時ロードしないため未読になる
     #[cfg_attr(
         any(feature = "embed-assets", target_arch = "wasm32"),
@@ -284,8 +283,9 @@ impl GpuCanvas {
     }
 
     /// params バッファを書く(フレームと線画の引き直しの共通経路。最後に書いた値を覚えておく)
-    pub(crate) fn write_params(&self, queue: &wgpu::Queue, params: &SimParams) {
-        queue.write_buffer(&self.params_buffer, 0, bytemuck::bytes_of(params));
+    pub(crate) fn write_params(&self, params: &SimParams) {
+        self.queue
+            .write_buffer(&self.params_buffer, 0, bytemuck::bytes_of(params));
         *self.params_written.lock().unwrap() = *params;
     }
 
@@ -362,7 +362,7 @@ impl GpuCanvas {
 
     /// 乾燥レイヤーも全て破棄する(スロットは焼き込み時に上書きされるためテクスチャ自体はクリア不要)。
     /// 作成直後のテクスチャは wgpu がゼロ初期化するので、new() からは呼ばない
-    pub fn clear(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub fn clear(&mut self) {
         self.rec(|j| j.op(&Op::Clear));
         let textures: Vec<&wgpu::Texture> = self
             .textures
@@ -370,36 +370,33 @@ impl GpuCanvas {
             .flatten()
             .chain(self.line_textures.iter())
             .collect();
-        self.zero_textures(device, queue, &textures);
-        self.mark_tiles_dirty(queue);
+        self.zero_textures(&textures);
+        self.mark_tiles_dirty();
         self.layers.clear();
-        self.sync_layers_quiet(queue);
+        self.sync_layers_quiet();
     }
 
     /// 乾いた層・線画には触れない
-    pub fn clear_wet(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub fn clear_wet(&self) {
         self.rec(|j| j.op(&Op::ClearWet));
         let textures: Vec<&wgpu::Texture> = self.textures.iter().flatten().collect();
-        self.zero_textures(device, queue, &textures);
-        self.mark_tiles_dirty(queue);
+        self.zero_textures(&textures);
+        self.mark_tiles_dirty();
     }
 
     /// `CLEAR_TEXTURE` が使えるデバイス(main.rs がアダプタ対応時に要求する)では GPU 上の clear_texture、
     /// 使えなければゼロ埋めのバイト列を write_texture する(寸法・形式はテクスチャごとに異なる)
-    fn zero_textures(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        textures: &[&wgpu::Texture],
-    ) {
+    fn zero_textures(&self, textures: &[&wgpu::Texture]) {
         if self.clear_texture {
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("clear_textures"),
-            });
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("clear_textures"),
+                });
             for texture in textures {
                 encoder.clear_texture(texture, &wgpu::ImageSubresourceRange::default());
             }
-            queue.submit([encoder.finish()]);
+            self.queue.submit([encoder.finish()]);
             return;
         }
         let max_bytes = textures
@@ -411,7 +408,7 @@ impl GpuCanvas {
         for texture in textures {
             let texel = texture.format().block_copy_size(None).unwrap_or(0);
             let (width, height) = (texture.width(), texture.height());
-            queue.write_texture(
+            self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture,
                     mip_level: 0,
@@ -433,33 +430,33 @@ impl GpuCanvas {
         &self.layers
     }
 
-    pub fn set_layer_visible(&mut self, queue: &wgpu::Queue, index: usize, visible: bool) {
+    pub fn set_layer_visible(&mut self, index: usize, visible: bool) {
         self.layers.set_visible(index, visible);
-        self.sync_layers(queue);
+        self.sync_layers();
     }
 
-    pub fn set_layer_density(&mut self, queue: &wgpu::Queue, index: usize, density: f32) {
+    pub fn set_layer_density(&mut self, index: usize, density: f32) {
         self.layers.set_density(index, density);
-        self.sync_layers(queue);
+        self.sync_layers();
     }
 
-    pub fn swap_layers(&mut self, queue: &wgpu::Queue, a: usize, b: usize) {
+    pub fn swap_layers(&mut self, a: usize, b: usize) {
         self.layers.swap(a, b);
-        self.sync_layers(queue);
+        self.sync_layers();
     }
 
     /// 水彩ストローク開始(Down)時に呼ぶ。この後のフレームで splat + シミュが current を書き替える前の
     /// 状態を捉える
-    pub fn backup_wet(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub fn backup_wet(&self) {
         self.rec(|j| j.op(&Op::BackupWet));
-        self.copy_wet(device, queue, "wet_backup", true);
+        self.copy_wet("wet_backup", true);
     }
 
     /// current に書くので ping-pong の parity に依らず、次フレームの表示・シミュがここから続く
-    pub fn restore_wet(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub fn restore_wet(&self) {
         self.rec(|j| j.op(&Op::RestoreWet));
-        self.copy_wet(device, queue, "wet_restore", false);
-        self.mark_tiles_dirty(queue);
+        self.copy_wet("wet_restore", false);
+        self.mark_tiles_dirty();
     }
 
     fn live_side(&self, kind: usize) -> usize {
@@ -470,7 +467,7 @@ impl GpuCanvas {
         &self.textures[kind][self.live_side(kind)]
     }
 
-    fn copy_wet(&self, device: &wgpu::Device, queue: &wgpu::Queue, label: &str, backup: bool) {
+    fn copy_wet(&self, label: &str, backup: bool) {
         let extent = self.extent();
         fn at(texture: &wgpu::Texture) -> wgpu::TexelCopyTextureInfo<'_> {
             wgpu::TexelCopyTextureInfo {
@@ -480,15 +477,16 @@ impl GpuCanvas {
                 aspect: wgpu::TextureAspect::All,
             }
         }
-        let mut encoder =
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
         for kind in 0..TEX_KINDS {
             let live = self.live_texture(kind);
             let saved = &self.wet_backup[kind];
             let (src, dst) = if backup { (live, saved) } else { (saved, live) };
             encoder.copy_texture_to_texture(at(src), at(dst), extent);
         }
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
     }
 
     pub(crate) fn raster_bind_group(&self, target: LineLayer) -> &wgpu::BindGroup {
@@ -496,55 +494,49 @@ impl GpuCanvas {
     }
 
     /// Undo で対象を再ラスタライズする前に呼ぶ
-    pub fn clear_line(&self, device: &wgpu::Device, queue: &wgpu::Queue, target: LineLayer) {
+    pub fn clear_line(&self, target: LineLayer) {
         self.rec(|j| j.op(&Op::ClearLine(target.index() as u8)));
-        self.zero_textures(device, queue, &[&self.line_textures[target.index()]]);
+        self.zero_textures(&[&self.line_textures[target.index()]]);
     }
 
-    pub fn snapshot_pen_base(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        self.snapshot_line_base(device, queue, LineLayer::Pen);
+    pub fn snapshot_pen_base(&self) {
+        self.snapshot_line_base(LineLayer::Pen);
     }
 
     /// 変形を始める前に呼ぶ
-    pub fn snapshot_line_base(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        target: LineLayer,
-    ) {
+    pub fn snapshot_line_base(&self, target: LineLayer) {
         self.rec(|j| j.op(&Op::SnapshotLineBase(target.index() as u8)));
-        self.snapshot_line_base_quiet(device, queue, target);
+        self.snapshot_line_base_quiet(target);
     }
 
     /// [`Self::snapshot_line_base`] の本体(記録には足さない。別の操作の内側から呼ぶ)
-    fn snapshot_line_base_quiet(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        target: LineLayer,
-    ) {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("snapshot_line_base"),
-        });
+    fn snapshot_line_base_quiet(&self, target: LineLayer) {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("snapshot_line_base"),
+            });
         self.copy_line(
             &mut encoder,
             &self.line_textures[target.index()],
             &self.pen_base,
         );
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
     }
 
-    pub fn restore_line_base(&self, device: &wgpu::Device, queue: &wgpu::Queue, target: LineLayer) {
+    pub fn restore_line_base(&self, target: LineLayer) {
         self.rec(|j| j.op(&Op::RestoreLineBase(target.index() as u8)));
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("restore_line_base"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("restore_line_base"),
+            });
         self.copy_line(
             &mut encoder,
             &self.pen_base,
             &self.line_textures[target.index()],
         );
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
     }
 
     fn copy_line(
@@ -568,12 +560,10 @@ impl GpuCanvas {
     /// フレーム外の即時実行(splat バッファの先頭は次の線画・流体のパスが上書きする)
     pub fn apply_line_transform(
         &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         target: LineLayer,
         transform: &LineTransform,
     ) -> Result<(), String> {
-        self.apply_line_transform_quiet(device, queue, target, transform)?;
+        self.apply_line_transform_quiet(target, transform)?;
         self.rec(|j| j.op(&Op::ApplyLineTransform(target.index() as u8, *transform)));
         Ok(())
     }
@@ -581,22 +571,23 @@ impl GpuCanvas {
     /// [`Self::apply_line_transform`] の本体(記録には足さない)
     fn apply_line_transform_quiet(
         &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         target: LineLayer,
         transform: &LineTransform,
     ) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("line_transform_encoder"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("line_transform_encoder"),
+            });
         self.copy_line(
             &mut encoder,
             &self.pen_base,
             &self.line_textures[target.index()],
         );
         if let Some((header, range)) = gpu_wire::transform_dispatch(transform, &self.spec) {
-            queue.write_buffer(&self.splat_buffer, 0, bytemuck::bytes_of(&header));
+            self.queue
+                .write_buffer(&self.splat_buffer, 0, bytemuck::bytes_of(&header));
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("line_transform_pass"),
                 timestamp_writes: None,
@@ -605,19 +596,17 @@ impl GpuCanvas {
             pass.set_bind_group(0, &self.raster_bind_groups[target.index()], &[]);
             pass.dispatch_workgroups(range.groups[0], range.groups[1], 1);
         }
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         Ok(())
     }
 
     pub fn transform_line(
         &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         target: LineLayer,
         transform: &LineTransform,
     ) -> Result<(), String> {
-        self.snapshot_line_base_quiet(device, queue, target);
-        self.apply_line_transform_quiet(device, queue, target, transform)?;
+        self.snapshot_line_base_quiet(target);
+        self.apply_line_transform_quiet(target, transform)?;
         self.rec(|j| j.op(&Op::TransformLine(target.index() as u8, *transform)));
         Ok(())
     }
@@ -625,20 +614,18 @@ impl GpuCanvas {
     /// 1ストロークを線画テクスチャへ引き直す(Undo/Redo)。保存済みの実効パラメータで回すので、
     /// 現在のスライダー値に依らず過去の線の形が保たれる。塊([`LINE_REDRAW_CHUNK`] 個)ごとに
     /// 足跡を覆う範囲だけ dispatch する。
-    /// フレーム外の即時実行(params_buffer は次フレームの prepare() が上書きする)
+    /// フレーム外の即時実行(params_buffer は次フレームの encode_frame が上書きする)
     pub fn rasterize_line(
         &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         target: LineLayer,
         params: &SimParams,
         splats: &[Splat],
     ) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         self.rec(|j| j.rasterize_line(target, params, splats));
-        self.write_params(queue, params);
+        self.write_params(params);
         if target == LineLayer::Pen {
-            self.snapshot_line_base_quiet(device, queue, LineLayer::Pen);
+            self.snapshot_line_base_quiet(LineLayer::Pen);
         }
         // 足跡がキャンバスの外の塊は回さない
         let mut bytes = Vec::new();
@@ -668,16 +655,18 @@ impl GpuCanvas {
         if segments.is_empty() {
             return Ok(());
         }
-        let upload = device.create_buffer(&wgpu::BufferDescriptor {
+        let upload = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("rasterize_line_upload"),
             size: bytes.len() as u64,
             usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&upload, 0, &bytes);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("rasterize_line_encoder"),
-        });
+        self.queue.write_buffer(&upload, 0, &bytes);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rasterize_line_encoder"),
+            });
         for (offset, size, range) in segments {
             encoder.copy_buffer_to_buffer(&upload, offset, &self.splat_buffer, 0, size);
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -688,7 +677,7 @@ impl GpuCanvas {
             pass.set_bind_group(0, &self.raster_bind_groups[target.index()], &[]);
             pass.dispatch_workgroups(range.groups[0], range.groups[1], 1);
         }
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         Ok(())
     }
 
@@ -699,7 +688,7 @@ impl GpuCanvas {
 
     /// 版を進めるだけで、読み戻しのコピーはこのキャンバスの encode_frame が積む。ここで積むと、
     /// 同じフレームの後で poll_brush が staging の map を始め、map 待ちのバッファを submit してしまう
-    pub(crate) fn brush_touched_elsewhere(&mut self) {
+    pub fn brush_touched_elsewhere(&mut self) {
         self.brush.touched();
     }
 
@@ -708,23 +697,19 @@ impl GpuCanvas {
         self.brush.mirror()
     }
 
-    pub fn set_brush(&mut self, queue: &wgpu::Queue, load: ::brush::load::BrushLoad) {
+    pub fn set_brush(&mut self, load: ::brush::load::BrushLoad) {
         self.rec(|j| j.op(&Op::SetBrush(load)));
-        self.brush.set(queue, load);
+        self.brush.set(&self.queue, load);
     }
 
     /// CPU で中身を編集する前・記録に残す前に呼ぶ
-    pub fn sync_brush(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Result<::brush::load::BrushLoad, String> {
-        self.brush.sync(device, queue)
+    pub fn sync_brush(&mut self) -> Result<::brush::load::BrushLoad, String> {
+        self.brush.sync(&self.device, &self.queue)
     }
 
     /// フレームのコマンドを submit した後、次の encode_frame の前に呼ぶ
-    pub fn poll_brush(&mut self, device: &wgpu::Device) {
-        if let Err(e) = self.brush.poll(device, false) {
+    pub fn poll_brush(&mut self) {
+        if let Err(e) = self.brush.poll(&self.device, false) {
             log::warn!("{e}");
         }
     }
@@ -732,43 +717,36 @@ impl GpuCanvas {
     /// 全タイルを「ping-pong の2枚が食い違いうる」にする。次にシミュが進むフレームで全タイルが
     /// 一度コピーされて2枚が揃う。current 側だけを書き替える操作(乾かす・Fast Dry・再湿潤・
     /// 湿レイヤーの undo・作品読込・全部消す)の後に呼ぶ。write_buffer なので次の submit の前に効く
-    pub(crate) fn mark_tiles_dirty(&self, queue: &wgpu::Queue) {
+    pub(crate) fn mark_tiles_dirty(&self) {
         let ones = vec![1u32; self.num_tiles as usize];
-        queue.write_buffer(&self.tile_dirty_buffer, 0, bytemuck::cast_slice(&ones));
+        self.queue
+            .write_buffer(&self.tile_dirty_buffer, 0, bytemuck::cast_slice(&ones));
     }
 
     /// 重ね順・表示・濃度倍率を置き換える(制作過程の記録の再生)
-    pub(crate) fn arrange_layers(
-        &mut self,
-        queue: &wgpu::Queue,
-        layers: Vec<DriedLayer>,
-    ) -> Result<(), String> {
+    pub(crate) fn arrange_layers(&mut self, layers: Vec<DriedLayer>) -> Result<(), String> {
         self.layers.arrange(layers)?;
-        self.sync_layers(queue);
+        self.sync_layers();
         Ok(())
     }
 
-    fn sync_layers(&self, queue: &wgpu::Queue) {
+    fn sync_layers(&self) {
         self.rec(|j| j.op(&Op::Layers(self.layers.layers().to_vec())));
-        self.sync_layers_quiet(queue);
+        self.sync_layers_quiet();
     }
 
     /// [`Self::sync_layers`] の本体(記録には足さない。乾かす・統合・削除の内側から呼ぶ)
-    fn sync_layers_quiet(&self, queue: &wgpu::Queue) {
+    fn sync_layers_quiet(&self) {
         let uniform = LayerUniform::new(self.layers.layers(), self.layers.has_base(), 0);
-        queue.write_buffer(&self.layers_buffer, 0, bytemuck::bytes_of(&uniform));
+        self.queue
+            .write_buffer(&self.layers_buffer, 0, bytemuck::bytes_of(&uniform));
         self.dried_cache_dirty.store(true, Ordering::Relaxed);
     }
 
     /// 乗算・KM の両方式について「今の下地(なければ紙)+下の count 枚」の合成結果を焼くので
     /// 見た目は変わらない。焼いた層の並べ替え・表示切替・記録パレットは失われ、非表示だった層は消える。
     /// 残った層は重ね順のままスロット 0.. へ詰め直す(layer_palettes の添字 = slot を保つ)
-    pub fn merge_into_base(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        count: usize,
-    ) -> Result<(), String> {
+    pub fn merge_into_base(&mut self, count: usize) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let mut next = self.layers.clone();
         let moves = next.merge_into_base(count)?;
@@ -780,10 +758,13 @@ impl GpuCanvas {
                 self.layers.has_base(),
                 force_mode,
             );
-            queue.write_buffer(&self.layers_buffer, 0, bytemuck::bytes_of(&uniform));
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("merge_base_encoder"),
-            });
+            self.queue
+                .write_buffer(&self.layers_buffer, 0, bytemuck::bytes_of(&uniform));
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("merge_base_encoder"),
+                });
             self.encode_dried_cache(&mut encoder, pipelines);
             encoder.copy_texture_to_texture(
                 self.dried_cache_texture.as_image_copy(),
@@ -799,46 +780,37 @@ impl GpuCanvas {
                 },
                 self.render_extent(),
             );
-            queue.submit([encoder.finish()]);
+            self.queue.submit([encoder.finish()]);
         }
-        self.apply_layers(device, queue, next, moves);
+        self.apply_layers(next, moves);
         Ok(())
     }
 
-    pub fn delete_dried_layer(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        index: usize,
-    ) -> Result<(), String> {
+    pub fn delete_dried_layer(&mut self, index: usize) -> Result<(), String> {
         let mut next = self.layers.clone();
         let moves = next.remove(index)?;
         self.rec(|j| j.op(&Op::DeleteDried(index)));
-        self.apply_layers(device, queue, next, moves);
+        self.apply_layers(next, moves);
         Ok(())
     }
 
     /// 層の中身を `moves` のとおりにスロット間で写してから `next` に置き換える。
     /// 記録パレットの色を GPU の混色の枠へ書き直す(CPU の記録パレットが正典)
-    fn apply_layers(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        next: LayerStack,
-        moves: SlotMoves,
-    ) {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("compact_layers_encoder"),
-        });
+    fn apply_layers(&mut self, next: LayerStack, moves: SlotMoves) {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("compact_layers_encoder"),
+            });
         for (from, to) in moves.0 {
             self.copy_dried_slice(&mut encoder, from, to);
         }
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         self.layers = next;
         for (slot, palette) in self.layers.palettes().iter().enumerate() {
-            self.write_layer_mix(queue, slot, &mix::palette_data(palette));
+            self.write_layer_mix(slot, &mix::palette_data(palette));
         }
-        self.sync_layers_quiet(queue);
+        self.sync_layers_quiet();
     }
 
     fn copy_dried_slice(&self, encoder: &mut wgpu::CommandEncoder, from: usize, to: usize) {
@@ -872,14 +844,15 @@ impl GpuCanvas {
 
     /// 現行(live)パレットを GPU へ反映する。顔料個性(physics)は湿シミュ専用なので丸ごと書き替え、
     /// 顔料の色は live 枠だけ書き替える(乾燥済みレイヤーは記録済みスロットを参照するので色が遡らない)
-    pub fn set_palette(&mut self, queue: &wgpu::Queue, palette: &pigment::Palette) {
+    pub fn set_palette(&mut self, palette: &pigment::Palette) {
         self.rec(|j| j.op(&Op::SetPalette(palette.clone())));
         let physics = palette.physics_uniform();
-        queue.write_buffer(&self.physics_buffer, 0, bytemuck::cast_slice(&physics));
+        self.queue
+            .write_buffer(&self.physics_buffer, 0, bytemuck::cast_slice(&physics));
 
         self.live_mix = mix::palette_data(palette);
         let base = mix::GLOBAL_VEC4S + LIVE_PALETTE * mix::PIGMENT_VEC4S;
-        queue.write_buffer(
+        self.queue.write_buffer(
             &self.mix_buffer,
             (base * std::mem::size_of::<[f32; 4]>()) as u64,
             bytemuck::cast_slice(&self.live_mix),
@@ -887,18 +860,13 @@ impl GpuCanvas {
     }
 
     /// これ以降に顔料を編集しても、このレイヤーは記録時の色のまま表示される
-    fn record_layer_palette(&self, queue: &wgpu::Queue, slot: usize) {
-        self.write_layer_mix(queue, slot, &self.live_mix);
+    fn record_layer_palette(&self, slot: usize) {
+        self.write_layer_mix(slot, &self.live_mix);
     }
 
-    fn write_layer_mix(
-        &self,
-        queue: &wgpu::Queue,
-        slot: usize,
-        data: &[[f32; 4]; mix::PIGMENT_VEC4S],
-    ) {
+    fn write_layer_mix(&self, slot: usize, data: &[[f32; 4]; mix::PIGMENT_VEC4S]) {
         let base = mix::GLOBAL_VEC4S + slot * mix::PIGMENT_VEC4S;
-        queue.write_buffer(
+        self.queue.write_buffer(
             &self.mix_buffer,
             (base * std::mem::size_of::<[f32; 4]>()) as u64,
             bytemuck::cast_slice(data),
@@ -907,16 +875,11 @@ impl GpuCanvas {
 
     /// 湿レイヤーの顔料を新しい乾燥レイヤーへ焼き込んで湿レイヤーを解放する(フレーム外の即時 submit)。
     /// `palette` を CPU 側にも記録し、layer_palettes の不変条件をこの関数内に閉じる
-    pub fn bake_dry(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        palette: &pigment::Palette,
-    ) -> Result<(), String> {
+    pub fn bake_dry(&mut self, palette: &pigment::Palette) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let slot = self.layers.next_slot()?;
         self.rec(|j| j.op(&Op::BakeDry(palette.clone())));
-        self.record_layer_palette(queue, slot);
+        self.record_layer_palette(slot);
 
         let mut entries = Vec::new();
         for (kind, pair) in self.sim_views.iter().enumerate() {
@@ -943,15 +906,17 @@ impl GpuCanvas {
             binding: 9,
             resource: wgpu::BindingResource::TextureView(&self.dried_slice_views[slot]),
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bake_bg"),
             layout: &self.bake_bgl,
             entries: &entries,
         });
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("bake_encoder"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("bake_encoder"),
+            });
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("bake_pass"),
@@ -962,39 +927,34 @@ impl GpuCanvas {
             pass.set_bind_group(0, &bind_group, &[]);
             pass.dispatch_workgroups(wx, wy, 1);
         }
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         self.current ^= wet_writes("bake.wgsl");
-        self.mark_tiles_dirty(queue);
+        self.mark_tiles_dirty();
 
         self.layers.push_dried(palette.clone())?;
-        self.sync_layers_quiet(queue);
+        self.sync_layers_quiet();
         Ok(())
     }
 
     /// 水だけ除去(浮遊顔料はその場で沈着)。焼き込みはしない
-    pub fn fast_dry(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), String> {
-        self.run_oneshot(device, queue, "fastdry_pass", "fastdry.wgsl")?;
+    pub fn fast_dry(&mut self) -> Result<(), String> {
+        self.run_oneshot("fastdry_pass", "fastdry.wgsl")?;
         self.rec(|j| j.op(&Op::FastDry));
         Ok(())
     }
 
     /// キャンバス全面を再湿潤(水 += rewet_water)
-    pub fn rewet(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), String> {
-        self.run_oneshot(device, queue, "rewet_pass", "rewet.wgsl")?;
+    pub fn rewet(&mut self) -> Result<(), String> {
+        self.run_oneshot("rewet_pass", "rewet.wgsl")?;
         self.rec(|j| j.op(&Op::Rewet));
         Ok(())
     }
 
-    fn run_oneshot(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        label: &str,
-        shader: &str,
-    ) -> Result<(), String> {
+    fn run_oneshot(&mut self, label: &str, shader: &str) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
-        let mut encoder =
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some(label),
@@ -1005,9 +965,9 @@ impl GpuCanvas {
             pass.set_bind_group(0, &self.compute_bind_groups[self.current], &[]);
             pass.dispatch_workgroups(wx, wy, 1);
         }
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         self.current ^= wet_writes(shader);
-        self.mark_tiles_dirty(queue);
+        self.mark_tiles_dirty();
         Ok(())
     }
 
@@ -1027,7 +987,7 @@ impl GpuCanvas {
     }
 
     /// 失敗したら Err(表示用メッセージ) を返し、直前の正常なパイプラインを保持する。
-    pub fn rebuild_pipelines(&mut self, device: &wgpu::Device) -> Result<(), String> {
+    pub fn rebuild_pipelines(&mut self) -> Result<(), String> {
         // 読込失敗で早期 return してもエラースコープを pop し損ねないよう、
         // スコープを push する前に全シェーダーを読み切る
         let prelude = shader_prelude(&self.spec);
@@ -1038,6 +998,7 @@ impl GpuCanvas {
             .map(|name| ShaderSource::concat(name, &prelude, |f| self.shader_source(f)))
             .collect::<Result<Vec<_>, String>>()?;
 
+        let device = &self.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
 
         let make_module = |source: &ShaderSource| {

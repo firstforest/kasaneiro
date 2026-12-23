@@ -82,8 +82,8 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
         "gpu",
         Infra,
         &[
-            "gpu-wire", "work", "journal", "store", "layers", "lineart", "mix", "tool", "replay",
-            "paper", "brush", "canvas", "params", "pigment",
+            "gpu-wire", "work", "journal", "layers", "lineart", "mix", "tool", "paper", "brush",
+            "canvas", "params", "pigment",
         ],
     ),
     (
@@ -126,7 +126,9 @@ const NEVER_BELOW_INFRA: &[&str] = &["wgpu", "egui", "eframe", "winit"];
 const ONLY_FROM: &[(&str, &[&str])] = &[
     // CC BY-NC。商用化時に差し替える範囲を mix に閉じる(WGSL 側は `mixbox_stays_in_the_mix_engine`)
     ("mixbox", &["mix"]),
-    ("eframe", &["gpu", "app", "kasaneiro"]),
+    // 描画エンジンは UI の枠組みを知らない
+    ("eframe", &["app", "kasaneiro"]),
+    ("wgpu", &["gpu"]),
     ("cpal", &["kasaneoto"]),
 ];
 

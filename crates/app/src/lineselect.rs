@@ -72,8 +72,8 @@ impl PaintApp {
             return false;
         }
         let target = sel.layer();
-        self.run_canvas_action(move |c, d, q| {
-            c.restore_line_base(d, q, target);
+        self.run_canvas_action(move |c| {
+            c.restore_line_base(target);
             Ok(())
         });
         sel.changed()
@@ -193,11 +193,11 @@ impl PaintApp {
             return;
         };
         let target = sel.layer();
-        let ok = self.run_canvas_action(move |c, d, q| {
+        let ok = self.run_canvas_action(move |c| {
             if first {
-                c.snapshot_line_base(d, q, target);
+                c.snapshot_line_base(target);
             }
-            c.apply_line_transform(d, q, target, &transform)
+            c.apply_line_transform(target, &transform)
         });
         if ok && let Some(sel) = &mut self.line_select {
             sel.mark_applied();

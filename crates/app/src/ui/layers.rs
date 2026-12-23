@@ -160,19 +160,18 @@ impl PaintApp {
                 });
             }
             if let Some((a, b)) = swap {
-                canvas.swap_layers(&self.render_state.queue, a, b);
+                canvas.swap_layers(a, b);
                 self.tools.dried_swapped(a, b);
                 changed = true;
             }
             if let Some((k, visible)) = visibility {
-                canvas.set_layer_visible(&self.render_state.queue, k, visible);
+                canvas.set_layer_visible(k, visible);
                 changed = true;
             }
             if let Some(n) = merge {
                 let above = &canvas.layers().layers()[n..];
                 let kept: Vec<usize> = above.iter().map(|l| l.slot as usize).collect();
-                match canvas.merge_into_base(&self.render_state.device, &self.render_state.queue, n)
-                {
+                match canvas.merge_into_base(n) {
                     Ok(()) => {
                         sanitize_to_wet |= self.tools.dried_merged(n);
                         self.cues.ink().keep(&kept);

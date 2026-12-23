@@ -358,7 +358,7 @@
 
 | # | 装備 | 状態 | 実装場所 |
 |---|---|---|---|
-| H1 | WGSL ホットリロード | ✅ 完了 | 監視は [crates/gpu/src/hot_reload.rs](../crates/gpu/src/hot_reload.rs)(作成/変更イベントで再ビルド)、再ビルドは [crates/gpu/src/lib.rs](../crates/gpu/src/lib.rs) の `rebuild_pipelines`(プレリュード + common.wgsl + 本体を連結。全ファイルを読み切ってからエラースコープを push)、行番号補正は [crates/gpu/src/shader_error.rs](../crates/gpu/src/shader_error.rs)、エラーオーバーレイは [crates/app/src/ui/canvas.rs](../crates/app/src/ui/canvas.rs) の `error_overlay` |
+| H1 | WGSL ホットリロード | ✅ 完了 | 監視は [crates/gpu/src/hot_reload.rs](../crates/gpu/src/hot_reload.rs)(作成/変更イベントで再ビルド)、再ビルドは [crates/gpu/src/lib.rs](../crates/gpu/src/lib.rs) の `rebuild_pipelines`(プレリュード + common.wgsl + 本体を連結(display は混色エンジンの WGSL も)。全ファイルを読み切ってからエラースコープを push)、行番号補正は [crates/gpu/src/shader_error.rs](../crates/gpu/src/shader_error.rs)、エラーオーバーレイは [crates/app/src/ui/canvas.rs](../crates/app/src/ui/canvas.rs) の `error_overlay` |
 | H2 | パラメータパネル | ✅ 完了 | [crates/params/src/lib.rs](../crates/params/src/lib.rs) の `SimParams` → uniform buffer。スライダーは [crates/app/src/ui/tools.rs](../crates/app/src/ui/tools.rs)(ツール別)と [crates/app/src/ui/tuning.rs](../crates/app/src/ui/tuning.rs)(開発モードの味付け) |
 | H3 | プリセット保存/読込 | ✅ 完了 | [crates/store/src/presets.rs](../crates/store/src/presets.rs)(SimParams ⇄ JSON)+ [crates/app/src/ui/file_menu.rs](../crates/app/src/ui/file_menu.rs) の設定プリセットモーダル。同梱プリセットが全部読めること、[default.json](../assets/presets/default.json) が `SimParams::default()` と一致すること(アプリの既定値へ戻す入口)をテストで検査 |
 | H4 | デバッグ表示切替 | ✅ 完了 | [display.wgsl](../assets/shaders/display.wgsl) の `display_mode` 分岐で8モード(通常 / 水量 / 速度場 / 湿りオーバーレイ / 浮遊顔料 / 沈着顔料 / 紙ハイト / アクティブタイル)。選択は開発モードの「表示・診断」([crates/app/src/ui/tuning.rs](../crates/app/src/ui/tuning.rs)) |
@@ -367,7 +367,7 @@
 
 ## 4. その他の仕組み
 
-- crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆など。wgpu / egui なし)と gpu-wire / work / store / gpu / video / app。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さと、コードの規則(ドメインの状態は非公開・キー判定の置き場・シェーダー表の一致)は [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
+- crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆・混色など。wgpu / egui なし)と gpu-wire / work / store / gpu(描画エンジン。egui なし)/ video / app。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さと、コードの規則(ドメインの状態は非公開・キー判定の置き場・シェーダー表の一致)は [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
 - かさねおと([crates/kasaneoto](../crates/kasaneoto/src/main.rs)): かさねいろの合図を同じ PC の UDP で受け、音を合成して鳴らす別の実行ファイル(画面なし)。既定はエレクトロニカ(4/4、84 BPM。電子ピアノ・硝子の旋律・のこぎり波の和音・低音・打ち込みのビート)。描く勢いで4つの場面(静か → 分散和音 → 低音とビート → 旋律が前に出て全部)を行き来し、筆を置くと静かに戻って、1分で遠い音だけになる。筆を下ろすと鳴る音は筆の高さと色で変わり、乾いた層は1枚が1つの声を持つ(下ほど低く、上ほど高く細かい。色が楽器を決め、隠すと黙る)。乾燥3操作にはそれぞれ短い句で返す(「乾かす」は次の節へ移る)。人に見せるときは筆の音が大きい `--settings live`。演奏の設定は保存すると鳴らしたまま反映する。`--play` で記録を繰り返し流し(1回ごとに層が1枚増える。`--layers` で始めの枚数を選ぶ)、`--render` で WAV に書き出す。キャンバス全体の色・濡れた面積はまだ送っていない(仕組みは [architecture.md](architecture.md) §13、判断は [design.md](design.md) §3.11)
 - 日本語フォント: M PLUS 1p(OFL、[assets/fonts/](../assets/fonts/))を埋め込み、Windows のシステム日本語フォントをフォールバックに足す([crates/app/src/lib.rs](../crates/app/src/lib.rs) `install_japanese_font`)
 - アセットの基準ディレクトリと保存の共通化: [crates/store/src/assets.rs](../crates/store/src/assets.rs) の `base_dir`(通常 = リポジトリ直下 / 配布 = exe 隣)、保存名の正規化・アトミック書き込み・JSON ストア共通関数

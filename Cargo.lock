@@ -284,6 +284,7 @@ dependencies = [
  "lineart",
  "log",
  "mix",
+ "notify",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-core-graphics",
@@ -1571,7 +1572,6 @@ dependencies = [
  "brush",
  "bytemuck",
  "canvas",
- "eframe",
  "gpu-wire",
  "include_dir",
  "journal",
@@ -1584,10 +1584,9 @@ dependencies = [
  "params",
  "pigment",
  "pollster",
- "replay",
- "store",
  "tool",
  "wasm-bindgen-futures",
+ "wgpu",
  "work",
 ]
 

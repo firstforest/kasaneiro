@@ -9,9 +9,10 @@ embed-assets = ["dep:include_dir"]
 
 [dependencies]
 bytemuck = { version = "1.25.0", features = ["derive"] }
-eframe = { version = "0.35.0", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
 include_dir = { version = "0.7", optional = true }
 log = "0.4.33"
+# eframe が引く版に揃える
+wgpu = "29.0"
 brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 gpu-wire = { path = "../gpu-wire" }
@@ -22,8 +23,6 @@ mix = { path = "../mix" }
 paper = { path = "../paper" }
 params = { path = "../params" }
 pigment = { path = "../pigment" }
-replay = { path = "../replay" }
-store = { path = "../store" }
 tool = { path = "../tool" }
 work = { path = "../work" }
 

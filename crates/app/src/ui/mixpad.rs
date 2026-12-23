@@ -1,9 +1,10 @@
-//! 混色皿: 右パネルの小さな湿レイヤー([`gpu::MixCanvas`])。筆の中身のバッファは本体と
+//! 混色皿: 右パネルの小さな湿レイヤー([`crate::callback::MixCanvas`])。筆の中身のバッファは本体と
 //! 共有しているので、皿で塗れば筆が減り、皿の色水を吸えば筆にその色が入る。
 //!
 //! 本体のキャンバスと違い、ストロークは記録(ストローク記録・解析用キャプチャ)にも Undo にも載せない。
 //! 皿は拡大・回転せず、1 テクセル = 皿の幅 / [`MIX_CANVAS_SIZE`] の画面 px で写す。
 
+use crate::callback::MixCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
 use crate::{PaintApp, Surface, mixpad_texel};
 use ::brush::Splat;
@@ -11,7 +12,7 @@ use ::brush::load::BrushFrame;
 use ::tool::{Tool, WetTool};
 use eframe::egui;
 use eframe::egui_wgpu;
-use gpu::{CanvasCallback, MIX_CANVAS_SIZE, MixCallback, ViewUniform};
+use gpu::{Frame, MIX_CANVAS_SIZE, ViewUniform};
 
 impl PaintApp {
     /// 折りたたむと皿は描かれず、皿の時間(乾き・にじみ)も止まる
@@ -76,7 +77,7 @@ impl PaintApp {
         }
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
-            MixCallback(CanvasCallback {
+            MixCallback(Frame {
                 params: self.params,
                 splats,
                 sim_steps: self.frame_sim_steps,

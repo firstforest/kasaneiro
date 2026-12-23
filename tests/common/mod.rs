@@ -2,12 +2,13 @@
 #![allow(dead_code)] // テストファイルごとに使う部品が違う
 
 use ::tool::WetTool;
+use brush::load::BrushFrame;
 use canvas::CanvasSpec;
 use eframe::egui::mutex::RwLock;
 use eframe::egui_wgpu;
 use kasaneiro::headless::{HeadlessCanvas, Image};
-use replay::{RecordedStroke, Recording, TimedPoint};
-use std::path::PathBuf;
+use replay::{Player, RecordedStroke, Recording, TimedPoint};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 /// テスト用の wgpu render state(ウィンドウなし)。
@@ -64,7 +65,8 @@ pub(crate) fn canvas() -> HeadlessCanvas {
 
 pub(crate) fn canvas_with(spec: CanvasSpec) -> HeadlessCanvas {
     let rs = render_state();
-    HeadlessCanvas::new(rs.device, rs.queue, spec).expect("シェーダーのビルドに失敗")
+    HeadlessCanvas::new(rs.device, rs.queue, store::assets::shader_dir(), spec)
+        .expect("シェーダーのビルドに失敗")
 }
 
 /// 長方形キャンバスの検査に使う縦長の寸法(横 16 タイル × 縦 24 タイル)
@@ -75,8 +77,45 @@ pub(crate) fn save(image: &Image, name: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("e2e")
         .join(format!("{name}.png"));
-    image.save_png(&path).expect("PNG 書き出し");
+    save_png(image, &path, None);
     path
+}
+
+pub(crate) fn save_png(image: &Image, path: &Path, pixels_per_meter: Option<u32>) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    store::export::save_png(
+        path,
+        image.width,
+        image.height,
+        &image.rgba,
+        pixels_per_meter,
+    )
+    .expect("PNG 書き出し");
+}
+
+/// 再生が終わらない記録(壊れたフレーム番号など)でテストが止まらないための上限
+const MAX_REPLAY_FRAMES: u32 = 100_000;
+
+/// ストローク記録を最後まで流す
+pub(crate) trait Play {
+    /// 進めたフレーム数を返す
+    fn play(&mut self, recording: Recording) -> u32;
+}
+
+impl Play for HeadlessCanvas {
+    fn play(&mut self, recording: Recording) -> u32 {
+        let mut player = Player::new(recording);
+        for n in 1..=MAX_REPLAY_FRAMES {
+            let mut splats = Vec::new();
+            let mut brush = BrushFrame::default();
+            let more = player.advance(&mut self.params, &mut splats, &mut brush);
+            self.frame(splats, brush);
+            if !more {
+                return n;
+            }
+        }
+        panic!("記録の再生が {MAX_REPLAY_FRAMES} フレームで終わりません");
+    }
 }
 
 /// (x0, y) から (x1, y) へ水平に引く1ストローク([`stroke`] と同じテンポ)
