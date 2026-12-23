@@ -220,11 +220,11 @@ impl Default for MusicSettings {
             chords: BTreeMap::from([
                 chord("D", [7.0, 12.0, 14.0]),
                 chord("Dm", [7.0, 12.0, 15.0]),
-                chord("C", [10.0, 17.0, 22.0]),
+                chord("C", [10.0, 14.0, 17.0]),
                 chord("G", [5.0, 9.0, 12.0]),
             ]),
             part_a: "D D Dm C D D C D".into(),
-            part_b: "G G Dm D G Dm C D".into(),
+            part_b: "G Dm G D G Dm C D".into(),
             lilt: [0.37, 0.30, 0.33],
             ornaments: 0.15,
             touch: TouchLayer::default(),
@@ -256,7 +256,7 @@ impl Default for TouchLayer {
         Self {
             on: true,
             instrument: Instrument::Harp,
-            volume: 0.36,
+            volume: 0.5,
             secs: 3.2,
             attack: 0.003,
             quantize: false,
@@ -271,7 +271,7 @@ impl Default for MelodyLayer {
         Self {
             on: true,
             instrument: Instrument::Harp,
-            volume: 0.28,
+            volume: 0.39,
             secs: 2.6,
             attack: 0.005,
             slow: "x.....x.....".into(),
@@ -290,7 +290,7 @@ impl Default for DriftLayer {
         Self {
             on: true,
             instrument: Instrument::Whistle,
-            volume: 0.028,
+            volume: 0.024,
             secs: 3.4,
             attack: 0.12,
             timbre: Timbre {
@@ -324,7 +324,7 @@ impl Default for WeaveLayer {
         };
         Self {
             on: true,
-            volume: 0.32,
+            volume: 0.27,
             secs: 4.5,
             together: 4,
             instruments: vec![

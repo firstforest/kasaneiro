@@ -31,6 +31,10 @@ impl Smooth {
         self.value = value;
     }
 
+    pub fn value(&self) -> f32 {
+        self.value
+    }
+
     pub fn step(&mut self) -> f32 {
         self.value += (self.target - self.value) * self.rate;
         self.value
@@ -55,5 +59,38 @@ impl Lowpass {
         self.a = 2.0 * v1 - self.a;
         self.b = 2.0 * v2 - self.b;
         v2
+    }
+}
+
+/// ある高さのまわりだけを取り出す(山の高さは 1)
+#[derive(Clone, Copy)]
+pub struct Resonance {
+    a: f32,
+    b: f32,
+    g: f32,
+    amount: f32,
+}
+
+impl Resonance {
+    /// 山の鋭さ(Q)の逆数
+    const DAMP: f32 = 0.4;
+
+    pub fn new(hz: f32, amount: f32, sample_rate: f32) -> Self {
+        Self {
+            a: 0.0,
+            b: 0.0,
+            g: (PI * hz / sample_rate).tan(),
+            amount,
+        }
+    }
+
+    pub fn sample(&mut self, x: f32) -> f32 {
+        let k = 1.0 / (1.0 + self.g * (self.g + Self::DAMP));
+        let v3 = x - self.b;
+        let v1 = k * (self.a + self.g * v3);
+        let v2 = self.b + self.g * v1;
+        self.a = 2.0 * v1 - self.a;
+        self.b = 2.0 * v2 - self.b;
+        v1 * Self::DAMP * self.amount
     }
 }

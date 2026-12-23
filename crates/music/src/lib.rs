@@ -12,7 +12,7 @@ pub use settings::{
 };
 
 use cue::{BrushTone, Cue, CueTool, DryAction};
-use melody::{BAR, BEAT, Rng, Role, TUNE, Tune, Walker, nearest};
+use melody::{ANSWER, BAR, BEAT, PART, QUESTION, Rng, Songbook, TUNE, chord_tone, nearest};
 use weave::{Layer, PHRASE_BARS, Weave};
 
 /// 動きの合図がこの秒数途切れたら、終了の合図を取りこぼしたとみなして筆を上げる
@@ -32,10 +32,13 @@ const STRUM_IN: f32 = 0.55;
 const STRUM_OUT: f32 = 0.4;
 const STRUM_GAP_SECS: f64 = 0.045;
 
-/// 旋律を鳴らす確率(拍の頭, 3つ目の8分, 2つ目の8分, 16分の裏)
-const CHANCE: [f32; 4] = [0.98, 0.9, 0.8, 0.6];
-/// 旋律の強さ(同上)
+/// 旋律の強さ(拍の頭, 3つ目の8分, 2つ目の8分, 16分の裏)
 const ACCENT: [f32; 4] = [1.12, 0.92, 0.8, 0.7];
+/// 1オクターブ上がるごとに強くなる度合いと、4小節の句の真ん中へ向けたふくらみ(dB)
+const HIGH_DB: f32 = 3.0;
+const ARC_DB: f32 = 1.5;
+/// 曲を閉じる小節の終わりで、刻みがここまで遅くなる
+const CLOSING_SLOW: f64 = 0.15;
 /// 筆を下ろした音の直後は旋律を休み、二度打ちに聞こえないようにする
 const AFTER_TOUCH_SECS: f64 = 0.2;
 /// 続けて下ろした筆の音は、この間隔までは小さく短くし、もっと詰まれば鳴らさない
@@ -60,6 +63,14 @@ const FIFTH: [f32; 2] = [0.35, 0.8];
 /// 耳に痛くなる高さを避け、これより上はオクターブ下げる(D6)
 const TOP_PITCH: f32 = 86.0;
 
+/// 音の奥行き。手前ほど残響が浅く、鳴っている間は土台が少し引く
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Front,
+    Middle,
+    Back,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Note {
     /// MIDI ノート番号
@@ -72,6 +83,7 @@ pub struct Note {
     pub attack: f32,
     pub instrument: Instrument,
     pub timbre: Timbre,
+    pub place: Place,
 }
 
 /// 鳴り続ける音の目標値。synth がなめらかに追う
@@ -137,8 +149,11 @@ pub struct Band {
     origin: i64,
     next_part: bool,
     rng: Rng,
-    tune: Tune,
-    walker: Walker,
+    songs: Songbook,
+    /// いまの句で旋律を移すオクターブ(音階の段)
+    octave: i32,
+    /// 最後に歌った音階の段
+    last: i32,
     hand: Hand,
     down: bool,
     /// 最後の動きの合図からのサンプル数
@@ -174,7 +189,6 @@ pub struct Band {
 
 impl Band {
     pub fn new(settings: MusicSettings, sample_rate: u32) -> Self {
-        let mut rng = Rng::new(0x5eed);
         Self {
             settings: settings.sanitized(),
             sample_rate: f64::from(sample_rate.max(1)),
@@ -183,9 +197,10 @@ impl Band {
             bar: 0,
             origin: 0,
             next_part: false,
-            tune: Tune::new(&mut rng),
-            rng,
-            walker: Walker::new(),
+            rng: Rng::new(0x5eed),
+            songs: Songbook::new(0x50e6),
+            octave: 0,
+            last: 0,
             hand: Hand {
                 tool: CueTool::Paint,
                 x: 0.5,
@@ -219,6 +234,7 @@ impl Band {
     pub fn set_settings(&mut self, settings: MusicSettings) {
         self.settings = settings.sanitized();
         self.until_step = self.until_step.min(self.step_len() * 2.0);
+        self.songs.forget();
         self.mix_dirty = true;
     }
 
@@ -291,10 +307,15 @@ impl Band {
             }
             return;
         }
+        if self.singing <= 0.0 {
+            self.settle();
+        }
         self.sing();
         let crowded = gap < CROWDED_SECS;
-        let target = self.height();
-        let degree = self.walker.land(target, crowded, &self.settings, &chord);
+        // 続けざまなら、直前と同じ音を避ける
+        let avoid = crowded.then_some(self.last);
+        let degree = chord_tone(self.height(), avoid, &self.settings, &chord);
+        self.last = degree;
         if touch.on {
             let note = if crowded {
                 self.touch_note(degree, 0.6, touch.secs.min(0.9))
@@ -319,10 +340,16 @@ impl Band {
     fn wake(&mut self) {
         if self.resting() {
             self.origin = self.bar as i64;
-            self.tune = Tune::new(&mut self.rng);
+            self.songs.next_song();
             self.next_part = false;
         }
         self.idle = 0.0;
+    }
+
+    /// 歌う高さを、今の筆の高さに合わせる
+    fn settle(&mut self) {
+        let (part, _) = melody::place(self.tune_bar());
+        self.octave = melody::octave(self.height(), part, &self.settings);
     }
 
     fn sing(&mut self) {
@@ -403,8 +430,13 @@ impl Band {
             let lilt = self.settings.lilt;
             let eighth = self.step as usize / 2 % 3;
             let share = lilt[eighth] / lilt.iter().sum::<f32>() * 3.0;
+            let slow = if self.singing > 0.0 && self.tune_bar() == TUNE - 1 {
+                1.0 + CLOSING_SLOW * (self.step % BAR as u64) as f64 / BAR as f64
+            } else {
+                1.0
+            };
             self.step += 1;
-            self.until_step += self.step_len() * f64::from(share);
+            self.until_step += self.step_len() * f64::from(share) * slow;
         }
         self.until_step -= frames;
         self.later.retain_mut(|(wait, note)| {
@@ -463,7 +495,7 @@ impl Band {
     }
 
     fn chord(&self) -> Chord {
-        let (part, place) = Tune::place(if self.resting() { 0 } else { self.tune_bar() });
+        let (part, place) = melody::place(if self.resting() { 0 } else { self.tune_bar() });
         self.settings.chord(part, place)
     }
 
@@ -519,10 +551,13 @@ impl Band {
         if std::mem::take(&mut self.next_part) {
             // 直前の小節の続きではなく、次の節の頭をここに合わせる
             let before = (self.bar as i64 - 1 - self.origin).rem_euclid(TUNE as i64) as usize;
-            self.origin = self.bar as i64 - Tune::next_part(before) as i64;
+            self.origin = self.bar as i64 - melody::next_part(before) as i64;
         }
         if self.tune_bar() == 0 && self.bar > 0 {
-            self.tune = Tune::new(&mut self.rng);
+            self.songs.next_song();
+        }
+        if self.tune_bar().is_multiple_of(PART / 2) {
+            self.settle();
         }
         self.strumming = self.energy > if self.strumming { STRUM_OUT } else { STRUM_IN };
     }
@@ -558,6 +593,7 @@ impl Band {
                     attack: drift.attack,
                     instrument: drift.instrument,
                     timbre: drift.timbre,
+                    place: Place::Back,
                 };
                 self.play_after(at, note);
             }
@@ -572,7 +608,7 @@ impl Band {
         if step == 0
             && let Some(i) = self.weave.take_newcomer()
         {
-            let degree = self.weave.home(i, 0, &self.settings, &chord);
+            let degree = self.weave.introduce(i, &self.settings, &chord);
             let mut note = self.layer_note(i, degree);
             note.amp *= 1.3;
             self.play_after(at, note);
@@ -587,9 +623,11 @@ impl Band {
         } else {
             self.settings.weave.together
         };
+        // 山場の曲では声を1つ足す
+        let together = together + usize::from(self.songs.at_peak());
         for i in 0..weave::MAX_VOICES {
             if self.weave.sings(i, phrase, together)
-                && let Some(degree) = self.weave.note(i, eighth, &self.settings, &chord)
+                && let Some(degree) = self.weave.sing(i, eighth, &self.settings, &chord)
             {
                 self.play_after(at, self.layer_note(i, degree));
             }
@@ -614,6 +652,7 @@ impl Band {
             instrument,
         );
         note.timbre = self.settings.timbre(layer.color);
+        note.place = Place::Middle;
         // 下から左右へ交互に広げる
         let side = if index.is_multiple_of(2) { -1.0 } else { 1.0 };
         note.pan = side * (0.2 + 0.07 * index as f32);
@@ -657,6 +696,7 @@ impl Band {
         for (i, n) in self.chord().upper.into_iter().enumerate() {
             let mut note = self.melody_note(0, amp, secs);
             note.pitch = self.settings.root + n;
+            note.place = Place::Middle;
             self.play_after(at + i as f64 * STRUM_GAP_SECS * self.sample_rate, note);
         }
     }
@@ -670,57 +710,54 @@ impl Band {
         let chord = self.chord();
         if self.singing <= at {
             if step.is_multiple_of(BEAT) && std::mem::take(&mut self.closing) {
-                let degree = self.walker.rest(&self.settings, &chord);
+                let degree = chord_tone(self.last as f32, None, &self.settings, &chord);
+                self.last = degree;
                 self.play_after(at, self.melody_note(degree, amp * 0.7, long));
             }
             return;
         }
-        let role = self.tune.role(self.tune_bar());
-        let (motif, lift) = match role {
-            Role::Sing { motif, lift } => (motif, lift),
-            Role::Finish => {
-                if let Some(fade) = [(0, 1.0), (2, 0.7), (4, 0.6)]
-                    .into_iter()
-                    .find_map(|(s, fade)| (s == step).then_some(fade))
-                {
-                    let degree = self.walker.answer(&self.settings);
-                    self.play_after(at, self.melody_note(degree, amp * fade, long));
-                }
-                return;
-            }
-            Role::Question | Role::Answer => {
-                if step == 0 {
-                    let degree = if matches!(role, Role::Question) {
-                        self.walker.question(&self.settings, &chord)
-                    } else {
-                        self.walker.answer(&self.settings)
-                    };
-                    self.play_after(at, self.melody_note(degree, amp, long));
-                }
-                return;
-            }
-        };
+        let tune_bar = self.tune_bar();
+        let (part, place) = melody::place(tune_bar);
+        let line = self.songs.line(part, &self.settings);
         let m = &self.settings.melody;
+        let through = (place % 4 * BAR + step) as f32 / (4 * BAR) as f32;
+        let arc = ARC_DB * (2.0 * (through * std::f32::consts::PI).sin() - 1.0);
+        if place == QUESTION || place == ANSWER {
+            // 曲の最後だけ、主音を3度打って閉じる
+            let level = match step {
+                0 => 1.0,
+                2 if tune_bar == TUNE - 1 => 0.7,
+                4 if tune_bar == TUNE - 1 => 0.6,
+                _ => return,
+            };
+            if let Some(degree) = line.at(place, 0) {
+                self.last = degree + self.octave;
+                let amp = amp * level * decibels(arc);
+                self.play_after(at, self.melody_note(self.last, amp, long));
+            }
+            return;
+        }
         let rhythm = [&m.slow, &m.normal, &m.fast][self.pace];
+        if rhythm.as_bytes().get(step) != Some(&b'x') {
+            return;
+        }
+        let Some(degree) = line.at(place, step) else {
+            return;
+        };
         let weight = match step % BEAT {
             0 => 0,
             4 => 1,
             2 => 2,
             _ => 3,
         };
-        let chance = CHANCE[weight] * (0.75 + 0.25 * self.energy);
-        if rhythm.as_bytes().get(step) != Some(&b'x') || !motif.sounds(step, chance) {
-            return;
-        }
         let secs = m.secs;
-        let target = self.height() + lift;
-        let degree = self
-            .walker
-            .walk(target, &motif, step, weight > 0, &self.settings, &chord);
-        let human = 0.88 + 0.24 * self.rng.unit();
-        let note = self.melody_note(degree, amp * ACCENT[weight] * human, secs);
-        if weight == 0 && motif.cut(step, self.settings.ornaments) {
-            let cut = self.melody_note(degree + 1, amp * 0.35, 0.3);
+        self.last = degree + self.octave;
+        let height = (self.settings.pitch(degree) - self.settings.root - 12.0) / 12.0;
+        let human = 0.94 + 0.12 * self.rng.unit();
+        let amp = amp * ACCENT[weight] * human * decibels(arc + HIGH_DB * height);
+        let note = self.melody_note(self.last, amp, secs);
+        if weight == 0 && self.rng.unit() < self.settings.ornaments {
+            let cut = self.melody_note(self.last + 1, amp * 0.35, 0.3);
             self.play_after(at, cut);
             self.play_after(at + CUT_SECS * self.sample_rate, note);
         } else {
@@ -756,6 +793,7 @@ impl Band {
             attack,
             instrument,
             timbre,
+            place: Place::Front,
         }
     }
 
@@ -802,6 +840,10 @@ impl Band {
             muffle: (self.down && self.hand.tool.removes()).then_some(s.remove_cutoff),
         }
     }
+}
+
+fn decibels(db: f32) -> f32 {
+    10f32.powf(db / 20.0)
 }
 
 fn ramp(over: f64, len: f64) -> f32 {

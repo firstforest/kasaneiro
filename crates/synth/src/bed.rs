@@ -3,9 +3,9 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// 1つの音を重ねる3本の音程の比(0、+3、-3 セント)
 const DETUNE: [f32; 3] = [1.0, 1.001_734, 0.998_269];
-const BASS_GAIN: f32 = 0.22;
+const BASS_GAIN: f32 = 0.13;
 /// 小さなスピーカーでも低音の高さが分かるように足す倍音
-const BASS_OVERTONE: f32 = 0.3;
+const BASS_OVERTONE: f32 = 0.45;
 const UPPER_GAIN: f32 = 0.075;
 /// 和音が入れ替わる長さ(秒)
 const FADE_SECS: f32 = 1.1;

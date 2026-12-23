@@ -10,15 +10,27 @@ mod voice;
 
 use bed::Bed;
 use echo::Echo;
-use filter::{Lowpass, Smooth};
-use music::{Event, Mix, Sound};
+use filter::{Lowpass, Resonance, Smooth};
+use music::{Event, Instrument, Mix, Place, Sound};
 use reverb::Reverb;
 use std::f32::consts::{LN_2, TAU};
 use voice::Voice;
 
 const MAX_VOICES: usize = 32;
 /// 残響へ送る前の全体のこもりの、開いているときの周波数
-const OPEN_HZ: f32 = 8000.0;
+const OPEN_HZ: f32 = 12000.0;
+/// 弦の胴の響き(Hz, 足す割合)
+const BODY: [(f32, f32); 2] = [(150.0, 0.33), (220.0, 0.33)];
+/// 残響へ送る割合(手前, 中ほど, 奥)
+const SEND: [f32; 3] = [0.6, 1.0, 1.4];
+/// 手前の音が鳴っている間に土台を引く割合と、引ききる手前の音の大きさ
+const DUCK: f32 = 0.29;
+const DUCK_FULL: f32 = 0.12;
+const DUCK_IN_SECS: f32 = 0.02;
+const DUCK_OUT_SECS: f32 = 0.4;
+const GAIN: f32 = 2.26;
+/// 出力の天井(-1 dB)。近づくほど丸く抑える
+const CEILING: f32 = 0.89;
 /// テープのような音程の揺れ
 const WOW_HZ: f32 = 0.5;
 const WOW_CENTS: f32 = 1.5;
@@ -30,6 +42,9 @@ pub struct Synth {
     echo: Echo,
     reverb: Reverb,
     wow: f32,
+    body: [[Resonance; 2]; 2],
+    /// 手前の音の大きさ
+    front: Smooth,
     tone: [Lowpass; 2],
     volume: Smooth,
     send: Smooth,
@@ -50,6 +65,8 @@ impl Synth {
             echo: Echo::new(sr),
             reverb: Reverb::new(sr),
             wow: 0.0,
+            body: [BODY.map(|(hz, amount)| Resonance::new(hz, amount, sr)); 2],
+            front: Smooth::new(0.0, DUCK_OUT_SECS, sr),
             tone: [Lowpass::default(); 2],
             volume: Smooth::new(0.0, 0.05, sr),
             send: Smooth::new(0.0, 0.6, sr),
@@ -106,29 +123,66 @@ impl Synth {
         // 小さな音程の比は 1 + セント × ln2/1200 で足りる
         let wow = 1.0 + (self.wow * TAU).sin() * WOW_CENTS * LN_2 / 1200.0;
         let mut notes = [0.0; 2];
+        let mut strings = [0.0; 2];
+        // [手前, それ以外]
+        let mut sends = [0.0; 2];
+        let mut front = 0.0;
         for v in self.voices.iter_mut().filter(|v| v.active()) {
-            let [l, r] = v.sample(wow);
-            notes[0] += l;
-            notes[1] += r;
+            let x = v.sample(wow);
+            let bus = if v.instrument() == Instrument::Harp {
+                &mut strings
+            } else {
+                &mut notes
+            };
+            bus[0] += x[0];
+            bus[1] += x[1];
+            let mono = x[0] + x[1];
+            match v.place() {
+                Place::Front => {
+                    front += mono;
+                    sends[0] += mono * SEND[0];
+                }
+                Place::Middle => sends[1] += mono * SEND[1],
+                Place::Back => sends[1] += mono * SEND[2],
+            }
         }
-        let bed = self.bed.sample(wow);
+        for c in 0..2 {
+            let x = strings[c];
+            let body: f32 = self.body[c].iter_mut().map(|b| b.sample(x)).sum();
+            notes[c] += x + body;
+        }
+        let duck = self.duck(front.abs());
+        let bed = self.bed.sample(wow).map(|x| x * duck);
         let echo = self.echo.sample(notes);
-        let mix: [f32; 2] = std::array::from_fn(|c| notes[c] + bed[c] + echo[c]);
+        sends[1] += bed[0] + bed[1] + echo[0] + echo[1];
         let send = self.send.step();
-        let wet = self.reverb.sample([mix[0] * send, mix[1] * send]);
+        let wet = self.reverb.sample(sends.map(|x| x * send));
         let cutoff = self.muffle_hz.step();
         let volume = self.volume.step();
         std::array::from_fn(|c| {
-            let x = self.tone[c].sample(mix[c] + wet[c], cutoff, self.sample_rate);
-            (x * volume * 1.6).tanh()
+            let x = notes[c] + bed[c] + echo[c] + wet[c];
+            let x = self.tone[c].sample(x, cutoff, self.sample_rate);
+            (x * volume * GAIN / CEILING).tanh() * CEILING
         })
+    }
+
+    /// 土台に掛ける倍率
+    fn duck(&mut self, front: f32) -> f32 {
+        let secs = if front > self.front.value() {
+            DUCK_IN_SECS
+        } else {
+            DUCK_OUT_SECS
+        };
+        self.front.set_tau(secs, self.sample_rate);
+        self.front.target = front;
+        1.0 - DUCK * (self.front.step() / DUCK_FULL).min(1.0)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use music::{Instrument, Note, Timbre};
+    use music::{Note, Timbre};
 
     const SR: u32 = 48000;
 
@@ -165,6 +219,7 @@ mod tests {
                     ratio: 2.0,
                     index: 1.0,
                 },
+                place: Place::Front,
             }),
         }
     }
@@ -217,7 +272,7 @@ mod tests {
                 period(early)
             );
             let rms = (early.iter().map(|x| x * x).sum::<f32>() / early.len() as f32).sqrt();
-            assert!((0.03..0.3).contains(&rms), "{instrument:?} {rms}");
+            assert!((0.03..0.45).contains(&rms), "{instrument:?} {rms}");
             assert!(left[left.len() - 1000..].iter().all(|x| x.abs() < 2e-3));
         }
     }

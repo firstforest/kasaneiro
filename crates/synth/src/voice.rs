@@ -1,16 +1,22 @@
 use crate::filter::{Lowpass, Smooth};
-use music::{Instrument, Note};
+use music::{Instrument, Note, Place};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 /// 音の長さの終わりで、始まりの約 1/1000 になる
 const DECAY: f32 = 6.9;
 /// 弦が鳴らせるいちばん低い音。これより低い音はこの高さになる
 const LOWEST_HZ: f32 = 40.0;
+/// 1音に重ねる2本の弦のずれ(±1 セント)。余韻にゆっくりしたうなりが出る
+const PAIR: [f32; 2] = [1.000_578, 0.999_422];
+/// これだけの大きさを、強くはじいた・吹いたとみなす
+const LOUD_HARP: f32 = 0.36;
+const LOUD_WHISTLE: f32 = 0.05;
 
 /// 1音
 pub struct Voice {
     sample_rate: f32,
     instrument: Instrument,
+    place: Place,
     phase: f32,
     step: f32,
     /// 鳴り始めの大きさ。弦はそれ自体が減衰するのでこちらを掛ける
@@ -25,7 +31,7 @@ pub struct Voice {
     gain: [f32; 2],
     noise: u32,
     fm: Fm,
-    string: Pluck,
+    strings: [Pluck; 2],
     breath: [Smooth; 2],
 }
 
@@ -56,6 +62,7 @@ impl Voice {
         Self {
             sample_rate,
             instrument: Instrument::Bell,
+            place: Place::Front,
             phase: 0.0,
             step: 0.0,
             peak: 0.0,
@@ -72,16 +79,7 @@ impl Voice {
                 index: 0.0,
                 index_fall: 0.0,
             },
-            string: Pluck {
-                line: vec![0.0; (sample_rate / LOWEST_HZ) as usize + 2],
-                len: 1,
-                pos: 0,
-                tune: 0.0,
-                tuned: [0.0; 2],
-                past: [0.0; 2],
-                keep: 0.0,
-                bright: 0.0,
-            },
+            strings: std::array::from_fn(|_| Pluck::new(sample_rate)),
             breath: [Smooth::new(0.0, 1.0, sample_rate); 2],
         }
     }
@@ -91,6 +89,7 @@ impl Voice {
         let angle = (note.pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
         let secs = note.secs.max(0.01);
         self.instrument = note.instrument;
+        self.place = note.place;
         self.phase = 0.0;
         self.step = hz / sr;
         self.peak = note.amp;
@@ -116,7 +115,10 @@ impl Voice {
                 self.fall = (-DECAY / (ring * sr)).exp();
                 let bright = (0.3 + 0.5 * note.timbre.index).clamp(0.0, 1.0);
                 let place = (0.45 / note.timbre.ratio.max(1.0)).max(0.08);
-                self.pluck(hz, ring, bright, place);
+                let force = (note.amp / LOUD_HARP).clamp(0.05, 1.3);
+                for (string, detune) in self.strings.iter_mut().zip(PAIR) {
+                    string.pluck(hz * detune, ring, bright, place, force, &mut self.noise, sr);
+                }
             }
             Instrument::Whistle => {
                 // 息の雑音を、音の高さのまわりだけ残す
@@ -125,63 +127,16 @@ impl Voice {
         }
     }
 
-    /// `place` は弦のどこをはじくか(端 0..中央 0.5)
-    fn pluck(&mut self, hz: f32, ring: f32, bright: f32, place: f32) {
-        let sr = self.sample_rate;
-        // 高域を削るフィルタで1サンプル遅れる
-        let period = sr / hz - 1.0;
-        let len = ((period - 0.1) as usize).clamp(2, self.string.line.len());
-        let rest = period - len as f32;
-        let mut soft = [Lowpass::default(); 2];
-        // 同じ雑音を2周流し、フィルタの立ち上がりの段差を残さない
-        let seed = self.noise;
-        for _ in 0..2 {
-            self.noise = seed;
-            for i in 0..len {
-                let x = self.white();
-                let x = soft[0].sample(x, 1800.0, sr);
-                self.string.line[i] = soft[1].sample(x, 3500.0, sr);
-            }
-        }
-        // はじいた所に節を持つ倍音は鳴らない
-        let offset = ((len as f32 * place) as usize).max(1);
-        let line = &mut self.string.line[..len];
-        let mut sum = 0.0;
-        for i in (offset..len).rev() {
-            line[i] -= line[i - offset];
-        }
-        for x in line.iter() {
-            sum += x;
-        }
-        let mean = sum / len as f32;
-        let mut power = 0.0;
-        for x in line.iter_mut() {
-            *x -= mean;
-            power += *x * *x;
-        }
-        // 雑音の出方によらず同じ大きさにする
-        let level = 0.7 / (power / len as f32).sqrt().max(1e-6);
-        for x in line.iter_mut() {
-            *x *= level;
-        }
-        self.string.len = len;
-        self.string.pos = 0;
-        self.string.tune = (1.0 - rest) / (1.0 + rest);
-        self.string.tuned = [0.0; 2];
-        self.string.past = [0.0; 2];
-        self.string.keep = (-DECAY / (ring * hz)).exp();
-        self.string.bright = bright;
-    }
-
-    fn white(&mut self) -> f32 {
-        self.noise ^= self.noise << 13;
-        self.noise ^= self.noise >> 17;
-        self.noise ^= self.noise << 5;
-        self.noise as f32 / u32::MAX as f32 * 2.0 - 1.0
-    }
-
     pub fn active(&self) -> bool {
         self.amp > 1e-5
+    }
+
+    pub fn instrument(&self) -> Instrument {
+        self.instrument
+    }
+
+    pub fn place(&self) -> Place {
+        self.place
     }
 
     pub fn level(&self) -> f32 {
@@ -192,7 +147,12 @@ impl Voice {
     pub fn sample(&mut self, wow: f32) -> [f32; 2] {
         let x = match self.instrument {
             Instrument::Bell => self.bell(wow),
-            Instrument::Harp => self.string.sample() * self.peak * self.attack(),
+            Instrument::Harp => {
+                self.strings.iter_mut().map(Pluck::sample).sum::<f32>()
+                    * 0.5
+                    * self.peak
+                    * self.attack()
+            }
             Instrument::Whistle => self.whistle(wow),
         };
         self.age += 1.0 / self.sample_rate;
@@ -224,8 +184,11 @@ impl Voice {
         let swell = |t: f32| 0.5 - 0.5 * (t * PI).cos();
         let envelope = swell(self.attack()) * swell(release) * (1.0 + 0.08 * sway);
         let a = self.phase * TAU;
-        let tone = a.sin() + 0.2 * (a * 2.0).sin() + 0.06 * (a * 3.0).sin();
-        self.breath[0].target = self.white();
+        // 弱く吹くほど正弦波に近い
+        let force = (self.peak / LOUD_WHISTLE).min(1.0);
+        let (second, third) = (0.12 + 0.23 * force, 0.03 + 0.12 * force);
+        let tone = a.sin() + second * (a * 2.0).sin() + third * (a * 3.0).sin();
+        self.breath[0].target = white(&mut self.noise);
         let low = self.breath[0].step();
         self.breath[1].target = low;
         let air = low - self.breath[1].step();
@@ -235,7 +198,84 @@ impl Voice {
     }
 }
 
+fn white(state: &mut u32) -> f32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state as f32 / u32::MAX as f32 * 2.0 - 1.0
+}
+
 impl Pluck {
+    fn new(sample_rate: f32) -> Self {
+        Self {
+            line: vec![0.0; (sample_rate / LOWEST_HZ) as usize + 2],
+            len: 1,
+            pos: 0,
+            tune: 0.0,
+            tuned: [0.0; 2],
+            past: [0.0; 2],
+            keep: 0.0,
+            bright: 0.0,
+        }
+    }
+
+    /// `place` は弦のどこをはじくか(端 0..中央 0.5)。`force` が大きいほど硬い音で始まる
+    #[allow(clippy::too_many_arguments)]
+    fn pluck(
+        &mut self,
+        hz: f32,
+        ring: f32,
+        bright: f32,
+        place: f32,
+        force: f32,
+        noise: &mut u32,
+        sr: f32,
+    ) {
+        // 高域を削るフィルタで1サンプル遅れる
+        let period = sr / hz - 1.0;
+        let len = ((period - 0.1) as usize).clamp(2, self.line.len());
+        let rest = period - len as f32;
+        let mut soft = [Lowpass::default(); 2];
+        // 同じ雑音を2周流し、フィルタの立ち上がりの段差を残さない
+        let seed = *noise;
+        for _ in 0..2 {
+            *noise = seed;
+            for i in 0..len {
+                let x = white(noise);
+                let x = soft[0].sample(x, 1800.0 + 1800.0 * force, sr);
+                self.line[i] = soft[1].sample(x, 3500.0 + 3000.0 * force, sr);
+            }
+        }
+        // はじいた所に節を持つ倍音は鳴らない
+        let offset = ((len as f32 * place) as usize).max(1);
+        let line = &mut self.line[..len];
+        let mut sum = 0.0;
+        for i in (offset..len).rev() {
+            line[i] -= line[i - offset];
+        }
+        for x in line.iter() {
+            sum += x;
+        }
+        let mean = sum / len as f32;
+        let mut power = 0.0;
+        for x in line.iter_mut() {
+            *x -= mean;
+            power += *x * *x;
+        }
+        // 雑音の出方によらず同じ大きさにする
+        let level = 0.7 / (power / len as f32).sqrt().max(1e-6);
+        for x in line.iter_mut() {
+            *x *= level;
+        }
+        self.len = len;
+        self.pos = 0;
+        self.tune = (1.0 - rest) / (1.0 + rest);
+        self.tuned = [0.0; 2];
+        self.past = [0.0; 2];
+        self.keep = (-DECAY / (ring * hz)).exp();
+        self.bright = bright;
+    }
+
     fn sample(&mut self) -> f32 {
         let x = self.line[self.pos];
         let y = self.tune * (x - self.tuned[1]) + self.tuned[0];

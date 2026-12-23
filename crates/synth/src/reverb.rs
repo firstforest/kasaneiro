@@ -1,18 +1,24 @@
-//! 残響(Freeverb: 並列のくし形フィルタ8本 → 直列の全域通過4本)。長さは 44.1kHz での値。
+//! 残響(FDN: 8本の遅延を互いに混ぜながら回す)。長さは 48kHz での値。
+//! 長さをゆっくり揺らし、伸びる音に金属的な共鳴が付かないようにする。
 
 use crate::filter::Smooth;
 use std::f32::consts::TAU;
 
-const COMBS: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
-const ALLPASSES: [usize; 4] = [556, 441, 341, 225];
-/// 右だけ長さをずらして広がりを出す
-const SPREAD: usize = 23;
-const FEEDBACK: f32 = 0.93;
-const DAMP: f32 = 0.45;
-const INPUT_GAIN: f32 = 0.045;
-const PREDELAY_SECS: f32 = 0.025;
-/// 伸びる音は左右で違う共鳴をして片寄るので、この割合だけ混ぜる
-const BLEND: f32 = 0.3;
+const LINES: usize = 8;
+const LENGTHS: [f32; LINES] = [
+    1433.0, 1759.0, 2143.0, 2557.0, 2999.0, 3469.0, 4001.0, 4591.0,
+];
+/// 1/1000 に減るまでの秒数
+const RING_SECS: f32 = 2.4;
+/// 高い音ほど早く消す度合い
+const DAMP: f32 = 0.3;
+const SWAY_HZ: f32 = 0.7;
+const SWAY: f32 = 8.0;
+/// 入口で音の粒を散らす全域通過(長さ, 係数)
+const DIFFUSERS: [(f32, f32); 4] = [(229.0, 0.75), (173.0, 0.75), (613.0, 0.625), (449.0, 0.625)];
+/// [手前の音, それ以外]。手前の音は響きを遅らせ、直接の音と分ける
+const PREDELAY_SECS: [f32; 2] = [0.04, 0.02];
+const GAIN: f32 = 0.45;
 /// これより低い音は響かせると濁る
 const LOW_CUT_HZ: f32 = 200.0;
 
@@ -22,9 +28,9 @@ struct Line {
 }
 
 impl Line {
-    fn new(len: usize) -> Self {
+    fn new(len: f32) -> Self {
         Self {
-            buffer: vec![0.0; len.max(1)],
+            buffer: vec![0.0; (len as usize).max(1)],
             pos: 0,
         }
     }
@@ -33,70 +39,89 @@ impl Line {
         self.buffer[self.pos]
     }
 
+    /// `delay` サンプル前の値(端数は補間)
+    fn read_at(&self, delay: f32) -> f32 {
+        let len = self.buffer.len();
+        let whole = delay as usize;
+        let near = self.buffer[(self.pos + len - whole) % len];
+        let far = self.buffer[(self.pos + len - whole - 1) % len];
+        near + (far - near) * (delay - whole as f32)
+    }
+
     fn write(&mut self, x: f32) {
         self.buffer[self.pos] = x;
         self.pos = (self.pos + 1) % self.buffer.len();
     }
 }
 
-struct Channel {
-    combs: [(Line, f32); 8],
-    allpasses: [Line; 4],
-}
-
-impl Channel {
-    fn new(scale: f32, spread: usize) -> Self {
-        let line = |len: usize| Line::new(((len + spread) as f32 * scale) as usize);
-        Self {
-            combs: COMBS.map(|len| (line(len), 0.0)),
-            allpasses: ALLPASSES.map(line),
-        }
-    }
-
-    fn sample(&mut self, x: f32) -> f32 {
-        let mut out = 0.0;
-        for (line, low) in &mut self.combs {
-            let y = line.read();
-            // 無音に近づいたときの極小の値は計算が極端に遅くなるので 0 に切る
-            *low = y * (1.0 - DAMP) + *low * DAMP;
-            if low.abs() < 1e-15 {
-                *low = 0.0;
-            }
-            line.write(x + *low * FEEDBACK);
-            out += y;
-        }
-        for line in &mut self.allpasses {
-            let y = line.read();
-            line.write(out + y * 0.5);
-            out = y - out;
-        }
-        out
-    }
+struct Loop {
+    line: Line,
+    delay: f32,
+    keep: f32,
+    low: f32,
 }
 
 pub struct Reverb {
-    predelay: Line,
+    sample_rate: f32,
+    predelay: [Line; 2],
     low: Smooth,
-    channels: [Channel; 2],
+    diffusers: [Line; 4],
+    loops: [Loop; LINES],
+    sway: f32,
 }
 
 impl Reverb {
     pub fn new(sample_rate: f32) -> Self {
-        let scale = sample_rate / 44100.0;
+        let scale = sample_rate / 48000.0;
         Self {
-            predelay: Line::new((PREDELAY_SECS * sample_rate) as usize),
+            sample_rate,
+            predelay: PREDELAY_SECS.map(|secs| Line::new(secs * sample_rate)),
             low: Smooth::new(0.0, 1.0 / (TAU * LOW_CUT_HZ), sample_rate),
-            channels: [Channel::new(scale, 0), Channel::new(scale, SPREAD)],
+            diffusers: DIFFUSERS.map(|(len, _)| Line::new(len * scale)),
+            loops: LENGTHS.map(|len| {
+                let delay = len * scale;
+                Loop {
+                    line: Line::new(delay + SWAY + 4.0),
+                    delay,
+                    keep: 0.001f32.powf(delay / sample_rate / RING_SECS),
+                    low: 0.0,
+                }
+            }),
+            sway: 0.0,
         }
     }
 
+    /// `x` は [手前の音, それ以外]
     pub fn sample(&mut self, x: [f32; 2]) -> [f32; 2] {
-        let dry = (x[0] + x[1]) * INPUT_GAIN;
-        self.low.target = dry;
-        let input = self.predelay.read();
-        self.predelay.write(dry - self.low.step());
-        let [l, r] = &mut self.channels;
-        let (l, r) = (l.sample(input), r.sample(input));
-        [l + (r - l) * BLEND, r + (l - r) * BLEND]
+        let mut input = 0.0;
+        for (line, x) in self.predelay.iter_mut().zip(x) {
+            input += line.read();
+            line.write(x * GAIN);
+        }
+        self.low.target = input;
+        input -= self.low.step();
+        for (line, (_, k)) in self.diffusers.iter_mut().zip(DIFFUSERS) {
+            let y = line.read();
+            let inner = input - k * y;
+            line.write(inner);
+            input = y + k * inner;
+        }
+        self.sway = (self.sway + SWAY_HZ / self.sample_rate).fract();
+        let mut out = [0.0; LINES];
+        for (i, (l, out)) in self.loops.iter_mut().zip(&mut out).enumerate() {
+            let sway = (TAU * (self.sway + i as f32 / LINES as f32)).sin() * SWAY;
+            let y = l.line.read_at(l.delay + sway);
+            l.low = y * (1.0 - DAMP) + l.low * DAMP;
+            // 極小の値は計算が極端に遅くなるので 0 に切る
+            if l.low.abs() < 1e-15 {
+                l.low = 0.0;
+            }
+            *out = l.low * l.keep;
+        }
+        let shared = out.iter().sum::<f32>() * 2.0 / LINES as f32;
+        for (l, out) in self.loops.iter_mut().zip(out) {
+            l.line.write(input + out - shared);
+        }
+        [0, 1].map(|c| out[c] - out[c + 2] + out[c + 4] - out[c + 6])
     }
 }

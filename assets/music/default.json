@@ -7,23 +7,23 @@
   "chords": {
     "D": { "bass": -12, "upper": [7, 12, 14] },
     "Dm": { "bass": -12, "upper": [7, 12, 15] },
-    "C": { "bass": -12, "upper": [10, 17, 22] },
+    "C": { "bass": -12, "upper": [10, 14, 17] },
     "G": { "bass": -12, "upper": [5, 9, 12] }
   },
   "part_a": "D D Dm C D D C D",
-  "part_b": "G G Dm D G Dm C D",
+  "part_b": "G Dm G D G Dm C D",
   "lilt": [0.37, 0.30, 0.33],
   "ornaments": 0.15,
-  "touch": { "on": true, "instrument": "harp", "volume": 0.36, "secs": 3.2, "attack": 0.003, "quantize": false, "low": 4, "range": 14 },
+  "touch": { "on": true, "instrument": "harp", "volume": 0.5, "secs": 3.2, "attack": 0.003, "quantize": false, "low": 4, "range": 14 },
   "melody": {
-    "on": true, "instrument": "harp", "volume": 0.28, "secs": 2.6, "attack": 0.005,
+    "on": true, "instrument": "harp", "volume": 0.39, "secs": 2.6, "attack": 0.005,
     "slow":   "x.....x.....",
     "normal": "x...x.x.....",
     "fast":   "x.x.x.x...x.",
     "normal_speed": 0.1, "fast_speed": 0.35, "tail_secs": 1.7
   },
   "drift": {
-    "on": true, "instrument": "whistle", "volume": 0.028, "secs": 3.4, "attack": 0.12,
+    "on": true, "instrument": "whistle", "volume": 0.024, "secs": 3.4, "attack": 0.12,
     "timbre": { "ratio": 2, "index": 0.5 },
     "loops": [
       { "beats": 7, "note": 19, "pan": -0.6 },
@@ -32,7 +32,7 @@
     ]
   },
   "weave": {
-    "on": true, "volume": 0.32, "secs": 4.5, "together": 4,
+    "on": true, "volume": 0.27, "secs": 4.5, "together": 4,
     "instruments": [
       { "hue": 0.02, "instrument": "harp", "level": 1 },
       { "hue": 0.14, "instrument": "bell", "level": 0.6 },
