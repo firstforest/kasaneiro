@@ -19,22 +19,13 @@ impl PaintApp {
         let shown = egui::CollapsingHeader::new("混色皿")
             .default_open(true)
             .show(ui, |ui| self.mixpad_body(ui));
-        shown.header_response.on_hover_text(
-            "キャンバスと同じ筆で塗って色を混ぜておく場所。\
-             スポイトで拾うか、乾きかけの筆で濡れた色をなでると筆に取れる。\
-             パレットを替えると皿の色も替わる。閉じている間は皿の乾きも止まる",
-        );
         if shown.body_returned.is_none() {
             self.end_mixpad_stroke();
         }
     }
 
     fn mixpad_body(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .small_button("皿を洗う")
-            .on_hover_text("皿の絵の具と水を全部落として白に戻す")
-            .clicked()
-        {
+        if ui.small_button("皿を洗う").clicked() {
             self.end_mixpad_stroke();
             self.clear_mixpad();
         }

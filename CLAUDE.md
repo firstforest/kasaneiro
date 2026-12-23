@@ -62,6 +62,7 @@
 品質はアルゴリズム選択ではなく**パラメータ調整の反復回数**で決まる。これを支える構造を壊さないこと:
 
 - **仕様に関わるものはすべてドメインモデルの型で扱い、crate を概念ごとに細かく分ける**(design.md §3.1)。ツール・レイヤー・線画・Undo・表示・作品・記録などの状態と規則は各ドメイン crate の型のメソッドに置き、app(egui)と gpu(wgpu)はそれを呼ぶだけにする。ドメイン crate は wgpu / egui / ファイルに依存させない(GPU に送る形は gpu-wire、ファイル形式は work、置き場所は store)。この制約は `cargo test -p arch-check`([crates/arch-check/tests/architecture.rs](crates/arch-check/tests/architecture.rs))が検査し、crate を足したらその `CRATES` 表に1行足し、`Cargo.toml` に `[lints] workspace = true` を書く。ドメイン crate の構造体は全フィールド非公開が基本で、不変条件のない値だけ `DATA_TYPES` 表に足して公開する。新しい仕様は、まず該当するドメイン crate(なければ新しい crate)に型と単体テストを足してから UI と GPU につなぐ
+- **UI に言葉の説明を足さない**。分かりやすさはラベル・並び・色・状態表示・その場の見た目で作り、使い方の案内やおすすめの手順は書かない。文字で出すのは requirements.md §6 に挙げたものだけ
 - **WGSL はビルドに埋め込まず `assets/shaders/` から実行時ロード**(ホットリロード H1)。シェーダーのコンパイルエラーでクラッシュさせず、オーバーレイ表示して直前の正常なパイプラインで続行する
 - 全シミュレーションパラメータは単一の `SimParams` 構造体に集約し uniform buffer 化。**パラメータ追加 = フィールド1行 + スライダー1行 + WGSL 1行**の定型作業を維持する(手順と 16 バイト整列の保ち方は parameters.md §11)
 - シェーダーは「Rust が生成する共有定数(`crates/gpu/src/prelude.rs` の `shader_prelude`)+ `common.wgsl`(`SimParams` / `Splat` の struct)+ 本体」の3段連結でコンパイルする。compute シェーダーの追加は `crates/gpu/src/lib.rs` の `COMPUTE_SHADERS` 表に1行、パスの実行順は `crates/gpu/src/callback.rs` の `encode_frame()` が正典(headless の e2e も同じ経路を通る)

@@ -108,12 +108,7 @@ impl PaintApp {
             return;
         }
         let mut on = self.cues.on();
-        if ui
-            .checkbox(&mut on, "🎵 かさねおとへ送る")
-            .on_hover_text(
-                "描く操作・筆の色・乾いた層の重なりを、音を鳴らすツール「かさねおと」へ送る",
-            )
-            .changed()
+        if ui.checkbox(&mut on, "🎵 かさねおとへ送る").changed()
             && let Err(e) = self.cues.set_on(on)
         {
             self.status_msg = Some(e);

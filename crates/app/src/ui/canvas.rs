@@ -130,10 +130,7 @@ impl PaintApp {
         } else if self.drawing_locked() {
             let pressed = ui.input(|i| i.pointer.primary_pressed());
             if pressed && hover.is_some_and(|p| rect.contains(p)) {
-                self.status_msg = Some(
-                    "乾燥レイヤーは編集できません。右のレイヤーパネルで描くレイヤー(水彩・線画)を選択してください"
-                        .to_owned(),
-                );
+                self.status_msg = Some("乾いた層には描けません".to_owned());
             }
         } else if !panning && !resizing {
             match select_target {
@@ -272,16 +269,6 @@ impl PaintApp {
             );
             painter.rect_filled(badge, 4.0, egui::Color32::from_black_alpha(170));
             painter.galley(badge.min + pad, galley, egui::Color32::WHITE);
-        }
-
-        if !self.has_painted {
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "色を押して筆に取り、ドラッグで描いてみましょう",
-                egui::FontId::proportional(20.0),
-                egui::Color32::from_rgba_unmultiplied(90, 90, 90, 150),
-            );
         }
     }
 

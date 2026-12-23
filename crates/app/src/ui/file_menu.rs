@@ -22,15 +22,11 @@ impl PaintApp {
                     self.file_modal = Some(FileModal::Work);
                 }
                 // 上書き保存: 開いている作品へ確認なしで保存。まだ名前がなければ作品モーダルが開く
-                let save_hint = match &self.current_work {
-                    Some(name) => format!("作品「{name}」へ上書き保存"),
-                    None => "まだ名前がないので、作品の画面で名前を付けて保存".to_owned(),
-                };
                 if ui
-                    .add(egui::Button::new("上書き保存").shortcut_text(
-                        keymap::binding(keymap::Action::Save).chords[0].label(),
-                    ))
-                    .on_hover_text(save_hint)
+                    .add(
+                        egui::Button::new("上書き保存")
+                            .shortcut_text(keymap::binding(keymap::Action::Save).chords[0].label()),
+                    )
                     .clicked()
                 {
                     self.save_current();
@@ -39,10 +35,6 @@ impl PaintApp {
                 let found = backup::latest();
                 if ui
                     .add_enabled(found.is_some(), egui::Button::new("バックアップから復元…"))
-                    .on_hover_text(format!(
-                        "描いている間 {} 分ごとと終了時に、保存していない絵を1つだけ自動で残しています",
-                        backup::INTERVAL.as_secs() / 60
-                    ))
                     .clicked()
                 {
                     self.backup_found = found;
@@ -62,9 +54,6 @@ impl PaintApp {
                     .add_enabled(
                         self.replay_ui.video.is_none(),
                         egui::Button::new("制作過程の動画を書き出す (MP4)…"),
-                    )
-                    .on_hover_text(
-                        "描き始めてからの操作の記録を別のキャンバスで流し直して、早回しの動画にする(ffmpeg を使う)",
                     )
                     .clicked()
                 {
@@ -126,7 +115,6 @@ impl PaintApp {
                 let has_name = !self.work_ui.store.name.trim().is_empty();
                 if ui
                     .add_enabled(has_name, egui::Button::new("保存"))
-                    .on_hover_text("描きかけの全状態(湿レイヤー・乾燥レイヤー・線画・パレット)を1ファイルに保存")
                     .clicked()
                 {
                     do_save = true;
@@ -150,13 +138,15 @@ impl PaintApp {
 
             ui.label("保存済みの作品");
             let mut do_load = None;
-            egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                if self.work_ui.store.list.is_empty() {
-                    ui.label(egui::RichText::new("保存された作品はありません").weak());
-                } else {
-                    do_load = self.work_ui.store.list_rows(ui, "読込");
-                }
-            });
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .show(ui, |ui| {
+                    if self.work_ui.store.list.is_empty() {
+                        ui.label(egui::RichText::new("まだありません").weak());
+                    } else {
+                        do_load = self.work_ui.store.list_rows(ui, "読込");
+                    }
+                });
             if let Some(name) = do_load {
                 if self.canvas_has_content() {
                     self.work_ui.pending = Some(name);
@@ -225,8 +215,7 @@ impl PaintApp {
         let response = egui::Modal::new(egui::Id::new("file_modal_work_load")).show(ctx, |ui| {
             ui.heading("作品を開く");
             ui.label(format!(
-                "「{name}」を開くと、いまのキャンバスは破棄されます。元に戻すで復帰できません\
-                 (残すなら先に作品保存を)"
+                "「{name}」を開くと、いまの絵は消えます(元に戻せません)"
             ));
             ui.horizontal(|ui| {
                 if ui.add(danger_button("破棄して開く")).clicked() {
@@ -265,19 +254,10 @@ impl PaintApp {
         let response =
             egui::Modal::new(egui::Id::new("file_modal_backup_restore")).show(ctx, |ui| {
                 ui.heading("バックアップから復元");
-                ui.label(format!(
-                    "「{}」の自動バックアップ({})があります。",
-                    info.name,
-                    info.time_label()
-                ));
-                ui.label(
-                    egui::RichText::new(
-                        "復元すると、いまのキャンバスは破棄されます。復元した絵は、\
-                         作品の画面で名前を確かめて保存してください",
-                    )
-                    .weak()
-                    .small(),
-                );
+                ui.label(format!("「{}」({})", info.name, info.time_label()));
+                if self.canvas_has_content() {
+                    ui.label("いまの絵は消えます(元に戻せません)");
+                }
                 ui.horizontal(|ui| {
                     let restore = if self.canvas_has_content() {
                         ui.add(danger_button("破棄して復元する"))
@@ -313,23 +293,17 @@ impl PaintApp {
             match steps {
                 Some(steps) => {
                     let secs = steps / 60;
-                    ui.label(format!(
-                        "記録の長さ: {}分{:02}秒",
-                        secs / 60,
-                        secs % 60
-                    ));
+                    ui.label(format!("記録の長さ: {}分{:02}秒", secs / 60, secs % 60));
                 }
                 None => {
-                    ui.label("この絵は制作過程を記録していません");
+                    ui.label("記録がありません");
                 }
             }
             if self.journal_base.is_some() {
                 ui.label(
-                    egui::RichText::new(
-                        "記録を持たない作品を開いて描き足した絵なので、動画は開いた時点の絵から始まります",
-                    )
-                    .weak()
-                    .small(),
+                    egui::RichText::new("作品を開いた時点から始まります")
+                        .weak()
+                        .small(),
                 );
             }
             ui.horizontal(|ui| {
@@ -338,14 +312,6 @@ impl PaintApp {
                     ui.selectable_value(&mut self.timelapse_secs, secs, label);
                 }
             });
-            ui.label(
-                egui::RichText::new(
-                    "描いたときの計算をやり直すので、長く描いた絵ほど書き出しに時間がかかります。\
-                     書き出しの間も描き続けられます(進み具合は左下に出ます)",
-                )
-                .weak()
-                .small(),
-            );
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(steps.is_some(), egui::Button::new("書き出す"))
@@ -369,13 +335,6 @@ impl PaintApp {
     fn preset_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_preset")).show(ctx, |ui| {
             ui.heading("設定プリセット");
-            ui.label(
-                egui::RichText::new(
-                    "味付けスライダーなどのパラメータ(SimParams)一式を名前を付けて保存/読込します",
-                )
-                .weak()
-                .small(),
-            );
 
             // store::presets::save は params 値だけ要るので save_controls の closure に載る
             let params = self.params;
@@ -396,7 +355,7 @@ impl PaintApp {
                 .max_height(240.0)
                 .show(ui, |ui| {
                     if self.preset_ui.store.list.is_empty() {
-                        ui.label(egui::RichText::new("保存されたプリセットはありません").weak());
+                        ui.label(egui::RichText::new("まだありません").weak());
                     } else {
                         do_load = self.preset_ui.store.list_rows(ui, "読込");
                     }
@@ -425,14 +384,7 @@ impl PaintApp {
     fn new_canvas_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_new_canvas")).show(ctx, |ui| {
             ui.heading("新規キャンバス");
-            ui.label(
-                egui::RichText::new(
-                    "現在のキャンバスを破棄して選択した紙で作り直します。\
-                     保存していない絵は消えます(残すなら先に作品保存を)",
-                )
-                .weak()
-                .small(),
-            );
+            ui.label("いまの絵は消えます(元に戻せません)");
             if self.pending_canvas != self.canvas {
                 ui.label(
                     egui::RichText::new(format!("現在 {}", canvas_title(self.canvas)))
@@ -588,13 +540,7 @@ impl PaintApp {
     fn clear_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_clear")).show(ctx, |ui| {
             ui.heading("全部消す");
-            ui.label(
-                egui::RichText::new(
-                    "キャンバスを空に戻します。元に戻すで復帰できません(残すなら先に作品保存を)",
-                )
-                .weak()
-                .small(),
-            );
+            ui.label("元に戻せません");
             ui.horizontal(|ui| {
                 if ui.add(danger_button("はい、全部消す")).clicked() {
                     self.clear_canvas();
