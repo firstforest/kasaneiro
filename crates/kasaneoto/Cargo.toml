@@ -1,0 +1,24 @@
+[package]
+name = "kasaneoto"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+embed-assets = ["store/embed-assets"]
+
+[dependencies]
+cpal = "0.18.2"
+env_logger = "0.11.11"
+hound = "3.5.1"
+log = "0.4.33"
+notify = "8.2.0"
+serde_json = "1.0.150"
+brush = { path = "../brush" }
+cue = { path = "../cue" }
+cue-link = { path = "../cue-link" }
+music = { path = "../music" }
+pigment = { path = "../pigment" }
+params = { path = "../params" }
+replay = { path = "../replay" }
+store = { path = "../store" }
+synth = { path = "../synth" }

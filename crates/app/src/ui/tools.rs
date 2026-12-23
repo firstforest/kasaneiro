@@ -3,6 +3,7 @@
 use crate::PaintApp;
 use ::brush::load::{self, BrushLoad};
 use ::tool::{ActiveLayer, Tool, ToolInfo, WetTool};
+use cue::DryAction;
 use eframe::egui;
 use gpu::GpuCanvas;
 use layers::DriedLayer;
@@ -69,6 +70,7 @@ impl PaintApp {
                 log::info!("乾かす(固定)");
                 if self.run_canvas_action(move |c, d, q| c.bake_dry(d, q, &pal)) {
                     self.history.wet_dried();
+                    self.cues.dry(DryAction::Bake);
                 }
             }
             if ui
@@ -81,6 +83,7 @@ impl PaintApp {
                 }
             {
                 self.history.wet_dried();
+                self.cues.dry(DryAction::Stop);
             }
             if ui
                 .button("全体を濡らす")
@@ -92,6 +95,7 @@ impl PaintApp {
                 }
             {
                 self.history.wet_rewetted();
+                self.cues.dry(DryAction::Rewet);
             }
         });
         // 早送りはキーだけの操作なので、乾かす操作のそばで在りかを知らせる
@@ -132,6 +136,7 @@ impl PaintApp {
                 "味付けスライダー・診断表示・シミュ制御・ストローク記録再生・シェーダー状態を表示/退避する。\
                  通常の描画では off のままで OK",
             );
+        self.cue_toggle(ui);
         ui.add_space(4.0);
     }
 

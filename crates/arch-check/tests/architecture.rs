@@ -41,6 +41,13 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     ("history", Domain, &["lineart"]),
     ("replay", Domain, &["tool", "brush", "params", "pigment"]),
     (
+        "cue",
+        Domain,
+        &["brush", "lineart", "pigment", "replay", "tool"],
+    ),
+    ("music", Domain, &["cue"]),
+    ("synth", Domain, &["music"]),
+    (
         "gpu-wire",
         Format,
         &["lineart", "layers", "brush", "canvas", "params", "pigment"],
@@ -75,6 +82,14 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
             "gpu", "store", "journal", "replay", "brush", "canvas", "params", "pigment",
         ],
     ),
+    ("cue-link", Infra, &["cue"]),
+    (
+        "kasaneoto",
+        Infra,
+        &[
+            "cue-link", "cue", "music", "synth", "store", "replay", "brush", "params", "pigment",
+        ],
+    ),
     ("app", Infra, ANY),
     ("kasaneiro", Entry, ANY),
     ("arch-check", Entry, &[]),
@@ -91,6 +106,7 @@ const ONLY_FROM: &[(&str, &[&str])] = &[
     // CC BY-NC。商用化時に差し替える範囲を pigment に閉じる
     ("mixbox", &["pigment"]),
     ("eframe", &["gpu", "app", "kasaneiro"]),
+    ("cpal", &["kasaneoto"]),
 ];
 
 /// ドメイン層・形式層のソースに現れてはいけない語(`//` 以降は見ない)

@@ -1,6 +1,7 @@
 //! [`PaintApp`] の状態・ライフサイクルと eframe::App の描画エントリ。パネルの描画は [`ui`] 配下。
 
 pub mod capture;
+mod cues;
 mod input;
 #[cfg(target_arch = "wasm32")]
 pub use input::web_pen;
@@ -202,6 +203,8 @@ pub struct PaintApp {
     journal_base: Option<PathBuf>,
     /// 制作過程の動画の長さ(秒)。書き出しのモーダルで選ぶ
     timelapse_secs: u32,
+    /// かさねおと(音を鳴らす別のツール)へ送る合図
+    cues: cues::CueOut,
 }
 
 /// テスト用: [`PaintApp::debug_journal`] の返す、キャンバスの状態と制作過程の記録
@@ -305,6 +308,10 @@ impl PaintApp {
             .and_then(|s| s.get_string("palette"))
             .and_then(|json| serde_json::from_str::<pigment::Palette>(&json).ok())
             .unwrap_or_else(pigment::Palette::default_palette);
+        let cue_send = cc
+            .storage
+            .and_then(|s| s.get_string("cue_send"))
+            .is_some_and(|v| v == "true");
         let palette_name = cc
             .storage
             .and_then(|s| s.get_string("palette_name"))
@@ -433,6 +440,7 @@ impl PaintApp {
             brush_external: false,
             journal_base: None,
             timelapse_secs: 60,
+            cues: cues::CueOut::new(DEFAULT_CANVAS, cue_send),
         };
         // 保存していない描き足しを含むバックアップが残っていれば、起動時に知らせる
         if app.auto_backup
@@ -483,6 +491,7 @@ impl PaintApp {
             .callback_resources
             .insert(canvas);
         self.canvas = spec;
+        self.cues.set_canvas(spec);
         self.pending_canvas = spec;
         self.history.clear();
         self.drop_line_select();
@@ -884,6 +893,7 @@ impl PaintApp {
         self.clear_canvas();
         self.stroke.end();
         self.painting = false;
+        self.cues.release();
         // 線画レイヤー選択中だと line_target が立ち、splat が線画へ流れる
         if self.tools.active() != ActiveLayer::Wet {
             self.select_layer(ActiveLayer::Wet);
@@ -907,6 +917,7 @@ impl PaintApp {
     /// self.tool から再同期されるので復元不要)
     fn stop_replay(&mut self) {
         self.replay_ui.player = None;
+        self.cues.release();
         if let Some(load) = self.replay_saved_brush.take() {
             self.set_brush(load);
         }
@@ -944,6 +955,10 @@ impl PaintApp {
                     if self.auto_refill {
                         self.set_brush(self.brush_refill);
                     }
+                    let px = self.screen_to_texel(ev.pos, rect);
+                    self.cues.tone(&self.brush_load, &self.palette);
+                    self.cues
+                        .press(self.tools.tool(), [px.x, px.y], ev.pressure);
                     // 自動補充しないときは前のストロークの残りから始まるので、GPU の最新の値を待つ
                     if (self.replay_ui.recorder.is_some() || self.capture.is_some()) && recordable {
                         if !self.auto_refill {
@@ -977,6 +992,7 @@ impl PaintApp {
                 PointerPhase::Up => {
                     if self.painting {
                         self.painting = false;
+                        self.cues.release();
                         // 手ぶれ補正で遅れているペン先を終点まで描き切る
                         if let Some(mut smoother) = self.line_smoother.take() {
                             let mut points = Vec::new();
@@ -1015,6 +1031,7 @@ impl PaintApp {
                 continue;
             }
             let px = self.screen_to_texel(ev.pos, rect);
+            self.cues.moved([px.x, px.y], ev.pressure);
             // サンプル間隔は筆圧を反映した実効半径から(細い筆入れでも隙間を作らない)
             let base = self.active_base_radius();
             let params = &self.params;
@@ -1824,6 +1841,7 @@ impl Drop for PaintApp {
 impl eframe::App for PaintApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("dev_mode", self.dev_mode.to_string());
+        storage.set_string("cue_send", self.cues.on().to_string());
         if let Ok(json) = serde_json::to_string(&self.palette) {
             storage.set_string("palette", json);
         }

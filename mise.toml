@@ -7,6 +7,10 @@ rust = { version = "1.96.0", components = "clippy", targets = "wasm32-unknown-un
 description = "アプリを起動する"
 run = "cargo run"
 
+[tasks.oto]
+description = "かさねおと(かさねいろの合図で音を鳴らすツール)を起動する。`mise run oto -- --help` で使い方"
+run = "cargo run -p kasaneoto --"
+
 [tasks."run:capture"]
 description = "解析用キャプチャ付きで起動する(target/capture/<日時>/ にログ・ストローク・終了時の画面と全状態)"
 run = "cargo run -- --capture"
@@ -22,7 +26,7 @@ run = "cargo test --workspace"
 [tasks."test:quick"]
 description = "GPU 不要のテストだけ(純関数クレート + シェーダー検証 + SimParams レイアウト)"
 run = [
-  "cargo test -p km -p pigment -p canvas -p params -p tool -p brush -p paper -p clock -p keymap -p replay -p lineart -p geom -p layers -p history -p gpu-wire -p work -p journal -p store -p arch-check",
+  "cargo test -p km -p pigment -p canvas -p params -p tool -p brush -p paper -p clock -p keymap -p replay -p lineart -p geom -p layers -p history -p gpu-wire -p work -p journal -p store -p cue -p cue-link -p music -p synth -p kasaneoto -p arch-check",
   "cargo test --test shader_compile --test sim_params_layout",
 ]
 
@@ -43,7 +47,10 @@ run = [
 
 [tasks.release]
 description = "配布用リリースビルド(WGSL と既定 JSON を exe に埋め込む)"
-run = "cargo build --release --features embed-assets"
+run = [
+  "cargo build --release --features embed-assets",
+  "cargo build --release -p kasaneoto --features embed-assets",
+]
 
 [tasks.web]
 description = "Web 版(WebGPU)を trunk でビルドし、0.0.0.0 の https で配信する(LAN の IP の URL を表示)"

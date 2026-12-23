@@ -39,6 +39,7 @@
 - workspace 構成(crate の一覧と依存の向き)は [docs/architecture.md](docs/architecture.md) §2
 - **Web 版(試作)**: `mise run web` で wasm にビルドして 0.0.0.0 の https(自己署名証明書)で配信し、LAN の IP の URL を表示する。`mise run web:build` はリリースビルド(`target/web-dist-release/` に静的ファイル一式)。同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は失敗し、読み込み・動画・ホットリロードも無い。詰まった点と残課題は [docs/memo/2026-12-21-web-prototype.md](docs/memo/2026-12-21-web-prototype.md)
 - 絞って回す: `cargo test -p layers` など crate 単位(ドメイン crate と gpu-wire / work / journal / store は wgpu をリンクしないので数秒。まとめて回すのは `mise run test:quick`)/ `cargo test --test shader_compile` / `cargo test --test e2e_watercolor wet_on_wet`(テスト名の部分一致)
+- **かさねおと**(描く操作で音を鳴らす別の実行ファイル): `mise run oto` で待ち受け、かさねいろの左下の「🎵 かさねおとへ送る」を入れて描く。音の調整は `mise run oto -- --play two-color-adjacent`(記録を繰り返し流す)のまま `assets/music/default.json` を保存する。耳で聴けないときは `mise run oto -- --render <記録> <wav>` で書き出して確かめる
 - リリース配布だけ `cargo build --release --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
 - コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1 にしている(profile はルートでのみ有効)
 - `crates/km`(Kubelka-Munk 純関数)と `crates/pigment`(mixbox 混色)は CPU 参照実装 + `cargo test` の対象
@@ -64,7 +65,7 @@
 - **WGSL はビルドに埋め込まず `assets/shaders/` から実行時ロード**(ホットリロード H1)。シェーダーのコンパイルエラーでクラッシュさせず、オーバーレイ表示して直前の正常なパイプラインで続行する
 - 全シミュレーションパラメータは単一の `SimParams` 構造体に集約し uniform buffer 化。**パラメータ追加 = フィールド1行 + スライダー1行 + WGSL 1行**の定型作業を維持する(手順と 16 バイト整列の保ち方は parameters.md §11)
 - シェーダーは「Rust が生成する共有定数(`crates/gpu/src/prelude.rs` の `shader_prelude`)+ `common.wgsl`(`SimParams` / `Splat` の struct)+ 本体」の3段連結でコンパイルする。compute シェーダーの追加は `crates/gpu/src/lib.rs` の `COMPUTE_SHADERS` 表に1行、パスの実行順は `crates/gpu/src/callback.rs` の `encode_frame()` が正典(headless の e2e も同じ経路を通る)
-- `assets/presets/*.json`(SimParams プリセット)・`assets/palettes/*.json`(パレット=4色一式)・`assets/pigments/*.json`(色単体ライブラリ)・`assets/strokes/*.json`(テストストローク)は **git にコミットする**
+- `assets/presets/*.json`(SimParams プリセット)・`assets/palettes/*.json`(パレット=4色一式)・`assets/pigments/*.json`(色単体ライブラリ)・`assets/strokes/*.json`(テストストローク)・`assets/music/*.json`(かさねおとの演奏の設定)は **git にコミットする**
 - マイルストーンの完了条件は数値ではなく「目で見て判定できる体験」(例: 黄+青を隣接させて緑に馴染むか)
 
 ## 先送り済みの判断(再検討トリガーが来るまで蒸し返さない)

@@ -1,0 +1,21 @@
+{
+  "volume": 0.7,
+  "bpm": 80,
+  "root": 50,
+  "scale": [0, 2, 4, 7, 9],
+  "progression": [0, 3, 1, 4],
+  "touch": { "on": true, "volume": 0.3, "secs": 1.4, "quantize": false, "range": 12 },
+  "arp": { "on": true, "volume": 0.22, "secs": 0.5, "pattern": [-2, 0, 2, 0, 3, 2, 0, -1], "fast_speed": 0.35 },
+  "bed": { "on": true, "volume": 0.5, "dark_cutoff": 220, "bright_cutoff": 2800 },
+  "reverb": { "dry": 0.12, "wet": 0.45 },
+  "remove_cutoff": 900,
+  "timbres": [
+    { "hue": 0.02, "ratio": 2.0, "index": 1.6 },
+    { "hue": 0.12, "ratio": 1.0, "index": 0.8 },
+    { "hue": 0.38, "ratio": 4.0, "index": 0.5 },
+    { "hue": 0.6, "ratio": 0.5, "index": 1.0 },
+    { "hue": 0.75, "ratio": 1.5, "index": 0.7 },
+    { "hue": 0.9, "ratio": 3.0, "index": 1.1 }
+  ],
+  "plain_timbre": { "ratio": 1.0, "index": 0.3 }
+}

@@ -32,6 +32,7 @@ jobs:
           $dir = "kasaneiro-$ref"
           New-Item -ItemType Directory -Path $dir | Out-Null
           Copy-Item target/release/kasaneiro.exe $dir/
+          Copy-Item target/release/kasaneoto.exe $dir/
           Copy-Item assets/licenses/third-party.txt $dir/
           Compress-Archive -Path $dir -DestinationPath "$dir-windows-x64.zip"
           "dir=$dir" >> $env:GITHUB_OUTPUT
