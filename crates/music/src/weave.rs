@@ -1,7 +1,7 @@
 //! 乾いた層の声。1枚が1つの声を持ち、下の層ほど低くまばらに、上の層ほど高く細かく歌う。
 
-use crate::melody::{BAR, Rng, nearest, same_note};
-use crate::settings::{Chord, MusicSettings};
+use crate::settings::Chord;
+use crate::{BAR, Rng};
 use cue::Hsv;
 
 pub(crate) const MAX_VOICES: usize = 8;
@@ -9,8 +9,6 @@ pub(crate) const MAX_VOICES: usize = 8;
 pub(crate) const PHRASE_BARS: usize = 4;
 /// 1つの句の8分音符の数
 const EIGHTHS: usize = PHRASE_BARS * BAR / 2;
-/// 1枚上がるごとに高くなる音階の段数
-const RISE: i32 = 2;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Layer {
@@ -29,8 +27,8 @@ pub(crate) struct Weave {
     known: bool,
     /// 乾かしたばかりで、まだ名乗っていない層
     newcomer: Option<usize>,
-    /// 声ごとに最後に歌った段
-    last: [Option<i32>; MAX_VOICES],
+    /// 声ごとに最後に歌った高さ
+    last: [Option<f32>; MAX_VOICES],
 }
 
 impl Weave {
@@ -89,14 +87,8 @@ impl Weave {
         (rank + phrase as usize) % shown < together
     }
 
-    /// 句の `eighth` 番目の8分音符で歌う音階の段。歌の形は色と重なりの位置で決まる
-    pub(crate) fn sing(
-        &mut self,
-        index: usize,
-        eighth: usize,
-        s: &MusicSettings,
-        chord: &Chord,
-    ) -> Option<i32> {
+    /// 句の `eighth` 番目の8分音符で歌う高さ。歌の形は色と重なりの位置で決まる
+    pub(crate) fn sing(&mut self, index: usize, eighth: usize, chord: &Chord) -> Option<f32> {
         let color = self.layers[index].color;
         let shape = color.map_or(0, |c| 1 + (c.h * 24.0) as u32 % 24);
         let mut rng = Rng::new((shape + 1 + index as u32 * 37).wrapping_mul(0x9e37_79b9));
@@ -105,40 +97,42 @@ impl Weave {
         let span = EIGHTHS / count;
         for turn in 0..count {
             // 低い声は拍の頭にだけ置く
-            let grid = if index < 4 { 3 } else { 1 };
+            let grid = if index < 4 { 2 } else { 1 };
             let mut place = (rng.unit() * (span / grid) as f32) as usize * grid;
-            // 句の最後の小節では旋律が休むので、そこで応える
+            // 句の終わりでは旋律が休むので、そこで応える
             if turn + 1 == count {
                 let bar = BAR / 2;
                 place = span - bar + place % bar;
             }
-            let step = (rng.unit() * 5.0) as i32 - 2;
+            let step = (rng.unit() * 3.0) as i32 - 1;
             if turn * span + place == eighth {
-                return Some(self.lead(index, step, s, chord));
+                return Some(self.lead(index, step, chord));
             }
         }
         None
     }
 
-    pub(crate) fn introduce(&mut self, index: usize, s: &MusicSettings, chord: &Chord) -> i32 {
-        self.lead(index, 0, s, chord)
+    pub(crate) fn introduce(&mut self, index: usize, chord: &Chord) -> f32 {
+        self.lead(index, 0, chord)
     }
 
     /// 前の音から近い和音の音へ動く。上下の声が鳴らした音は、オクターブ違いも含めて避ける
-    fn lead(&mut self, index: usize, step: i32, s: &MusicSettings, chord: &Chord) -> i32 {
-        let home = index as i32 * RISE;
-        let from = self.last[index].map_or(home, |last| (last + home) / 2);
-        let near = [index.wrapping_sub(1), index + 1]
-            .map(|i| self.last.get(i).copied().flatten().map(|d| s.pitch(d)));
-        let degree = nearest(from + step, s, |d, n| {
-            chord.contains(n)
-                && near
-                    .iter()
-                    .flatten()
-                    .all(|other| !same_note(*other, s.pitch(d)))
-        });
-        self.last[index] = Some(degree);
-        degree
+    fn lead(&mut self, index: usize, step: i32, chord: &Chord) -> f32 {
+        let home = index as i32;
+        let from = self.last[index].map_or(home, |last| (chord.nearest(last, None) + home) / 2);
+        let near = [index.wrapping_sub(1), index + 1].map(|i| self.last.get(i).copied().flatten());
+        let clash = |i: i32| {
+            let same = |other: &f32| (other - chord.rung(i)).rem_euclid(12.0) == 0.0;
+            near.iter().flatten().any(same)
+        };
+        let goal = from + step;
+        let rung = [goal, goal + 1, goal - 1, goal + 2]
+            .into_iter()
+            .find(|i| !clash(*i))
+            .unwrap_or(goal);
+        let pitch = chord.rung(rung);
+        self.last[index] = Some(pitch);
+        pitch
     }
 }
 
@@ -166,11 +160,11 @@ mod tests {
         w
     }
 
-    fn song(w: &mut Weave, index: usize) -> Vec<(usize, i32)> {
-        let s = MusicSettings::default();
+    fn song(w: &mut Weave, index: usize) -> Vec<(usize, f32)> {
+        let s = crate::MusicSettings::default();
         let chord = s.chord(0, 0);
         (0..EIGHTHS)
-            .filter_map(|e| Some((e, w.sing(index, e, &s, &chord)?)))
+            .filter_map(|e| Some((e, w.sing(index, e, &chord)?)))
             .collect()
     }
 
@@ -180,7 +174,7 @@ mod tests {
             let mut w = weave(&[hue; MAX_VOICES]);
             let songs = [0, 4, 7].map(|i| song(&mut w, i));
             assert_eq!((songs[0].len(), songs[2].len()), (1, 4));
-            let mean = songs.map(|n| n.iter().map(|x| x.1 as f32).sum::<f32>() / n.len() as f32);
+            let mean = songs.map(|n| n.iter().map(|x| x.1).sum::<f32>() / n.len() as f32);
             assert!(mean[0] < mean[1] && mean[1] < mean[2]);
         }
     }

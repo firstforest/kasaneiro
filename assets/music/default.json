@@ -1,58 +1,131 @@
 {
   "volume": 0.7,
-  "bpm": 72,
-  "root": 50,
-  "scale": [0, 2, 3, 5, 7, 9, 10],
-  "gaps": [3, 9],
+  "bpm": 84.0,
+  "swing": 0.14,
   "chords": {
-    "D": { "bass": -12, "upper": [7, 12, 14] },
-    "Dm": { "bass": -12, "upper": [7, 12, 15] },
-    "C": { "bass": -12, "upper": [10, 14, 17] },
-    "G": { "bass": -12, "upper": [5, 9, 12] }
+    "Am9": { "bass": 45.0, "upper": [52.0, 55.0, 59.0, 60.0] },
+    "Cmaj9": { "bass": 36.0, "upper": [52.0, 55.0, 59.0, 62.0] },
+    "Dm9": { "bass": 38.0, "upper": [53.0, 57.0, 60.0, 64.0] },
+    "Fmaj9": { "bass": 41.0, "upper": [52.0, 57.0, 60.0, 67.0] },
+    "G9": { "bass": 43.0, "upper": [53.0, 57.0, 59.0, 62.0] }
   },
-  "part_a": "D D Dm C D D C D",
-  "part_b": "G Dm G D G Dm C D",
-  "lilt": [0.37, 0.30, 0.33],
-  "ornaments": 0.15,
-  "touch": { "on": true, "instrument": "harp", "volume": 0.5, "secs": 3.2, "attack": 0.003, "quantize": false, "low": 4, "range": 14 },
-  "melody": {
-    "on": true, "instrument": "harp", "volume": 0.39, "secs": 2.6, "attack": 0.005,
-    "slow":   "x.....x.....",
-    "normal": "x...x.x.....",
-    "fast":   "x.x.x.x...x.",
-    "normal_speed": 0.1, "fast_speed": 0.35, "tail_secs": 1.7
-  },
-  "drift": {
-    "on": true, "instrument": "whistle", "volume": 0.024, "secs": 3.4, "attack": 0.12,
-    "timbre": { "ratio": 2, "index": 0.5 },
-    "loops": [
-      { "beats": 7, "note": 19, "pan": -0.6 },
-      { "beats": 11, "note": 24, "pan": 0.6 },
-      { "beats": 13, "note": 26, "pan": 0.1 }
+  "part_a": {
+    "chords": "Dm9 Dm9 Fmaj9 Fmaj9 Cmaj9 Cmaj9 G9 G9",
+    "tune": [
+      "69 - - 72 - - 76 -",
+      "- - 74 - 72 - - -",
+      "69 - - 72 - - 79 -",
+      "- - 76 - 74 - - -",
+      "67 - - 71 - - 76 -",
+      "- - 74 - 71 - - -",
+      "69 - - 71 - - 74 -",
+      "- - - - 76 - 71 -"
     ]
+  },
+  "part_b": {
+    "chords": "Fmaj9 Fmaj9 Cmaj9 Cmaj9 Dm9 Dm9 Am9 G9",
+    "tune": [
+      "79 - - 76 - - 72 -",
+      "- - 74 - 76 - - -",
+      "79 - - 76 - - 71 -",
+      "- - 72 - 74 - - -",
+      "77 - - 76 - - 69 -",
+      "- - 72 - 74 - - -",
+      "76 - - 72 - - 71 -",
+      "69 - 71 - 74 - - -"
+    ]
+  },
+  "scenes": { "arp": 0.08, "beat": 0.24, "full": 0.42 },
+  "touch": {
+    "on": true,
+    "instrument": "bell",
+    "volume": 0.09,
+    "secs": 2.4,
+    "quantize": true,
+    "low": 57.0,
+    "range": 27.0
+  },
+  "melody": { "on": true, "instrument": "glass", "volume": 0.058, "far": 0.5 },
+  "keys": { "on": true, "volume": 0.07, "secs": 2.2, "hits": ["9...............", "......5........."] },
+  "arp": {
+    "on": true,
+    "volume": 0.115,
+    "secs": 0.45,
+    "notes": [
+      "0 2 1 3 2 . 3 1 0 2 3 . 1 3 2 .",
+      "0 2 1 3 2 . 3 1 0 2 3 . 1 3 2 .",
+      "0 1 3 2 1 . 2 3 0 1 3 . 2 1 3 .",
+      "0 2 1 3 2 . 3 1 2 . 3 1 . 2 3 ."
+    ],
+    "fast_speed": 0.3
+  },
+  "bass": {
+    "on": true,
+    "volume": 0.18,
+    "notes": [
+      "0 - - - - . . . . . 0 - - . . .",
+      "0 - - - - . . 0 - . 0 - - . 7 -"
+    ]
+  },
+  "beat": {
+    "on": true,
+    "volume": 1.0,
+    "pump": 0.42,
+    "kick": [
+      "9.........7.....",
+      "9......5..7....."
+    ],
+    "snare": [
+      "....9.......9...",
+      "....9.......9...",
+      "....9.......9...",
+      "....9....2..9..2"
+    ],
+    "hat": ["4293429342934293"]
+  },
+  "bed": {
+    "on": true,
+    "volume": 0.6,
+    "quiet": 0.55,
+    "dark_cutoff": 480.0,
+    "bright_cutoff": 2800.0,
+    "silence_secs": 60.0
   },
   "weave": {
-    "on": true, "volume": 0.27, "secs": 4.5, "together": 4,
+    "on": true,
+    "volume": 0.07,
+    "secs": 3.6,
+    "together": 4,
     "instruments": [
-      { "hue": 0.02, "instrument": "harp", "level": 1 },
-      { "hue": 0.14, "instrument": "bell", "level": 0.6 },
-      { "hue": 0.36, "instrument": "whistle", "level": 0.3 },
-      { "hue": 0.6, "instrument": "bell", "level": 0.6 },
-      { "hue": 0.78, "instrument": "whistle", "level": 0.3 },
-      { "hue": 0.92, "instrument": "harp", "level": 1 }
+      { "hue": 0.02, "instrument": "keys", "level": 1.2 },
+      { "hue": 0.14, "instrument": "bell", "level": 1.0 },
+      { "hue": 0.36, "instrument": "soft", "level": 0.9 },
+      { "hue": 0.6, "instrument": "glass", "level": 0.8 },
+      { "hue": 0.78, "instrument": "soft", "level": 0.9 },
+      { "hue": 0.92, "instrument": "keys", "level": 1.2 }
     ]
   },
-  "bed": { "on": true, "volume": 0.42, "dark_cutoff": 300, "bright_cutoff": 1200, "idle_level": 0.5, "idle_bars": 8, "silence_secs": 60 },
-  "echo": { "volume": 0.22, "feedback": 0.3 },
-  "reverb": { "dry": 0.2, "wet": 0.5 },
-  "remove_cutoff": 900,
+  "drift": {
+    "on": true,
+    "instrument": "soft",
+    "volume": 0.022,
+    "secs": 3.4,
+    "loops": [
+      { "beats": 7, "note": 69.0, "pan": -0.6 },
+      { "beats": 11, "note": 74.0, "pan": 0.6 },
+      { "beats": 13, "note": 76.0, "pan": 0.1 }
+    ]
+  },
+  "echo": { "volume": 0.5, "feedback": 0.42 },
+  "reverb": { "dry": 0.35, "wet": 0.65 },
+  "remove_cutoff": 700.0,
   "timbres": [
-    { "hue": 0.02, "ratio": 2, "index": 0.8 },
-    { "hue": 0.12, "ratio": 1, "index": 0.8 },
-    { "hue": 0.38, "ratio": 3, "index": 0.35 },
-    { "hue": 0.6, "ratio": 1, "index": 0.35 },
-    { "hue": 0.75, "ratio": 2, "index": 0.4 },
-    { "hue": 0.9, "ratio": 3, "index": 0.7 }
+    { "hue": 0.02, "ratio": 2.0, "index": 1.1 },
+    { "hue": 0.12, "ratio": 3.0, "index": 0.9 },
+    { "hue": 0.36, "ratio": 1.0, "index": 1.1 },
+    { "hue": 0.6, "ratio": 2.0, "index": 0.6 },
+    { "hue": 0.76, "ratio": 4.0, "index": 0.5 },
+    { "hue": 0.9, "ratio": 3.0, "index": 0.7 }
   ],
-  "plain_timbre": { "ratio": 1, "index": 0.3 }
+  "plain_timbre": { "ratio": 2.0, "index": 0.8 }
 }

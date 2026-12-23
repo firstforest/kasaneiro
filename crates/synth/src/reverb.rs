@@ -6,21 +6,21 @@ use std::f32::consts::TAU;
 
 const LINES: usize = 8;
 const LENGTHS: [f32; LINES] = [
-    1433.0, 1759.0, 2143.0, 2557.0, 2999.0, 3469.0, 4001.0, 4591.0,
+    1789.0, 2203.0, 2677.0, 3191.0, 3739.0, 4337.0, 5003.0, 5737.0,
 ];
 /// 1/1000 に減るまでの秒数
-const RING_SECS: f32 = 2.4;
+const RING_SECS: f32 = 3.4;
 /// 高い音ほど早く消す度合い
-const DAMP: f32 = 0.3;
-const SWAY_HZ: f32 = 0.7;
-const SWAY: f32 = 8.0;
+const DAMP: f32 = 0.45;
+const SWAY_HZ: f32 = 0.45;
+const SWAY: f32 = 9.0;
 /// 入口で音の粒を散らす全域通過(長さ, 係数)
 const DIFFUSERS: [(f32, f32); 4] = [(229.0, 0.75), (173.0, 0.75), (613.0, 0.625), (449.0, 0.625)];
 /// [手前の音, それ以外]。手前の音は響きを遅らせ、直接の音と分ける
 const PREDELAY_SECS: [f32; 2] = [0.04, 0.02];
-const GAIN: f32 = 0.45;
+const GAIN: f32 = 0.33;
 /// これより低い音は響かせると濁る
-const LOW_CUT_HZ: f32 = 200.0;
+const LOW_CUT_HZ: f32 = 220.0;
 
 struct Line {
     buffer: Vec<f32>,

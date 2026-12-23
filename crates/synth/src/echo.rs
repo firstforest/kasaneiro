@@ -1,8 +1,8 @@
 use crate::filter::Smooth;
 use std::f32::consts::TAU;
 
-/// いちばん遅い拍(20 BPM の付点4分音符)が入る長さ
-const MAX_SECS: f32 = 4.6;
+/// いちばん遅い付点8分音符(30 BPM)が入る長さ
+const MAX_SECS: f32 = 1.6;
 const LOW_CUT_HZ: f32 = 250.0;
 const HIGH_CUT_HZ: f32 = 2500.0;
 

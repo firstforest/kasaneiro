@@ -3,49 +3,64 @@
 //! [`Synth::render`] は音声のスレッドから呼ぶので、メモリを確保しない。
 
 mod bed;
+mod chorus;
 mod echo;
 mod filter;
 mod reverb;
 mod voice;
 
 use bed::Bed;
+use chorus::Chorus;
 use echo::Echo;
-use filter::{Lowpass, Resonance, Smooth};
+use filter::{Filter, Smooth};
 use music::{Event, Instrument, Mix, Place, Sound};
 use reverb::Reverb;
-use std::f32::consts::{LN_2, TAU};
 use voice::Voice;
 
-const MAX_VOICES: usize = 32;
-/// 残響へ送る前の全体のこもりの、開いているときの周波数
-const OPEN_HZ: f32 = 12000.0;
-/// 弦の胴の響き(Hz, 足す割合)
-const BODY: [(f32, f32); 2] = [(150.0, 0.33), (220.0, 0.33)];
-/// 残響へ送る割合(手前, 中ほど, 奥)
-const SEND: [f32; 3] = [0.6, 1.0, 1.4];
-/// 手前の音が鳴っている間に土台を引く割合と、引ききる手前の音の大きさ
-const DUCK: f32 = 0.29;
-const DUCK_FULL: f32 = 0.12;
-const DUCK_IN_SECS: f32 = 0.02;
-const DUCK_OUT_SECS: f32 = 0.4;
-const GAIN: f32 = 2.26;
+const MAX_VOICES: usize = 40;
+/// 全体のこもりの、開いているときの周波数
+const OPEN_HZ: f32 = 18000.0;
+/// この大きさのバスドラムで、ほかの音がいちばん沈む
+const FULL_KICK: f32 = 0.42;
+const PUMP_BACK_SECS: f32 = 0.16;
+/// 低音だけは、設定によらずこの割合まで沈めてバスドラムに場所を空ける
+const BASS_PUMP: f32 = 0.6;
+/// 残響へ送る割合
+const SEND_KEYS: f32 = 0.32;
+const SEND_LONG: f32 = 0.84;
+const SEND_SNARE: f32 = 0.5;
+const SEND_BED: f32 = 0.56;
+const SEND_ECHO: f32 = 0.6;
+/// 奥の音ほど多く送る(手前, 中ほど, 奥)
+const DEPTH: [f32; 3] = [1.0, 1.3, 2.0];
+/// こだまへ送る電子ピアノの割合と、戻す割合
+const ECHO_KEYS: f32 = 0.44;
+const ECHO_BACK: f32 = 0.55;
+/// これより低い、音として聞こえない揺れを切る
+const RUMBLE_HZ: f32 = 28.0;
+/// 全体がこれより大きくなった分を、この指数で抑える
+const PRESS_FROM: f32 = 0.22;
+const PRESS: f32 = 0.4;
+const PRESS_IN_SECS: f32 = 0.02;
+const PRESS_OUT_SECS: f32 = 0.25;
+const GAIN: f32 = 2.96;
 /// 出力の天井(-1 dB)。近づくほど丸く抑える
 const CEILING: f32 = 0.89;
-/// テープのような音程の揺れ
-const WOW_HZ: f32 = 0.5;
-const WOW_CENTS: f32 = 1.5;
 
 pub struct Synth {
     sample_rate: f32,
     voices: Vec<Voice>,
     bed: Bed,
+    chorus: Chorus,
     echo: Echo,
     reverb: Reverb,
-    wow: f32,
-    body: [[Resonance; 2]; 2],
-    /// 手前の音の大きさ
-    front: Smooth,
-    tone: [Lowpass; 2],
+    /// バスドラムの余韻。1 でいちばん沈む
+    pumped: Smooth,
+    pump: f32,
+    rumble: [Filter; 2],
+    tone: [Filter; 2],
+    /// 全体の大きさ
+    loudness: Smooth,
     volume: Smooth,
     send: Smooth,
     muffle_hz: Smooth,
@@ -55,6 +70,10 @@ fn hz(pitch: f32) -> f32 {
     440.0 * ((pitch - 69.0) / 12.0).exp2()
 }
 
+fn mono(x: [f32; 2]) -> f32 {
+    x[0] + x[1]
+}
+
 impl Synth {
     pub fn new(sample_rate: u32) -> Self {
         let sr = sample_rate.max(1) as f32;
@@ -62,12 +81,14 @@ impl Synth {
             sample_rate: sr,
             voices: (0..MAX_VOICES).map(|i| Voice::new(sr, i as u32)).collect(),
             bed: Bed::new(sr),
+            chorus: Chorus::new(sr),
             echo: Echo::new(sr),
             reverb: Reverb::new(sr),
-            wow: 0.0,
-            body: [BODY.map(|(hz, amount)| Resonance::new(hz, amount, sr)); 2],
-            front: Smooth::new(0.0, DUCK_OUT_SECS, sr),
-            tone: [Lowpass::default(); 2],
+            pumped: Smooth::new(0.0, PUMP_BACK_SECS, sr),
+            pump: 0.0,
+            rumble: [Filter::default(); 2],
+            tone: [Filter::default(); 2],
+            loudness: Smooth::new(0.0, PRESS_OUT_SECS, sr),
             volume: Smooth::new(0.0, 0.05, sr),
             send: Smooth::new(0.0, 0.6, sr),
             muffle_hz: Smooth::new(OPEN_HZ, 0.08, sr),
@@ -91,6 +112,11 @@ impl Synth {
     }
 
     fn start(&mut self, note: &music::Note) {
+        if note.instrument == Instrument::Kick {
+            let depth = (note.amp / FULL_KICK).min(1.0);
+            self.pumped.jump(depth.max(self.pumped.value()));
+            self.pumped.aim(0.0);
+        }
         // 空きがなければ、いちばん小さく鳴っている音を譲る
         if let Some(v) = self
             .voices
@@ -104,78 +130,71 @@ impl Synth {
     fn set_mix(&mut self, mix: &Mix) {
         self.volume.aim(mix.volume * mix.volume);
         self.send.aim(mix.reverb);
+        self.pump = mix.pump;
         // 削る間はすぐこもり、終わるとゆっくり開く
         let secs = if mix.muffle.is_some() { 0.15 } else { 0.6 };
         self.muffle_hz.set_tau(secs, self.sample_rate);
         self.muffle_hz.aim(mix.muffle.unwrap_or(OPEN_HZ));
         self.echo.set(mix.echo_secs, mix.echo, mix.echo_feedback);
-        self.bed.set(
-            hz(mix.bass),
-            mix.fifth,
-            mix.chord.map(hz),
-            mix.bed,
-            mix.bed_cutoff,
-        );
+        self.bed.set(mix.chord.map(hz), mix.bed, mix.bed_cutoff);
     }
 
     fn sample(&mut self) -> [f32; 2] {
-        self.wow = (self.wow + WOW_HZ / self.sample_rate).fract();
-        // 小さな音程の比は 1 + セント × ln2/1200 で足りる
-        let wow = 1.0 + (self.wow * TAU).sin() * WOW_CENTS * LN_2 / 1200.0;
-        let mut notes = [0.0; 2];
-        let mut strings = [0.0; 2];
+        let [mut keys, mut long, mut drums, mut bass] = [[0.0f32; 2]; 4];
         // [手前, それ以外]
         let mut sends = [0.0; 2];
-        let mut front = 0.0;
         for v in self.voices.iter_mut().filter(|v| v.active()) {
-            let x = v.sample(wow);
-            let bus = if v.instrument() == Instrument::Harp {
-                &mut strings
-            } else {
-                &mut notes
+            let x = v.sample();
+            let (bus, send) = match v.instrument() {
+                Instrument::Keys => (&mut keys, SEND_KEYS),
+                Instrument::Glass | Instrument::Bell | Instrument::Soft => (&mut long, SEND_LONG),
+                Instrument::Bass => (&mut bass, 0.0),
+                Instrument::Snare => (&mut drums, SEND_SNARE),
+                Instrument::Kick | Instrument::Hat => (&mut drums, 0.0),
             };
             bus[0] += x[0];
             bus[1] += x[1];
-            let mono = x[0] + x[1];
-            match v.place() {
-                Place::Front => {
-                    front += mono;
-                    sends[0] += mono * SEND[0];
-                }
-                Place::Middle => sends[1] += mono * SEND[1],
-                Place::Back => sends[1] += mono * SEND[2],
-            }
+            let send = mono(x) * send * DEPTH[v.place() as usize];
+            sends[usize::from(v.place() != Place::Front)] += send;
         }
-        for c in 0..2 {
-            let x = strings[c];
-            let body: f32 = self.body[c].iter_mut().map(|b| b.sample(x)).sum();
-            notes[c] += x + body;
-        }
-        let duck = self.duck(front.abs());
-        let bed = self.bed.sample(wow).map(|x| x * duck);
-        let echo = self.echo.sample(notes);
-        sends[1] += bed[0] + bed[1] + echo[0] + echo[1];
+        let keys = self.chorus.sample(keys);
+        let bed = self.bed.sample();
+        let echo = self
+            .echo
+            .sample([0, 1].map(|c| keys[c] * ECHO_KEYS + long[c]));
+        sends[1] += mono(bed) * SEND_BED + mono(echo) * SEND_ECHO;
         let send = self.send.step();
         let wet = self.reverb.sample(sends.map(|x| x * send));
+        let pumped = self.pumped.step();
+        let pump = 1.0 - self.pump * pumped;
+        let mixed: [f32; 2] = std::array::from_fn(|c| {
+            let back = bed[c] + keys[c] * 0.95 + wet[c] + echo[c] * ECHO_BACK;
+            let x = back * pump
+                + long[c] * (0.75 + 0.25 * pump)
+                + bass[c] * (1.0 - BASS_PUMP * pumped)
+                + drums[c];
+            self.rumble[c].run(x, RUMBLE_HZ, 0.7, self.sample_rate).high
+        });
+        let gain = self.press(mixed[0].abs().max(mixed[1].abs())) * self.volume.step() * GAIN;
         let cutoff = self.muffle_hz.step();
-        let volume = self.volume.step();
         std::array::from_fn(|c| {
-            let x = notes[c] + bed[c] + echo[c] + wet[c];
-            let x = self.tone[c].sample(x, cutoff, self.sample_rate);
-            (x * volume * GAIN / CEILING).tanh() * CEILING
+            let x = self.tone[c]
+                .run(mixed[c], cutoff, 0.7, self.sample_rate)
+                .low;
+            (x * gain / CEILING).tanh() * CEILING
         })
     }
 
-    /// 土台に掛ける倍率
-    fn duck(&mut self, front: f32) -> f32 {
-        let secs = if front > self.front.value() {
-            DUCK_IN_SECS
+    /// 大きい所を軽く抑えて、全体をまとめる倍率
+    fn press(&mut self, peak: f32) -> f32 {
+        let secs = if peak > self.loudness.value() {
+            PRESS_IN_SECS
         } else {
-            DUCK_OUT_SECS
+            PRESS_OUT_SECS
         };
-        self.front.set_tau(secs, self.sample_rate);
-        self.front.aim(front);
-        1.0 - DUCK * (self.front.step() / DUCK_FULL).min(1.0)
+        self.loudness.set_tau(secs, self.sample_rate);
+        self.loudness.aim(peak);
+        (PRESS_FROM / self.loudness.step().max(PRESS_FROM)).powf(PRESS)
     }
 }
 
@@ -191,11 +210,10 @@ mod tests {
             at: 0,
             sound: Sound::Mix(Mix {
                 volume: 1.0,
-                bass: 38.0,
-                fifth: 0.35,
-                chord: [57.0, 60.0, 65.0],
+                chord: [53.0, 57.0, 60.0, 64.0],
                 bed,
                 bed_cutoff: 2000.0,
+                pump: 0.4,
                 reverb: 0.4,
                 echo: 0.0,
                 echo_feedback: 0.3,
@@ -213,7 +231,6 @@ mod tests {
                 amp: 0.3,
                 pan,
                 secs: 0.5,
-                attack: 0.01,
                 instrument: Instrument::Bell,
                 timbre: Timbre {
                     ratio: 2.0,
@@ -252,7 +269,12 @@ mod tests {
 
     #[test]
     fn every_instrument_is_in_tune_and_about_as_loud() {
-        for instrument in [Instrument::Harp, Instrument::Bell, Instrument::Whistle] {
+        for instrument in [
+            Instrument::Keys,
+            Instrument::Glass,
+            Instrument::Bell,
+            Instrument::Soft,
+        ] {
             let mut n = note(0, 0.0);
             if let Sound::Note(n) = &mut n.sound {
                 // D4 = 293.66 Hz
@@ -272,7 +294,7 @@ mod tests {
                 period(early)
             );
             let rms = (early.iter().map(|x| x * x).sum::<f32>() / early.len() as f32).sqrt();
-            assert!((0.03..0.45).contains(&rms), "{instrument:?} {rms}");
+            assert!((0.03..0.6).contains(&rms), "{instrument:?} {rms}");
             assert!(left[left.len() - 1000..].iter().all(|x| x.abs() < 2e-3));
         }
     }
@@ -314,7 +336,7 @@ mod tests {
         let mut next = mix(0.6, None);
         next.at = SR * 2;
         if let Sound::Mix(m) = &mut next.sound {
-            m.chord = [55.0, 59.0, 62.0];
+            m.chord = [52.0, 55.0, 59.0, 62.0];
         }
         let out = render(&[mix(0.6, None), next], 5.0);
         let left: Vec<f32> = out.iter().step_by(2).copied().collect();

@@ -52,10 +52,7 @@ impl SettingsFile {
         let bytes = std::fs::read(&self.path).map_err(|e| bad(&e))?;
         let parsed = serde_json::from_slice::<MusicSettings>(&bytes)
             .map_err(|e| bad(&e))
-            .and_then(|s| match s.unknown_chord() {
-                Some(name) => Err(bad(&format!("和音 {name} が chords にありません"))),
-                None => Ok(s),
-            });
+            .and_then(|s| s.check().map(|()| s).map_err(|e| bad(&e)));
         self.last = Some(bytes);
         parsed
     }

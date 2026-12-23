@@ -1,52 +1,58 @@
-//! 演奏: 合図の列を、音階と拍に乗った音の列に変える。音の合成は synth が受け持つ。
+//! 演奏: 合図の列を、和音と拍に乗った音の列に変える。音の合成は synth が受け持つ。
 //!
 //! 時刻はサンプル数で数え、[`Band::advance`] で進める。
 
-mod melody;
+mod phrase;
 mod settings;
 mod weave;
 
 pub use settings::{
-    BedLayer, Chord, DriftLayer, DriftLoop, Echo, HueInstrument, HueTimbre, Instrument,
-    MelodyLayer, MusicSettings, Reverb, Timbre, TouchLayer, WeaveLayer,
+    ArpLayer, BassLayer, BeatLayer, BedLayer, Chord, DriftLayer, DriftLoop, Echo, HueInstrument,
+    HueTimbre, Instrument, KeysLayer, MelodyLayer, MusicSettings, Part, Reverb, Scenes, Timbre,
+    TouchLayer, WeaveLayer,
 };
 
 use cue::{BrushTone, Cue, CueTool, DryAction};
-use melody::{ANSWER, BAR, BEAT, PART, QUESTION, Rng, Songbook, TUNE, chord_tone, nearest};
+use phrase::{hit_at, note_at};
 use weave::{Layer, PHRASE_BARS, Weave};
+
+/// 1小節と1拍の16分音符の数
+pub(crate) const BAR: usize = 16;
+const BEAT: usize = 4;
+/// 1つの節の小節数と、AABB の1曲の小節数
+pub(crate) const PART: usize = 8;
+const TUNE: usize = PART * 4;
 
 /// 動きの合図がこの秒数途切れたら、終了の合図を取りこぼしたとみなして筆を上げる
 const LOST_SECS: f64 = 0.5;
 /// これより遅い筆は止まっているとみなす
 const STILL_SPEED: f32 = 0.02;
-/// 描いていないままこの小節数が経つと、曲を閉じて最初の和音に留まる
-const IDLE_WAIT_BARS: f64 = 2.0;
-/// 土台が消えるのにかける小節数
+/// 曲が消えるのにかける小節数
 const SILENCE_FADE_BARS: f64 = 8.0;
 
-/// 盛り上がりが描く勢いに追いつく秒数と、描くのをやめて冷める秒数
+/// 描く勢いが追いつく秒数と、描くのをやめて冷める秒数
 const ENERGY_RISE_SECS: f64 = 4.0;
-const ENERGY_FALL_SECS: f64 = 12.0;
-/// 分散和音は、盛り上がりがここまで上がると加わり、下がりきるまで残る
-const STRUM_IN: f32 = 0.55;
-const STRUM_OUT: f32 = 0.4;
-const STRUM_GAP_SECS: f64 = 0.045;
+const ENERGY_FALL_SECS: f64 = 8.0;
+/// 場面を下がるときの敷居の割合。境目の近くで行き来させない
+const SCENE_OUT: f32 = 0.7;
 
-/// 旋律の強さ(拍の頭, 3つ目の8分, 2つ目の8分, 16分の裏)
-const ACCENT: [f32; 4] = [1.12, 0.92, 0.8, 0.7];
-/// 1オクターブ上がるごとに強くなる度合いと、4小節の句の真ん中へ向けたふくらみ(dB)
-const HIGH_DB: f32 = 3.0;
-const ARC_DB: f32 = 1.5;
-/// 曲を閉じる小節の終わりで、刻みがここまで遅くなる
-const CLOSING_SLOW: f64 = 0.15;
-/// 筆を下ろした音の直後は旋律を休み、二度打ちに聞こえないようにする
-const AFTER_TOUCH_SECS: f64 = 0.2;
+/// 分散和音の強さ(拍2つぶん)と、筆が速いときの裏の強さ
+const ACCENT: [f32; 8] = [1.0, 0.55, 0.7, 0.8, 0.6, 0.5, 0.95, 0.5];
+const EVEN_ACCENT: f32 = 0.85;
+/// 電子ピアノの和音を下から順にずらす秒数
+const ROLL_SECS: f64 = 0.016;
+
+/// 譜面の 9 で打ったときの大きさ
+const KICK: f32 = 0.42;
+const SNARE: f32 = 0.24;
+const HAT: f32 = 0.16;
+/// 裏の16分のハイハットを鳴らす確率
+const HAT_GHOST: f32 = 0.6;
+const SNARE_LATE_SECS: f64 = 0.01;
+
 /// 続けて下ろした筆の音は、この間隔までは小さく短くし、もっと詰まれば鳴らさない
 const CROWDED_SECS: f64 = 0.4;
 const TOO_CLOSE_SECS: f64 = 0.08;
-/// 飾りの音の長さ
-const CUT_SECS: f64 = 0.05;
-
 /// 乾かしたときの上行を続けて鳴らさない小節数
 const FLOURISH_REST_BARS: u64 = 4;
 /// 全体を濡らした後、残響が深いままの小節数と深さ
@@ -54,16 +60,53 @@ const SOAK_BARS: f64 = 2.0;
 const SOAK: f32 = 0.25;
 
 /// 描いていない間、層の声はこの割合まで小さくなる
-const WEAVE_IDLE: f32 = 0.6;
+const WEAVE_QUIET: f32 = 0.7;
 /// 声が増えたときに1声を控える度合い。0.5 で全体の大きさが変わらず、小さいほど層の数だけ厚くなる
 const CROWD_EASE: f32 = 0.25;
-/// 低音に重ねる5度の大きさ。下地があると厚くなる
-const FIFTH: [f32; 2] = [0.35, 0.8];
 
-/// 耳に痛くなる高さを避け、これより上はオクターブ下げる(D6)
-const TOP_PITCH: f32 = 86.0;
+/// 耳に痛くなる高さを避け、これより上はオクターブ下げる
+const TOP_PITCH: f32 = 91.0;
 
-/// 音の奥行き。手前ほど残響が浅く、鳴っている間は土台が少し引く
+/// 描く勢いで選ぶ場面。後ろほど音が多い
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Scene {
+    Quiet,
+    Arp,
+    Beat,
+    Full,
+}
+
+impl Scene {
+    fn pick<T: Copy>(self, by_scene: [T; 4]) -> T {
+        by_scene[self as usize]
+    }
+
+    /// 上がるのは1小節に1段。下がるのは一度に
+    fn next(self, energy: f32, edges: &Scenes) -> Self {
+        let mut to = Self::Quiet;
+        for (scene, edge) in [
+            (Self::Arp, edges.arp),
+            (Self::Beat, edges.beat),
+            (Self::Full, edges.full),
+        ] {
+            let edge = if self >= scene {
+                edge * SCENE_OUT
+            } else {
+                edge
+            };
+            if energy <= edge {
+                break;
+            }
+            to = scene;
+            if scene > self {
+                break;
+            }
+        }
+        to
+    }
+}
+
+/// 音の奥行き。奥ほど残響が深い
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Front,
@@ -73,14 +116,12 @@ pub enum Place {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Note {
-    /// MIDI ノート番号
+    /// MIDI ノート番号。打楽器では使わない
     pub pitch: f32,
     pub amp: f32,
     /// -1(左)..1(右)
     pub pan: f32,
     pub secs: f32,
-    /// 立ち上がり(秒)
-    pub attack: f32,
     pub instrument: Instrument,
     pub timbre: Timbre,
     pub place: Place,
@@ -90,14 +131,12 @@ pub struct Note {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mix {
     pub volume: f32,
-    /// 土台のいちばん下の音(MIDI ノート番号)
-    pub bass: f32,
-    /// 低音に重ねる5度の大きさ
-    pub fifth: f32,
-    /// 土台の和音(MIDI ノート番号)
-    pub chord: [f32; 3],
+    /// 鳴り続ける和音(MIDI ノート番号)
+    pub chord: [f32; 4],
     pub bed: f32,
     pub bed_cutoff: f32,
+    /// バスドラムのたびに、ほかの音を沈ませる割合
+    pub pump: f32,
     pub reverb: f32,
     pub echo: f32,
     pub echo_feedback: f32,
@@ -129,15 +168,31 @@ struct Hand {
     speed: f32,
 }
 
-/// 拍に合わせて8分音符で並べる3音
+/// 8分音符で並べる、和音の梯子の3段
 struct Flourish {
-    degrees: [i32; 3],
+    rungs: [i32; 3],
     next: usize,
     /// 拍の頭まで待つ
     on_beat: bool,
 }
 
-#[expect(clippy::struct_excessive_bools)]
+/// 乱数の種は固定で、同じ合図からは同じ音楽になる
+struct Rng(u32);
+
+impl Rng {
+    fn new(seed: u32) -> Self {
+        Self(seed.max(1))
+    }
+
+    /// 0..1
+    fn unit(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 >> 8) as f32 / (1 << 24) as f32
+    }
+}
+
 pub struct Band {
     settings: MusicSettings,
     sample_rate: f64,
@@ -150,32 +205,21 @@ pub struct Band {
     origin: i64,
     next_part: bool,
     rng: Rng,
-    songs: Songbook,
-    /// いまの句で旋律を移すオクターブ(音階の段)
-    octave: i32,
-    /// 最後に歌った音階の段
-    last: i32,
+    scene: Scene,
     hand: Hand,
     down: bool,
     /// 最後の動きの合図からのサンプル数
     silent: f64,
     /// 最後に筆を下ろした音からのサンプル数
     since_touch: f64,
+    /// 筆を下ろして最後に鳴らした高さ
+    last_touch: f32,
     /// 描いていないサンプル数
     idle: f64,
-    /// 旋律を歌い続けるサンプル数の残り
-    singing: f64,
-    /// 歌い終わりの1音がまだ
-    closing: bool,
-    /// 旋律を休むサンプル数の残り
-    hush: f64,
     /// 残響が深いサンプル数の残り
     soak: f64,
     /// 描く勢い。0..1
     energy: f32,
-    /// 刻みの細かさ(slow, normal, fast)
-    pace: usize,
-    strumming: bool,
     flourish: Option<Flourish>,
     last_flourish: Option<u64>,
     weave: Weave,
@@ -199,9 +243,7 @@ impl Band {
             origin: 0,
             next_part: false,
             rng: Rng::new(0x5eed),
-            songs: Songbook::new(0x50e6),
-            octave: 0,
-            last: 0,
+            scene: Scene::Quiet,
             hand: Hand {
                 tool: CueTool::Paint,
                 x: 0.5,
@@ -212,20 +254,16 @@ impl Band {
             down: false,
             silent: 0.0,
             since_touch: f64::MAX,
+            last_touch: 0.0,
             idle: 0.0,
-            singing: 0.0,
-            closing: false,
-            hush: 0.0,
             soak: 0.0,
             energy: 0.0,
-            pace: 0,
-            strumming: false,
             flourish: None,
             last_flourish: None,
             weave: Weave::default(),
             tone: BrushTone::default(),
             waiting: None,
-            later: Vec::with_capacity(64),
+            later: Vec::with_capacity(128),
             mix_dirty: true,
             last_mix: None,
         }
@@ -235,7 +273,6 @@ impl Band {
     pub fn set_settings(&mut self, settings: MusicSettings) {
         self.settings = settings.sanitized();
         self.until_step = self.until_step.min(self.step_len() * 2.0);
-        self.songs.forget();
         self.mix_dirty = true;
     }
 
@@ -254,9 +291,6 @@ impl Band {
                     h.speed += (speed - h.speed) * 0.3;
                     (h.x, h.y) = (x, y);
                     self.silent = 0.0;
-                    if speed > STILL_SPEED && !h.tool.removes() {
-                        self.sing();
-                    }
                 }
             }
             Cue::StrokeEnd { .. } => self.lift(),
@@ -265,10 +299,7 @@ impl Band {
                 self.mix_dirty = true;
             }
             Cue::Dry { action } => self.dry(action),
-            Cue::Stack { count, base } => {
-                self.weave.set_stack(usize::from(count), base);
-                self.mix_dirty = true;
-            }
+            Cue::Stack { count, base } => self.weave.set_stack(usize::from(count), base),
             Cue::Layer {
                 index,
                 color,
@@ -295,40 +326,29 @@ impl Band {
         };
         let touch = self.settings.touch;
         let gap = self.since_touch / self.sample_rate;
-        if touch.on && gap < TOO_CLOSE_SECS {
+        if !touch.on || gap < TOO_CLOSE_SECS {
             return;
         }
         self.since_touch = 0.0;
         let chord = self.chord();
-        if tool.removes() {
-            if touch.on {
-                let low = nearest(0, &self.settings, |_, n| chord.contains(n));
-                let note = self.touch_note(low, 0.5, touch.secs);
-                self.play(note);
-            }
-            return;
-        }
-        if self.singing <= 0.0 {
-            self.settle();
-        }
-        self.sing();
         let crowded = gap < CROWDED_SECS;
-        // 続けざまなら、直前と同じ音を避ける
-        let avoid = crowded.then_some(self.last);
-        let degree = chord_tone(self.height(), avoid, &self.settings, &chord);
-        self.last = degree;
-        if touch.on {
-            let note = if crowded {
-                self.touch_note(degree, 0.6, touch.secs.min(0.9))
+        let note = if tool.removes() {
+            self.touch_note(chord.bass + 12.0, 0.8, touch.secs)
+        } else {
+            let height = touch.low + (1.0 - y) * touch.range;
+            // 続けざまなら、直前と同じ音を避ける
+            let avoid = crowded.then_some(self.last_touch);
+            self.last_touch = chord.rung(chord.nearest(height, avoid));
+            if crowded {
+                self.touch_note(self.last_touch, 0.6, touch.secs * 0.5)
             } else {
-                self.touch_note(degree, 1.0, touch.secs)
-            };
-            self.hush = AFTER_TOUCH_SECS * self.sample_rate;
-            if touch.quantize {
-                self.waiting = Some(note);
-            } else {
-                self.play(note);
+                self.touch_note(self.last_touch, 1.0, touch.secs)
             }
+        };
+        if touch.quantize && self.scene >= Scene::Beat {
+            self.waiting = Some(note);
+        } else {
+            self.play(note);
         }
     }
 
@@ -337,31 +357,19 @@ impl Band {
         self.mix_dirty = true;
     }
 
-    /// 休んでいたら、新しい曲を今の小節から始める
+    /// 曲が消えていたら、今の小節から始め直す
     fn wake(&mut self) {
-        if self.resting() {
+        if self.gone() >= 1.0 {
             self.origin = self.bar as i64;
-            self.songs.next_song();
             self.next_part = false;
         }
         self.idle = 0.0;
-    }
-
-    /// 歌う高さを、今の筆の高さに合わせる
-    fn settle(&mut self) {
-        let (part, _) = melody::place(self.tune_bar());
-        self.octave = melody::octave(self.height(), part, &self.settings);
-    }
-
-    fn sing(&mut self) {
-        self.singing = f64::from(self.settings.melody.tail_secs) * self.sample_rate;
-        self.closing = true;
+        self.mix_dirty = true;
     }
 
     /// すぐに1音で応え、拍に合わせて句を続ける
     fn dry(&mut self, action: DryAction) {
         self.wake();
-        self.mix_dirty = true;
         self.next_part |= action == DryAction::Bake;
         if action == DryAction::Rewet {
             self.soak = SOAK_BARS * self.bar_len();
@@ -369,44 +377,25 @@ impl Band {
         if !self.settings.touch.on {
             return;
         }
-        let chord = self.chord();
-        let s = &self.settings;
-        let up = |from: i32| {
-            (from + 1..from + 16)
-                .find(|d| chord.contains(s.pitch(*d) - s.root))
-                .unwrap_or(from)
+        let secs = self.settings.touch.secs;
+        let (rung, rungs) = match action {
+            DryAction::Bake => (3, Some([4, 5, 7])),
+            DryAction::Stop => (6, Some([5, 4, 3])),
+            DryAction::Rewet => (5, None),
         };
-        let low = nearest(s.touch.low as i32 + 2, s, |_, n| chord.contains(n));
-        let mut stairs = [low; 4];
-        for i in 1..stairs.len() {
-            stairs[i] = up(stairs[i - 1]);
-        }
-        let [_, second, third, fourth] = stairs;
-        let secs = s.touch.secs;
-        match action {
-            DryAction::Bake => {
-                self.play(self.touch_note(low, 0.7, secs));
-                if self
-                    .last_flourish
-                    .is_none_or(|at| self.bar >= at + FLOURISH_REST_BARS)
-                {
-                    self.last_flourish = Some(self.bar);
-                    self.flourish = Some(Flourish {
-                        degrees: [second, third, fourth],
-                        next: 0,
-                        on_beat: true,
-                    });
-                }
-            }
-            DryAction::Stop => {
-                self.play(self.touch_note(third, 0.6, secs));
-                self.flourish = Some(Flourish {
-                    degrees: [second, low, low],
-                    next: 0,
-                    on_beat: false,
-                });
-            }
-            DryAction::Rewet => self.play(self.touch_note(second, 0.6, secs)),
+        self.play(self.touch_note(self.chord().rung(rung), 0.8, secs));
+        let rested = self
+            .last_flourish
+            .is_none_or(|at| self.bar >= at + FLOURISH_REST_BARS);
+        if let Some(rungs) = rungs
+            && (rested || action != DryAction::Bake)
+        {
+            self.last_flourish = Some(self.bar);
+            self.flourish = Some(Flourish {
+                rungs,
+                next: 0,
+                on_beat: true,
+            });
         }
     }
 
@@ -428,16 +417,14 @@ impl Band {
         while self.until_step < frames {
             let at = self.until_step;
             self.play_step(at, out);
-            let lilt = self.settings.lilt;
-            let eighth = self.step as usize / 2 % 3;
-            let share = lilt[eighth] / lilt.iter().sum::<f32>() * 3.0;
-            let slow = if self.singing > 0.0 && self.tune_bar() == TUNE - 1 {
-                1.0 + CLOSING_SLOW * (self.step % BAR as u64) as f64 / BAR as f64
+            let swing = f64::from(self.settings.swing);
+            let share = if self.step.is_multiple_of(2) {
+                1.0 + swing
             } else {
-                1.0
+                1.0 - swing
             };
             self.step += 1;
-            self.until_step += self.step_len() * f64::from(share) * slow;
+            self.until_step += self.step_len() * share;
         }
         self.until_step -= frames;
         self.later.retain_mut(|(wait, note)| {
@@ -454,23 +441,19 @@ impl Band {
         // 同じ時刻では、和音を替えてから音を鳴らす
         out.sort_unstable_by_key(|e| (e.at, matches!(e.sound, Sound::Note(_))));
         self.since_touch += frames;
-        self.singing -= frames;
-        self.hush -= frames;
         self.soak -= frames;
     }
 
     fn warm(&mut self, frames: f64) {
         let h = self.hand;
-        let target = if self.down {
-            let quick = h.speed / self.settings.melody.fast_speed.max(0.01);
-            0.35 + 0.45 * quick.min(1.0) + 0.2 * h.pressure
+        let target = if self.down && h.speed > STILL_SPEED {
+            let quick = h.speed / self.settings.arp.fast_speed;
+            0.2 + 0.6 * quick.min(1.0) + 0.2 * h.pressure
         } else {
             0.0
         };
         let secs = if target > self.energy {
             ENERGY_RISE_SECS
-        } else if self.down {
-            return;
         } else {
             ENERGY_FALL_SECS
         };
@@ -479,15 +462,11 @@ impl Band {
     }
 
     fn step_len(&self) -> f64 {
-        self.sample_rate * 60.0 / f64::from(self.settings.bpm) / 4.0
+        self.sample_rate * 60.0 / f64::from(self.settings.bpm) / BEAT as f64
     }
 
     fn bar_len(&self) -> f64 {
         self.step_len() * BAR as f64
-    }
-
-    fn resting(&self) -> bool {
-        self.idle > IDLE_WAIT_BARS * self.bar_len()
     }
 
     /// 曲の中の何小節目か
@@ -495,14 +474,15 @@ impl Band {
         (self.bar as i64 - self.origin).rem_euclid(TUNE as i64) as usize
     }
 
-    fn chord(&self) -> Chord {
-        let (part, place) = melody::place(if self.resting() { 0 } else { self.tune_bar() });
-        self.settings.chord(part, place)
+    /// (A なら 0、B なら 1, 節の中の小節)
+    fn part(&self) -> (usize, usize) {
+        let bar = self.tune_bar();
+        (bar / (PART * 2), bar % PART)
     }
 
-    /// 筆の高さが指す音階の段
-    fn height(&self) -> f32 {
-        self.settings.touch.low + (1.0 - self.hand.y) * self.settings.touch.range
+    fn chord(&self) -> Chord {
+        let (part, bar) = self.part();
+        self.settings.chord(part, bar)
     }
 
     fn play(&mut self, note: Note) {
@@ -511,7 +491,7 @@ impl Band {
 
     /// 音声のスレッドでメモリを確保しないよう、あふれた分は捨てる
     fn play_after(&mut self, wait: f64, note: Note) {
-        if self.later.len() < self.later.capacity() {
+        if self.later.len() < self.later.capacity() && note.amp > 0.0 {
             self.later.push((wait, note));
         }
     }
@@ -532,54 +512,39 @@ impl Band {
             self.start_bar();
             self.push_mix(at as u32, out);
         }
-        if step.is_multiple_of(BEAT) {
-            self.pace = self.next_pace();
-        }
         if let Some(note) = self.waiting.take() {
             self.play_after(at, note);
         }
         self.drift(at);
         self.weave(at, step);
-        if self.play_flourish(at, step) {
-            return;
-        }
-        self.strum(at, step);
+        self.keys(at, step);
+        self.play_flourish(at, step);
         self.melody(at, step);
+        if self.scene >= Scene::Arp {
+            self.arp(at, step);
+        }
+        if self.scene >= Scene::Beat {
+            self.bass(at, step);
+            self.beat(at, step);
+        }
     }
 
     fn start_bar(&mut self) {
         self.bar = self.step / BAR as u64;
         if std::mem::take(&mut self.next_part) {
-            // 直前の小節の続きではなく、次の節の頭をここに合わせる
+            // 直前の小節がいた節の、次の節の頭をここに合わせる
             let before = (self.bar as i64 - 1 - self.origin).rem_euclid(TUNE as i64) as usize;
-            self.origin = self.bar as i64 - melody::next_part(before) as i64;
+            let head = if before < PART * 2 { PART * 2 } else { 0 };
+            self.origin = self.bar as i64 - head as i64;
         }
-        if self.tune_bar() == 0 && self.bar > 0 {
-            self.songs.next_song();
-        }
-        if self.tune_bar().is_multiple_of(PART / 2) {
-            self.settle();
-        }
-        self.strumming = self.energy > if self.strumming { STRUM_OUT } else { STRUM_IN };
-    }
-
-    /// 境目の近くで行き来しないよう、遅い側へは余分に下がってから戻る
-    fn next_pace(&self) -> usize {
-        let m = &self.settings.melody;
-        let over = |pace: usize, edge: f32| {
-            self.hand.speed > if self.pace >= pace { edge * 0.7 } else { edge }
-        };
-        if over(2, m.fast_speed) {
-            2
-        } else {
-            usize::from(over(1, m.normal_speed))
-        }
+        self.scene = self.scene.next(self.energy, &self.settings.scenes);
     }
 
     fn drift(&mut self, at: f64) {
         if !self.settings.drift.on || !self.step.is_multiple_of(BEAT as u64) {
             return;
         }
+        let chord = self.chord();
         let beat = self.step / BEAT as u64;
         for i in 0..self.settings.drift.loops.len() {
             let drift = &self.settings.drift;
@@ -587,13 +552,12 @@ impl Band {
             // 周期の途中から始め、最初の拍に重ならないようにする
             if beat % u64::from(l.beats) == u64::from(l.beats / 2) {
                 let note = Note {
-                    pitch: self.settings.root + l.note,
+                    pitch: chord.rung(chord.nearest(l.note, None)),
                     amp: drift.volume,
                     pan: l.pan,
                     secs: drift.secs,
-                    attack: drift.attack,
                     instrument: drift.instrument,
-                    timbre: drift.timbre,
+                    timbre: self.settings.plain_timbre,
                     place: Place::Back,
                 };
                 self.play_after(at, note);
@@ -609,268 +573,313 @@ impl Band {
         if step == 0
             && let Some(i) = self.weave.take_newcomer()
         {
-            let degree = self.weave.introduce(i, &self.settings, &chord);
-            let mut note = self.layer_note(i, degree);
+            let pitch = self.weave.introduce(i, &chord);
+            let mut note = self.layer_note(i, pitch);
             note.amp *= 1.3;
             self.play_after(at, note);
             return;
         }
-        let bar = (self.bar as i64 - self.origin).rem_euclid(i64::MAX) as u64;
+        let bar = (self.bar as i64 - self.origin) as u64;
         let phrase = bar / PHRASE_BARS as u64;
         let eighth = (bar as usize % PHRASE_BARS * BAR + step) / 2;
-        // 土台まで消えた後は1声だけ残す
+        // 曲が消えた後は1声だけ残す
         let together = if self.gone() > 0.0 {
             1
         } else {
             self.settings.weave.together
         };
-        // 山場の曲では声を1つ足す
-        let together = together + usize::from(self.songs.at_peak());
         for i in 0..weave::MAX_VOICES {
             if self.weave.sings(i, phrase, together)
-                && let Some(degree) = self.weave.sing(i, eighth, &self.settings, &chord)
+                && let Some(pitch) = self.weave.sing(i, eighth, &chord)
             {
-                self.play_after(at, self.layer_note(i, degree));
+                self.play_after(at, self.layer_note(i, pitch));
             }
         }
     }
 
-    fn layer_note(&self, index: usize, degree: i32) -> Note {
+    fn layer_note(&self, index: usize, pitch: f32) -> Note {
         let w = &self.settings.weave;
         let layer = self.weave.layer(index);
         let (instrument, level) = w.instrument(layer.color);
         let crowd = self.weave.singing(w.together).max(1) as f32;
-        let quiet = 1.0 + (WEAVE_IDLE - 1.0) * self.sinking();
-        let mut note = self.note(
-            degree,
-            w.volume * level * layer.strength.min(1.5) * quiet / crowd.powf(CROWD_EASE),
-            w.secs * (1.0 - 0.07 * index as f32),
-            match instrument {
-                Instrument::Harp => 0.004,
-                Instrument::Bell => 0.03,
-                Instrument::Whistle => 0.15,
-            },
-            instrument,
-        );
-        note.timbre = self.settings.timbre(layer.color);
-        note.place = Place::Middle;
+        let quiet = self.scene.pick([WEAVE_QUIET, 0.85, 1.0, 1.0]);
         // 下から左右へ交互に広げる
         let side = if index.is_multiple_of(2) { -1.0 } else { 1.0 };
-        note.pan = side * (0.2 + 0.07 * index as f32);
-        note
+        Note {
+            pitch: under_top(pitch),
+            amp: w.volume * level * layer.strength.min(1.5) * quiet / crowd.powf(CROWD_EASE),
+            pan: side * (0.2 + 0.07 * index as f32),
+            secs: w.secs * (1.0 - 0.07 * index as f32),
+            instrument,
+            timbre: self.settings.timbre(layer.color),
+            place: Place::Middle,
+        }
     }
 
-    /// 鳴らしている間は true。その間は旋律を休む
-    fn play_flourish(&mut self, at: f64, step: usize) -> bool {
-        let Some(f) = &mut self.flourish else {
-            return false;
-        };
-        if f.on_beat && !step.is_multiple_of(BEAT) {
-            return false;
-        }
-        f.on_beat = false;
-        if step.is_multiple_of(2) {
-            let (degree, i) = (f.degrees[f.next], f.next);
-            f.next += 1;
-            if f.next == f.degrees.len() {
-                self.flourish = None;
-            }
-            let secs = self.settings.touch.secs;
-            let note = self.touch_note(degree, 0.55 + 0.1 * i as f32, secs);
-            self.play_after(at, note);
-        }
-        true
-    }
-
-    /// 句の頭で、低い和音を下から順にはじく
-    fn strum(&mut self, at: f64, step: usize) {
-        if !self.settings.melody.on
-            || !self.strumming
-            || self.singing <= 0.0
-            || step != 0
-            || !self.tune_bar().is_multiple_of(4)
-        {
+    /// 和音をそっと置く。下地があれば、いちばん下に低い音を足す
+    fn keys(&mut self, at: f64, step: usize) {
+        let k = &self.settings.keys;
+        let hit = hit_at(&k.hits, self.tune_bar(), step);
+        if !k.on || hit <= 0.0 {
             return;
         }
-        let m = &self.settings.melody;
-        let (amp, secs) = (m.volume * 0.45, m.secs * 1.3);
-        for (i, n) in self.chord().upper.into_iter().enumerate() {
-            let mut note = self.melody_note(0, amp, secs);
-            note.pitch = self.settings.root + n;
-            note.place = Place::Middle;
-            self.play_after(at + i as f64 * STRUM_GAP_SECS * self.sample_rate, note);
+        let amp = k.volume * hit * self.scene.pick([0.8, 0.9, 1.0, 1.0]) * (1.0 - self.gone());
+        let secs = k.secs;
+        let chord = self.chord();
+        let low = self.weave.base().then_some(chord.bass);
+        for (i, pitch) in low.into_iter().chain(chord.upper).enumerate() {
+            let note = Note {
+                pitch,
+                amp,
+                pan: 0.2 * i as f32 - 0.3,
+                secs,
+                instrument: Instrument::Keys,
+                timbre: self.settings.plain_timbre,
+                place: Place::Middle,
+            };
+            self.play_after(at + i as f64 * ROLL_SECS * self.sample_rate, note);
         }
+    }
+
+    fn play_flourish(&mut self, at: f64, step: usize) {
+        let Some(f) = &mut self.flourish else {
+            return;
+        };
+        if !step.is_multiple_of(if f.on_beat { BEAT } else { 2 }) {
+            return;
+        }
+        f.on_beat = false;
+        let (rung, i) = (f.rungs[f.next], f.next);
+        f.next += 1;
+        if f.next == f.rungs.len() {
+            self.flourish = None;
+        }
+        let level = 0.6 + 0.1 * i as f32;
+        let note = self.touch_note(self.chord().rung(rung), level, self.settings.touch.secs);
+        self.play_after(at, note);
     }
 
     fn melody(&mut self, at: f64, step: usize) {
-        let m = &self.settings.melody;
-        if !m.on || self.hush > at {
+        let m = self.settings.melody;
+        let (part, bar) = self.part();
+        let full = self.scene == Scene::Full;
+        if !m.on || !step.is_multiple_of(2) || (!full && bar % 4 >= 2) {
             return;
         }
-        let (long, amp) = (m.secs * 1.6, m.volume * (0.4 + 0.6 * self.hand.pressure));
-        let chord = self.chord();
-        if self.singing <= at {
-            if step.is_multiple_of(BEAT) && std::mem::take(&mut self.closing) {
-                let degree = chord_tone(self.last as f32, None, &self.settings, &chord);
-                self.last = degree;
-                self.play_after(at, self.melody_note(degree, amp * 0.7, long));
-            }
-            return;
-        }
-        let tune_bar = self.tune_bar();
-        let (part, place) = melody::place(tune_bar);
-        let line = self.songs.line(part, &self.settings);
-        let m = &self.settings.melody;
-        let through = (place % 4 * BAR + step) as f32 / (4 * BAR) as f32;
-        let arc = ARC_DB * (2.0 * (through * std::f32::consts::PI).sin() - 1.0);
-        if place == QUESTION || place == ANSWER {
-            // 曲の最後だけ、主音を3度打って閉じる
-            let level = match step {
-                0 => 1.0,
-                2 if tune_bar == TUNE - 1 => 0.7,
-                4 if tune_bar == TUNE - 1 => 0.6,
-                _ => return,
-            };
-            if let Some(degree) = line.at(place, 0) {
-                self.last = degree + self.octave;
-                let amp = amp * level * decibels(arc);
-                self.play_after(at, self.melody_note(self.last, amp, long));
-            }
-            return;
-        }
-        let rhythm = [&m.slow, &m.normal, &m.fast][self.pace];
-        if rhythm.as_bytes().get(step) != Some(&b'x') {
-            return;
-        }
-        let Some(degree) = line.at(place, step) else {
+        let tune = &self.settings.part(part).tune;
+        let Some((pitch, eighths)) = note_at(tune, bar, step / 2) else {
             return;
         };
-        let weight = match step % BEAT {
-            0 => 0,
-            4 => 1,
-            2 => 2,
-            _ => 3,
-        };
-        let secs = m.secs;
-        self.last = degree + self.octave;
-        let height = (self.settings.pitch(degree) - self.settings.root - 12.0) / 12.0;
-        let human = 0.94 + 0.12 * self.rng.unit();
-        let amp = amp * ACCENT[weight] * human * decibels(arc + HIGH_DB * height);
-        let note = self.melody_note(self.last, amp, secs);
-        if weight == 0 && self.rng.unit() < self.settings.ornaments {
-            let cut = self.melody_note(self.last + 1, amp * 0.35, 0.3);
-            self.play_after(at, cut);
-            self.play_after(at + CUT_SECS * self.sample_rate, note);
+        let level = if full {
+            0.85 + 0.3 * self.hand.pressure
         } else {
+            m.far * (1.0 - self.gone())
+        };
+        let mut note = Note {
+            pitch: under_top(pitch),
+            amp: m.volume * level,
+            pan: -0.12,
+            secs: self.secs(eighths * 2),
+            instrument: m.instrument,
+            timbre: self.brush_timbre(),
+            place: if full { Place::Front } else { Place::Middle },
+        };
+        self.play_after(at, note);
+        if full {
+            note.pitch += 12.0;
+            note.amp *= 0.22;
+            note.pan = 0.35;
             self.play_after(at, note);
         }
     }
 
-    fn touch_note(&self, degree: i32, level: f32, secs: f32) -> Note {
-        let t = &self.settings.touch;
-        self.note(degree, t.volume * level, secs, t.attack, t.instrument)
-    }
-
-    fn melody_note(&self, degree: i32, amp: f32, secs: f32) -> Note {
-        let m = &self.settings.melody;
-        self.note(degree, amp, secs, m.attack, m.instrument)
-    }
-
-    fn note(&self, degree: i32, amp: f32, secs: f32, attack: f32, instrument: Instrument) -> Note {
-        let painting = self.hand.tool == CueTool::Paint;
-        let color = self.tone.color.filter(|_| painting);
-        let mut pitch = self.settings.pitch(degree);
-        while pitch > TOP_PITCH {
-            pitch -= 12.0;
+    /// 筆の高さで音域が、速さで裏の細かさが変わる
+    fn arp(&mut self, at: f64, step: usize) {
+        let a = &self.settings.arp;
+        let bar = self.tune_bar();
+        if !a.on {
+            return;
         }
-        let mut timbre = self.settings.timbre(color);
+        let Some((index, _)) = note_at(&a.notes, bar, step) else {
+            return;
+        };
+        let quick = (self.hand.speed / a.fast_speed).min(1.0);
+        let mut accent = ACCENT[step % ACCENT.len()];
+        if step % 2 == 1 {
+            accent += (EVEN_ACCENT - accent) * quick;
+        }
+        let octave = match self.hand.y {
+            y if y < 0.33 => 24.0,
+            y if y > 0.67 => 0.0,
+            _ => 12.0,
+        };
+        let lift = if bar % 4 == 3 && step > 9 { 12.0 } else { 0.0 };
+        let upper = self.chord().upper;
+        let pitch = upper[(index.max(0.0) as usize).min(upper.len() - 1)] + octave + lift;
+        let level = self.scene.pick([0.0, 0.65, 0.8, 1.0]) * accent;
+        let note = Note {
+            pitch: under_top(pitch),
+            amp: a.volume * level * (0.85 + 0.3 * self.rng.unit()),
+            pan: (step as f32 * 2.4).sin() * 0.55,
+            secs: a.secs,
+            instrument: Instrument::Keys,
+            timbre: self.brush_timbre(),
+            place: Place::Front,
+        };
+        let late = f64::from(self.rng.unit()) * 0.008 * self.sample_rate;
+        self.play_after(at + late, note);
+    }
+
+    fn bass(&mut self, at: f64, step: usize) {
+        let b = &self.settings.bass;
+        if !b.on {
+            return;
+        }
+        if let Some((up, steps)) = note_at(&b.notes, self.tune_bar(), step) {
+            let note = Note {
+                pitch: self.chord().bass + up,
+                amp: b.volume,
+                pan: 0.0,
+                secs: self.secs(steps),
+                instrument: Instrument::Bass,
+                timbre: self.settings.plain_timbre,
+                place: Place::Front,
+            };
+            self.play_after(at, note);
+        }
+    }
+
+    fn beat(&mut self, at: f64, step: usize) {
+        let b = &self.settings.beat;
+        if !b.on {
+            return;
+        }
+        let bar = self.tune_bar();
+        let level = b.volume * self.scene.pick([0.0, 0.0, 0.75, 1.0]);
+        let [kick, snare, hat] = [&b.kick, &b.snare, &b.hat].map(|l| level * hit_at(l, bar, step));
+        let drum = |instrument, amp, pan, secs| Note {
+            pitch: 60.0,
+            amp,
+            pan,
+            secs,
+            instrument,
+            timbre: self.settings.plain_timbre,
+            place: Place::Front,
+        };
+        let open = bar % 2 == 1 && step == 14;
+        let kick = drum(Instrument::Kick, KICK * kick, 0.0, 1.0);
+        let snare = drum(Instrument::Snare, SNARE * snare, 0.06, 0.7);
+        let mut hat = drum(
+            Instrument::Hat,
+            HAT * hat,
+            0.3,
+            if open { 0.11 } else { 0.028 },
+        );
+        hat.amp *= 0.8 + 0.4 * self.rng.unit();
+        if step % 2 == 1 && self.rng.unit() > HAT_GHOST {
+            hat.amp = 0.0;
+        }
+        self.play_after(at, kick);
+        self.play_after(at + SNARE_LATE_SECS * self.sample_rate, snare);
+        self.play_after(at, hat);
+    }
+
+    fn secs(&self, steps: usize) -> f32 {
+        (steps as f64 * self.step_len() / self.sample_rate) as f32
+    }
+
+    fn brush_timbre(&self) -> Timbre {
+        let painting = self.hand.tool == CueTool::Paint;
+        self.settings.timbre(self.tone.color.filter(|_| painting))
+    }
+
+    fn touch_note(&self, pitch: f32, level: f32, secs: f32) -> Note {
+        let t = &self.settings.touch;
+        let pitch = under_top(pitch);
+        let mut timbre = self.brush_timbre();
         // 高い音ほど倍音が耳に痛い帯域へ入るので、暗くする
         timbre.index *= (1.0 - (pitch - 62.0) / 40.0).clamp(0.4, 1.0);
         Note {
             pitch,
-            amp,
+            amp: t.volume * level,
             pan: (self.hand.x * 2.0 - 1.0) * 0.8,
             secs,
-            attack,
-            instrument,
+            instrument: t.instrument,
             timbre,
             place: Place::Front,
         }
     }
 
-    /// 描いていない間に静まった度合い。0..1
-    fn sinking(&self) -> f32 {
-        let bar = self.bar_len();
-        let over = self.idle - IDLE_WAIT_BARS * bar;
-        ramp(over, f64::from(self.settings.bed.idle_bars) * bar)
-    }
-
-    /// 土台が消えた度合い。0..1
+    /// 曲が消えた度合い。0..1
     fn gone(&self) -> f32 {
         let wait = f64::from(self.settings.bed.silence_secs) * self.sample_rate;
-        ramp(self.idle - wait, SILENCE_FADE_BARS * self.bar_len())
+        ((self.idle - wait) / (SILENCE_FADE_BARS * self.bar_len())).clamp(0.0, 1.0) as f32
     }
 
     fn mix(&self) -> Mix {
         let s = &self.settings;
-        let chord = self.chord();
-        let (idle, gone) = (self.sinking(), self.gone());
         let color = self
             .tone
             .color
-            .map_or(0.2, |c| c.v * c.v * (0.3 + 0.7 * c.s));
-        let bright = color * (0.7 + 0.3 * self.energy) * (1.0 - idle);
-        // 周波数は比で聞こえるので、対数で間を取る
-        let bed_cutoff = s.bed.dark_cutoff * (s.bed.bright_cutoff / s.bed.dark_cutoff).powf(bright);
+            .map_or(0.5, |c| c.v * c.v * (0.3 + 0.7 * c.s));
+        let heat = self.scene.pick([0.05, 0.25, 0.45, 1.0]);
+        let bright = (heat * (0.7 + 0.5 * color)).min(1.0);
+        let level = s.bed.quiet + (1.0 - s.bed.quiet) * self.scene.pick([0.0, 0.2, 0.4, 1.0]);
         let soak = if self.soak > 0.0 { SOAK } else { 0.0 };
         Mix {
             volume: s.volume,
-            bass: s.root + chord.bass,
-            fifth: FIFTH[usize::from(self.weave.base())],
-            chord: chord.upper.map(|n| s.root + n),
+            chord: self.chord().upper,
             bed: if s.bed.on {
-                s.bed.volume * (1.0 + (s.bed.idle_level - 1.0) * idle) * (1.0 - gone)
+                s.bed.volume * level * (1.0 - self.gone())
             } else {
                 0.0
             },
-            bed_cutoff,
+            // 周波数は比で聞こえるので、対数で間を取る
+            bed_cutoff: s.bed.dark_cutoff * (s.bed.bright_cutoff / s.bed.dark_cutoff).powf(bright),
+            pump: s.beat.pump,
             reverb: s.reverb.dry + (s.reverb.wet - s.reverb.dry) * self.tone.water + soak,
             echo: s.echo.volume,
             echo_feedback: s.echo.feedback,
-            echo_secs: (self.step_len() * BEAT as f64 / self.sample_rate) as f32,
+            echo_secs: self.secs(3),
             muffle: (self.down && self.hand.tool.removes()).then_some(s.remove_cutoff),
         }
     }
 }
 
-fn decibels(db: f32) -> f32 {
-    10f32.powf(db / 20.0)
-}
-
-fn ramp(over: f64, len: f64) -> f32 {
-    (over / len.max(1.0)).clamp(0.0, 1.0) as f32
+fn under_top(mut pitch: f32) -> f32 {
+    while pitch > TOP_PITCH {
+        pitch -= 12.0;
+    }
+    pitch
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use melody::same_note;
 
     const SR: u32 = 48000;
     const BLOCK: u32 = 480;
-    /// 60 BPM の 6/8 の1小節 = 3秒
-    const BAR_BLOCKS: u32 = 300;
+    /// 60 BPM の 4/4 の1小節 = 4秒
+    const BAR_BLOCKS: u32 = 400;
 
     fn band(edit: impl FnOnce(&mut MusicSettings)) -> Band {
         let mut s = MusicSettings {
             bpm: 60.0,
-            lilt: [1.0; 3],
-            ornaments: 0.0,
+            swing: 0.0,
             ..Default::default()
         };
         s.drift.on = false;
         edit(&mut s);
         Band::new(s, SR)
+    }
+
+    /// 筆を下ろした音だけ
+    fn touch_only(s: &mut MusicSettings) {
+        s.melody.on = false;
+        s.keys.on = false;
+        s.arp.on = false;
+        s.bass.on = false;
+        s.beat.on = false;
     }
 
     fn begin(tool: CueTool, y: f32) -> Cue {
@@ -896,11 +905,9 @@ mod tests {
         distance: 0.1,
     };
 
-    fn bake() -> Cue {
-        Cue::Dry {
-            action: DryAction::Bake,
-        }
-    }
+    const BAKE: Cue = Cue::Dry {
+        action: DryAction::Bake,
+    };
 
     /// (通しのサンプル位置, 音)。`cue` はブロックごとに渡す合図
     fn play(band: &mut Band, blocks: u32, cue: Option<Cue>) -> Vec<(u32, Sound)> {
@@ -938,36 +945,46 @@ mod tests {
             .collect()
     }
 
+    fn count(events: &[(u32, Sound)], instrument: Instrument) -> usize {
+        notes(events)
+            .iter()
+            .filter(|(_, n)| n.instrument == instrument)
+            .count()
+    }
+
     #[test]
     fn touch_sounds_at_once_and_higher_up_the_canvas_is_higher() {
         let first = |y| {
-            let mut b = band(|s| s.melody.on = false);
+            let mut b = band(touch_only);
             play(&mut b, 5, None);
             b.cue(&begin(CueTool::Paint, y));
             let n = notes(&play(&mut b, 1, None));
             assert_eq!(n[0].0, 0);
-            assert!(n[0].1.amp > 0.0);
             n[0].1.pitch
         };
         assert!(first(0.0) > first(0.5) && first(0.5) > first(1.0));
     }
 
     #[test]
-    fn quantized_touch_waits_for_the_next_sixteenth() {
+    fn touch_waits_for_the_next_sixteenth_only_while_the_beat_plays() {
         let mut b = band(|s| {
-            s.melody.on = false;
-            s.touch.quantize = true;
+            touch_only(s);
+            s.scenes = Scenes {
+                arp: 0.0,
+                beat: 0.0,
+                full: 2.0,
+            };
         });
-        play(&mut b, 5, None);
         b.cue(&begin(CueTool::Paint, 0.5));
-        let n = notes(&play(&mut b, 30, None));
-        assert_eq!(n.len(), 1);
-        assert_eq!(n[0].0, 12000 - 5 * BLOCK);
+        assert_eq!(notes(&play(&mut b, 1, None))[0].0, 0);
+        play(&mut b, BAR_BLOCKS * 2 + 4, Some(moving(0.5)));
+        b.cue(&begin(CueTool::Paint, 0.5));
+        assert_eq!(notes(&play(&mut b, 30, None))[0].0, 12000 - 5 * BLOCK);
     }
 
     #[test]
     fn crowded_touches_get_softer_and_the_closest_are_dropped() {
-        let mut b = band(|s| s.melody.on = false);
+        let mut b = band(touch_only);
         let mut touch = |wait| {
             play(&mut b, wait, None);
             b.cue(&begin(CueTool::Paint, 0.5));
@@ -981,161 +998,114 @@ mod tests {
     }
 
     #[test]
-    fn melody_gets_busier_with_speed_and_rests_in_the_fourth_bar() {
-        let run = |speed| {
-            let mut b = band(|s| s.touch.on = false);
-            b.cue(&begin(CueTool::Paint, 0.5));
-            notes(&play(&mut b, BAR_BLOCKS * 4, Some(moving(speed))))
-        };
-        let (slow, fast) = (run(0.05), run(1.0));
-        assert!(slow.len() < fast.len(), "{} {}", slow.len(), fast.len());
-        let fourth = BAR_BLOCKS * 3 * BLOCK;
-        let last: Vec<_> = fast.iter().filter(|(at, _)| *at >= fourth).collect();
-        assert_eq!(last.len(), 1);
-        assert_eq!(last[0].0, fourth);
-    }
-
-    #[test]
-    fn each_beat_is_long_short_middle() {
-        let mut b = band(|s| {
-            s.touch.on = false;
-            s.lilt = [0.37, 0.30, 0.33];
-        });
+    fn painting_on_brings_in_the_arp_then_the_beat_then_everything() {
+        let mut b = band(|_| {});
+        play(&mut b, BAR_BLOCKS, None);
+        assert_eq!(b.scene, Scene::Quiet);
         b.cue(&begin(CueTool::Paint, 0.5));
-        // 歌う8分音符の位置が、必ず拍の 0, 0.37, 0.67 のどれかに乗る
-        let beat = 72000.0;
-        for (at, _) in notes(&play(&mut b, BAR_BLOCKS * 3, Some(moving(1.0)))) {
-            let place = (at as f32 / beat).fract();
-            assert!(
-                [0.0, 0.37, 0.67, 1.0]
-                    .iter()
-                    .any(|p| (p - place).abs() < 0.001),
-                "{place}"
-            );
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            let ev = play(&mut b, BAR_BLOCKS, Some(moving(1.0)));
+            seen.push((b.scene, count(&ev, Instrument::Kick)));
         }
-    }
-
-    #[test]
-    fn a_short_stroke_is_sung_to_an_end() {
-        let mut b = band(|s| s.touch.on = false);
-        b.cue(&begin(CueTool::Paint, 0.5));
-        play(&mut b, 5, Some(moving(0.5)));
+        let scenes: Vec<Scene> = seen.iter().map(|s| s.0).collect();
+        assert!(scenes.is_sorted());
+        for scene in [Scene::Arp, Scene::Beat, Scene::Full] {
+            assert!(scenes.contains(&scene), "{scenes:?}");
+        }
+        for (scene, kicks) in seen {
+            assert_eq!(kicks > 0, scene >= Scene::Beat);
+        }
         b.cue(&END);
-        let n = notes(&play(&mut b, BAR_BLOCKS * 4, None));
-        assert!(n.len() >= 2, "{n:?}");
-        // 歌い続ける 1.7 秒の後の、次の拍の頭まで
-        assert!(n.last().unwrap().0 < 4 * SR);
-        assert!(n.last().unwrap().1.secs > n[0].1.secs);
+        play(&mut b, BAR_BLOCKS * 8, None);
+        assert_eq!(b.scene, Scene::Quiet);
     }
 
     #[test]
-    fn a_still_brush_falls_silent() {
-        let mut b = band(|s| s.touch.on = false);
-        b.cue(&begin(CueTool::Paint, 0.5));
-        play(&mut b, 400, Some(moving(0.0)));
-        assert!(notes(&play(&mut b, 1200, Some(moving(0.0)))).is_empty());
-    }
-
-    #[test]
-    fn every_note_stays_in_the_scale_and_the_tune_ends_on_the_root() {
-        let mut b = band(|s| {
-            s.touch.on = false;
-            s.ornaments = 1.0;
-        });
-        b.cue(&begin(CueTool::Paint, 0.3));
-        let s = MusicSettings::default();
-        let all = notes(&play(&mut b, BAR_BLOCKS * 32, Some(moving(1.0))));
-        for (_, n) in &all {
-            assert!(s.scale.contains(&(n.pitch - s.root).rem_euclid(12.0)));
-            assert!(n.pitch <= TOP_PITCH);
-        }
-        assert!(same_note(all.last().unwrap().1.pitch, s.root));
-    }
-
-    #[test]
-    fn chords_change_with_the_bars_and_rest_at_home() {
+    fn a_slow_brush_never_reaches_the_full_scene() {
         let mut b = band(|_| {});
         b.cue(&begin(CueTool::Paint, 0.5));
-        let ev = play(&mut b, BAR_BLOCKS * 5, Some(moving(0.5)));
-        let s = MusicSettings::default();
-        let chord_at = |bar: u32| {
-            let at = bar * BAR_BLOCKS * BLOCK;
-            let m = mixes(&ev);
-            m.iter().rfind(|(t, _)| *t <= at).unwrap().1.chord
-        };
-        for bar in 0..5 {
-            let c = s.chord(0, bar as usize).upper.map(|n| n + s.root);
-            assert_eq!(chord_at(bar), c, "{bar}");
+        play(&mut b, BAR_BLOCKS * 12, Some(moving(0.04)));
+        assert_eq!(b.scene, Scene::Beat);
+    }
+
+    #[test]
+    fn scenes_do_not_flicker_around_an_edge() {
+        let s = Scenes::default();
+        assert_eq!(Scene::Arp.next(s.beat * 0.9, &s), Scene::Arp);
+        assert_eq!(Scene::Beat.next(s.beat * 0.9, &s), Scene::Beat);
+        assert_eq!(Scene::Quiet.next(1.0, &s), Scene::Arp);
+        assert_eq!(Scene::Full.next(0.0, &s), Scene::Quiet);
+    }
+
+    #[test]
+    fn every_pitched_note_is_in_the_scale_and_not_too_high() {
+        let mut b = band(|s| s.drift.on = true);
+        stack(&mut b, 8, true);
+        b.cue(&begin(CueTool::Paint, 0.0));
+        let all = notes(&play(&mut b, BAR_BLOCKS * 33, Some(moving(1.0))));
+        for (_, n) in &all {
+            let drum = [Instrument::Kick, Instrument::Snare, Instrument::Hat];
+            if !drum.contains(&n.instrument) {
+                assert!([0.0, 2.0, 4.0, 5.0, 7.0, 9.0, 11.0].contains(&n.pitch.rem_euclid(12.0)));
+                assert!(n.pitch <= TOP_PITCH + 12.0);
+            }
         }
-        b.cue(&END);
-        let ev = play(&mut b, BAR_BLOCKS * 20, None);
-        let home = s.chord(0, 0).upper.map(|n| n + s.root);
-        assert!(
-            mixes(&ev)
-                .iter()
-                .filter(|(at, _)| *at >= 3 * BAR_BLOCKS * BLOCK)
-                .all(|(_, m)| m.chord == home)
-        );
+        assert!(all.iter().all(|(_, n)| n.amp > 0.0 && n.secs > 0.0));
+    }
+
+    #[test]
+    fn swing_delays_the_offbeats() {
+        let mut b = band(|s| {
+            touch_only(s);
+            s.beat.on = true;
+            s.swing = 0.2;
+            s.scenes = Scenes {
+                arp: 0.0,
+                beat: 0.0,
+                full: 0.0,
+            };
+        });
+        b.cue(&begin(CueTool::Paint, 0.5));
+        let ev = play(&mut b, BAR_BLOCKS * 6, Some(moving(1.0)));
+        for (at, n) in notes(&ev) {
+            if n.instrument == Instrument::Hat {
+                assert!([0, 14400].contains(&(at % 24000)), "{at}");
+            }
+        }
     }
 
     #[test]
     fn baking_answers_at_once_then_turns_to_the_next_part() {
-        let mut b = band(|s| s.melody.on = false);
-        b.cue(&begin(CueTool::Paint, 0.5));
+        let mut b = band(touch_only);
         play(&mut b, 50, None);
-        b.cue(&END);
-        b.cue(&bake());
-        let ev = play(&mut b, 251, None);
+        b.cue(&BAKE);
+        let ev = play(&mut b, BAR_BLOCKS - 49, None);
         let n = notes(&ev);
         assert_eq!(n.len(), 4, "{n:?}");
         assert_eq!(n[0].0, 0);
-        // 拍の頭(1.5 秒)から8分音符で上がる
-        assert_eq!(n[1].0, SR);
-        assert_eq!(n[2].0, SR + SR / 2);
-        assert!(n[1].1.pitch < n[2].1.pitch && n[2].1.pitch < n[3].1.pitch);
-        let s = MusicSettings::default();
-        let next = s.chord(1, 0).upper.map(|n| n + s.root);
+        // 拍の頭(1 秒)から8分音符で上がる
+        assert_eq!(n[1].0, SR / 2);
+        assert_eq!(n[2].0, SR);
+        assert!(n.is_sorted_by(|a, b| a.1.pitch < b.1.pitch));
+        let next = MusicSettings::default().chord(1, 0).upper;
         assert_eq!(mixes(&ev).last().unwrap().1.chord, next);
         // 続けて乾かしても、上行は繰り返さない
-        b.cue(&bake());
+        b.cue(&BAKE);
         assert_eq!(notes(&play(&mut b, 200, None)).len(), 1);
     }
 
     #[test]
     fn lifting_gives_one_low_note_and_muffles() {
-        let mut b = band(|_| {});
+        let mut b = band(touch_only);
         b.cue(&begin(CueTool::Lift, 0.5));
         let ev = play(&mut b, 100, Some(moving(1.0)));
         let n = notes(&ev);
         assert_eq!(n.len(), 1);
-        assert!(n[0].1.pitch <= MusicSettings::default().root + 2.0);
+        assert!(n[0].1.pitch < MusicSettings::default().touch.low);
         assert!(mixes(&ev)[0].1.muffle.is_some());
         b.cue(&END);
         assert!(mixes(&play(&mut b, 1, None))[0].1.muffle.is_none());
-    }
-
-    #[test]
-    fn a_touch_is_not_doubled_by_the_melody() {
-        let mut b = band(|_| {});
-        play(&mut b, BAR_BLOCKS - 5, None);
-        b.cue(&begin(CueTool::Paint, 0.5));
-        let n = notes(&play(&mut b, 20, Some(moving(1.0))));
-        assert_eq!(n.len(), 1);
-    }
-
-    #[test]
-    fn strumming_joins_only_after_painting_for_a_while() {
-        let mut b = band(|s| s.touch.on = false);
-        b.cue(&begin(CueTool::Paint, 0.5));
-        let ev = notes(&play(&mut b, BAR_BLOCKS * 5, Some(moving(1.0))));
-        let head = |bar: u32| {
-            let at = bar * BAR_BLOCKS * BLOCK;
-            ev.iter()
-                .filter(|(t, _)| (at..at + SR / 5).contains(t))
-                .count()
-        };
-        assert!(head(0) <= 1);
-        assert_eq!(head(4), 4);
     }
 
     fn stack(b: &mut Band, count: u8, base: bool) {
@@ -1152,14 +1122,14 @@ mod tests {
     #[test]
     fn layers_that_are_off_stay_silent() {
         let mut b = band(|s| {
+            touch_only(s);
             s.touch.on = false;
-            s.melody.on = false;
             s.weave.on = false;
         });
         stack(&mut b, 3, false);
         b.cue(&begin(CueTool::Paint, 0.5));
         let mut n = notes(&play(&mut b, BAR_BLOCKS * 5, Some(moving(1.0))));
-        b.cue(&bake());
+        b.cue(&BAKE);
         n.extend(notes(&play(&mut b, BAR_BLOCKS, None)));
         assert_eq!(n, []);
     }
@@ -1167,7 +1137,7 @@ mod tests {
     #[test]
     fn dried_layers_sing_by_themselves_and_more_layers_sing_more() {
         let heard = |count| {
-            let mut b = band(|_| {});
+            let mut b = band(touch_only);
             stack(&mut b, count, false);
             notes(&play(&mut b, BAR_BLOCKS * 16, None)).len()
         };
@@ -1177,7 +1147,7 @@ mod tests {
 
     #[test]
     fn a_new_layer_introduces_itself_at_the_next_bar() {
-        let mut b = band(|_| {});
+        let mut b = band(touch_only);
         stack(&mut b, 0, false);
         play(&mut b, 50, None);
         stack(&mut b, 1, false);
@@ -1186,30 +1156,40 @@ mod tests {
     }
 
     #[test]
-    fn a_base_thickens_the_bass() {
-        let mut b = band(|_| {});
-        let plain = mixes(&play(&mut b, 1, None))[0].1.fifth;
-        stack(&mut b, 0, true);
-        assert!(mixes(&play(&mut b, 1, None))[0].1.fifth > plain);
+    fn a_base_adds_a_low_note_to_the_chord() {
+        let lowest = |base| {
+            let mut b = band(|_| {});
+            stack(&mut b, 0, base);
+            let n = notes(&play(&mut b, 20, None));
+            n.iter().map(|n| n.1.pitch).fold(f32::MAX, f32::min)
+        };
+        assert_eq!(lowest(true), MusicSettings::default().chord(0, 0).bass);
+        assert!(lowest(false) > lowest(true));
     }
 
     #[test]
-    fn left_alone_the_bed_sinks_then_goes_and_drifting_notes_go_on() {
+    fn left_alone_the_music_goes_and_only_drifting_notes_stay() {
         let mut b = band(|s| s.drift.on = true);
         let ev = play(&mut b, BAR_BLOCKS * 40, None);
-        let beds: Vec<f32> = mixes(&ev).iter().map(|(_, m)| m.bed).collect();
-        assert!(beds.is_sorted_by(|a, b| a >= b));
-        assert!(beds.contains(&(beds[0] * 0.5)));
-        assert_eq!(*beds.last().unwrap(), 0.0);
-        let late = BAR_BLOCKS * 35 * BLOCK;
-        assert!(notes(&ev).iter().any(|(at, _)| *at > late));
+        assert_eq!(mixes(&ev).last().unwrap().1.bed, 0.0);
+        let late = BAR_BLOCKS * 30 * BLOCK;
+        let n = notes(&ev);
+        let mut late = n.iter().filter(|(at, _)| *at > late).peekable();
+        assert!(late.peek().is_some());
+        assert!(late.all(|(_, n)| n.place == Place::Back));
+        play(&mut b, BAR_BLOCKS / 2, None);
+        b.cue(&begin(CueTool::Paint, 0.5));
+        assert!(mixes(&play(&mut b, 1, None))[0].1.bed > 0.0);
+        assert_eq!(b.tune_bar(), 0);
     }
 
     #[test]
-    fn lost_end_cue_stops_the_melody() {
+    fn a_lost_end_cue_lets_the_music_calm_down() {
         let mut b = band(|_| {});
         b.cue(&begin(CueTool::Paint, 0.5));
-        play(&mut b, 500, None);
-        assert!(notes(&play(&mut b, 1000, None)).is_empty());
+        play(&mut b, BAR_BLOCKS * 4, Some(moving(1.0)));
+        assert!(b.scene > Scene::Quiet);
+        play(&mut b, BAR_BLOCKS * 12, None);
+        assert_eq!(b.scene, Scene::Quiet);
     }
 }
