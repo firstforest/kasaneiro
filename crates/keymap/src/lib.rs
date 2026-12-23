@@ -6,6 +6,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     ToggleHelp,
+    Save,
     Undo,
     Redo,
     HoldEyedropper,
@@ -23,8 +24,9 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 15] = [
+    pub const ALL: [Action; 16] = [
         Action::ToggleHelp,
+        Action::Save,
         Action::Undo,
         Action::Redo,
         Action::HoldEyedropper,
@@ -188,6 +190,11 @@ pub const SECTIONS: &[Section] = &[
                 Action::ToggleHelp,
                 &[press(Mods::NONE, "F1")],
                 "この操作説明を開く / 閉じる",
+            ),
+            b(
+                Action::Save,
+                &[press(Mods::CTRL, "S")],
+                "開いている作品へ上書き保存(名前がなければ付けて保存)",
             ),
             b(Action::Undo, &[press(Mods::CTRL, "Z")], "元に戻す"),
             b(

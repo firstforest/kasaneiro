@@ -8,7 +8,11 @@ log = "0.4.33"
 brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 gpu = { path = "../gpu" }
+journal = { path = "../journal" }
 params = { path = "../params" }
 pigment = { path = "../pigment" }
 replay = { path = "../replay" }
 store = { path = "../store" }
+
+[lints]
+workspace = true

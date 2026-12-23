@@ -158,9 +158,7 @@ impl GpuCanvas {
                 timeout: None,
             })
             .map_err(|e| format!("GPU の完了待ちに失敗: {e:?}"))?;
-        rx.recv()
-            .map_err(|e| format!("map コールバックが届きません: {e}"))?
-            .map_err(|e| format!("スポイトの読み戻しに失敗: {e:?}"))?;
+        crate::recv_mapped(&rx)?.map_err(|e| format!("スポイトの読み戻しに失敗: {e:?}"))?;
         let data = slice.get_mapped_range();
         let floats: &[f32] = bytemuck::cast_slice(&data);
         let mut sum = [0.0f32; 4];
@@ -266,9 +264,7 @@ fn read_mapped(device: &wgpu::Device, buffer: &wgpu::Buffer) -> Result<Vec<u8>, 
             timeout: None,
         })
         .map_err(|e| format!("GPU の完了待ちに失敗: {e:?}"))?;
-    rx.recv()
-        .map_err(|e| format!("map コールバックが届きません: {e}"))?
-        .map_err(|e| format!("読み戻しバッファの map に失敗: {e:?}"))?;
+    crate::recv_mapped(&rx)?.map_err(|e| format!("読み戻しバッファの map に失敗: {e:?}"))?;
     let data = slice.get_mapped_range().to_vec();
     buffer.unmap();
     Ok(data)

@@ -146,6 +146,7 @@ impl GpuBrush {
         self.mirror
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn sync(
         &mut self,
         device: &wgpu::Device,
@@ -164,6 +165,18 @@ impl GpuBrush {
                 self.poll(device, true)?;
             }
         }
+        Ok(self.mirror)
+    }
+
+    /// ブラウザでは読み戻しの完了を同期的に待てない(map_async はイベントループに戻るまで
+    /// 解決しない)ので、届いている最新の中身を返す(数フレーム遅れうる)
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn sync(
+        &mut self,
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+    ) -> Result<BrushLoad, String> {
+        self.poll(device, false)?;
         Ok(self.mirror)
     }
 }

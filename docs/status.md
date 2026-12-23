@@ -2,7 +2,7 @@
 
 マイルストーン M0〜M8・装備(H1〜H6、狙いは [design.md](design.md) §2)の現在地。**現在の実装状況の正典**で、書くのは現状だけ。実装の経緯・日付ごとの記録は [changelog.md](changelog.md) に残す。マイルストーン・装備を進めたとき、ツール・UI・ファイル形式・主要な仕組みが変わったとき、要目視確認の項目が増えた/片付いたときに、コード変更と同じコミットで更新する。
 
-最終更新: 2026-12-13
+最終更新: 2026-12-23
 
 ## 1. 現在地
 
@@ -30,7 +30,10 @@
 
 ### 1.2 UI 構成
 
-- **上部メニュー**([crates/app/src/ui/file_menu.rs](../crates/app/src/ui/file_menu.rs)): 「ファイル」= 新規キャンバス…(正方形 512 / 1024 / 2048・A6 縦 768×1088 → 1152×1632・A4 縦 1664×2352 → 2496×3528)/ 作品…(保存と開くの統合モーダル)/ 設定プリセット…/ 画像を書き出す (PNG) / 全部消す…、「ヘルプ」= 操作説明…(F1 でも開閉。キー・マウスの割り当ての一覧。表は `keymap::SECTIONS` で、キー判定もこの表から引く)/ かさねいろについて(バージョン・ライセンス)。破壊操作・同名作品への上書き保存・描きかけがある状態での作品読込は確認モーダルを挟む
+- **上部メニュー**([crates/app/src/ui/file_menu.rs](../crates/app/src/ui/file_menu.rs)): 「ファイル」= 新規キャンバス…(正方形 512 / 1024 / 2048・A6 縦 768×1088 → 1152×1632・A4 縦 1664×2352 → 2496×3528)/ 作品…(保存と開くの統合モーダル)/ 上書き保存(Ctrl+S)/ バックアップから復元…/ 設定プリセット…/ 画像を書き出す (PNG) / 制作過程の動画を書き出す (MP4)…/ 全部消す…、「ヘルプ」= 操作説明…(F1 でも開閉。キー・マウスの割り当ての一覧。表は `keymap::SECTIONS` で、キー判定もこの表から引く)/ かさねいろについて(バージョン・ライセンス)。破壊操作・同名作品への上書き保存・描きかけがある状態での作品読込は確認モーダルを挟む
+- **上書き保存**: 最後に保存・読込した作品を「開いている作品」として持ち、Ctrl+S(メニューの「上書き保存」)で確認なしにそのファイルへ保存する。まだ名前がなければ作品モーダルが開く。新規キャンバス・全部消す・バックアップからの復元で開いている作品は外れる(次の Ctrl+S は名前の確認から)。ウィンドウのタイトルに開いている作品名と、保存してから絵を変えた印(`*`)を出す。モーダルを開いている間・ストローク中の Ctrl+S は受け付けない
+- **自動バックアップ**([crates/store/src/backup.rs](../crates/store/src/backup.rs)): 前回のバックアップ・保存・読込から絵を変えていて 5 分経つと、手を止めている間(描いていない・何も押していない)に作品と同じ形式で `works/backup/` へ書く(GPU からの読み戻しは画面のスレッド、エンコードと書き込みは裏スレッド)。終了時にも、保存もバックアップもしていない描き足しがあれば書く。残すのは1世代(1ファイル)だけ。保存済みの同名の作品より新しいバックアップ(または作品がまだ無いもの)が残っていれば、起動時にステータスで知らせる。「バックアップから復元…」は確認を挟んでキャンバスを差し替え、作品名欄をバックアップ元の名前にする(開いている作品にはしない)。絵を変えた印が付くのは、キャンバスへの筆下ろし・乾燥操作・クリア・元に戻す/やり直し・範囲の変形・乾いた層の操作(パレットとパラメータの変更だけでは付かない)。eframe の保存先を持たない起動(e2e)では取らない
+- **制作過程の記録と動画**([crates/journal/src/lib.rs](../crates/journal/src/lib.rs)): 起動した白紙(新規キャンバス・全部消すの後も)から、キャンバスに届いた命令をすべて常に記録している(水彩の筆・置いたままの流れ出し・線画・範囲の変形・元に戻す/やり直し・乾燥操作・レイヤーの操作・クリア・パレットとパラメータの変更・早送りを含む)。作品を保存すると記録も一緒に保存し、開き直した続きは同じ記録へ追記する。記録を流し直すと実際のキャンバスとビット単位で同じ絵になる(同じ GPU・同じビルドで。e2e で検査)。「ファイル → 制作過程の動画を書き出す (MP4)…」で、記録の長さを見て動画の長さ(30秒・1分・2分・5分)を選ぶと、別のキャンバスで記録を流し直して早回しの MP4 を書く(30fps、最後に仕上がりを 2 秒止める、長辺 1920px まで)。書き出しの間も描き続けられ、進み具合と取り消しは左パネル下端に出る。記録を持たない作品(この仕組みより前に保存した作品・バックアップから復元した絵)を開いて描き足すと、開いた時点の絵が動画の始まりになる。混色皿の中身は記録しない(皿で変わった筆の中身は、次に本体へ筆を下ろすときに記録する)。Web 版では記録しない
 - **左パネル**: 上部固定 = 元に戻す/やり直しとレイヤースタック([crates/app/src/ui/layers.rs](../crates/app/src/ui/layers.rs)。上=手前: ハイライト → 清書ペン → 下書き鉛筆 → 水彩 → 乾いた層 → 紙。選択 = その下のツール群の切替、表示切替、乾いた層の並べ替えと下地への統合(⤓ = その層から下を下地に焼き固める。下地があると紙の行が「下地」になる)、合成方式)。スクロール域 = 選択中レイヤーのツールだけ([crates/app/src/ui/tools.rs](../crates/app/src/ui/tools.rs) `active_tools_panel`。水彩 = 選択中ツールの説明+筆の状態+ブラシスライダー / 線画 = 各ツールのスライダー / 乾いた層 = 描画不可の案内・濃さの倍率スライダー(0〜2、1 に戻すボタンつき)・その層を描いたときの4色の取り込み)、その下に「このレイヤーをクリア」(乾いた層では「この層を削除…」)。開発モード時のみ末尾に調整パラメータ(乾燥・筆・筆圧・水シミュ・顔料・紙。既定で畳む)・診断・シミュ制御・ストローク記録再生・シェーダー状態。下端 = 操作結果のステータス、左下固定 = 開発モードトグル
 - **パレットパネル**([crates/app/src/ui/palette.rs](../crates/app/src/ui/palette.rs)。右パネル、水彩レイヤー選択時のみ): 色ライブラリ(色相順のスウォッチグリッド。使用中マーク、右クリックでスロット指定読込・削除)+ パレット(4色一式。保存状態の表示、一覧から読込、「…」から削除、既定に戻す)。削除はサブメニュー内の確認ボタン経由
 - **「色をつくる」モーダル**: スウォッチ下の「色をつくる(#n)…」ボタン(選択中スロット = 最後に押した色)か、色スウォッチの右クリック →「この色をつくる…」で開く(色・名前・ρ/ω/γ/μ・[この色をとっておく])。色の横の 💧 でモーダルを閉じてキャンバスを1回クリックすると、その点の表示色(乾いた層も含む)がこの色に入り、モーダルが開き直る。右クリックからは筆の中身を変えずにそのスロットを選ぶ。色スウォッチの右クリックには「ライブラリへ保存」もある
@@ -41,17 +44,24 @@
 - **永続化**(eframe storage): 開発モードの on/off、現行パレット、使っているパレットの保存名、筆の中身(自動補充の戻り先。穂先ごと)と自動補充の on/off(既定 off)。初回起動の筆は空
 - **フォント**: M PLUS 1p を埋め込み、欠けるグリフは Windows のシステム日本語フォントへフォールバック
 
+- **かさねおとへ送る**([crates/app/src/cues.rs](../crates/app/src/cues.rs)): 左パネル下端のチェック(既定 off、eframe storage に永続化)。入れている間、ストローク(手描きと記録の再生)・筆の色と水・乾燥3操作・乾いた層の重なり(枚数・順・主な色・濃さ・表示・下地の有無)を、別に起動した「かさねおと」へ送る。受け手がいなくても描画には影響しない。Web 版には出さない
+
 ### 1.3 ファイル形式と保存先
 
 | 対象 | 場所 | 形式 |
 |---|---|---|
 | 作品 | `works/*.kasane`(git 管理外) | 独自バイナリ: `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)+ 生ブロブ(f32 の湿3 → 乾燥 → 線画3(レンダ格子の寸法)→ 顔料 latent、下地があれば続けて f16 の下地2スライス(レンダ格子の寸法))。読込時に寸法(`CanvasSpec::validate`。選択肢とは照合しない)・層数・構成・ブロブの長さ・末尾の余分なバイトを検査し、寸法が違えばその寸法でキャンバスを作り直す([crates/work/src/lib.rs](../crates/work/src/lib.rs)) |
+| 自動バックアップ | `works/backup/<作品名>.kasane`(git 管理外) | 作品と同じ形式。1ファイルだけ(書くたびに他を消す)。ファイル名 = 取ったときに開いていた作品の名前(まだ名前がなければ `無題`)、更新時刻 = 取った時刻。作品の一覧には出ない |
+| 制作過程の記録 | `works/rec/<作品名>.rec`(git 管理外) | `MAGIC "KSJ1"` + ヘッダ長 + ヘッダ JSON(記録したバージョン・キャンバスの寸法・起点のパレット / 筆の中身 / パラメータ・起点が作品かどうか)+ レコード列(種別 u8 + 長さ u32 + 本体。フレーム = 変わったときだけの SimParams・splat 列・ステップ数・線画の描画先・筆への指示 / 入力のないフレームの連なり = ステップ数と回数 / フレームの外の操作 = JSON / 線画の引き直し / 線画の書き戻し = 圧縮した絵と参照)。作品の保存のたびに全体を書き直す。作品ファイルより古い記録は読まない([crates/store/src/journals.rs](../crates/store/src/journals.rs)) |
+| 記録の起点 | `works/rec/<作品名>.base`、未保存の間は `works/rec/_session-<プロセス番号>-<連番>.base`(git 管理外) | 記録が白紙から始まっていないときの、起点の作品ファイル(作品と同じ形式)。開いた作品ファイルへのハードリンク(できなければコピー)。未保存の起点は終了時と次の起動時に消す |
 | 設定プリセット | `assets/presets/*.json`(git 管理) | SimParams の JSON。`#[serde(default)]` で足したパラメータは既定値で埋まる |
 | パレット(4色一式) | `assets/palettes/*.json`(git 管理) | `pigment::Palette`。同梱 4件(`default` は `default_palette()` と同値=テストで検査) |
 | 色ライブラリ | `assets/pigments/*.json`(git 管理) | `pigment::Pigment` 1個 = 1ファイル、保存名 = 顔料名。同梱 24色 |
 | ストローク記録 | `assets/strokes/*.json`(git 管理) | 生ポインタ入力+記録時パレット(`StoredRecording`)。同梱 [two-color-adjacent.json](../assets/strokes/two-color-adjacent.json)・[washed-brush-over-dense.json](../assets/strokes/washed-brush-over-dense.json)・[dark-pool-notches.json](../assets/strokes/dark-pool-notches.json)(e2e の再現用) |
+| 演奏の設定 | `assets/music/*.json`(git 管理) | `music::MusicSettings`。省いた欄は既定値、知らない欄はエラー、範囲の外の値は収める。同梱 `default`(コードの既定値と同値=テストで検査) |
 | PNG 書き出し | `snapshots/`(git 管理外) | キャンバス全体・無回転をレンダ格子の解像度で焼く(A4 縦は 2496×3528。切り抜かない)。A6 縦・A4 縦は印刷の解像度(pHYs。A4 縦は約 302dpi)を書く。ファイル名はタイムスタンプ+プリセット名 |
-| リプレイ動画 | `videos/`(git 管理外) | 保存済みストローク記録を裏で再生した MP4(H.264・60fps・キャンバス全体・無回転)。ファイル名はタイムスタンプ+ストローク名。外部の ffmpeg を使う([crates/video/src/lib.rs](../crates/video/src/lib.rs)) |
+| 制作過程の動画 | `videos/`(git 管理外) | 制作過程の記録を裏で流し直した早回しの MP4(H.264・30fps・キャンバス全体・無回転・長辺 1920px まで)。ファイル名はタイムスタンプ+作品名+`_制作過程`。外部の ffmpeg を使う([crates/video/src/lib.rs](../crates/video/src/lib.rs)) |
+| リプレイ動画 | `videos/`(git 管理外) | 開発モードの保存済みストローク記録(H5)を裏で再生した MP4(H.264・60fps・キャンバス全体・無回転)。ファイル名はタイムスタンプ+ストローク名。外部の ffmpeg を使う([crates/video/src/lib.rs](../crates/video/src/lib.rs)) |
 | 解析用キャプチャ | `target/capture/<日時>/`(起動した checkout の target。git 管理外) | `--capture` 付きで起動したときだけ。`log.txt`(標準エラーと同じログ。キャプチャ中は自前クレートを debug まで。ストローク開始・終了と筆の中身、ツール・パラメータ(止まってから差分をまとめて)・乾燥操作・ステータス表示の変化を、記録の刻み番号付きで)・`strokes.json`(起動直後からの全ストローク。`StoredRecording`)・`params_start.json` / `params_end.json`・`session.json`(終了までの刻み数・キャンバスの寸法)・終了時の `ui.png`(画面全体)/ `canvas.png`(シミュ格子の解像度)/ `work.kasane`(作品ファイル)。閉じる要求を一度止めて書き出し、UI スクショが届いてから閉じる(60 フレーム待って届かなければそのまま閉じる)。[tests/capture_replay.rs](../tests/capture_replay.rs)(ignored、`mise run replay:capture`)がいちばん新しいキャプチャ(`KASANEIRO_CAPTURE` があればそれ)を headless 再生して `replay.png` を書く |
 | 混色皿 | eframe の保存先の `mixpad.bin`(Windows では `%APPDATA%\kasaneiro\data\`) | `MAGIC "KSM1"` + 1辺(u32)+ f32 の湿レイヤー3枚(水・浮遊・沈着)。終了時と eframe の自動保存のたびに書き、起動時に戻す。パレットは持たない(今のパレットで発色する)。1辺が今の皿と違えば白い皿で始める([crates/app/src/mixpad_store.rs](../crates/app/src/mixpad_store.rs))。保存先を持たない起動(e2e)では読み書きしない |
 | UI スクショ | `screenshots/ui-latest.png`(git 管理外) | 画面全体。`screenshots/request-shot` を書くと実行中アプリが撮影する |
@@ -79,13 +89,16 @@
 - **時間**: シミュは 1/60 秒の固定刻みで進む(`clock::SimClock` がフレームの経過時間を刻み数に変え、1フレーム最大4刻み)。シミュが重くて実時間に追いつけない間(1刻みが 1/60 秒より重い。全面を濡らした A4 縦・2048² など)は、刻みを増やさず毎フレーム1刻みに絞って時間の進みを遅らせ、描画の滑らかさを保つ(軽くなれば上限を上げて試し、実時間の速さに戻る)。1刻みのステップ数が速度倍率。早送り(F キー)は時計に積む経過時間を4倍にする(`FAST_FORWARD_SPEED`)ので、60Hz では毎フレーム上限の4刻みになり、重いときはふだんと同じく刻みが絞られて実際の倍率が下がる。早送りした分も刻みとして記録されるので、再生すると等速で同じ結果になる。ストローク記録の時刻も刻み単位なので、乾く速さ・再生のテンポはモニタのリフレッシュレートに依らない。headless は1フレーム=1刻み
 - **乾き方**: `evap_rate` 既定 0.0003 = 水量 0.5 の塗りが約1分濡れたまま
 - **パラメータ**: `SimParams` の一覧とサイズは [parameters.md](parameters.md)
-- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_video)+ `#[ignore]` の3件(perf_bench・perf_lines・capture_replay)。e2e は GPU 必須
+- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_video / e2e_journal)+ `#[ignore]` の3件(perf_bench・perf_lines・capture_replay)。e2e は GPU 必須
 
 ### 1.5 既知の課題・制約
 
 - エッジダークニング(`dry_edge`)は効きが弱い。濃い塗りでは被覆率が飽和して縁が目立たない(重要度が低いので許容。強めるなら縁バンドへ内側から顔料を移す質量保存つき再分配)
 - FlowOutward(`edge_eta`)は既定 0 でパスごと省略している(顔料が縁でなく中心へ寄る定式化のまま)
 - 紙の水は表面にだけあり蒸発でしか減らないので、塗り重ねた所や同じ所の往復では筆がほとんど減らない(紙が筆と同じくらい濡れると受け渡しが止まる)。紙が水を吸い込む仕組みは先送り(design.md §4)
+- 制作過程の記録は、記録したのと同じ GPU・同じビルド(シェーダー・既定値)で流し直したときだけ同じ絵になる。シェーダーや既定値を変えた後に古い記録を動画にすると、仕上がりと違う絵になりうる(記録にはバージョンを残しているが、検査も警告もしていない)。開発モードのシェーダーのホットリロードは記録に入らない
+- 制作過程の動画の書き出しは、描いたときの計算を最初からやり直す。何もしていなかった時間も1ステップずつ進めるので、長く描いた絵ほど時間がかかる(乾いた紙でも1ステップ数 ms)。書き出しの間は別のキャンバスの分の VRAM(A4 縦で約 1.4GiB)を余分に使う
+- 制作過程の記録はメモリに持ち、作品の保存のたびに全体を書く。塗っているフレームごとに splat 列(1個 32B)を残すので、描いた量に比例して増える
 - 塗る筆を置いたまま動かさない間の流れ出し(置いたままの splat)は、生ポインタ点を記録するストローク記録(H5)では再現されない
 - 解析用キャプチャの再生は、ストロークと起動時のパラメータだけを流す。乾燥操作・スライダーの変更・パレットの編集・キャンバスの作り直しは log.txt に残るだけで再生に入らない
 - headless(e2e・キャプチャの再生)は表示先を sRGB にしていて、非 sRGB のアプリの画面・PNG 書き出しより明るく写る(同じ絵でも紙が白く、色が淡い)
@@ -99,10 +112,46 @@
 
 変更で目視確認が要るものが出たら、ここに日付つきのまとまりで足し、確かめたら消す。
 
+**かさねおと(2026-12-23)**
+
+- `mise run oto` を動かして描いたとき、筆を下ろした音・旋律・遠い音・層の声・土台の5つの音量の釣り合い、音色が心地よいか。10 分続けて聴いて疲れないか(値は `assets/music/default.json`)
+- 筆を下ろしてから鳴るまでの遅れが気にならないか(Windows の実機。気になれば `--buffer 256` などで縮め、途切れないかも見る)
+- ドリアンらしい響き(短調だが暗すぎない)に聞こえるか。旋律が繰り返しのあるフレーズに聞こえ、数分後に戻ってきたと分かるか
+- 旋律が伴奏より前に聞こえるか。弦の高い音が耳に痛くないか(強すぎれば `crates/synth/src/voice.rs` の `pluck` の `force` の係数を下げる)。残響が金属的でないか
+- ケルト風に聞こえるか。ハープの音が硬すぎないか、6/8 の揺れや飾りの音がわざとらしくないか
+- 乾かすたびに曲が厚くなったと分かるか。層を隠す・並べ替える・濃さを変えると音も変わったと分かるか。8枚でも混みすぎないか
+- 短い筆を続けたとき、旋律が途切れず続いて聞こえるか。離した後の終わり方が自然か
+- 4小節ごとの休みや、描かない間に静まるのが、途切れでなく間として感じられるか
+- 色を替えると音色が変わったと分かるか。明るい色・暗い色で土台の明るさが変わるか
+- 乾燥3操作の返事(上行・下行・深い残響)が、押したことへの返事に聞こえ、節目として気持ちよいか
+- 実ペンの筆圧で旋律の強弱が付くか。削る・消す間のこもった音が合っているか
+- 鳴らしている途中でイヤホンを抜き差し・出力先を切り替えたとき、2秒ほどで鳴り直すか
+
+**macOS のペンの筆圧(2026-12-23)**
+
+- MacBook に iPad を Sidecar でつないで `mise run run` で起動し、Apple Pencil の強弱で線の太さが変わるか(開発モードの「筆圧」に接地中の値が出る)。1.0 のままなら Sidecar の筆圧が届いていない
+- 筆入れ・払いの先が丸く太くならないか。速く描いた線が角ばらないか、遅れが気にならないか(有線と無線で)
+- トラックパッド・マウスでは今までどおり一定の太さで描けるか
+
 **操作説明(2026-12-15)**
 
 - 「ヘルプ → 操作説明…」と F1 で開く一覧が読みやすいか。マウス操作の書き方(「色スウォッチを押す」「Shift+回転ハンドルのドラッグ」など)が伝わるか
 - 実機の Windows で F1 が他に奪われず開閉できるか
+
+**制作過程の記録と動画(2026-12-12)**
+
+- しばらく描いて(水彩・乾かす・線画・元に戻すを混ぜて)「ファイル → 制作過程の動画を書き出す (MP4)…」で書き出した動画の最後のコマが、画面の絵と同じか。色が画面と同じ明るさか
+- 動画の長さ(30秒〜5分)の選び方で、描いている様子が追える速さになるか。乾くのを待っていた時間が長い絵で、動きのないコマが続きすぎないか
+- A4 縦で長く描いた絵の書き出しにかかる時間と、書き出している間の描き心地(GPU を取り合う)が許せる範囲か
+- 作品を保存して閉じ、開き直して描き足してから書き出すと、白紙から通しの動画になるか。この仕組みより前に保存した作品(記録なし)は、開いた時点の絵から始まる動画になるか
+- 長く描いたときに、アプリのメモリと Ctrl+S の時間が記録の分で目立って増えないか(`works/rec/<作品名>.rec` の大きさ)
+
+**Ctrl+S と自動バックアップ(2026-12-12)**
+
+- 作品を保存(または読込)した後、Ctrl+S で確認なしに上書きされ、ステータスに保存先が出るか。タイトルの `*` が描くと付き、保存で消えるか。A4 縦で Ctrl+S の待ち時間(読み戻しと約 290MB の書き込みの間は画面が止まる)が許せる長さか
+- 描き続けて 5 分経ったあと、手を止めた瞬間に `works/backup/` へファイルができるか。そのときの引っかかり(A4 縦の読み戻し)が気になる程度か
+- 保存せずに閉じて起動し直すと、ステータスにバックアップの案内が出て、「ファイル → バックアップから復元…」で濡れた所も含めて戻るか。閉じるときの待ち時間が長すぎないか
+- バックアップは1世代だけなので、復元せずに描き始めて 5 分経つと前のバックアップは上書きされる。起動時の案内だけで足りるか
 
 **レイヤースタックを左パネル上部へ(2026-12-12)**
 
@@ -293,7 +342,7 @@
 | M1b 顔料層 | ✅ 完了 | 浮遊・沈着の rgba32float ペア。浮遊顔料は水と同じく移流し、[diffuse.wgsl](../assets/shaders/diffuse.wgsl) で水依存の重み付き拡散(× `diffuse_iters`)、[transfer.wgsl](../assets/shaders/transfer.wgsl) で吸着/脱着+蒸発。同じ diffuse パスで水自身も毛細管拡散する |
 | M1c Mixbox 混色 | ✅ 完了 | rgba 4チャンネル = 4顔料スロット。CPU([crates/pigment/src/lib.rs](../crates/pigment/src/lib.rs))が顔料・紙の latent を計算して uniform で渡し、[display.wgsl](../assets/shaders/display.wgsl) が濃度比で latent を線形混合 → latent→RGB 多項式で発色する |
 | M1d 紙ハイト(+FlowOutward) | ✅ 完了(FlowOutward は先送り) | 紙は [crates/paper/src/lib.rs](../crates/paper/src/lib.rs) が起動時に生成する rgba32float(r = 紙ハイト = 値ノイズ4成分、g, b = 混ざりムラの場)。顔料の寄り(`paper_drift` / `mix_mottle`、diffuse.wgsl)は既定で効かせ、速度勾配(`paper_amp`)・にじみ拡張(`paper_wet`)・吸着(`paper_gran`)の変調は既定 0。FlowOutward([flowout.wgsl](../assets/shaders/flowout.wgsl))は `edge_eta`=0 で dispatch ごと省略 |
-| M1.5 筆圧 | ✅ 完了 | [crates/app/src/input.rs](../crates/app/src/input.rs) の `PointerSource`(マウス / ペン = egui Touch)。筆圧は Windows Ink → winit → egui Touch の標準経路で取り、`実効値 = 基準値 × mix(1, 筆圧^γ, 効き)` を半径・水量・顔料量に掛ける。既定は半径だけ完全比例(軽いタッチで細部を塗れる細さまで細くなる)で、水量・顔料量には効かせない(筆圧で濃さを変えない)。winit が筆圧 0 を送る `None` は常に 0 と読み(筆入れ・払いの末尾が太く丸くならない)、1フレームにまとめて同じ筆圧で届いた点には直前の筆圧から線形に割り振る(太さが階段状に変わらない)。ペン接地中はマウス入力を無視する |
+| M1.5 筆圧 | ✅ 完了 | [crates/app/src/input.rs](../crates/app/src/input.rs) の `PointerSource`(マウス / ペン = egui Touch)。筆圧は Windows Ink → winit → egui Touch の標準経路で取り(macOS はペンの NSEvent から拾う)、`実効値 = 基準値 × mix(1, 筆圧^γ, 効き)` を半径・水量・顔料量に掛ける。既定は半径だけ完全比例(軽いタッチで細部を塗れる細さまで細くなる)で、水量・顔料量には効かせない(筆圧で濃さを変えない)。winit が筆圧 0 を送る `None` は常に 0 と読み(筆入れ・払いの末尾が太く丸くならない)、1フレームにまとめて同じ筆圧で届いた点には直前の筆圧から線形に割り振る(太さが階段状に変わらない)。ペン接地中はマウス入力を無視する |
 | M2 乾燥とレイヤー | ✅ 完了 | 乾燥レイヤーは rgba32float texture array(最大8枚、顔料濃度のまま)。下の層は下地(`GpuCanvas::merge_into_base`)へ統合して枠を空けられる。「乾かす」= [bake.wgsl](../assets/shaders/bake.wgsl) で `(浮遊+沈着) × dry_shift × 粒状感ゲート × (1 + dry_edge×縁バンド)` を新スライスへ焼き、湿レイヤーをゼロに。Fast Dry([fastdry.wgsl](../assets/shaders/fastdry.wgsl))・Wet the Layer([rewet.wgsl](../assets/shaders/rewet.wgsl))で焼かずに止める/濡らし直す。焼き込みは一方通行 |
 | M3 削り・顔料個性・KM 合成 | ✅ 完了 | 削り = リフト(`lift_strength` × (1−ω) × 紙凸ゲートで浮かせ、`lift_blot` で吸い取る)と消す(完全消去)の2ツール。顔料個性は physics uniform(binding 9)で吸着・脱着・拡散を per-channel に変調。合成は KM: 各層を白地/黒地に置いた発色から `R=R_b`、`T²=(R_w−R_b)(1−R_b)` を導いて下から光学合成(CPU 参照実装は [crates/km/src/lib.rs](../crates/km/src/lib.rs)) |
 | M4 仕上げ | ✅ 完了 | 吸い取り(tool=3。`absorb_rate`)。先濡らし・ぼかしは水だけの筆で塗る(`paint_pickup` の溶かし戻し) |
@@ -316,7 +365,8 @@
 
 ## 4. その他の仕組み
 
-- crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆など。wgpu / egui なし)と gpu-wire / work / store / gpu / video / app。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さは [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
+- crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆など。wgpu / egui なし)と gpu-wire / work / store / gpu / video / app。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さと、コードの規則(ドメインの状態は非公開・キー判定の置き場・シェーダー表の一致)は [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
+- かさねおと([crates/kasaneoto](../crates/kasaneoto/src/main.rs)): かさねいろの合図を同じ PC の UDP で受け、音を合成して鳴らす別の実行ファイル(画面なし)。筆を下ろすと鳴る音・描いている間の旋律(先に作って選んだ8小節の節を AABB に並べ、4曲で一巡して初めの曲へ戻る。筆の高さでオクターブが変わる)・長さの違う周期で鳴る遠い音・乾いた層の声(1枚に1つ。下ほど低く、上ほど高く細かい。色が楽器を決め、隠すと黙る)・鳴り続ける土台の5層。既定は D ドリアンのケルト風(遅い 6/8、ハープと笛)。描く勢いで分散和音が加わり、乾燥3操作にはそれぞれ短い句で返し(「乾かす」は次の節へ移る)、描かない間は静まって1分で土台が消える。人に見せるときは筆の音が大きい `--settings live`。演奏の設定は保存すると鳴らしたまま反映する。`--play` で記録を繰り返し流し(1回ごとに層が1枚増える。`--layers` で始めの枚数を選ぶ)、`--render` で WAV に書き出す。キャンバス全体の色・濡れた面積はまだ送っていない(仕組みは [architecture.md](architecture.md) §13、判断は [design.md](design.md) §3.11)
 - 日本語フォント: M PLUS 1p(OFL、[assets/fonts/](../assets/fonts/))を埋め込み、Windows のシステム日本語フォントをフォールバックに足す([crates/app/src/lib.rs](../crates/app/src/lib.rs) `install_japanese_font`)
 - アセットの基準ディレクトリと保存の共通化: [crates/store/src/assets.rs](../crates/store/src/assets.rs) の `base_dir`(通常 = リポジトリ直下 / 配布 = exe 隣)、保存名の正規化・アトミック書き込み・JSON ストア共通関数
 - WGSL 共通定義の連結ロード: SimParams / Splat の struct を [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) に1箇所化し、各シェーダーの先頭に連結してコンパイルする。さらに前に Rust と共有する定数のプレリュード([crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs))を足す
@@ -325,6 +375,7 @@
 - 性能の計測: [tests/perf_bench.rs](../tests/perf_bench.rs)(`#[ignore]`。`cargo test --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢のフレーム時間と表示時間、線画のライブ描画と Undo の引き直しの時間を表で出す)
 - e2e テスト(体験の回帰検知): [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) = ウィンドウなしの `HeadlessCanvas`([crates/gpu/src/headless.rs](../crates/gpu/src/headless.rs)。H5 の再生と同じ `Player` → `GpuCanvas::encode_frame` 経路)でストロークを再生し、wet-on-wet・グレージング・消去・削り・ステイニング差・同梱ストローク・縦長キャンバス(アクティブタイルの一致・指した位置への描画)を色相/明度の帯で判定し、線画をレンダ格子 1.5 倍で持ったときのインク量・透水率と、dispatch を足跡の範囲に絞っても全面と同じ線になることを確かめる / [tests/e2e_ui.rs](../tests/e2e_ui.rs) = egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧)・ボタン・「色をつくる」の入口(ボタン・右クリック。スウォッチの連打では開かない)・乾かす・新規キャンバス(A4 縦)と表示回転を実入力で判定。清書ペンの3本(重ね・弱い筆圧・Undo/Redo)は正方形 512 と A6 縦の両方で回す。要素はキャンバスと色スウォッチに付けた AccessKit 名(「キャンバス」「塗る色 N: 顔料名」)とボタン文字で引く。結果画像は `target/tmp/e2e/*.png`
 - 通常/開発モードの二層化: 通常は描くための UI だけを出し、味付け・診断・記録再生・シェーダー状態は開発モードのトグルの裏に置く
-- 配布ビルド(feature `embed-assets`): WGSL と既定 JSON を埋め込んだ exe 単体配布。「かさねいろについて」でライセンス一覧([assets/licenses/third-party.txt](../assets/licenses/third-party.txt))を表示する
+- 配布ビルド(feature `embed-assets`): WGSL と既定 JSON を埋め込んだ exe の配布(かさねいろとかさねおと)。「かさねいろについて」でライセンス一覧([assets/licenses/third-party.txt](../assets/licenses/third-party.txt))を表示する
 - CI: PR と main への push で [.github/workflows/ci.yml](../.github/workflows/ci.yml) が windows-latest で `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:quick` を回す(e2e は GPU が要るので手元)
-- GitHub Release: `v*` タグを push すると [.github/workflows/release.yml](../.github/workflows/release.yml) が windows-latest で `mise run release` を回し、`kasaneiro-<タグ>-windows-x64.zip`(exe とサードパーティのライセンス一覧)を添付した Release を作る(手動実行は Actions の artifact だけ)
+- Web 版(試作、WebGPU): `mise run web` で wasm にビルドし、0.0.0.0 の https(LAN の IP を入れた自己署名証明書)で配信する([web/](../web/))。描く・wet-on-wet・筆圧(ペンの Pointer Events)まで動く。保存・読み込み・動画・ホットリロードは無く、同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は Web 版では失敗する。main への push で [.github/workflows/pages.yml](../.github/workflows/pages.yml) が GitHub Pages(<https://firstforest.github.io/kasaneiro/>)へ公開する。確かめたブラウザは macOS と Windows の Chrome、macOS の Safari 27.2(Safari は合成イベントで起動・筆圧・混色まで)。iPad は未確認で、足りないものと実機の確認手順は [memo/2026-12-23-ipad-support.md](memo/2026-12-23-ipad-support.md)。リリースビルド(`mise run web:build`)の wasm は 11.5 MB(gzip 5.1 MB)。詰まった点・残課題・保存方式の案は [memo/2026-12-21-web-prototype.md](memo/2026-12-21-web-prototype.md)
+- GitHub Release: `v*` タグを push すると [.github/workflows/release.yml](../.github/workflows/release.yml) が windows-latest で `mise run release` を回し、`kasaneiro-<タグ>-windows-x64.zip`(2つの exe とサードパーティのライセンス一覧)を添付した Release を作る(手動実行は Actions の artifact だけ)

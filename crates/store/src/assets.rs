@@ -28,9 +28,9 @@ pub fn asset_dir(sub: &str) -> PathBuf {
     base_dir().join("assets").join(sub)
 }
 
-/// 起動時に seed_default_assets が exe 隣へ書き出す
-#[cfg(feature = "embed-assets")]
-static EMBEDDED_JSON_ASSETS: [(&str, include_dir::Dir<'static>); 4] = [
+/// 起動時に seed_default_assets が exe 隣へ書き出す。Web 版はファイルを持てないので、ここから直接読む
+#[cfg(any(feature = "embed-assets", target_arch = "wasm32"))]
+static EMBEDDED_JSON_ASSETS: [(&str, include_dir::Dir<'static>); 5] = [
     (
         "pigments",
         include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/pigments"),
@@ -46,6 +46,10 @@ static EMBEDDED_JSON_ASSETS: [(&str, include_dir::Dir<'static>); 4] = [
     (
         "strokes",
         include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/strokes"),
+    ),
+    (
+        "music",
+        include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/music"),
     ),
 ];
 
@@ -73,6 +77,19 @@ pub fn seed_default_assets() {
 
 #[cfg(not(feature = "embed-assets"))]
 pub fn seed_default_assets() {}
+
+/// Web 版の読み出し元: `asset_dir(sub)` の末尾の名前で埋め込みのディレクトリを引く
+#[cfg(target_arch = "wasm32")]
+fn embedded_dir(dir: &Path) -> Option<&'static include_dir::Dir<'static>> {
+    let sub = dir.file_name()?.to_str()?;
+    EMBEDDED_JSON_ASSETS
+        .iter()
+        .find(|(name, _)| *name == sub)
+        .map(|(_, d)| d)
+}
+
+#[cfg(target_arch = "wasm32")]
+const WEB_UNSUPPORTED: &str = "Web 版では保存できません";
 
 /// 全ストア(作品・プリセット・パレット・色・ストローク)の保存はここを通す。
 ///
@@ -115,6 +132,12 @@ fn check_existing_name(name: &str) -> Result<(), String> {
 }
 
 /// `{path}.tmp` に書いてから rename で置き換える(書き込み途中で落ちても既存ファイルは壊れない)
+#[cfg(target_arch = "wasm32")]
+pub fn write_atomic(_path: &Path, _bytes: &[u8]) -> Result<(), String> {
+    Err(WEB_UNSUPPORTED.to_owned())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
@@ -144,10 +167,33 @@ pub fn named_exists(dir: &Path, name: &str, ext: &str) -> bool {
 pub fn read_named(dir: &Path, name: &str, ext: &str) -> Result<Vec<u8>, String> {
     check_existing_name(name)?;
     let path = dir.join(format!("{name}.{ext}"));
+    #[cfg(target_arch = "wasm32")]
+    {
+        embedded_dir(dir)
+            .and_then(|d| d.get_file(d.path().join(format!("{name}.{ext}"))))
+            .map(|f| f.contents().to_vec())
+            .ok_or_else(|| format!("{} がありません", path.display()))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     std::fs::read(&path).map_err(|e| format!("{} を読めません: {e}", path.display()))
 }
 
 /// 拡張子なし・ソート済み。ディレクトリが無ければ空
+#[cfg(target_arch = "wasm32")]
+pub fn list_names(dir: &Path, ext: &str) -> Vec<String> {
+    let Some(d) = embedded_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = d
+        .files()
+        .filter(|f| f.path().extension().is_some_and(|x| x == ext))
+        .filter_map(|f| Some(f.path().file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn list_names(dir: &Path, ext: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();

@@ -6,20 +6,28 @@
 use std::path::PathBuf;
 
 const MAGIC: &[u8; 4] = b"KSM1";
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const FILE_NAME: &str = "mixpad.bin";
 
 /// 各 size²·4 f32、行連続
 #[derive(Debug, PartialEq)]
-pub struct MixpadState {
+pub(crate) struct MixpadState {
     pub size: u32,
     pub wet: [Vec<f32>; 3],
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn path() -> Option<PathBuf> {
     eframe::storage_dir(crate::APP_ID).map(|dir| dir.join(FILE_NAME))
 }
 
-pub fn save(state: &MixpadState) -> Result<PathBuf, String> {
+/// Web 版はファイルの保存先を持たない(読まず、書かない)
+#[cfg(target_arch = "wasm32")]
+fn path() -> Option<PathBuf> {
+    None
+}
+
+pub(crate) fn save(state: &MixpadState) -> Result<PathBuf, String> {
     let path = path().ok_or("保存先のフォルダが分かりません")?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
@@ -28,7 +36,7 @@ pub fn save(state: &MixpadState) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub fn load() -> Result<Option<MixpadState>, String> {
+pub(crate) fn load() -> Result<Option<MixpadState>, String> {
     let Some(path) = path() else {
         return Ok(None);
     };

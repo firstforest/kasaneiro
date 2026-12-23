@@ -11,6 +11,7 @@ use gpu::CanvasCallback;
 use keymap::Action;
 
 impl PaintApp {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn canvas_ui(&mut self, ui: &mut egui::Ui) {
         let available = ui.available_size();
         let canvas = egui::vec2(self.canvas.width as f32, self.canvas.height as f32);
@@ -42,9 +43,12 @@ impl PaintApp {
             let wheel_notch: f32 = i
                 .events
                 .iter()
-                .filter_map(|e| match e {
-                    egui::Event::MouseWheel { delta, .. } => Some(delta.y),
-                    _ => None,
+                .filter_map(|e| {
+                    if let egui::Event::MouseWheel { delta, .. } = e {
+                        Some(delta.y)
+                    } else {
+                        None
+                    }
                 })
                 .sum();
             (
@@ -160,6 +164,7 @@ impl PaintApp {
             let mut more = true;
             for _ in 0..ticks {
                 more = player.advance(&mut self.params, &mut splats, &mut self.brush_frame);
+                self.cues.follow(player, &self.palette);
                 if !more {
                     break;
                 }
@@ -176,6 +181,18 @@ impl PaintApp {
         {
             self.brush_frame.dt = self.brush_clock.take();
         }
+
+        self.cues.tone(&self.brush_load, &self.palette);
+        if let Some(canvas) = self
+            .render_state
+            .renderer
+            .read()
+            .callback_resources
+            .get::<gpu::GpuCanvas>()
+        {
+            self.cues.layers(canvas.layers());
+        }
+        self.cues.send(ui.input(|i| i.stable_dt));
 
         let sim_steps = self.frame_sim_steps;
 

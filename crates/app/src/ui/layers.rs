@@ -51,6 +51,7 @@ fn layer_row(
 }
 
 impl PaintApp {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn layer_stack_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("レイヤー");
         // パネル幅で読みやすいよう短い2行に手動で分け、.small() は小さすぎて読めないので使わない
@@ -142,6 +143,7 @@ impl PaintApp {
             );
             let active = self.tools.active();
             let mut visibility: Option<(usize, bool)> = None;
+            let mut changed = false;
             let mut swap: Option<(usize, usize)> = None;
             let mut merge: Option<usize> = None;
             // Vec の末尾=最後に乾かしたもの=最上層
@@ -181,21 +183,31 @@ impl PaintApp {
             if let Some((a, b)) = swap {
                 canvas.swap_layers(&self.render_state.queue, a, b);
                 self.tools.dried_swapped(a, b);
+                changed = true;
             }
             if let Some((k, visible)) = visibility {
                 canvas.set_layer_visible(&self.render_state.queue, k, visible);
+                changed = true;
             }
             if let Some(n) = merge {
+                let above = &canvas.layers().layers()[n..];
+                let kept: Vec<usize> = above.iter().map(|l| l.slot as usize).collect();
                 match canvas.merge_into_base(&self.render_state.device, &self.render_state.queue, n)
                 {
                     Ok(()) => {
                         sanitize_to_wet |= self.tools.dried_merged(n);
+                        self.cues.ink().keep(&kept);
+                        changed = true;
                         self.status_msg = Some(format!("乾いた層 {n} 枚を下地に統合しました"));
                     }
                     Err(e) => self.status_msg = Some(e),
                 }
             }
             has_base = canvas.layers().has_base();
+            if changed {
+                self.unsaved = true;
+                self.backup_stale = true;
+            }
         }
         if sanitize_to_wet {
             self.select_layer(ActiveLayer::Wet);

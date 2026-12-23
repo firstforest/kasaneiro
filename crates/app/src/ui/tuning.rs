@@ -16,6 +16,7 @@ const DISPLAY_MODES: [(u32, &str); 8] = [
 ];
 
 impl PaintApp {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn tuning_dev_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         egui::CollapsingHeader::new("調整パラメータ(味付け)")
@@ -67,7 +68,12 @@ impl PaintApp {
 
                 ui.separator();
                 ui.heading("筆圧");
-                match self.pen.last_pressure() {
+                let mouse_pen = || {
+                    self.painting
+                        .then(crate::input::mouse_pen_pressure)
+                        .flatten()
+                };
+                match self.pen.last_pressure().or_else(mouse_pen) {
                     Some(p) => {
                         ui.colored_label(
                             egui::Color32::from_rgb(64, 160, 64),

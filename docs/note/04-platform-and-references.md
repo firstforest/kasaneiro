@@ -19,6 +19,7 @@ Rust + wgpu + egui で水彩シミュレーションのペイントツールを�
 - **筆圧だけなら追加クレートは要らない**。eframe 0.35(winit 0.30 系)の時点で winit が WM_POINTER を処理し、`GetPointerPenInfo` の筆圧を `Touch{force}` として届ける。egui-winit がそれを `egui::Event::Touch{force}` に変換する
 - **[octotablet](https://github.com/Fuzzyzilla/octotablet) は Windows でハングする既知バグがある**。Manager を作ると RTS コールバックスレッド(COM マーシャリングで UI スレッドのメッセージポンプ待ち)と UI スレッド(`pump()` の mutex でコールバック待ち)が相互待ちし、アプリが「応答なし」になる(crates.io 0.1.0 / git master とも再現。[issue #18](https://github.com/Fuzzyzilla/octotablet/issues/18))。傾き・ホバー距離・消しゴム検出が欲しくなったときの候補だが、この修正の確認が前提
 - winit 0.31 は [Pointer Event Overhaul(Issue #3833)](https://github.com/rust-windowing/winit/issues/3833) でマウス・タッチ・ペンを統一 Pointer イベントに集約し、ペン入力(Windows / Wayland / Web)を扱う
+- **macOS の winit(0.30 系)はペンをマウスとして渡し、筆圧を捨てる**。`NSEvent::addLocalMonitorForEventsMatchingMask` で subtype が TabletPoint のマウスイベントの `pressure` を拾えばよい。トラックパッドの押し込みも `pressure` を持つので subtype で分ける
 - **WinTab と Windows Ink**: 現代の Wacom/XP-Pen ドライバは Windows Ink をサポートしており、個人ツールなら Windows Ink 一本で足りる。WinTab は古いドライバ設定のユーザーを救う段階になってから([Krita Manual](https://docs.krita.org/en/user_manual/drawing_tablets.html)、[解説](https://docs.thesevenpens.com/drawtab/developers/wintab-vs-windows-ink))。低レベルのバインディングは [wintab_lite](https://github.com/thehappycheese/wintab_lite)
 - ネイティブではイベントが OS のレートでそのまま届くので、Web の `getCoalescedEvents()` / `pointerrawupdate` に相当する手当ては要らない(Windows Ink は 133Hz 以上)
 
@@ -37,9 +38,17 @@ Rust + wgpu + egui で水彩シミュレーションのペイントツールを�
 
 ## 5. Web(wasm)へ持っていくときの注意
 
-- wgpu + egui/eframe は `wasm32-unknown-unknown` でビルドすればブラウザで動く。シェーダーとアルゴリズムはそのまま移る
+- wgpu + egui/eframe は `wasm32-unknown-unknown` でビルドすればブラウザで動く。シェーダーとアルゴリズムはそのまま移る(かさねいろの WGSL は無修正で Chrome の WebGPU を通った)。compute シェーダーを使うなら WebGPU だけに絞り(`Backends::BROWSER_WEBGPU`)、WebGL には落とさない
+- **WebGPU は安全なコンテキスト(https か localhost)でしか `navigator.gpu` が出ない**。LAN の別端末から開くには https が要る
+- **ブラウザでは GPU の結果を同期で待てない**。`map_async` のコールバックも `pop_error_scope` の future もイベントループに戻るまで解決しないので、`pollster::block_on` や `mpsc::recv` で待つとタブが永久に固まる(`device.poll(Wait)` は何もしない)。読み戻しは「要求して後のフレームで受け取る」形にする
+- wgpu の `push_error_scope` / `pop` は入れ子の順を守る必要があり、`pop()` を後回し(`spawn_local` の中)にすると別のスコープと交差して panic する。`pop()` はその場で呼び、返る future の待ちだけを後へ回す
+- eframe の自動保存(`App::save`)は Web でも定期的・ページを離れるときに呼ばれるので、その中で同期の読み戻しをすると固まる
+- **eframe(0.35)の Web 版はペンの Pointer Events をマウスとして渡し、`pressure` を捨てる**(Touch の `force` は渡す)。筆圧が要るなら canvas 要素に capture 段のリスナーを足して `PointerEvent.pressure` を拾う
 - ペン入力はブラウザの Pointer Events 経由に戻り、ファイル保存も Web API 経由になる。**入力とストレージを trait で抽象化しておく**と移植が単純になる
 - Web 側の筆入力は `PointerEvent.pressure` / `tiltX/Y`、間引かれた中間サンプルは [`getCoalescedEvents()`](https://developer.mozilla.org/en-US/docs/Web/API/PointerEvent/getCoalescedEvents)、低遅延は [`pointerrawupdate`](https://developer.mozilla.org/en-US/docs/Web/API/Element/pointerrawupdate_event) で取る
+- `std::fs` はコンパイルは通るが実行時に必ず失敗する(`Unsupported`)。同梱データは `include_dir` などで埋め込んで読む
+- trunk の `serve` の TLS は macOS では native-tls で、自己署名証明書を扱えなかった。trunk はビルド(`watch`)だけにして配信を別に立てると確実。trunk の変更監視は既定で Trunk.toml のディレクトリだけなので、ワークスペースの別の場所に置くなら `[watch]` を足す
+- 試作で確かめたことと残課題は [../memo/2026-12-21-web-prototype.md](../memo/2026-12-21-web-prototype.md)
 
 ## 6. 参考になるオープンソース実装
 

@@ -12,11 +12,10 @@ bytemuck = { version = "1.25.0", features = ["derive"] }
 eframe = { version = "0.35.0", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
 include_dir = { version = "0.7", optional = true }
 log = "0.4.33"
-notify = "8.2.0"
-pollster = "0.4.0"
 brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 gpu-wire = { path = "../gpu-wire" }
+journal = { path = "../journal" }
 layers = { path = "../layers" }
 lineart = { path = "../lineart" }
 paper = { path = "../paper" }
@@ -26,3 +25,15 @@ replay = { path = "../replay" }
 store = { path = "../store" }
 tool = { path = "../tool" }
 work = { path = "../work" }
+
+# Web 版(wasm32)はファイル監視とブロッキング待ちを持たない。シェーダーは常に埋め込む
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+notify = "8.2.0"
+pollster = "0.4.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+include_dir = "0.7"
+wasm-bindgen-futures = "0.4"
+
+[lints]
+workspace = true

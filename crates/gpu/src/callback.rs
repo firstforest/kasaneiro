@@ -63,6 +63,7 @@ impl egui_wgpu::CallbackTrait for CanvasCallback {
 
 impl GpuCanvas {
     /// submit は呼び出し側が行う。筆の中身を書き換えうるパス(brush.wgsl)を積んだら true
+    #[expect(clippy::too_many_lines)]
     pub fn encode_frame(
         &mut self,
         queue: &wgpu::Queue,
@@ -70,7 +71,17 @@ impl GpuCanvas {
         frame: &CanvasCallback,
     ) -> bool {
         let canvas = self;
-        queue.write_buffer(&canvas.params_buffer, 0, bytemuck::bytes_of(&frame.params));
+        canvas.rec(|j| {
+            let splats = &frame.splats[..frame.splats.len().min(MAX_SPLATS)];
+            j.frame(
+                &frame.params,
+                splats,
+                frame.sim_steps,
+                frame.line_target,
+                &frame.brush,
+            );
+        });
+        canvas.write_params(queue, &frame.params);
         queue.write_buffer(&canvas.view_buffer, 0, bytemuck::bytes_of(&frame.view));
         // 筆の中身の置き換えはこのフレームの splat より前に効く
         if let Some(load) = frame.brush.set {

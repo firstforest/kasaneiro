@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 /// 共有できない)。テストごとに Device を作ると、並列実行で「あるテストの Device 作成」と「終えた
 /// 別テストのスレッド終了」が重なったとき NVIDIA の Vulkan ドライバの中でデッドロックし、
 /// テストのプロセスが止まる(ドライバのロックと OS のローダーロックを逆順で取り合う)。
-pub fn render_state() -> egui_wgpu::RenderState {
+pub(crate) fn render_state() -> egui_wgpu::RenderState {
     static SHARED: OnceLock<egui_wgpu::RenderState> = OnceLock::new();
     let shared = SHARED.get_or_init(create_render_state);
     let renderer = egui_wgpu::Renderer::new(
@@ -58,20 +58,20 @@ fn create_render_state() -> egui_wgpu::RenderState {
 }
 
 /// 既定パレット・既定パラメータの 512² 白紙キャンバス
-pub fn canvas() -> HeadlessCanvas {
+pub(crate) fn canvas() -> HeadlessCanvas {
     canvas_with(CanvasSpec::square(512))
 }
 
-pub fn canvas_with(spec: CanvasSpec) -> HeadlessCanvas {
+pub(crate) fn canvas_with(spec: CanvasSpec) -> HeadlessCanvas {
     let rs = render_state();
     HeadlessCanvas::new(rs.device, rs.queue, spec).expect("シェーダーのビルドに失敗")
 }
 
 /// 長方形キャンバスの検査に使う縦長の寸法(横 16 タイル × 縦 24 タイル)
-pub const PORTRAIT: CanvasSpec = CanvasSpec::same_grid(256, 384);
+pub(crate) const PORTRAIT: CanvasSpec = CanvasSpec::same_grid(256, 384);
 
 /// 結果画像の書き出し先(target/e2e/<name>.png)。指標が外れたとき目で確かめる用
-pub fn save(image: &Image, name: &str) -> PathBuf {
+pub(crate) fn save(image: &Image, name: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("e2e")
         .join(format!("{name}.png"));
@@ -80,7 +80,7 @@ pub fn save(image: &Image, name: &str) -> PathBuf {
 }
 
 /// (x0, y) から (x1, y) へ水平に引く1ストローク([`stroke`] と同じテンポ)
-pub fn hstroke(
+pub(crate) fn hstroke(
     tool: WetTool,
     channel: u32,
     x0: f32,
@@ -92,7 +92,7 @@ pub fn hstroke(
 }
 
 /// a から b へ直線に引く1ストローク(2フレームごとに 10.8 テクセル = 記録済みストロークと同じテンポ)
-pub fn stroke(
+pub(crate) fn stroke(
     tool: WetTool,
     channel: u32,
     a: [f32; 2],
@@ -120,12 +120,12 @@ pub fn stroke(
     }
 }
 
-pub fn recording(strokes: Vec<RecordedStroke>) -> Recording {
+pub(crate) fn recording(strokes: Vec<RecordedStroke>) -> Recording {
     Recording { strokes }
 }
 
 /// sRGB → (色相 0..360°, 彩度 0..1, 明度 0..1)。HSV で十分(色名の帯で判定するため)
-pub fn hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
+pub(crate) fn hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
     let [r, g, b] = rgb;
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
@@ -144,11 +144,11 @@ pub fn hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
 }
 
 /// 2色の差(RGB ユークリッド距離、0..√3)
-pub fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 /// 明るさ(RGB 平均)
-pub fn lightness(rgb: [f32; 3]) -> f32 {
+pub(crate) fn lightness(rgb: [f32; 3]) -> f32 {
     (rgb[0] + rgb[1] + rgb[2]) / 3.0
 }

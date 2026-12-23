@@ -6,3 +6,6 @@ edition = "2024"
 [dependencies]
 geom = { path = "../geom" }
 serde = { version = "1.0.228", features = ["derive"] }
+
+[lints]
+workspace = true

@@ -23,7 +23,7 @@ pub(crate) fn pressed(i: &egui::InputState, action: Action) -> bool {
         .iter()
         .any(|c| match c.input {
             Input::Press(k) => i.key_pressed(key(k)) && c.accepts(m),
-            _ => false,
+            Input::Hold(_) | Input::Mouse(_) => false,
         })
 }
 
@@ -34,7 +34,7 @@ pub(crate) fn held(i: &egui::InputState, action: Action) -> bool {
         .iter()
         .any(|c| match c.input {
             Input::Hold(k) => i.key_down(key(k)) && c.accepts(m),
-            _ => false,
+            Input::Press(_) | Input::Mouse(_) => false,
         })
 }
 

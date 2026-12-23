@@ -3,6 +3,7 @@
 use crate::PaintApp;
 use ::brush::load::{self, BrushLoad};
 use ::tool::{ActiveLayer, Tool, ToolInfo, WetTool};
+use cue::DryAction;
 use eframe::egui;
 use gpu::GpuCanvas;
 use layers::DriedLayer;
@@ -36,7 +37,10 @@ impl PaintApp {
                     }
                 });
             }
-            layer => {
+            layer @ (ActiveLayer::Wet
+            | ActiveLayer::Pencil
+            | ActiveLayer::Pen
+            | ActiveLayer::Highlight) => {
                 let emptied = layer == ActiveLayer::Wet && !self.history.can_clear_wet();
                 if ui
                     .add_enabled(
@@ -69,6 +73,7 @@ impl PaintApp {
                 log::info!("乾かす(固定)");
                 if self.run_canvas_action(move |c, d, q| c.bake_dry(d, q, &pal)) {
                     self.history.wet_dried();
+                    self.cues.dry(DryAction::Bake);
                 }
             }
             if ui
@@ -81,6 +86,7 @@ impl PaintApp {
                 }
             {
                 self.history.wet_dried();
+                self.cues.dry(DryAction::Stop);
             }
             if ui
                 .button("全体を濡らす")
@@ -92,6 +98,7 @@ impl PaintApp {
                 }
             {
                 self.history.wet_rewetted();
+                self.cues.dry(DryAction::Rewet);
             }
         });
         // 早送りはキーだけの操作なので、乾かす操作のそばで在りかを知らせる
@@ -106,7 +113,7 @@ impl PaintApp {
         ui.horizontal(|ui| {
             let can_undo =
                 !self.painting && (self.history.can_undo() || self.line_select_changed());
-            let can_redo = !self.painting && !self.history.lines.redo.is_empty();
+            let can_redo = !self.painting && self.history.can_redo();
             if ui
                 .add_enabled(can_undo, egui::Button::new("元に戻す"))
                 .on_hover_text("直前の操作を戻す (Ctrl+Z)。水彩は1段、線画は多段")
@@ -132,6 +139,7 @@ impl PaintApp {
                 "味付けスライダー・診断表示・シミュ制御・ストローク記録再生・シェーダー状態を表示/退避する。\
                  通常の描画では off のままで OK",
             );
+        self.cue_toggle(ui);
         ui.add_space(4.0);
     }
 
@@ -153,6 +161,7 @@ impl PaintApp {
         });
     }
 
+    #[expect(clippy::too_many_lines)]
     fn wet_toolbar(&mut self, ui: &mut egui::Ui) {
         // 色・水・洗うは筆の中身を作る操作で、押すと塗るツールにもなる
         let swatches: Vec<(egui::Color32, String)> = self
@@ -404,7 +413,7 @@ impl PaintApp {
         ui.label(egui::RichText::new(kind.hint()).weak());
         let mut eraser = match self.tools.tool() {
             Tool::Raster { eraser, .. } => eraser,
-            _ => self.tools.eraser(),
+            Tool::Wet(_) | Tool::Select { .. } => self.tools.eraser(),
         };
         let mut selecting = matches!(self.tools.tool(), Tool::Select { .. });
         let before = (eraser, selecting);
@@ -605,14 +614,16 @@ impl PaintApp {
         });
         if changed {
             canvas.set_layer_density(&self.render_state.queue, index, density);
+            self.unsaved = true;
+            self.backup_stale = true;
         }
     }
 
     fn line_history_status(&self, ui: &mut egui::Ui) {
         ui.label(format!(
             "線画履歴: {} 件(やり直し {} 件)",
-            self.history.lines.done.len(),
-            self.history.lines.redo.len()
+            self.history.line_undo_count(),
+            self.history.line_redo_count()
         ));
     }
 

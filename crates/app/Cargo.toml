@@ -15,11 +15,14 @@ serde_json = "1.0.150"
 brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 clock = { path = "../clock" }
+cue = { path = "../cue" }
+cue-link = { path = "../cue-link" }
 keymap = { path = "../keymap" }
 geom = { path = "../geom" }
 gpu = { path = "../gpu" }
 gpu-wire = { path = "../gpu-wire" }
 history = { path = "../history" }
+journal = { path = "../journal" }
 layers = { path = "../layers" }
 lineart = { path = "../lineart" }
 params = { path = "../params" }
@@ -29,3 +32,20 @@ store = { path = "../store" }
 tool = { path = "../tool" }
 video = { path = "../video" }
 work = { path = "../work" }
+
+# macOS のペンの筆圧(NSEvent)。バージョンは winit などが引いているものに揃える
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSEvent", "NSGraphicsContext", "NSResponder", "NSTouch"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes"] }
+
+# Web 版(wasm32): chrono の現在時刻をブラウザの Date から取る
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { version = "0.4.42", features = ["wasmbind"] }
+
+[lints]
+workspace = true

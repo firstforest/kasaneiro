@@ -5,11 +5,15 @@
 //! https://github.com/Fuzzyzilla/octotablet/issues/18)。
 //! egui-winit は Touch からマウスのポインタもエミュレートするため、ペン接地中は PenSource を優先し
 //! MouseSource を無視する(二重ストローク防止)。
+//!
+//! Web 版の eframe はペンの Pointer Events をマウスとして渡し pressure を捨てるので、
+//! キャンバス要素に自前のリスナーを足して筆圧だけを拾い、MouseSource が使う(`web_pen`)。
+//! macOS の winit もペンをマウスとして渡すので、同じく NSEvent から筆圧だけを拾う(`mac_pen`)。
 
 use eframe::egui;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PointerPhase {
+pub(crate) enum PointerPhase {
     Down,
     Move,
     Up,
@@ -17,14 +21,14 @@ pub enum PointerPhase {
 
 /// 座標は egui のポイント(ウィンドウ論理ピクセル)
 #[derive(Clone, Copy, Debug)]
-pub struct PointerEvent {
+pub(crate) struct PointerEvent {
     pub phase: PointerPhase,
     pub pos: egui::Pos2,
     /// 筆圧 0..1。マウスは 1.0
     pub pressure: f32,
 }
 
-pub trait PointerSource {
+pub(crate) trait PointerSource {
     /// フレームごとに1回呼ぶ。canvas はキャンバス領域の Response(マウス実装がドラッグ状態を読む)
     fn poll(&mut self, canvas: &egui::Response) -> Vec<PointerEvent>;
 
@@ -32,9 +36,18 @@ pub trait PointerSource {
     fn is_active(&self) -> bool;
 }
 
-/// 筆圧は常に 1.0
+/// マウスとして届くペンの筆圧。マウスなら None
+pub(crate) fn mouse_pen_pressure() -> Option<f32> {
+    #[cfg(target_arch = "wasm32")]
+    return web_pen::pressure();
+    #[cfg(target_os = "macos")]
+    return mac_pen::pressure();
+    #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+    None
+}
+
 #[derive(Default)]
-pub struct MouseSource;
+pub(crate) struct MouseSource;
 
 impl PointerSource for MouseSource {
     fn poll(&mut self, canvas: &egui::Response) -> Vec<PointerEvent> {
@@ -42,24 +55,25 @@ impl PointerSource for MouseSource {
         let Some(pos) = canvas.interact_pointer_pos() else {
             return events;
         };
+        let pressure = mouse_pen_pressure().unwrap_or(1.0);
         if canvas.drag_started() {
             events.push(PointerEvent {
                 phase: PointerPhase::Down,
                 pos,
-                pressure: 1.0,
+                pressure,
             });
         } else if canvas.dragged() {
             events.push(PointerEvent {
                 phase: PointerPhase::Move,
                 pos,
-                pressure: 1.0,
+                pressure,
             });
         }
         if canvas.drag_stopped() {
             events.push(PointerEvent {
                 phase: PointerPhase::Up,
                 pos,
-                pressure: 1.0,
+                pressure,
             });
         }
         events
@@ -72,7 +86,7 @@ impl PointerSource for MouseSource {
 
 /// 最初に接地した1本だけを追跡し、接地中の他のタッチは無視する(パーム対策を兼ねる)
 #[derive(Default)]
-pub struct PenSource {
+pub(crate) struct PenSource {
     /// 接地〜離れるまで安定
     active_id: Option<egui::TouchId>,
     /// 接地中のみ Some
@@ -82,7 +96,7 @@ pub struct PenSource {
 }
 
 impl PenSource {
-    pub fn last_pressure(&self) -> Option<f32> {
+    pub(crate) fn last_pressure(&self) -> Option<f32> {
         self.last_pressure
     }
 }
@@ -259,5 +273,117 @@ mod tests {
         ];
         spread_bundles(&mut a, &mut prev);
         assert_eq!(pressures(&a), vec![0.5, 0.5, 0.5]);
+    }
+}
+
+/// Web 版の筆圧。eframe と同じ canvas 要素の Pointer Events から、ペンの pressure だけを覚えておく
+#[cfg(target_arch = "wasm32")]
+pub mod web_pen {
+    use eframe::wasm_bindgen::{JsCast, closure::Closure};
+    use eframe::web_sys;
+    use std::cell::Cell;
+
+    thread_local! {
+        static PRESSURE: Cell<Option<f32>> = const { Cell::new(None) };
+    }
+
+    /// 最後のペンの筆圧。マウス・タッチなら None
+    pub fn pressure() -> Option<f32> {
+        PRESSURE.with(Cell::get)
+    }
+
+    pub fn install(canvas: &web_sys::HtmlCanvasElement) {
+        let listener =
+            Closure::<dyn FnMut(web_sys::PointerEvent)>::new(|event: web_sys::PointerEvent| {
+                let pen = event.pointer_type() == "pen";
+                PRESSURE.with(|p| p.set(pen.then(|| event.pressure())));
+            });
+        for name in ["pointerdown", "pointermove"] {
+            // capture 段で受ける(eframe のリスナーより先に値を入れておく)
+            let _ = canvas.add_event_listener_with_callback_and_bool(
+                name,
+                listener.as_ref().unchecked_ref(),
+                true,
+            );
+        }
+        listener.forget();
+    }
+}
+
+/// macOS のペン(タブレット・Sidecar の Apple Pencil)の筆圧。ペンは筆圧付きのマウスイベントで届く
+#[cfg(target_os = "macos")]
+pub mod mac_pen {
+    use block2::RcBlock;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventSubtype, NSEventType};
+    use std::cell::Cell;
+    use std::ptr::NonNull;
+
+    thread_local! {
+        static PRESSURE: Cell<Option<f32>> = const { Cell::new(None) };
+    }
+
+    /// 最後のペンの筆圧。マウス・トラックパッドなら None
+    pub fn pressure() -> Option<f32> {
+        PRESSURE.with(Cell::get)
+    }
+
+    /// イベントループと同じメインスレッドで、起動時に1回呼ぶ
+    pub fn install() {
+        let handler = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+            let pressure = read(unsafe { event.as_ref() });
+            PRESSURE.with(|p| p.set(pressure));
+            event.as_ptr()
+        });
+        // 離すときのイベントは筆圧 0 なので受けない(最後の点は直前の筆圧で終える)
+        let mask =
+            NSEventMask::LeftMouseDown | NSEventMask::LeftMouseDragged | NSEventMask::TabletPoint;
+        let monitor =
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &handler) };
+        if monitor.is_none() {
+            log::warn!("ペンの筆圧を受け取れません(イベントモニターの登録に失敗)");
+        }
+        std::mem::forget(monitor);
+    }
+
+    fn read(event: &NSEvent) -> Option<f32> {
+        // subtype はマウスイベントでだけ読める(TabletPoint で読むと例外になりうる)
+        let from_pen = event.r#type() == NSEventType::TabletPoint
+            || event.subtype() == NSEventSubtype::TabletPoint;
+        // トラックパッドの押し込みも pressure を持つので、ペンのときだけ読む
+        from_pen.then(|| event.pressure().clamp(0.0, 1.0))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use objc2_core_foundation::CGPoint;
+        use objc2_core_graphics::{CGEvent, CGEventField, CGEventType, CGMouseButton};
+
+        fn drag(subtype: NSEventSubtype, pressure: f64) -> Option<f32> {
+            let cg = CGEvent::new_mouse_event(
+                None,
+                CGEventType::LeftMouseDragged,
+                CGPoint { x: 10.0, y: 10.0 },
+                CGMouseButton::Left,
+            );
+            let cg = cg.as_deref();
+            CGEvent::set_integer_value_field(cg, CGEventField::MouseEventSubtype, subtype.0 as i64);
+            for field in [
+                CGEventField::MouseEventPressure,
+                CGEventField::TabletEventPointPressure,
+            ] {
+                CGEvent::set_double_value_field(cg, field, pressure);
+            }
+            read(&NSEvent::eventWithCGEvent(cg.unwrap()).unwrap())
+        }
+
+        #[test]
+        fn only_pen_events_carry_pressure() {
+            for want in [0.25, 0.75] {
+                let got = drag(NSEventSubtype::TabletPoint, want).expect("ペンの筆圧");
+                assert!((got as f64 - want).abs() < 0.01, "{got} != {want}");
+            }
+            assert_eq!(drag(NSEventSubtype(0), 0.5), None);
+        }
     }
 }

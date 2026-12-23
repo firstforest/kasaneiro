@@ -37,9 +37,9 @@ pub enum LineOp {
 #[derive(Default)]
 pub struct LineHistory {
     /// 古い順
-    pub done: Vec<RasterStroke>,
+    done: Vec<RasterStroke>,
     /// Undo で取り消した分(新しい Redo が先頭に来るよう push/pop で末尾を使う)
-    pub redo: Vec<RasterStroke>,
+    redo: Vec<RasterStroke>,
     /// 描画中のストローク(Down〜Up の間、生ポインタ点を溜める)
     building: Option<RasterStroke>,
     /// 履歴の起点の絵([鉛筆, ペン, ハイライト]、レンダ格子)。作品を読み込んだ直後の線画で、
@@ -128,6 +128,33 @@ impl LineHistory {
         false
     }
 
+    /// 最後の操作を Redo へ移す。引き直す線画レイヤーを返す
+    pub fn undo(&mut self) -> Option<LineLayer> {
+        let stroke = self.done.pop()?;
+        let target = stroke.target;
+        self.redo.push(stroke);
+        Some(target)
+    }
+
+    /// Redo の先頭を履歴へ戻す。適用し直す操作を返す
+    pub fn redo(&mut self) -> Option<&RasterStroke> {
+        let stroke = self.redo.pop()?;
+        self.done.push(stroke);
+        self.done.last()
+    }
+
+    pub fn drop_redo(&mut self) {
+        self.redo.clear();
+    }
+
+    pub fn undo_count(&self) -> usize {
+        self.done.len()
+    }
+
+    pub fn redo_count(&self) -> usize {
+        self.redo.len()
+    }
+
     /// キャンバスリセット時に履歴も全消去する
     pub fn clear(&mut self) {
         self.done.clear();
@@ -213,8 +240,7 @@ mod tests {
     fn push_clear_drops_redo() {
         let mut h = LineHistory::default();
         draw(&mut h, LineLayer::Pen, 1.0);
-        let stroke = h.done.pop().unwrap();
-        h.redo.push(stroke);
+        assert_eq!(h.undo(), Some(LineLayer::Pen));
         h.push_clear(LineLayer::Pen);
         assert!(h.redo.is_empty());
     }
@@ -232,8 +258,7 @@ mod tests {
         assert!(h.redraw_base(LineLayer::Pencil).is_none());
         assert!(h.redraw_base(LineLayer::Highlight).is_some());
         // クリアを元に戻せば、また読み込んだ線画から引き直す
-        let clear = h.done.pop().unwrap();
-        h.redo.push(clear);
+        assert_eq!(h.undo(), Some(LineLayer::Pencil));
         assert!(h.redraw_base(LineLayer::Pencil).is_some());
 
         h.clear();

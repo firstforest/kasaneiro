@@ -2,10 +2,21 @@
 members = ["crates/*"]
 resolver = "3"
 
+[workspace.lints.rust]
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+too_many_lines = "warn"
+struct_excessive_bools = "warn"
+wildcard_enum_match_arm = "warn"
+
 [package]
 name = "kasaneiro"
 version = "0.1.0"
 edition = "2024"
+
+[lints]
+workspace = true
 
 [features]
 # リリース配布用: WGSL と既定 JSON アセットをバイナリへ埋め込み、exe 単体で動かす
@@ -21,10 +32,19 @@ video = { path = "crates/video" }
 
 eframe = { version = "0.35.0", default-features = false, features = ["wgpu", "default_fonts", "persistence"] }
 
+# Web 版(wasm32)の起動
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+log = "0.4.33"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+
 [dev-dependencies]
 # e2e・検査テストが直接触るドメイン crate
 brush = { path = "crates/brush" }
 canvas = { path = "crates/canvas" }
+cue = { path = "crates/cue" }
+cue-link = { path = "crates/cue-link" }
+journal = { path = "crates/journal" }
 keymap = { path = "crates/keymap" }
 lineart = { path = "crates/lineart" }
 params = { path = "crates/params" }
