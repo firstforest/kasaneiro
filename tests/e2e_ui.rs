@@ -588,27 +588,15 @@ fn pen_lift_without_force_does_not_fatten_tail() {
     );
 }
 
-/// ツールボタンを押すと選択中ツールが切り替わり、説明の1行も変わる
+/// ツールボタンを押すと選択中ツールが切り替わり、そのツールのスライダーが出る
 #[test]
 fn tool_button_switches_tool() {
     let mut harness = app();
-    assert!(
-        harness
-            .query_by_label("水と顔料を置いて描く基本のブラシ")
-            .is_some()
-    );
+    let shown = |h: &Harness<'_, PaintApp>, name| h.query_all_by_label(name).count() > 0;
+    assert!(shown(&harness, "筆の大きさ") && !shown(&harness, "削りの強さ"));
     harness.get_by_label("削り").click();
     frames(&mut harness, 2);
-    assert!(
-        harness
-            .query_by_label("濡らして押さえ、乾いた色を抜いて白に近づける")
-            .is_some()
-    );
-    assert!(
-        harness
-            .query_by_label("水と顔料を置いて描く基本のブラシ")
-            .is_none()
-    );
+    assert!(shown(&harness, "削りの強さ") && !shown(&harness, "筆の大きさ"));
 }
 
 /// 「色をつくる」ボタンで選択中スロット(最後に押した色スウォッチ)の編集モーダルが開き、

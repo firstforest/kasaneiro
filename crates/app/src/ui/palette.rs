@@ -53,16 +53,7 @@ impl PaintApp {
     /// 編集対象は選択中スロット(最後に押した色スウォッチ)
     pub(crate) fn color_edit_button(&mut self, ui: &mut egui::Ui) {
         let ch = self.params.brush_channel.min(3) as usize;
-        if ui
-            .button(format!("色をつくる(#{})…", ch + 1))
-            .on_hover_text(format!(
-                "選択中のスロット #{}「{}」の色・名前・性質を編集します。
-                 別の色を編集するときは、その色スウォッチを押してから(または右クリック →「この色をつくる」)",
-                ch + 1,
-                self.palette.pigments[ch].name
-            ))
-            .clicked()
-        {
+        if ui.button(format!("色をつくる(#{})…", ch + 1)).clicked() {
             self.palette_ui.color_modal = true;
         }
     }
@@ -71,13 +62,10 @@ impl PaintApp {
         let armed = self.palette_ui.eyedropper == Some(Eyedropper::Brush);
         if ui
             .selectable_label(armed, "💧 スポイト")
-            .on_hover_text(
-                "押してからキャンバスをクリックすると、その点の濡れた絵の具の配合で1回分を今の筆に足します\
-                 (Shift+クリックなら筆の色を捨ててその配合に持ち替え。水はその点の濡れ具合まで増えます。\
-                 パレットの色は変わりません)。\
-                 乾いた層の色は拾えません。\n\
-                 I キーを押している間だけ一時的にスポイトにもできます(ペンタブレットのキーに I を割り当て)",
-            )
+            .on_hover_text(format!(
+                "濡れた絵の具を筆に取る({})",
+                keymap::binding(keymap::Action::HoldEyedropper).chords[0].label()
+            ))
             .clicked()
         {
             self.palette_ui.eyedropper = if armed { None } else { Some(Eyedropper::Brush) };
@@ -86,12 +74,8 @@ impl PaintApp {
 
     pub(crate) fn eyedropper_status(&self, ui: &mut egui::Ui) {
         let text = match self.palette_ui.eyedropper {
-            Some(Eyedropper::Brush) => {
-                "スポイト待機中… クリックした所の絵の具を筆に足します(Shift+クリックで持ち替え)"
-            }
-            Some(Eyedropper::Slot) => {
-                "スポイト待機中… クリックした所の見た目の色を、つくっている色に入れます"
-            }
+            Some(Eyedropper::Brush) => "💧 → 筆".to_owned(),
+            Some(Eyedropper::Slot) => format!("💧 → #{}", self.params.brush_channel.min(3) + 1),
             None => return,
         };
         ui.colored_label(egui::Color32::from_rgb(64, 130, 200), text);
@@ -127,10 +111,7 @@ impl PaintApp {
             changed |= ui
                 .add(egui::TextEdit::singleline(&mut p.name).desired_width(140.0))
                 .changed();
-            let resp = ui.button("💧").on_hover_text(
-                "キャンバスから色を拾う: 押してからキャンバスをクリックすると、その点の見た目の色\
-                 (混ざった色・乾いた層の色も)をこの色に入れます",
-            );
+            let resp = ui.button("💧").on_hover_text("キャンバスから色を拾う");
             resp.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "キャンバスから色を拾う")
             });
@@ -145,23 +126,15 @@ impl PaintApp {
         // pigment_density)とは別概念なので用語を分ける
         changed |= ui
             .add(egui::Slider::new(&mut p.density, 0.1..=2.0).text("沈みやすさ"))
-            .on_hover_text("密度 ρ: 大きいほど早く紙に沈着する")
             .changed();
         changed |= ui
             .add(egui::Slider::new(&mut p.staining, 0.0..=1.0).text("染みつき(落ちにくさ)"))
-            .on_hover_text("ステイニング ω: 大きいほど削りで落ちず紙に残る")
             .changed();
         changed |= ui
             .add(egui::Slider::new(&mut p.granulation, 0.0..=1.0).text("粒状感(紙目のザラつき)"))
-            .on_hover_text("粒状感 γ: 大きいほど紙の凹部に溜まりザラつく")
             .changed();
         changed |= ui
             .add(egui::Slider::new(&mut p.mobility, 0.1..=2.0).text("粒の細かさ(伸び)"))
-            .on_hover_text(
-                "粒の細かさ μ: にじみで広がる速さの倍率。大きいほど水に乗って遠くまで伸び、\
-                 小さいほどその場に残る。細かい色と粗い色を両方筆に取って(色スウォッチを続けて押す)\
-                 混ぜると、紙の上で2色が分かれる=分離色になる",
-            )
             .changed();
 
         if changed {
@@ -171,20 +144,11 @@ impl PaintApp {
         let has_name = !self.palette.pigments[ch].name.trim().is_empty();
         if ui
             .add_enabled(has_name, egui::Button::new("この色をとっておく"))
-            .on_hover_text(
-                "この色(名前・色・性質)を下の色ライブラリへ1クリック保存します(同名は上書き)",
-            )
+            .on_hover_text("同名は上書き")
             .clicked()
         {
             self.save_pigment_to_library(ch);
         }
-        ui.label(
-            egui::RichText::new(
-                "※色は「乾かす(固定)」時にその層へ記録され、以降編集しても乾いた層の色は変わりません",
-            )
-            .weak()
-            .small(),
-        );
     }
 
     /// 保存名 = 顔料名。保存名はファイル名として正規化されるので、変わった場合はパレット上の
@@ -204,34 +168,22 @@ impl PaintApp {
     }
 
     /// クリックで選択中スロット(brush_channel)へ読み込む
-    #[expect(clippy::too_many_lines)]
     fn pigment_library_section(&mut self, ui: &mut egui::Ui) {
         let ch = self.params.brush_channel.min(3) as usize;
         ui.horizontal(|ui| {
             ui.strong(format!(
-                "色ライブラリ({}色)",
-                self.palette_ui.pigment_cache.len()
+                "色ライブラリ({}色)→ #{}",
+                self.palette_ui.pigment_cache.len(),
+                ch + 1
             ));
             if ui.button("↻").on_hover_text("一覧を再読込").clicked() {
                 self.palette_ui.pigment_cache = store::pigments::load_all();
             }
         });
         if self.palette_ui.pigment_cache.is_empty() {
-            ui.label(
-                egui::RichText::new("とっておいた色はまだありません(「この色をとっておく」で追加)")
-                    .weak()
-                    .small(),
-            );
+            ui.label(egui::RichText::new("まだありません").weak().small());
             return;
         }
-        ui.label(
-            egui::RichText::new(format!(
-                "クリックで選択中のスロット #{} へ。右クリックでスロット指定・削除",
-                ch + 1
-            ))
-            .weak()
-            .small(),
-        );
 
         /// ループ内では溜めるだけ。self の可変借用はループの外で
         enum Act {
@@ -260,15 +212,11 @@ impl PaintApp {
                     );
                 }
                 let mut hover = format!(
-                    "{name}\n沈みやすさ {:.2} / 染みつき {:.2} / 粒状感 {:.2} / 粒の細かさ {:.2}\nクリックでスロット #{} に読み込みます",
-                    p.density,
-                    p.staining,
-                    p.granulation,
-                    p.mobility,
-                    ch + 1
+                    "{name}\n沈みやすさ {:.2} / 染みつき {:.2} / 粒状感 {:.2} / 粒の細かさ {:.2}",
+                    p.density, p.staining, p.granulation, p.mobility
                 );
                 if let Some(k) = in_slot {
-                    hover.push_str(&format!("\n● いまスロット #{} に入っています", k + 1));
+                    hover.push_str(&format!("\n● #{}", k + 1));
                 }
                 let resp = resp.on_hover_text(hover);
                 if resp.clicked() {
@@ -339,7 +287,7 @@ impl PaintApp {
                 }
                 Some(_) => {
                     ui.label(
-                        egui::RichText::new("変更あり(「保存」で上書き)")
+                        egui::RichText::new("変更あり")
                             .color(ui.visuals().warn_fg_color)
                             .small(),
                     );
@@ -360,7 +308,7 @@ impl PaintApp {
             let name = self.palette_ui.store.name.trim().to_owned();
             if ui
                 .add_enabled(!name.is_empty(), egui::Button::new("保存"))
-                .on_hover_text("いまの4色一式をこの名前で保存します(同名は上書き)")
+                .on_hover_text("同名は上書き")
                 .clicked()
             {
                 let result = self
@@ -382,11 +330,7 @@ impl PaintApp {
         });
 
         if self.palette_ui.palette_cache.is_empty() {
-            ui.label(
-                egui::RichText::new("保存されたパレットはありません")
-                    .weak()
-                    .small(),
-            );
+            ui.label(egui::RichText::new("まだありません").weak().small());
         }
         enum Act {
             Load(String, pigment::Palette),
@@ -396,11 +340,7 @@ impl PaintApp {
         let danger = ui.visuals().error_fg_color;
         for (name, pal) in &self.palette_ui.palette_cache {
             ui.horizontal(|ui| {
-                if ui
-                    .button("読込")
-                    .on_hover_text("4色一式を丸ごと入れ替えます(今の4色が惜しければ先に保存を)")
-                    .clicked()
-                {
+                if ui.button("読込").clicked() {
                     act = Some(Act::Load(name.clone(), pal.clone()));
                 }
                 palette_chips(ui, pal);
@@ -443,11 +383,7 @@ impl PaintApp {
             None => {}
         }
 
-        if ui
-            .button("既定のパレットに戻す")
-            .on_hover_text("4スロットを起動時の顔料に戻す")
-            .clicked()
-        {
+        if ui.button("既定のパレットに戻す").clicked() {
             self.palette = pigment::Palette::default_palette();
             self.apply_palette();
             self.palette_ui.store.name.clear();

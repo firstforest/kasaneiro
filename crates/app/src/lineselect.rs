@@ -226,14 +226,8 @@ impl PaintApp {
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        commit = ui
-                            .button("確定")
-                            .on_hover_text("変形を確定する(Enter)")
-                            .clicked();
-                        cancel = ui
-                            .button("取り消し")
-                            .on_hover_text("動かす前に戻して選択を外す(Esc)")
-                            .clicked();
+                        commit = ui.button("確定").on_hover_text("Enter").clicked();
+                        cancel = ui.button("取り消し").on_hover_text("Esc").clicked();
                     });
                 });
             });

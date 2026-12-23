@@ -1171,10 +1171,7 @@ impl PaintApp {
         let wetness = self.params.paper_wetness(sample.water);
         let total: f32 = amounts.iter().sum();
         if total < EYEDROPPER_MIN_PIGMENT {
-            self.status_msg = Some(
-                "スポイト: ここには水彩レイヤーの絵の具がありません(乾いた層の色は拾えません)"
-                    .to_owned(),
-            );
+            self.status_msg = Some("スポイト: 濡れた絵の具がありません".to_owned());
             return;
         }
         // 筆の色見本に余計な色が出ないように

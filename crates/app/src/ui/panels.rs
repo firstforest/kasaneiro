@@ -98,7 +98,7 @@ impl PaintApp {
                 }
                 if ui
                     .add_enabled(!exporting, egui::Button::new("🎬 動画"))
-                    .on_hover_text("記録を裏で再生して MP4 に書き出す(ffmpeg を使う)。いまのキャンバスは変えない")
+                    .on_hover_text("MP4 に書き出す")
                     .clicked()
                 {
                     video_name = Some(name.clone());
@@ -195,13 +195,6 @@ impl PaintApp {
                         self.view.set_angle(0.0);
                     }
                 });
-                ui.label(
-                    egui::RichText::new(
-                        "ホイール=拡大 / Shift+ホイール=15°回転 / 中ボタン・スペース+左ドラッグ=パン",
-                    )
-                    .weak()
-                    .small(),
-                );
             });
     }
 
