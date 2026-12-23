@@ -6,6 +6,7 @@
 //! - `domain_and_format_crates_stay_pure`: ドメイン層・形式層のソースがファイル・環境・時刻・プロセスに触れないか
 //! - `domain_state_is_private`: ドメイン層の構造体が、全フィールド公開のデータ(`DATA_TYPES`)か、全フィールド非公開の状態か
 //! - `keys_are_read_only_through_keymap`: キー・修飾キーの判定が `app::keys` の外にないか
+//! - `mixbox_stays_in_the_mix_engine`: mixbox の名前と係数が、混色エンジンとクレジット表示の外に出ていないか
 //! - `compute_shader_table_matches_files`: `COMPUTE_SHADERS` 表・`assets/shaders/`・使う側が過不足なく一致するか
 //! - `crates_inherit_workspace_lints`: 全 crate が `[workspace.lints]` を引き継ぐか
 
@@ -34,6 +35,7 @@ const ANY: &[&str] = &["*"];
 const CRATES: &[(&str, Layer, &[&str])] = &[
     ("km", Domain, &[]),
     ("pigment", Domain, &[]),
+    ("mix", Domain, &["pigment"]),
     ("geom", Domain, &[]),
     ("params", Domain, &[]),
     ("paper", Domain, &[]),
@@ -51,7 +53,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
         "cue-track",
         Domain,
         &[
-            "cue", "brush", "layers", "lineart", "pigment", "replay", "tool",
+            "cue", "brush", "layers", "lineart", "mix", "pigment", "replay", "tool",
         ],
     ),
     ("music", Domain, &["cue"]),
@@ -80,8 +82,8 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
         "gpu",
         Infra,
         &[
-            "gpu-wire", "work", "journal", "store", "layers", "lineart", "tool", "replay", "paper",
-            "brush", "canvas", "params", "pigment",
+            "gpu-wire", "work", "journal", "store", "layers", "lineart", "mix", "tool", "replay",
+            "paper", "brush", "canvas", "params", "pigment",
         ],
     ),
     (
@@ -122,8 +124,8 @@ const NEVER_BELOW_INFRA: &[&str] = &["wgpu", "egui", "eframe", "winit"];
 
 /// 直接依存してよい crate を名指しで絞る外部 crate
 const ONLY_FROM: &[(&str, &[&str])] = &[
-    // CC BY-NC。商用化時に差し替える範囲を pigment に閉じる
-    ("mixbox", &["pigment"]),
+    // CC BY-NC。商用化時に差し替える範囲を mix に閉じる(WGSL 側は `mixbox_stays_in_the_mix_engine`)
+    ("mixbox", &["mix"]),
     ("eframe", &["gpu", "app", "kasaneiro"]),
     ("cpal", &["kasaneoto"]),
 ];
@@ -205,7 +207,7 @@ const KEY_METHODS: &[&str] = &[
 ];
 
 /// compute パスではない WGSL
-const NON_COMPUTE_SHADERS: &[&str] = &["common.wgsl", "display.wgsl"];
+const NON_COMPUTE_SHADERS: &[&str] = &["common.wgsl", "display.wgsl", "mix_mixbox.wgsl"];
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -431,6 +433,45 @@ fn keys_are_read_only_through_keymap() {
         errors.is_empty(),
         "キーの割り当ては keymap の表に足し、keys::pressed / held / mouse_mods で引く:\n{}",
         errors.join("\n")
+    );
+}
+
+/// mixbox(CC BY-NC)の名前が出てよいファイル(混色エンジンの CPU 側・GPU 側と、クレジット表示)
+const MIXBOX_FILES: &[&str] = &[
+    "crates/mix/Cargo.toml",
+    "crates/mix/src/lib.rs",
+    "assets/shaders/mix_mixbox.wgsl",
+    "crates/app/src/ui/file_menu.rs",
+];
+
+#[test]
+fn mixbox_stays_in_the_mix_engine() {
+    let root = workspace_root();
+    let mut files = Vec::new();
+    for (c, _, _) in CRATES.iter().filter(|c| c.1 != Entry) {
+        rust_files(&root.join(format!("crates/{c}/src")), &mut files);
+        files.push(root.join(format!("crates/{c}/Cargo.toml")));
+    }
+    for entry in std::fs::read_dir(root.join("assets/shaders")).expect("assets/shaders") {
+        files.push(entry.unwrap().path());
+    }
+    let found: BTreeSet<String> = files
+        .into_iter()
+        .filter(|f| {
+            std::fs::read_to_string(f)
+                .unwrap()
+                .to_lowercase()
+                .contains("mixbox")
+        })
+        .map(|f| {
+            let rel = f.strip_prefix(&root).unwrap().to_string_lossy();
+            rel.replace('\\', "/")
+        })
+        .collect();
+    let allowed: BTreeSet<String> = MIXBOX_FILES.iter().map(|f| (*f).to_owned()).collect();
+    assert_eq!(
+        found, allowed,
+        "左 = mixbox の名前があるファイル、右 = 許可"
     );
 }
 

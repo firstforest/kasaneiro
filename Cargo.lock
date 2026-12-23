@@ -283,6 +283,7 @@ dependencies = [
  "layers",
  "lineart",
  "log",
+ "mix",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-core-graphics",
@@ -929,6 +930,7 @@ dependencies = [
  "cue",
  "layers",
  "lineart",
+ "mix",
  "pigment",
  "replay",
  "tool",
@@ -1576,6 +1578,7 @@ dependencies = [
  "layers",
  "lineart",
  "log",
+ "mix",
  "notify",
  "paper",
  "params",
@@ -2339,6 +2342,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mix"
+version = "0.1.0"
+dependencies = [
+ "mixbox",
+ "pigment",
+]
+
+[[package]]
 name = "mixbox"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3007,7 +3018,6 @@ dependencies = [
 name = "pigment"
 version = "0.1.0"
 dependencies = [
- "mixbox",
  "serde",
  "serde_json",
 ]

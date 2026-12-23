@@ -3,7 +3,7 @@
 //! ping-pong の parity は保存しない。復元時は常に parity 0 側へ書き込み `current = 0` に正規化する
 //! (次フレームの sim が 0 を読んで 1 へ書くので ping-pong の一貫性は保たれる)。
 
-use super::{BASE_SLICES, GpuCanvas, LATENT_TOTAL, TEX_KINDS};
+use super::{BASE_SLICES, GpuCanvas, MIX_DATA_VEC4S, TEX_KINDS};
 use eframe::egui_wgpu::wgpu;
 use layers::LayerStack;
 use work::WorkTextures;
@@ -46,8 +46,8 @@ impl GpuCanvas {
         let latents = copy_buffer(
             device,
             &mut encoder,
-            &self.latents_buffer,
-            (LATENT_TOTAL * 4 * 4) as u64,
+            &self.mix_buffer,
+            (MIX_DATA_VEC4S * 4 * 4) as u64,
         );
         queue.submit([encoder.finish()]);
 
@@ -272,10 +272,10 @@ impl GpuCanvas {
                 );
             }
         }
-        if work.latents.len() != LATENT_TOTAL * 4 {
+        if work.latents.len() != MIX_DATA_VEC4S * 4 {
             return Err("作品データのパレット latent のサイズが不正です".to_owned());
         }
-        queue.write_buffer(&self.latents_buffer, 0, bytemuck::cast_slice(&work.latents));
+        queue.write_buffer(&self.mix_buffer, 0, bytemuck::cast_slice(&work.latents));
         self.layers = layers;
         self.sync_layers(queue);
         Ok(())

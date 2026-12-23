@@ -26,6 +26,7 @@ history = { path = "../history" }
 journal = { path = "../journal" }
 layers = { path = "../layers" }
 lineart = { path = "../lineart" }
+mix = { path = "../mix" }
 params = { path = "../params" }
 pigment = { path = "../pigment" }
 replay = { path = "../replay" }

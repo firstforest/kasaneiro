@@ -545,7 +545,7 @@ impl PaintApp {
         let load = self.brush_load;
         let tip = load.tip();
         let paper = pigment::PAPER_RGB.map(|c| c * 255.0);
-        let shown = match self.palette.mix_rgb(&tip.pigment) {
+        let shown = match mix::mix_rgb(&self.palette, &tip.pigment) {
             Some(rgb) => {
                 // 見本の色の乗り方: 濃さ 1 で 7 割、2 で 9 割ほど
                 let t = 1.0 - (-1.2 * load.concentration()).exp();

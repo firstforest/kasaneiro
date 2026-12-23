@@ -1,7 +1,7 @@
 //! wgpu リソース管理(シミュレーションテクスチャ・compute / 表示パイプライン・WGSL の実行時ロード)。
 //!
 //! 乾燥レイヤーは RGB でなく顔料濃度のまま texture array に持つので、表示は毎フレーム
-//! mixbox latent で発色でき、合成方式を変えてもレイヤーデータを作り直さずに済む。
+//! 混色エンジン(`mix`)で発色でき、合成方式を変えてもレイヤーデータを作り直さずに済む。
 //!
 //! ping-pong の反転はテクスチャごと。`current` が 3 枚それぞれの最新の面を 1 ビットずつ持ち
 //! ([`WetWrites`] と同じビット)、各 compute パスは 3 枚の最新の面を読んで、自分が変える
@@ -25,7 +25,7 @@ pub use eframe::egui_wgpu::wgpu;
 use gpu_wire::LayerUniform;
 pub use gpu_wire::{BASE_SLICES, ViewUniform};
 use layers::{DriedLayer, LayerStack, MAX_LAYERS, SlotMoves};
-pub use prelude::LATENT_TOTAL;
+use prelude::MIX_DATA_VEC4S;
 pub use work::WorkTextures;
 
 /// 右パネルの幅に 1 テクセル ≒ 1 画面 px で収まる大きさ
@@ -54,7 +54,7 @@ use gpu_wire::SplatHeader;
 use journal::{Journal, JournalHeader, Op};
 use lineart::LineTransform;
 use params::SimParams;
-use shader_error::remap_shader_error_lines;
+use shader_error::{ShaderSource, describe_error};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -203,14 +203,14 @@ pub struct GpuCanvas {
     /// encode_frame が塊ごとに splat_buffer の先頭へコピーして splat → brush パスを回す
     splat_chunks: wgpu::Buffer,
     /// display の binding 4
-    /// レイアウト = グローバル光学 6 vec4 + パレット PALETTE_SLOTS 個 × PIGMENT_LATENTS vec4
-    latents_buffer: wgpu::Buffer,
+    /// `mix::global_data` + パレット PALETTE_SLOTS 個 × `mix::palette_data`
+    mix_buffer: wgpu::Buffer,
     /// 顔料個性 ρ/ω/γ/μ。compute の binding 9
     physics_buffer: wgpu::Buffer,
     /// display の binding 11
     view_buffer: wgpu::Buffer,
     /// 乾かすとき dried スロットへ焼き込む
-    live_pigment_latents: [[f32; 4]; pigment::PIGMENT_LATENTS],
+    live_mix: [[f32; 4]; mix::PIGMENT_VEC4S],
     compute_layout: wgpu::PipelineLayout,
     display_layout: wgpu::PipelineLayout,
     /// キャッシュテクスチャ自体はここが保持する
@@ -254,7 +254,7 @@ pub struct GpuCanvas {
     num_tiles: u32,
     tilescan_layout: wgpu::PipelineLayout,
     tiledilate_layout: wgpu::PipelineLayout,
-    /// 乾いた層の重なり。中身は dried_texture のスライス(slot)、記録パレットの色は latents の枠にある
+    /// 乾いた層の重なり。中身は dried_texture のスライス(slot)、記録パレットの色は mix_buffer の枠にある
     layers: LayerStack,
     /// 正典は GPU。CPU は読み戻した値を表示と操作の起点に使う
     brush: brush::GpuBrush,
@@ -819,7 +819,7 @@ impl GpuCanvas {
     }
 
     /// 層の中身を `moves` のとおりにスロット間で写してから `next` に置き換える。
-    /// 記録パレットの色を GPU の latent 枠へ書き直す(CPU の記録パレットが正典)
+    /// 記録パレットの色を GPU の混色の枠へ書き直す(CPU の記録パレットが正典)
     fn apply_layers(
         &mut self,
         device: &wgpu::Device,
@@ -836,7 +836,7 @@ impl GpuCanvas {
         queue.submit([encoder.finish()]);
         self.layers = next;
         for (slot, palette) in self.layers.palettes().iter().enumerate() {
-            self.write_layer_latents(queue, slot, &palette.pigment_latents());
+            self.write_layer_mix(queue, slot, &mix::palette_data(palette));
         }
         self.sync_layers_quiet(queue);
     }
@@ -871,37 +871,37 @@ impl GpuCanvas {
     }
 
     /// 現行(live)パレットを GPU へ反映する。顔料個性(physics)は湿シミュ専用なので丸ごと書き替え、
-    /// 顔料 latent は live 枠だけ書き替える(乾燥済みレイヤーは記録済みスロットを参照するので色が遡らない)
+    /// 顔料の色は live 枠だけ書き替える(乾燥済みレイヤーは記録済みスロットを参照するので色が遡らない)
     pub fn set_palette(&mut self, queue: &wgpu::Queue, palette: &pigment::Palette) {
         self.rec(|j| j.op(&Op::SetPalette(palette.clone())));
         let physics = palette.physics_uniform();
         queue.write_buffer(&self.physics_buffer, 0, bytemuck::cast_slice(&physics));
 
-        self.live_pigment_latents = palette.pigment_latents();
-        let base = pigment::GLOBAL_LATENTS + LIVE_PALETTE * pigment::PIGMENT_LATENTS;
+        self.live_mix = mix::palette_data(palette);
+        let base = mix::GLOBAL_VEC4S + LIVE_PALETTE * mix::PIGMENT_VEC4S;
         queue.write_buffer(
-            &self.latents_buffer,
+            &self.mix_buffer,
             (base * std::mem::size_of::<[f32; 4]>()) as u64,
-            bytemuck::cast_slice(&self.live_pigment_latents),
+            bytemuck::cast_slice(&self.live_mix),
         );
     }
 
     /// これ以降に顔料を編集しても、このレイヤーは記録時の色のまま表示される
     fn record_layer_palette(&self, queue: &wgpu::Queue, slot: usize) {
-        self.write_layer_latents(queue, slot, &self.live_pigment_latents);
+        self.write_layer_mix(queue, slot, &self.live_mix);
     }
 
-    fn write_layer_latents(
+    fn write_layer_mix(
         &self,
         queue: &wgpu::Queue,
         slot: usize,
-        latents: &[[f32; 4]; pigment::PIGMENT_LATENTS],
+        data: &[[f32; 4]; mix::PIGMENT_VEC4S],
     ) {
-        let base = pigment::GLOBAL_LATENTS + slot * pigment::PIGMENT_LATENTS;
+        let base = mix::GLOBAL_VEC4S + slot * mix::PIGMENT_VEC4S;
         queue.write_buffer(
-            &self.latents_buffer,
+            &self.mix_buffer,
             (base * std::mem::size_of::<[f32; 4]>()) as u64,
-            bytemuck::cast_slice(latents),
+            bytemuck::cast_slice(data),
         );
     }
 
@@ -1028,33 +1028,28 @@ impl GpuCanvas {
 
     /// 失敗したら Err(表示用メッセージ) を返し、直前の正常なパイプラインを保持する。
     pub fn rebuild_pipelines(&mut self, device: &wgpu::Device) -> Result<(), String> {
-        let read = |name: &str| self.shader_source(name);
-        // 各シェーダー = プレリュード + common.wgsl + 本体、の3段
-        let common = format!("{}{}", shader_prelude(&self.spec), read("common.wgsl")?);
-        // 連結プレフィックスの分ずれるコンパイルエラーの行番号を補正するため、行数を数えておく
-        let prefix_lines = common.matches('\n').count() + 1;
-        let load =
-            |name: &str| -> Result<String, String> { Ok(format!("{common}\n{}", read(name)?)) };
         // 読込失敗で早期 return してもエラースコープを pop し損ねないよう、
         // スコープを push する前に全シェーダーを読み切る
-        let mut compute_sources = Vec::with_capacity(COMPUTE_SHADERS.len());
-        for &(name, layout, _) in COMPUTE_SHADERS {
-            compute_sources.push((name, layout, load(name)?));
-        }
-        let display_source = load("display.wgsl")?;
+        let prelude = shader_prelude(&self.spec);
+        let sources = COMPUTE_SHADERS
+            .iter()
+            .map(|&(name, ..)| name)
+            .chain(["display.wgsl"])
+            .map(|name| ShaderSource::concat(name, &prelude, |f| self.shader_source(f)))
+            .collect::<Result<Vec<_>, String>>()?;
 
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
 
-        let make_module = |label: &str, src: String| {
+        let make_module = |source: &ShaderSource| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(src.into()),
+                label: Some(source.name()),
+                source: wgpu::ShaderSource::Wgsl(source.text().into()),
             })
         };
 
         let mut compute = HashMap::new();
-        for (name, layout, source) in compute_sources {
-            let module = make_module(name, source);
+        for (&(name, layout, _), source) in COMPUTE_SHADERS.iter().zip(&sources) {
+            let module = make_module(source);
             let pipeline_layout = match layout {
                 ComputeLayout::Common => &self.compute_layout,
                 // binding 9 = 乾燥レイヤースライス
@@ -1074,7 +1069,7 @@ impl GpuCanvas {
             compute.insert(name, pipeline);
         }
 
-        let display_module = make_module("display.wgsl", display_source);
+        let display_module = make_module(&sources[COMPUTE_SHADERS.len()]);
         // 画面用とスナップショット用の2フォーマットで作る
         let make_display = |label: &str, format: wgpu::TextureFormat| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1116,7 +1111,7 @@ impl GpuCanvas {
 
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(error) = pollster::block_on(scope.pop()) {
-            return Err(remap_shader_error_lines(&error.to_string(), prefix_lines));
+            return Err(describe_error(&error.to_string(), &sources));
         }
         // ブラウザではスコープの結果を同期的に待てない(待つとイベントループが止まる)ので、
         // 後から届いたエラーをログへ出すだけにする。pop は push と逆順に呼ぶ必要があるため、
@@ -1128,7 +1123,7 @@ impl GpuCanvas {
                 if let Some(error) = popped.await {
                     log::error!(
                         "WGSL のビルドに失敗: {}",
-                        remap_shader_error_lines(&error.to_string(), prefix_lines)
+                        describe_error(&error.to_string(), &sources)
                     );
                 }
             });

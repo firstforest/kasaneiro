@@ -41,7 +41,7 @@ fn wet_tool(tool: WetTool) -> CueTool {
 pub fn brush_tone(load: &BrushLoad, palette: &Palette) -> BrushTone {
     let tip = load.tip();
     BrushTone {
-        color: palette.mix_rgb(&tip.pigment).map(Hsv::from_rgb),
+        color: mix::mix_rgb(palette, &tip.pigment).map(Hsv::from_rgb),
         water: tip.water.clamp(0.0, 1.0),
     }
 }

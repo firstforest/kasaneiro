@@ -1,0 +1,12 @@
+[package]
+name = "mix"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# mixbox(CC BY-NC)の隔離点: この crate と assets/shaders/mix_mixbox.wgsl だけが持つ(docs/design.md §3.1)
+mixbox = "2.0.0"
+pigment = { path = "../pigment" }
+
+[lints]
+workspace = true

@@ -8,6 +8,7 @@ brush = { path = "../brush" }
 cue = { path = "../cue" }
 layers = { path = "../layers" }
 lineart = { path = "../lineart" }
+mix = { path = "../mix" }
 pigment = { path = "../pigment" }
 replay = { path = "../replay" }
 tool = { path = "../tool" }

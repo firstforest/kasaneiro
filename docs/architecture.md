@@ -11,7 +11,7 @@
 | GPU | wgpu(WGSL compute + render) |
 | ウィンドウ / 入力 | winit(eframe 経由) |
 | UI | egui / eframe / egui-wgpu(`CallbackTrait` でキャンバス描画) |
-| 混色 | mixbox(依存は `crates/pigment` だけ) |
+| 混色 | mixbox(依存は `crates/mix` と `mix_mixbox.wgsl` だけ) |
 | ホットリロード | notify(ファイル監視) |
 | シリアライズ | serde + serde_json(プリセット・パレット・色・ストローク記録・作品メタ) |
 | 画像 | png(作品の PNG 書き出し。印刷の解像度 pHYs を書く)/ image(検査・キャプチャ・UI スクショの PNG) |
@@ -36,7 +36,8 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 ├─ crates/
 │  │  ── ドメイン(仕様の概念。wgpu / egui なし) ──
 │  ├─ km/                 Kubelka-Munk 純関数の CPU 参照実装(依存ゼロ)
-│  ├─ pigment/            Pigment / Palette(ランタイム4スロット)・mixbox latent / 物性 uniform(mixbox の呼び出しはここだけ)
+│  ├─ pigment/            Pigment / Palette(ランタイム4スロット)・物性 uniform
+│  ├─ mix/                混色エンジンの CPU 側(いまは mixbox): GPU へ渡す色のデータ・筆の表示色・WGSL 側のファイル名
 │  ├─ geom/               Vec2 / Rect(画面とキャンバスの座標計算)
 │  ├─ params/             SimParams(調整パラメータの唯一の置き場)と、筆の幾何の定数(SPLAT_SPACING / CHORD_MAX / SAT_RATIO など)
 │  ├─ canvas/             CanvasSpec / CANVAS_PRESETS(シミュ格子とレンダ格子)・View(拡大・パン・回転と画面⇄テクセルの写像)
@@ -58,7 +59,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ synth/              合成: Synth(音の列 → ステレオの波形。電子ピアノ・硝子・鐘・低音・打楽器・鳴り続ける和音・こだま・残響)
 │  │  ── 形式と保存 ──
 │  ├─ gpu-wire/           GPU に送る Pod 型(SplatHeader / LineDispatch / LayerUniform / ViewUniform / BrushState)と
-│  │                      latent 枠・下地スライスの定数。bytemuck だけで wgpu なし
+│  │                      パレット枠・下地スライスの定数。bytemuck だけで wgpu なし
 │  ├─ work/               作品 WorkFile / WorkTextures と works/*.kasane の encode / decode(fs に触れない)
 │  ├─ journal/            制作過程の記録(GpuCanvas に届いた命令の列)の書き手 Journal・レコードの読み出し(fs と wgpu に触れない)
 │  ├─ store/              基準ディレクトリ(assets::base_dir)・配布ビルドの既定 JSON 書き出し・保存名の正規化・アトミック書き込み・
@@ -135,22 +136,22 @@ crate の依存の向き(上は下に依存しない)。正典は [crates/arch-c
 
 ```
 kasaneoto ─→ cue-link, cue-track, cue, music, synth, store, replay, brush, params, pigment
-synth ─→ music ─→ cue      cue-link ─→ cue      cue-track ─→ cue, brush, layers, lineart, pigment, replay, tool
-app ─→ cue, cue-track, cue-link, gpu, video, store, history, tool, layers, lineart, brush, canvas, …
+synth ─→ music ─→ cue      cue-link ─→ cue      cue-track ─→ cue, brush, layers, lineart, mix, pigment, replay, tool
+app ─→ cue, cue-track, cue-link, gpu, mix, video, store, history, tool, layers, lineart, brush, canvas, …
 video ─→ gpu, store, journal, replay, brush, canvas, params, pigment
-gpu ─→ gpu-wire, work, journal, store, layers, lineart, tool, replay, paper, brush, canvas, params, pigment
+gpu ─→ gpu-wire, work, journal, store, layers, lineart, mix, tool, replay, paper, brush, canvas, params, pigment
 store ─→ work, journal, replay, params, pigment          work ─→ gpu-wire, layers, canvas, params, pigment
 journal ─→ layers, lineart, brush, canvas, params, pigment
 gpu-wire ─→ lineart, layers, brush, canvas, params, pigment
 history ─→ lineart, params      tool ─→ lineart, params      replay ─→ tool, brush, params, pigment
 lineart ─→ brush, canvas, geom, params      layers ─→ pigment      brush ─→ params      canvas ─→ geom
-km, pigment, geom, params, paper, clock, keymap, cue      (ドメインの葉。pigment だけが mixbox に依存する)
+km, pigment, geom, params, paper, clock, keymap, cue      (ドメインの葉)      mix ─→ pigment      (mix だけが mixbox に依存する)
 ```
 
 - 仕様の概念(ツール・レイヤー・線画・Undo・表示・作品・記録)は各ドメイン crate の型が状態と規則を持ち、app はその型を操作して GPU と画面へつなぐだけ。GPU に送る形への変換は gpu-wire の `From` / コンストラクタに置く
 - 時々刻々の状態(ツール・筆の中身の割当て)のうち shader が分岐に使う値は、`SimParams` の該当欄へ `ToolState::write_params` で写してから uniform にする(フレームの頭と、ツールを変えた直後)
 - パスの基準は `store::assets::base_dir()` の1か所: 通常ビルドはリポジトリ直下(store crate の `CARGO_MANIFEST_DIR` の2つ上。どこから起動しても効く)、配布ビルドは exe のあるディレクトリ。assets/ works/ snapshots/ videos/ screenshots/ はすべてこの直下。works/ snapshots/ videos/ screenshots/ は git 管理外
-- 層は4つ: Domain(仕様の概念のモデル)・Format(gpu-wire / work / journal)・Infra(store / cue-link / kasaneoto / gpu / video / app)・Entry(ルート)。Domain と Format はファイル・環境・時刻・プロセスに触れず、直接の外部依存は serde / bytemuck(Format はさらに serde_json と flate2、Domain は pigment だけ mixbox)、推移的にも wgpu / egui / eframe / winit をリンクしない。ファイルの読み書きは Infra が持つ(gpu の WGSL 読み込み・app のフォントなども含む)
+- 層は4つ: Domain(仕様の概念のモデル)・Format(gpu-wire / work / journal)・Infra(store / cue-link / kasaneoto / gpu / video / app)・Entry(ルート)。Domain と Format はファイル・環境・時刻・プロセスに触れず、直接の外部依存は serde / bytemuck(Format はさらに serde_json と flate2、Domain は mix だけ mixbox)、推移的にも wgpu / egui / eframe / winit をリンクしない。ファイルの読み書きは Infra が持つ(gpu の WGSL 読み込み・app のフォントなども含む)
 - これらは `cargo test -p arch-check`(`mise run lint` と `test:quick` に含む)が `cargo metadata` の依存グラフと、構文解析したソースのパスで検査する。crate を足したら `CRATES` 表に層と依存してよい crate を1行足す
 - 配布ビルドの埋め込みは、WGSL が gpu の `embed-assets`、既定 JSON が store の `embed-assets` で、ルートの `embed-assets` が両方を有効にする
 
@@ -197,7 +198,7 @@ km, pigment, geom, params, paper, clock, keymap, cue      (ドメインの葉。
 | 筆の中身 storage | 塗る筆の中身 `Brush`(穂先と腹それぞれ水 + 4色の顔料、64B。read_write)。正典は GPU。CPU は `set` で置き換え、中身が変わったフレームに MAP_READ のバッファへコピーして非同期で読み戻す(§9) |
 | 受け渡しの集計 storage | `array<atomic<i32>, 5>`(水 + 4色の顔料、穂先へ入った向きが正、固定小数点 × `FLOW_SCALE`)。splat が足し、brush が穂先へ移して 0 に戻す |
 | 顔料個性 uniform | ρ/ω/γ/μ(全レイヤー共通) |
-| 顔料 latent uniform | `array<vec4f, LATENT_TOTAL>`(§3.5) |
+| 混色 uniform | `array<vec4f, MIX_DATA_VEC4S>`(§3.5) |
 | LayerUniform | 乾燥レイヤーの重ね順 + visible_mask + 層ごとの濃度倍率(density。重ね順で並べる)+ has_base(下地から合成するか)+ force_mode(0 = compose_mode に従う / 1 = 乗算 / 2 = KM。下地への統合用) |
 | ViewUniform | パン / ズーム / 回転(§3.6) |
 | アクティブタイル | `raw_active` / `active` / `tile_dirty`(いずれも `array<u32>`、要素数 = `TILES_X × TILES_Y` = (width/16)×(height/16)。添字は行優先 `y × TILES_X + x`)。§8 |
@@ -211,19 +212,15 @@ compute は種別ごとに5レイアウト(`ComputeLayout`)+ dried_cache:
 - **raster**(linesplat.wgsl): `0` 対象の線画テクスチャ(read_write r32float、レンダ格子)、`1` SimParams、`2` splat storage(ヘッダの `line_origin` が dispatch 原点)、`3` 紙ハイト(シミュ格子)、`4` 線画の複製(`pen_base`、レンダ格子)。描画先は bind group の差し替えで選ぶ(パイプラインは1本。複製はどの描画先の bind group にも入り、linesplat.wgsl ではペンだけが読む)。linexform.wgsl も同じ bind group を使い、`2` の先頭 48 バイトを `LineTransformHeader`(src / dst の矩形・dispatch 原点・回転角の cos / sin)として読み、`4` を変形の元の絵として読む
 - **tilescan**: `0` 水・`2` 浮遊顔料(read。`current` の値ごとの bind group)、`3` SimParams、`4` splat storage、`5` raw_active(write)
 - **tiledilate**: `0` raw_active(read)、`1` active(write)、`2` SimParams(common.wgsl が参照するため束ねるだけ)、`3` tile_dirty(read_write)
-- **dried_cache**(display.wgsl の `dried_cache_main`): `3` SimParams、`4` 顔料 latent、`6` 乾燥レイヤー array(シミュ格子)、`7` LayerUniform、`14` 合成キャッシュ(write-only storage、rgba16float、レンダ格子)、`15` 下地(2d array、レンダ格子)
+- **dried_cache**(display.wgsl の `dried_cache_main`): `3` SimParams、`4` 混色の uniform、`6` 乾燥レイヤー array(シミュ格子)、`7` LayerUniform、`14` 合成キャッシュ(write-only storage、rgba16float、レンダ格子)、`15` 下地(2d array、レンダ格子)
 
-display: `0/1/2` 水 / 浮遊 / 沈着、`3` SimParams、`4` 顔料 latent、`5` 紙ハイト、`8/9` 線画(鉛筆 / ペン)、`10` ハイライト(線画3枚はレンダ格子。`apply_lines` が `p × RENDER_SCALE` で読む)、`11` ViewUniform、`12` アクティブタイルの状態(デバッグ表示モード7)、`13` 乾燥レイヤーの合成キャッシュ(レンダ格子。`p × RENDER_SCALE` で読む)。
+display: `0/1/2` 水 / 浮遊 / 沈着、`3` SimParams、`4` 混色の uniform、`5` 紙ハイト、`8/9` 線画(鉛筆 / ペン)、`10` ハイライト(線画3枚はレンダ格子。`apply_lines` が `p × RENDER_SCALE` で読む)、`11` ViewUniform、`12` アクティブタイルの状態(デバッグ表示モード7)、`13` 乾燥レイヤーの合成キャッシュ(レンダ格子。`p × RENDER_SCALE` で読む)。
 
-### 3.5 顔料 latent のレイアウト
+### 3.5 混色の uniform のレイアウト
 
-`array<vec4f, LATENT_TOTAL=78>`:
-
-- 先頭 `GLOBAL_LATENTS=6` vec4 = パレット非依存のグローバル光学(`[0,1]` 紙 / `[2,3]` 白 R_w / `[4,5]` 黒 R_b)
-- 続いて**パレット枠**を `PALETTE_SLOTS = MAX_LAYERS+1 = 9` 個。各枠 `PIGMENT_LATENTS=8` vec4(顔料4種 × c0..c3 / RGB 残差)。枠 `0..MAX_LAYERS-1` は乾燥レイヤーのスロット別、枠 `LIVE_PALETTE=MAX_LAYERS` は湿レイヤーの現行パレット
-- 乾かすと現行パレットの色を対応スロットの枠へ焼き込む(`GpuCanvas::record_layer_palette`)。同時に `bake_dry(…, palette)` が `GpuCanvas::layer_palettes`(index = slot)へ Palette を丸ごと clone する。名前・物性込みの正典はこちらで(不変条件 `len == layers.len()`、使用中のスロットは常に 0..len)、乾燥層パネルの「パレット抽出」が読む。下地への統合で残った層を詰め直すときは、この正典から各スロットの枠を書き直す
-- 顔料の編集時は `set_palette` が顔料個性 uniform と live 枠だけを `write_buffer`(パイプライン再構築不要)
-- 定数は [crates/pigment](../crates/pigment/src/lib.rs) と [crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs) が正典で、WGSL へは `shader_prelude` が const として渡す。WGSL 側の索引は `pal_base()`
+- 並び = 地の色(紙・白・黒。`mix::GLOBAL_VEC4S`)+ パレット枠(`PALETTE_SLOTS` 個 × `mix::PIGMENT_VEC4S`)。枠 `0..MAX_LAYERS` は乾燥レイヤーのスロット別で、乾かした瞬間の色を持つ。末尾の `LIVE_PALETTE` は湿レイヤー用で、編集のたびに書き替える
+- 中身の意味は混色エンジン([crates/mix](../crates/mix/src/lib.rs) の `global_data` / `palette_data` と [mix_mixbox.wgsl](../assets/shaders/mix_mixbox.wgsl))だけが知る。いまは mixbox の latent で、色1つ = vec4 の対((c0..c3)と RGB 残差)
+- 枠の数と `LIVE_PALETTE` は [crates/gpu-wire](../crates/gpu-wire/src/lib.rs)、全体の長さは [prelude.rs](../crates/gpu/src/prelude.rs) が決め、WGSL へは `shader_prelude` が const として渡す
 
 ### 3.6 ビューポート変換(ViewUniform)
 
@@ -299,13 +296,14 @@ paint:
 | tilescan.wgsl | アクティブタイル第1段。タイルごとに濡れとブラシ近傍を走査して raw_active を書く |
 | tiledilate.wgsl | アクティブタイル第2段。raw_active を3×3で膨張し、dirty と合わせて active を確定 |
 | display.wgsl | 表示: 湿レイヤーの濃度に縁のアンチエイリアス(`wet_conc_aa`)→ 層内発色 → レイヤー合成 → 線画合成 → sRGB。デバッグ表示の分岐もここ。縁の再構成は湿レイヤー・乾燥スライス共通の `aa_bilinear`(4×4 テクセルのブロックから、補間する4点それぞれに `edge_aa_conc` を掛けてバイリニア補間。ブロックの「色がある」が揃っていれば素のバイリニア)で、読み込みだけを湿レイヤー用(浮遊+沈着の和)と乾燥スライス用(`dried_conc_aa`。端数 0 = 比 1 では 3×3 だけ読む)に分ける。乾燥レイヤーの合成は compute 入口 `dried_cache_main` がレンダ画素ごとにキャッシュへ焼く(色の関数を共有するため同じファイル) |
+| mix_mixbox.wgsl | 混色エンジンの GPU 側。display.wgsl の前に連結する。混色の uniform の宣言・`GROUND_*`・`mix_color` |
 
 ## 5. 発色と合成
 
 方針(層内 mixbox / 層間 KM)の理由は [design.md](design.md) §3.4。
 
-- **CPU 側**([crates/pigment/src/lib.rs](../crates/pigment/src/lib.rs)): グローバル光学(紙+白+黒)と `Palette` の顔料 latent を計算して uniform で渡す。パレットは起動時に eframe storage から復元し(無い・壊れていれば既定パレット)、UI で編集するたびに再計算する
-- **層内**(display.wgsl): 画素ごとに4顔料の濃度比で latent を線形混合 → latent→RGB 多項式(mixbox eval_polynomial の WGSL 移植)。紙とは被覆率 `1−exp(−pigment_density·総濃度)` で混合
+- **CPU 側**([crates/mix/src/lib.rs](../crates/mix/src/lib.rs)): 地の色(紙・白・黒)と `Palette` の顔料の latent を計算して uniform で渡す。パレットは起動時に eframe storage から復元し(無い・壊れていれば既定パレット)、UI で編集するたびに再計算する
+- **層内**(mix_mixbox.wgsl の `mix_color(conc, ground, pal)`。display.wgsl はこれを呼ぶだけ): 画素ごとに4顔料の濃度比で latent を線形混合 → latent→RGB 多項式(mixbox eval_polynomial の WGSL 移植)。紙とは被覆率 `1−exp(−pigment_density·総濃度)` で混合
 - **層間**: 紙(下地があれば下地)→ 乾燥レイヤー(LayerUniform の order 順)→ 湿レイヤーを、白地・黒地の発色から出した R, T でリニア色空間で下から合成(`compose_mode=1`)。`compose_mode=0` は multiply
 - **キャッシュ**: 乾燥レイヤーまでの合成は `dried_cache_main` が rgba16float に焼き、fs_main は湿レイヤーだけを毎フレーム発色して重ねる。焼き直すのは乾燥レイヤーの中身・並び・可視性・濃度倍率・記録パレット・シェーダー(`dried_cache_dirty`)か `pigment_density` / `compose_mode` / `edge_aa` が変わったフレームだけ(キー `dried_cache_key`)。各層には縁のアンチエイリアスを掛けてから重ねる。「色がある」の判定は層の濃度倍率を掛ける前の濃度で行い、倍率で縁の位置が動かないようにする。下地は AA 済みの合成キャッシュを写したもの(同じレンダ格子)なので、そのまま出発点にする。フレームを挟まない snapshot / export_image は dirty なら自分で焼く
 - **格子**: 合成キャッシュと下地はレンダ格子。`dried_cache_main` はレンダ画素の中心をシミュ座標 `(画素 + 0.5) / RENDER_SCALE` に直し、乾燥スライス(シミュ格子)をそこで `dried_conc_aa`(縁の再構成 + バイリニア)で評価してから重ねる。比 1 では画素中心がテクセル中心に重なり、テクセルの `edge_aa_conc` そのものになる。fs_main はキャッシュを `p × RENDER_SCALE` で読み、湿レイヤー(シミュ格子)は画面画素ごとに `wet_conc_aa` で直接評価する
@@ -314,7 +312,7 @@ paint:
 
 - 乾かす = bake パスが `(浮遊+沈着) × dry_shift × 粒状感ゲート × (1 + dry_edge×縁バンド)` を texture array の新スライスへ書き、湿レイヤーを全ゼロにする。乾燥レイヤーは縁を階段のまま持ち、縁のアンチエイリアスは合成キャッシュで掛ける
 - レイヤーの重ね順・可視性・濃度倍率は `LayerUniform`(order + visible_mask + density)で `dried_cache_main` へ渡す。倍率は読んだ顔料濃度に掛けてから発色・合成する。UI の並べ替えがそのまま合成順になる。並べ替え・表示・濃度の変更は `LayerStack` を編集する `GpuCanvas` のメソッド(`swap_layers` / `set_layer_visible` / `set_layer_density` / `apply_layers`)を通り、その中で uniform の書き込みと合成キャッシュの焼き直しの予約まで済ませる
-- **下地への統合**(`merge_into_base`): 下から N 枚だけを並べた LayerUniform を `force_mode` 1 / 2 で2回 `dried_cache_main` に通し、それぞれの合成キャッシュを下地のスライス 0 / 1 へコピーして `has_base` を立てる。続けて残りの層を重ね順のままスロット 0.. へ詰め直す(`compact_layers`。同じテクスチャ内のスライス間コピー。行き先にまだ動かしていない層がいれば空きスロットへ逃がす `compaction_moves`。記録パレットと GPU の latent 枠も同じ順に書き直す)。`clear` で `has_base` を下ろす
+- **下地への統合**(`merge_into_base`): 下から N 枚だけを並べた LayerUniform を `force_mode` 1 / 2 で2回 `dried_cache_main` に通し、それぞれの合成キャッシュを下地のスライス 0 / 1 へコピーして `has_base` を立てる。続けて残りの層を重ね順のままスロット 0.. へ詰め直す(`compact_layers`。同じテクスチャ内のスライス間コピー。行き先にまだ動かしていない層がいれば空きスロットへ逃がす `compaction_moves`。記録パレットと GPU の混色の枠も同じ順に書き直す)。`clear` で `has_base` を下ろす
 - **乾いた層の削除**(`delete_dried_layer`): その層を除いた残りを `compact_layers` で詰め直すだけ(下地には焼かない)
 - 水彩の undo: ストローク開始時に `current` の3枚を退避テクスチャへコピーし、Ctrl+Z で書き戻す。「このレイヤーをクリア」も同じく退避してから `clear_wet`(ping-pong の両方をゼロ)する
 
@@ -398,7 +396,7 @@ paint:
 ## 11. ホットリロードとパラメータ反映
 
 - WGSL は `assets/shaders/` から実行時ロード。notify で監視し、保存で `rebuild_pipelines()`。コンパイルエラー時は描画をスキップしてエラーオーバーレイを出し、直前の正常なパイプラインで続行する
-- **シェーダーの連結は3段**: `shader_prelude(&CanvasSpec)`(Rust と共有する const: タイル・レンダ格子の倍率・レイヤー数・latent の枠・筆の定数など。一覧は [prelude.rs](../crates/gpu/src/prelude.rs))+ common.wgsl + 本体。エラーの行番号は連結分ずれるので `remap_shader_error_lines` で補正して表示する
+- **シェーダーの連結**: `shader_prelude(&CanvasSpec)`(Rust と共有する const: タイル・レンダ格子の倍率・レイヤー数・混色の枠・筆の定数など。一覧は [prelude.rs](../crates/gpu/src/prelude.rs))+ common.wgsl + 本体。display.wgsl だけは本体の前に混色エンジンのファイル(`mix::SHADER`)が入る(`prelude::shared_shaders`)。エラーの行番号は `ShaderSource` が覚えた境目で元のファイル名と行へ戻して表示する
 - compute パイプラインは `COMPUTE_SHADERS` の表(WGSL ファイル名 → レイアウト種別・湿レイヤーのどのテクスチャを書くか)から作る。書くテクスチャの列とシェーダーの `textureStore` の一致は単体テスト `wet_writes_match_shaders` が検査する。参照は名前引き `Pipelines::compute("splat.wgsl")`、実行順は `encode_frame()` のハードコード
 - `SimParams` は毎フレーム uniform へ書く(スライダー即時反映)。WGSL の uniform 規則(16 バイト整列)に合わせ、サイズと足すときの手順は [parameters.md](parameters.md) §11
 - **配布ビルド**(`cargo build --release --features embed-assets`):
@@ -422,7 +420,7 @@ paint:
 | 対象 | 内容 |
 |---|---|
 | km crate | KM 純関数(簡約 vs 一般式の一致・K,S 往復・透明 / 不透明 / グレーズ・K=0 で NaN にならない) |
-| pigment crate | 黄+青=緑、latent 往復、物性の範囲とクランプ、古い JSON の既定値 |
+| pigment / mix crate | 物性の範囲とクランプ、古い JSON の既定値 / 黄+青=緑、地の色と顔料の色の往復 |
 | params / brush / paper / clock crate | SimParams 整列・筆圧式、splat 補間と間隔、清書ペンの手ぶれ補正、筆の中身(取る・浸す・拭う・洗う・受け渡しの予測)、紙の生成、固定刻みの時計 |
 | canvas / geom crate | キャンバスの判の検証・印刷解像度、View の拡大・パン・回転と画面⇄テクセルの往復 |
 | lineart / layers / tool / history crate | 線画の履歴の引き直し規則と範囲の変形、乾いた層の統合・削除の詰め直しと不変条件、レイヤー切替とツール・一時消しゴムの規則、統一 Undo の順序規則 |
@@ -430,7 +428,7 @@ paint:
 | cue / cue-track / cue-link / music / synth / kasaneoto crate | 合図の間引き・速さ・順序、JSON と UDP の往復と版違いの拒否、拍・和音・場面・譜面の規則、波形の時刻・左右・範囲、同梱の記録が合図になること・同梱の設定とコードの既定値の一致 |
 | gpu-wire / work / journal / store crate | GPU に送る Pod の配置と dispatch 範囲、作品ファイルの往復と破損の拒否、制作過程の記録の往復と書きかけの扱い、保存名の正規化・JSON ストア往復、同梱アセットの読込とコード既定値の一致 |
 | gpu / app crate | 各パスが書くテクスチャと WGSL の一致、シェーダーエラー行番号補正、混色皿の保存形式、筆圧の補間、キャプチャのパラメータ差分 |
-| [crates/arch-check](../crates/arch-check/tests/architecture.rs) | crate 構成: workspace 内の依存が表どおり・層ごとに許した外部 crate だけ・mixbox は pigment だけ・Domain / Format 層のソースがファイル・環境・時刻・プロセスを参照しない。コードの規則: Domain 層で公開フィールドを持つ構造体は `DATA_TYPES` 表のデータだけ・キー判定は `app::keys` だけ・`COMPUTE_SHADERS` 表と `assets/shaders/` と使う側の一致・全 crate が `[workspace.lints]` を引き継ぐ |
+| [crates/arch-check](../crates/arch-check/tests/architecture.rs) | crate 構成: workspace 内の依存が表どおり・層ごとに許した外部 crate だけ・mixbox は mix だけ(WGSL を含めて名前が混色エンジンとクレジット表示の外に出ない)・Domain / Format 層のソースがファイル・環境・時刻・プロセスを参照しない。コードの規則: Domain 層で公開フィールドを持つ構造体は `DATA_TYPES` 表のデータだけ・キー判定は `app::keys` だけ・`COMPUTE_SHADERS` 表と `assets/shaders/` と使う側の一致・全 crate が `[workspace.lints]` を引き継ぐ |
 | [tests/shader_compile.rs](../tests/shader_compile.rs) | 全シェーダーをキャンバスの全選択肢(とレンダ格子が比 1.5 の仕様)のプレリュード付きで naga 検証 |
 | [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) | SimParams の Rust 定義と common.wgsl の struct のフィールド名・順序・型の一致 |
 | [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / 同梱ストロークの再生 / アクティブタイルの不変条件を判定。線画は `line_stroke`(ライブ描画と同じ経路)/ `redraw_lines`(Undo と同じ経路)で引き、足跡の範囲と全面の dispatch の一致・レンダ格子 1.5 倍でのインク量と透水率を確かめる。レンダ格子の書き出しは、寸法・比 1 でスナップショットと一致・乾かす前後と下地への統合で見た目が変わらない(比 1.5 でも)・比 1.5 をリニア光で面積平均してシミュ格子へ縮小すると比 1 と一致(色の有無が一様な領域はテクセルごと、縁をまたぐ 8×8 窓は平均色)・作品の往復(比 1.5、下地あり)・A4 縦の寸法と pHYs を見る(A4 の絵を `target/tmp/e2e/a4_export.png` に残す) |

@@ -3,7 +3,9 @@
 //! GPU ⇄ f32 配列の変換は GPU 側が受け持ち、ここはファイル形式だけを扱う。
 
 use canvas::CanvasSpec;
-use gpu_wire::{BASE_SLICES, LATENT_TOTAL};
+use gpu_wire::BASE_SLICES;
+
+const LATENT_TOTAL: usize = 78;
 use layers::{DriedLayer, LayerStack};
 use params::SimParams;
 use pigment::Palette;

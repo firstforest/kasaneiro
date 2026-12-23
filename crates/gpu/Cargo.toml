@@ -18,6 +18,7 @@ gpu-wire = { path = "../gpu-wire" }
 journal = { path = "../journal" }
 layers = { path = "../layers" }
 lineart = { path = "../lineart" }
+mix = { path = "../mix" }
 paper = { path = "../paper" }
 params = { path = "../params" }
 pigment = { path = "../pigment" }

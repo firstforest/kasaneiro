@@ -42,7 +42,7 @@
 - **かさねおと**(描く操作で音を鳴らす別の実行ファイル): `mise run oto` で待ち受け、かさねいろの左下の「🎵 かさねおとへ送る」を入れて描く。音の調整は `mise run oto -- --play two-color-adjacent`(記録を繰り返し流す。`--layers 4` で乾いた層が4枚ある所から始まる)のまま `assets/music/default.json` を保存する(人に見せるときの設定は `--settings live`)。耳で聴けないときは `mise run oto -- --render <記録> <wav>` で書き出して確かめる
 - リリース配布だけ `cargo build --release --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
 - コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1 にしている(profile はルートでのみ有効)
-- `crates/km`(Kubelka-Munk 純関数)と `crates/pigment`(mixbox 混色)は CPU 参照実装 + `cargo test` の対象
+- `crates/km`(Kubelka-Munk 純関数)と `crates/mix`(mixbox 混色)は CPU 参照実装 + `cargo test` の対象
 - WGSL は `cargo build` では検査されない。[tests/shader_compile.rs](tests/shader_compile.rs) が naga で全シェーダーをパース+検証し、[tests/sim_params_layout.rs](tests/sim_params_layout.rs) が `SimParams` の Rust 定義と `common.wgsl` の struct のフィールド名・順序・型の一致を検査する(uniform は bytemuck で生バイトのまま渡すので、ずれてもコンパイルは通る)
 - **性能の計測**(GPU 必須): `cargo test --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢のフレーム時間・表示時間と、線画のライブ描画1フレーム・Undo の引き直しの時間を表で出す([tests/perf_bench.rs](tests/perf_bench.rs))。性能に効く変更の前後で回す
 - **解析用キャプチャ**: 不具合の報告は `mise run run:capture`(= `cargo run -- --capture`)で起動して再現し、閉じてもらう。起動した checkout の `target/capture/<日時>/` に `log.txt`(ストローク・ツール・パラメータ・乾燥操作・表示の変化を刻み番号付きで)・`strokes.json`(起動直後からの全ストローク)・`params_start/end.json`・`session.json`・終了時の `ui.png` / `canvas.png` / `work.kasane`(湿レイヤーを含む全状態)が残る。`mise run replay:capture` でいちばん新しいキャプチャを headless 再生して `replay.png` を書く(別のものは `KASANEIRO_CAPTURE=<dir>`)([crates/app/src/capture.rs](crates/app/src/capture.rs))
@@ -65,10 +65,10 @@
 - **UI に言葉の説明を足さない**。分かりやすさはラベル・並び・色・状態表示・その場の見た目で作り、使い方の案内やおすすめの手順は書かない。文字で出すのは requirements.md §6 に挙げたものだけ
 - **WGSL はビルドに埋め込まず `assets/shaders/` から実行時ロード**(ホットリロード H1)。シェーダーのコンパイルエラーでクラッシュさせず、オーバーレイ表示して直前の正常なパイプラインで続行する
 - 全シミュレーションパラメータは単一の `SimParams` 構造体に集約し uniform buffer 化。**パラメータ追加 = フィールド1行 + スライダー1行 + WGSL 1行**の定型作業を維持する(手順と 16 バイト整列の保ち方は parameters.md §11)
-- シェーダーは「Rust が生成する共有定数(`crates/gpu/src/prelude.rs` の `shader_prelude`)+ `common.wgsl`(`SimParams` / `Splat` の struct)+ 本体」の3段連結でコンパイルする。compute シェーダーの追加は `crates/gpu/src/lib.rs` の `COMPUTE_SHADERS` 表に1行、パスの実行順は `crates/gpu/src/callback.rs` の `encode_frame()` が正典(headless の e2e も同じ経路を通る)
+- シェーダーは「Rust が生成する共有定数(`crates/gpu/src/prelude.rs` の `shader_prelude`)+ `common.wgsl`(`SimParams` / `Splat` の struct)+ 本体」を連結してコンパイルする(display だけ本体の前に混色エンジンの `mix_mixbox.wgsl` が入る)。compute シェーダーの追加は `crates/gpu/src/lib.rs` の `COMPUTE_SHADERS` 表に1行、パスの実行順は `crates/gpu/src/callback.rs` の `encode_frame()` が正典(headless の e2e も同じ経路を通る)
 - `assets/presets/*.json`(SimParams プリセット)・`assets/palettes/*.json`(パレット=4色一式)・`assets/pigments/*.json`(色単体ライブラリ)・`assets/strokes/*.json`(テストストローク)・`assets/music/*.json`(かさねおとの演奏の設定)は **git にコミットする**
 - マイルストーンの完了条件は数値ではなく「目で見て判定できる体験」(例: 黄+青を隣接させて緑に馴染むか)
 
 ## 先送り済みの判断(再検討トリガーが来るまで蒸し返さない)
 
-design.md §4 の表が正典。要点: 混色は mixbox クレート(CC BY-NC、商用化時にライセンスフリーの混色(スペクトラル WGM / 二定数 K-M など)へ — **mixbox 依存は `crates/pigment` に隔離**(依存グラフとして強制))/ 流体は Curtis 簡略版(不安定なら Stam、表情不足なら LBM)/ 同時顔料数は 4ch のまま(多色化はレイヤーごとパレット記録で)/ ペン入力は Windows Ink のみ(WinTab 非対応)/ Web 版は試作を GitHub Pages で公開するところまで(試し描き以上に使いたくなったら、先に同期の GPU 読み戻しの非同期化と保存方式の選択。input・保存の trait 抽象は維持)。
+design.md §4 の表が正典。要点: 混色は mixbox クレート(CC BY-NC、商用化時にライセンスフリーの混色(スペクトラル WGM / 二定数 K-M など)へ — **mixbox 依存は `crates/mix` と `mix_mixbox.wgsl` に隔離**(arch-check で強制))/ 流体は Curtis 簡略版(不安定なら Stam、表情不足なら LBM)/ 同時顔料数は 4ch のまま(多色化はレイヤーごとパレット記録で)/ ペン入力は Windows Ink のみ(WinTab 非対応)/ Web 版は試作を GitHub Pages で公開するところまで(試し描き以上に使いたくなったら、先に同期の GPU 読み戻しの非同期化と保存方式の選択。input・保存の trait 抽象は維持)。
