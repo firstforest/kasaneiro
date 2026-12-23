@@ -35,7 +35,7 @@ impl DriedLayer {
 pub struct LayerStack {
     /// 先頭が最下層
     layers: Vec<DriedLayer>,
-    /// 添字 = slot。名前・物性込みの正典(GPU の latent 枠は色だけの表示用の写し)
+    /// 添字 = slot。名前・物性込みの正典(GPU の混色の枠は色だけの表示用の写し)
     palettes: Vec<Palette>,
     /// 下の層を焼き固めた下地があるか。false の間は合成が紙から始まる
     has_base: bool,

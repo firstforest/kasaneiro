@@ -1492,11 +1492,6 @@ fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str)
         let n = diff(&actual.lines[i], &replayed.lines[i]);
         assert_eq!(n, 0, "{name}: 線画({label})が {n} 個の値で違う");
     }
-    assert_eq!(
-        diff(&actual.latents, &replayed.latents),
-        0,
-        "{name}: latent"
-    );
     assert!(actual.base == replayed.base, "{name}: 下地が違う");
 }
 

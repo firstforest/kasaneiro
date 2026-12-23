@@ -317,10 +317,7 @@ impl GpuCanvas {
         let mix_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mix_data"),
             size: std::mem::size_of_val(&mix_data) as u64,
-            // COPY_SRC は作品保存でレイヤーごとパレットを読み戻すため
-            usage: wgpu::BufferUsages::UNIFORM
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         queue.write_buffer(&mix_buffer, 0, bytemuck::cast_slice(&mix_data));

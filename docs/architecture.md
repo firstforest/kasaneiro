@@ -186,7 +186,7 @@ km, pigment, geom, params, paper, clock, keymap, cue      (ドメインの葉)  
 | 湿レイヤー退避 | rgba32float × 3(水・浮遊・沈着、COPY のみ) | 水彩ストローク開始時に `current` の3枚を GPU 間コピーで退避し、水彩の undo で書き戻す。最新1本ぶん |
 
 - **ping-pong の反転は水・浮遊・沈着のテクスチャごと**。`GpuCanvas.current` が3枚それぞれの最新の面を1ビットずつ持ち(bit 0 = 水 / 1 = 浮遊 / 2 = 沈着)、各 compute パスは3枚の最新の面を読んで、自分が変えるテクスチャだけをもう片方の面へ書き、その分だけ反転する。書くテクスチャは `COMPUTE_SHADERS` の3列目: splat / transfer / bake / fastdry / rewet = 3枚、advect / diffuse = 水+浮遊、velocity / relax / flowout = 水。compute・display・tilescan の bind group は `current` の値ごとに 8 個。書くのは計算するタイルと2枚が食い違いうるタイルだけ(§8)。線画テクスチャは `current` に依存しない
-- 乾燥レイヤー array・線画3枚・下地・顔料 latent uniform には作品保存のために `COPY_SRC` / `COPY_DST` を付ける(乾燥レイヤー array はスロットの詰め直し、合成キャッシュは下地への書き写しにも使う)。`copy_texture_to_buffer` に実体が要るので、乾燥レイヤーはスライスビューとは別に実体テクスチャを `dried_texture` として持つ
+- 乾燥レイヤー array・線画3枚・下地には作品保存のために `COPY_SRC` / `COPY_DST` を付ける(乾燥レイヤー array はスロットの詰め直し、合成キャッシュは下地への書き写しにも使う)。`copy_texture_to_buffer` に実体が要るので、乾燥レイヤーはスライスビューとは別に実体テクスチャを `dried_texture` として持つ
 
 ### 3.3 バッファ
 
@@ -220,6 +220,8 @@ display: `0/1/2` 水 / 浮遊 / 沈着、`3` SimParams、`4` 混色の uniform�
 
 - 並び = 地の色(紙・白・黒。`mix::GLOBAL_VEC4S`)+ パレット枠(`PALETTE_SLOTS` 個 × `mix::PIGMENT_VEC4S`)。枠 `0..MAX_LAYERS` は乾燥レイヤーのスロット別で、乾かした瞬間の色を持つ。末尾の `LIVE_PALETTE` は湿レイヤー用で、編集のたびに書き替える
 - 中身の意味は混色エンジン([crates/mix](../crates/mix/src/lib.rs) の `global_data` / `palette_data` と [mix_mixbox.wgsl](../assets/shaders/mix_mixbox.wgsl))だけが知る。いまは mixbox の latent で、色1つ = vec4 の対((c0..c3)と RGB 残差)
+- 乾かすと現行パレットの色を対応スロットの枠へ焼き込む(`GpuCanvas::record_layer_palette`)。同時に `bake_dry(…, palette)` が `LayerStack` の記録パレット(index = slot)へ Palette を丸ごと clone する。名前・物性込みの正典はこちらで、乾燥層パネルの「パレット抽出」が読む。下地への統合で残った層を詰め直すときと作品を読み込むときは、この正典から各スロットの枠を書き直す
+- 顔料の編集時は `set_palette` が顔料個性 uniform と `LIVE_PALETTE` の枠だけを `write_buffer`(パイプライン再構築不要)
 - 枠の数と `LIVE_PALETTE` は [crates/gpu-wire](../crates/gpu-wire/src/lib.rs)、全体の長さは [prelude.rs](../crates/gpu/src/prelude.rs) が決め、WGSL へは `shader_prelude` が const として渡す
 
 ### 3.6 ビューポート変換(ViewUniform)
@@ -371,7 +373,7 @@ paint:
 ## 10. 保存
 
 - **JSON ストア**(プリセット・パレット・色・ストローク): `assets.rs` の `json_save` / `json_load` / `json_delete` / `json_list` を共通に使う。保存名は `sanitize_name` で正規化し、書き込みは `.tmp` → rename でアトミックにする
-- **作品ファイル**(`works/*.kasane`、[crates/work/src/lib.rs](../crates/work/src/lib.rs)): 先頭に `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成 `[slot, visible, density]`・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)、続けて生ブロブを固定順(f32 の湿レイヤー3 → 乾燥レイヤー → 線画3 → 顔料 latent → `has_base` のときだけ下地2スライスの f16 生ビット)で並べる。`has_base` は省略時 false、`density` は省略時 1
+- **作品ファイル**(`works/*.kasane`、[crates/work/src/lib.rs](../crates/work/src/lib.rs)): 先頭に `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成 `[slot, visible, density]`・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)、続けて生ブロブを固定順(f32 の湿レイヤー3 → 乾燥レイヤー → 線画3 → `has_base` のときだけ下地2スライスの f16 生ビット)で並べる。混色の内部データは持たず、読込時に記録パレットから作る。メタに `latent_blob: false` がない作品は線画の後ろに 78 vec4 のブロブを持ち、読み飛ばす。`has_base` は省略時 false、`density` は省略時 1
   - ブロブの寸法: 湿レイヤー・乾燥レイヤーはシミュ格子(`width × height` テクセル)、線画と下地はレンダ格子(`render_width × render_height`)
   - decode はキャンバスの寸法(`CanvasSpec::validate`。選択肢とは照合しない)・メタの layer_palettes と層数の一致・レイヤー構成・ブロブの長さ・末尾の余分なバイトを検査する(`layer_palettes` の不変条件の入口)。現行形式だけを読む
   - 読込時に寸法が現在と違えば、その寸法でキャンバスを作り直してから復元する

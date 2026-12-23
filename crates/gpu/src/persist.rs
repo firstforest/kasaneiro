@@ -3,7 +3,7 @@
 //! ping-pong の parity は保存しない。復元時は常に parity 0 側へ書き込み `current = 0` に正規化する
 //! (次フレームの sim が 0 を読んで 1 へ書くので ping-pong の一貫性は保たれる)。
 
-use super::{BASE_SLICES, GpuCanvas, MIX_DATA_VEC4S, TEX_KINDS};
+use super::{BASE_SLICES, GpuCanvas, TEX_KINDS};
 use eframe::egui_wgpu::wgpu;
 use layers::LayerStack;
 use work::WorkTextures;
@@ -43,17 +43,14 @@ impl GpuCanvas {
         } else {
             Vec::new()
         };
-        let latents = copy_buffer(
-            device,
-            &mut encoder,
-            &self.mix_buffer,
-            (MIX_DATA_VEC4S * 4 * 4) as u64,
-        );
         queue.submit([encoder.finish()]);
 
-        let mut all: Vec<&wgpu::Buffer> = wet.iter().chain(&dried).chain(&lines).collect();
-        all.push(&latents);
-        all.extend(&base);
+        let all: Vec<&wgpu::Buffer> = wet
+            .iter()
+            .chain(&dried)
+            .chain(&lines)
+            .chain(&base)
+            .collect();
         let mut blobs = map_read_all(device, &all)?.into_iter();
         let mut take = |n: usize| -> Vec<Vec<u8>> { blobs.by_ref().take(n).collect() };
         let f32s = |v: Vec<u8>| -> Vec<f32> { bytemuck::pod_collect_to_vec(&v) };
@@ -70,7 +67,6 @@ impl GpuCanvas {
             .collect::<Vec<_>>()
             .try_into()
             .expect("線画3枚");
-        let latents = f32s(take(1).pop().expect("latent"));
         let base = (!base.is_empty()).then(|| {
             take(BASE_SLICES)
                 .iter()
@@ -81,7 +77,6 @@ impl GpuCanvas {
             wet,
             dried,
             lines,
-            latents,
             base,
         })
     }
@@ -208,7 +203,7 @@ impl GpuCanvas {
         Ok(())
     }
 
-    /// テクスチャを書き戻し、乾いた層の重なりを `layers` に置き換える。
+    /// テクスチャを書き戻し、乾いた層の重なりを `layers` に置き換える(層の色は記録パレットから作り直す)。
     /// 現行パレット(顔料個性と live 枠)は呼び出し側が [`GpuCanvas::set_palette`] で整える
     pub fn import_state(
         &mut self,
@@ -272,10 +267,9 @@ impl GpuCanvas {
                 );
             }
         }
-        if work.latents.len() != MIX_DATA_VEC4S * 4 {
-            return Err("作品データのパレット latent のサイズが不正です".to_owned());
+        for (slot, palette) in layers.palettes().iter().enumerate() {
+            self.write_layer_mix(queue, slot, &mix::palette_data(palette));
         }
-        queue.write_buffer(&self.mix_buffer, 0, bytemuck::cast_slice(&work.latents));
         self.layers = layers;
         self.sync_layers(queue);
         Ok(())
@@ -360,22 +354,6 @@ fn slice_extent(texture: &wgpu::Texture) -> wgpu::Extent3d {
         depth_or_array_layers: 1,
         ..texture.size()
     }
-}
-
-fn copy_buffer(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
-    buffer: &wgpu::Buffer,
-    size: u64,
-) -> wgpu::Buffer {
-    let staging = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("work_buffer_readback"),
-        size,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, size);
-    staging
 }
 
 /// 戻り値は `stagings` と同順

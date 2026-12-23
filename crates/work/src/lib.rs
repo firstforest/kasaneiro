@@ -4,8 +4,6 @@
 
 use canvas::CanvasSpec;
 use gpu_wire::BASE_SLICES;
-
-const LATENT_TOTAL: usize = 78;
 use layers::{DriedLayer, LayerStack};
 use params::SimParams;
 use pigment::Palette;
@@ -17,6 +15,9 @@ const MAGIC: &[u8; 4] = b"KSN1";
 
 pub const EXT: &str = "kasane";
 
+/// `latent_blob` のある作品が線画の後ろに持つブロブのバイト数(vec4 × 78)
+const LATENT_BLOB_BYTES: usize = 78 * 16;
+
 /// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
 #[derive(Clone, PartialEq)]
 pub struct WorkTextures {
@@ -26,8 +27,6 @@ pub struct WorkTextures {
     pub dried: Vec<Vec<f32>>,
     /// [鉛筆, ペン, ハイライト]。r32float
     pub lines: [Vec<f32>; 3],
-    /// LATENT_TOTAL·4 f32
-    pub latents: Vec<f32>,
     /// BASE_SLICES 枚の rgba16float の生ビット。下地がなければ None
     pub base: Option<Vec<u16>>,
 }
@@ -46,8 +45,16 @@ struct WorkMeta {
     layers: Vec<DriedLayer>,
     /// index = slot。decode が layer_count との個数一致を検査する
     layer_palettes: Vec<Palette>,
-    /// true のときだけ latent の後ろに下地のブロブが続く
+    /// true のときだけ末尾に下地のブロブが続く
     has_base: bool,
+    /// true なら線画と下地の間に mix の内部データのブロブがある。色は `layer_palettes` から作れるので読み飛ばす。
+    /// この項目のない作品は必ず持つ
+    #[serde(default = "with_latent_blob")]
+    latent_blob: bool,
+}
+
+fn with_latent_blob() -> bool {
+    true
 }
 
 impl WorkMeta {
@@ -83,13 +90,14 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
         layers: work.layers.layers().to_vec(),
         layer_palettes: work.layers.palettes().to_vec(),
         has_base: work.layers.has_base(),
+        latent_blob: false,
     };
     let meta_json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(meta_json.len() as u32).to_le_bytes());
     out.extend_from_slice(&meta_json);
-    // 生ブロブ: 湿レイヤー3 → 乾燥レイヤー → 線画3 → latent(以上 f32)→ 下地(f16、あるときだけ)。
+    // 生ブロブ: 湿レイヤー3 → 乾燥レイヤー → 線画3(以上 f32)→ 下地(f16、あるときだけ)。
     // gpu/persist.rs の export と同順
     for v in &work.textures.wet {
         out.extend_from_slice(bytemuck::cast_slice(v));
@@ -100,7 +108,6 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     for v in &work.textures.lines {
         out.extend_from_slice(bytemuck::cast_slice(v));
     }
-    out.extend_from_slice(bytemuck::cast_slice(&work.textures.latents));
     if let Some(base) = &work.textures.base {
         out.extend_from_slice(bytemuck::cast_slice(base));
     }
@@ -138,7 +145,6 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
 
     let texels = canvas.texels();
     let rgba = texels * 4;
-    let latent_len = LATENT_TOTAL * 4;
 
     let wet = [
         take_f32(bytes, &mut cur, rgba)?,
@@ -156,7 +162,12 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
         take_f32(bytes, &mut cur, line_len)?,
         take_f32(bytes, &mut cur, line_len)?,
     ];
-    let latents = take_f32(bytes, &mut cur, latent_len)?;
+    if meta.latent_blob {
+        cur += LATENT_BLOB_BYTES;
+        if cur > bytes.len() {
+            return Err("テクスチャデータが途中で切れています".to_owned());
+        }
+    }
     // 下地もレンダ格子
     let base = if layers.has_base() {
         Some(take_u16(bytes, &mut cur, BASE_SLICES * line_len * 4)?)
@@ -179,7 +190,6 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
             wet,
             dried,
             lines,
-            latents,
             base,
         },
     })
@@ -249,7 +259,6 @@ mod tests {
                     ramp(7.0, canvas.render_texels()),
                     ramp(8.0, canvas.render_texels()),
                 ],
-                latents: ramp(9.0, LATENT_TOTAL * 4),
                 base: Some(
                     (0..BASE_SLICES * canvas.render_texels() * 4)
                         .map(|i| i as u16)
@@ -293,6 +302,46 @@ mod tests {
         }
     }
 
+    /// `latent_blob` の項目がなく、線画と下地の間にブロブを持つ作品を読める
+    #[test]
+    fn skips_the_latent_blob() {
+        let canvas = CanvasSpec::square(512);
+        let texels = canvas.texels();
+        let base: Vec<u16> = (0..BASE_SLICES * texels * 4).map(|i| i as u16).collect();
+        let work = WorkFile {
+            canvas,
+            params: SimParams::default(),
+            palette: Palette::default_palette(),
+            layers: LayerStack::from_parts(Vec::new(), Vec::new(), true).unwrap(),
+            textures: WorkTextures {
+                wet: [1.0, 2.0, 3.0].map(|v| vec![v; texels * 4]),
+                dried: Vec::new(),
+                lines: [4.0, 5.0, 6.0].map(|v| vec![v; texels]),
+                base: Some(base),
+            },
+        };
+        let new = encode(&work).unwrap();
+        let meta_end = 8 + u32::from_le_bytes(new[4..8].try_into().unwrap()) as usize;
+        let mut meta: serde_json::Value = serde_json::from_slice(&new[8..meta_end]).unwrap();
+        meta.as_object_mut().unwrap().remove("latent_blob");
+        let meta = serde_json::to_vec(&meta).unwrap();
+        let base_at = new.len() - BASE_SLICES * texels * 4 * 2;
+
+        let mut old = MAGIC.to_vec();
+        old.extend((meta.len() as u32).to_le_bytes());
+        old.extend(&meta);
+        old.extend(&new[meta_end..base_at]);
+        old.extend([0xAB; LATENT_BLOB_BYTES]);
+        old.extend(&new[base_at..]);
+
+        let back = decode(&old).unwrap();
+        assert!(
+            back.textures == work.textures,
+            "テクスチャの並びがずれています"
+        );
+        expect_err(&old[..base_at], "途中で切れています");
+    }
+
     #[test]
     fn rejects_layer_palette_count_mismatch() {
         let meta = serde_json::to_vec(&WorkMeta {
@@ -317,6 +366,7 @@ mod tests {
             ],
             layer_palettes: vec![Palette::default_palette()], // 2層なのに1個
             has_base: false,
+            latent_blob: false,
         })
         .unwrap();
         let mut bytes = Vec::new();
@@ -371,6 +421,7 @@ mod tests {
                 .collect(),
             layer_palettes: vec![Palette::default_palette(); layer_count as usize],
             has_base: false,
+            latent_blob: false,
         };
         let too_many: Vec<u32> = (0..MAX_LAYERS as u32 + 1).collect();
         expect_err(
@@ -397,7 +448,6 @@ mod tests {
                 ],
                 dried: Vec::new(),
                 lines: [vec![0.0; texels], vec![0.0; texels], vec![0.0; texels]],
-                latents: vec![0.0; LATENT_TOTAL * 4],
                 base: None,
             },
         };
@@ -426,6 +476,7 @@ mod tests {
             layers: Vec::new(),
             layer_palettes: Vec::new(),
             has_base: false,
+            latent_blob: false,
         };
         expect_err(&meta_only(&with(123_456, 512, 123_456, 512)), "上限");
         expect_err(&meta_only(&with(520, 512, 520, 512)), "倍数");

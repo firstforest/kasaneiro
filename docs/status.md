@@ -50,7 +50,7 @@
 
 | 対象 | 場所 | 形式 |
 |---|---|---|
-| 作品 | `works/*.kasane`(git 管理外) | 独自バイナリ: `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)+ 生ブロブ(f32 の湿3 → 乾燥 → 線画3(レンダ格子の寸法)→ 顔料 latent、下地があれば続けて f16 の下地2スライス(レンダ格子の寸法))。読込時に寸法(`CanvasSpec::validate`。選択肢とは照合しない)・層数・構成・ブロブの長さ・末尾の余分なバイトを検査し、寸法が違えばその寸法でキャンバスを作り直す([crates/work/src/lib.rs](../crates/work/src/lib.rs)) |
+| 作品 | `works/*.kasane`(git 管理外) | 独自バイナリ: `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)+ 生ブロブ(f32 の湿3 → 乾燥 → 線画3(レンダ格子の寸法)、下地があれば続けて f16 の下地2スライス(レンダ格子の寸法))。読込時に寸法(`CanvasSpec::validate`。選択肢とは照合しない)・層数・構成・ブロブの長さ・末尾の余分なバイトを検査し、寸法が違えばその寸法でキャンバスを作り直す([crates/work/src/lib.rs](../crates/work/src/lib.rs)) |
 | 自動バックアップ | `works/backup/<作品名>.kasane`(git 管理外) | 作品と同じ形式。1ファイルだけ(書くたびに他を消す)。ファイル名 = 取ったときに開いていた作品の名前(まだ名前がなければ `無題`)、更新時刻 = 取った時刻。作品の一覧には出ない |
 | 制作過程の記録 | `works/rec/<作品名>.rec`(git 管理外) | `MAGIC "KSJ1"` + ヘッダ長 + ヘッダ JSON(記録したバージョン・キャンバスの寸法・起点のパレット / 筆の中身 / パラメータ・起点が作品かどうか)+ レコード列(種別 u8 + 長さ u32 + 本体。フレーム = 変わったときだけの SimParams・splat 列・ステップ数・線画の描画先・筆への指示 / 入力のないフレームの連なり = ステップ数と回数 / フレームの外の操作 = JSON / 線画の引き直し / 線画の書き戻し = 圧縮した絵と参照)。作品の保存のたびに全体を書き直す。作品ファイルより古い記録は読まない([crates/store/src/journals.rs](../crates/store/src/journals.rs)) |
 | 記録の起点 | `works/rec/<作品名>.base`、未保存の間は `works/rec/_session-<プロセス番号>-<連番>.base`(git 管理外) | 記録が白紙から始まっていないときの、起点の作品ファイル(作品と同じ形式)。開いた作品ファイルへのハードリンク(できなければコピー)。未保存の起点は終了時と次の起動時に消す |

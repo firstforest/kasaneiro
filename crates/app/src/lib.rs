@@ -1784,7 +1784,7 @@ impl PaintApp {
                             file.layers.clone(),
                         )
                         .map(|()| {
-                            // latent 本体は import_state が復元済みで、ここは physics と live 枠を整える
+                            // 乾いた層の色は import_state が整えるので、ここは physics と live 枠を整える
                             canvas.set_palette(&self.render_state.queue, &file.palette);
                         })
                 }
