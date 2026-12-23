@@ -63,7 +63,7 @@ GPU の数値が疑わしくなったカーネルが出たら、そのカーネ�
 - **ルート crate は起動の bin と、e2e テストが部品を引くための再エクスポートだけ**。PaintApp は app crate、ウィンドウなしの駆動(HeadlessCanvas)は gpu crate にあり、テストはどちらも同じ経路で駆動する
 - **依存クレートは egui の対応バージョンを起点にロックステップで固定**する(egui → egui-wgpu → wgpu → winit の順に合わせる。[note/04](note/04-platform-and-references.md) §1)
 - **コンパイル時間対策**: 依存クレートだけ opt-level 2、自前コードは opt-level 1。シミュレーションは GPU 側なので dev ビルドでも 60fps が出る
-- **筆圧は winit / egui 標準の Touch イベントで取る**。octotablet はメッセージループのデッドロック([issue #18](https://github.com/Fuzzyzilla/octotablet/issues/18))で使わない
+- **筆圧は winit / egui 標準の Touch イベントで取る**。octotablet はメッセージループのデッドロック([issue #18](https://github.com/Fuzzyzilla/octotablet/issues/18))で使わない。winit が筆圧を捨てる macOS と Web 版では、位置は winit / eframe のマウスイベントのまま、筆圧だけを OS・ブラウザのイベントから拾って足す(ストロークの経路を分けないため)
 
 ### 3.2 シェーダーとパラメータの置き場
 

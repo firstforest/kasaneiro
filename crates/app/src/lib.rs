@@ -2,6 +2,8 @@
 
 pub mod capture;
 mod input;
+#[cfg(target_os = "macos")]
+pub use input::mac_pen;
 #[cfg(target_arch = "wasm32")]
 pub use input::web_pen;
 mod keys;

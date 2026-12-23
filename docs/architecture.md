@@ -346,6 +346,7 @@ paint:
   → 塊ごとに splat.wgsl(穂先と紙の受け渡しを集計)→ brush.wgsl
 ```
 
+- macOS の winit はペン(タブレット・Sidecar の Apple Pencil)をマウスとして渡し、筆圧を捨てる。`mac_pen` が NSEvent のローカルモニターでペン由来のマウスイベント(subtype = TabletPoint)の `pressure` だけを拾い、`MouseSource` が使う(Web 版の `web_pen` と同じ形)。マウス・トラックパッドは 1.0
 - winit(Windows)は筆圧 0 を `force: None` で送る。PenSource は `None` を常に筆圧 0 と読む(筆圧を返さない指タッチは最も細い線になる)
 - winit は1メッセージにまとまった過去の位置すべてに受け取った時点の筆圧を付ける。PenSource は同じ筆圧で続けて届いた Move を1つのまとまりとみなし、直前のまとまりの筆圧からこのまとまりの筆圧へ線形に割り振る(`spread_bundles`。記録・再生はこの後の値を使う)
 - **キーと修飾キー**: app のキー判定はすべて `keys::pressed` / `keys::held`(`keymap::Action` の割り当てを引く)を通す。マウス操作はホイール・ドラッグ・押下の判定をキャンバスやボタンの処理が持ち、修飾キー(回転の Shift、太さの Ctrl+Alt、持ち替えの Shift、15° 刻みの Shift)だけ `keys::mouse_mods` で表から引く。操作説明のモーダルも同じ表を描く

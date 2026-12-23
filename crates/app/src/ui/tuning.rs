@@ -67,7 +67,12 @@ impl PaintApp {
 
                 ui.separator();
                 ui.heading("筆圧");
-                match self.pen.last_pressure() {
+                let mouse_pen = || {
+                    self.painting
+                        .then(crate::input::mouse_pen_pressure)
+                        .flatten()
+                };
+                match self.pen.last_pressure().or_else(mouse_pen) {
                     Some(p) => {
                         ui.colored_label(
                             egui::Color32::from_rgb(64, 160, 64),
