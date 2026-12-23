@@ -49,7 +49,7 @@
 | 笛は弱いほど正弦波に近い | [UNSW](https://newt.phys.unsw.edu.au/jw/fluteacoustics.html) | 倍音を強さに連動 |
 | ハープは 140〜230Hz を強く放射する | [Le Carrou ら](https://www.lam.jussieu.fr/Membres/LeCarrou/Articles/A2_LeCarrou_IdentificationA0T1modes.pdf) | 150 / 220Hz の胴の響き |
 | 伴奏を 1〜2dB 引くだけで主役が明瞭になる | [SOS](https://www.soundonsound.com/techniques/duck-tales) | 土台を最大 3dB 引く |
-| 残響は 0.15×T60 本/Hz の密度が要る | [CCRMA](https://ccrma.stanford.edu/~jos/pasp/Mode_Density_Requirement.html) | 合計 0.44 秒の FDN |
+| 残響は 0.15×T60 本/Hz の密度が要る | [CCRMA](https://ccrma.stanford.edu/~jos/pasp/Mode_Density_Requirement.html) | 合計 0.48 秒の FDN |
 | 遅延を揺らすと耳につく共鳴が崩れる | [Dattorro 1997](https://ccrma.stanford.edu/~dattorro/EffectDesignPart1.pdf) | 0.7Hz、±8サンプル |
 
 ## 入れなかったもの
