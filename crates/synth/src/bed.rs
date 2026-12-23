@@ -1,21 +1,60 @@
 use crate::filter::{Lowpass, Smooth};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
-/// 左右でこの比だけずらし、うなりと広がりを出す(約 5 セント)
-const DETUNE: f32 = 1.0029;
-const BASS_GAIN: f32 = 0.32;
-const UPPER_GAIN: f32 = 0.09;
+/// 1つの音を重ねる3本の音程の比(0、+3、-3 セント)
+const DETUNE: [f32; 3] = [1.0, 1.001_734, 0.998_269];
+const BASS_GAIN: f32 = 0.22;
+/// 小さなスピーカーでも低音の高さが分かるように足す倍音
+const BASS_OVERTONE: f32 = 0.3;
+const UPPER_GAIN: f32 = 0.075;
+/// 和音が入れ替わる長さ(秒)
+const FADE_SECS: f32 = 2.4;
 
-struct Osc {
-    hz: Smooth,
-    phase: [f32; 2],
+/// 和音1つぶんの、のこぎり波の重なり。左右で位相を変えて広げる
+struct Pad {
+    hz: [f32; 3],
+    phase: [[[f32; 3]; 2]; 3],
 }
 
-/// 鳴り続ける和音。いちばん下は正弦波、上の3つはのこぎり波
+impl Pad {
+    fn new(seed: f32) -> Self {
+        Self {
+            hz: [0.0; 3],
+            // 位相をそろえると出だしで山が重なる
+            phase: std::array::from_fn(|n| {
+                std::array::from_fn(|c| {
+                    std::array::from_fn(|d| ((n * 6 + c * 3 + d) as f32 * 0.618 + seed).fract())
+                })
+            }),
+        }
+    }
+
+    fn sample(&mut self, per_hz: f32) -> [f32; 2] {
+        let mut out = [0.0; 2];
+        for (hz, sides) in self.hz.iter().zip(&mut self.phase) {
+            for (out, phases) in out.iter_mut().zip(sides) {
+                for (phase, detune) in phases.iter_mut().zip(DETUNE) {
+                    let step = hz * detune * per_hz;
+                    *phase = (*phase + step).fract();
+                    *out += saw(*phase, step);
+                }
+            }
+        }
+        out.map(|x| x * UPPER_GAIN)
+    }
+}
+
+/// 鳴り続ける和音。いちばん下は中央の正弦波、上はのこぎり波
 pub struct Bed {
     sample_rate: f32,
-    oscs: [Osc; 4],
-    /// 最初の和音は滑らせずに始める
+    bass_hz: Smooth,
+    bass_phase: f32,
+    /// [鳴っている和音, 次の和音]
+    pads: [Pad; 2],
+    /// 次の和音へ移った割合。移っていなければ None
+    fade: Option<f32>,
+    /// 移っている間に届いた和音
+    waiting: Option<[f32; 3]>,
     started: bool,
     gain: Smooth,
     cutoff: Smooth,
@@ -26,48 +65,59 @@ impl Bed {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             sample_rate,
-            oscs: std::array::from_fn(|i| Osc {
-                hz: Smooth::new(0.0, 0.12, sample_rate),
-                // 位相をそろえると出だしで山が重なる
-                phase: [i as f32 * 0.23, i as f32 * 0.23 + 0.5].map(f32::fract),
-            }),
+            bass_hz: Smooth::new(0.0, 0.3, sample_rate),
+            bass_phase: 0.0,
+            pads: [Pad::new(0.0), Pad::new(0.37)],
+            fade: None,
+            waiting: None,
             started: false,
-            gain: Smooth::new(0.0, 0.8, sample_rate),
+            gain: Smooth::new(0.0, 1.2, sample_rate),
             cutoff: Smooth::new(300.0, 1.2, sample_rate),
             filter: [Lowpass::default(); 2],
         }
     }
 
-    pub fn set(&mut self, chord: [f32; 4], gain: f32, cutoff: f32) {
-        for (osc, hz) in self.oscs.iter_mut().zip(chord) {
-            if self.started {
-                osc.hz.target = hz;
-            } else {
-                osc.hz.jump(hz);
-            }
+    pub fn set(&mut self, bass: f32, chord: [f32; 3], gain: f32, cutoff: f32) {
+        if self.started {
+            self.bass_hz.target = bass;
+            self.waiting = Some(chord);
+        } else {
+            self.bass_hz.jump(bass);
+            self.pads[0].hz = chord;
+            self.started = true;
         }
-        self.started = true;
         self.gain.target = gain;
         self.cutoff.target = cutoff;
     }
 
-    pub fn sample(&mut self) -> [f32; 2] {
-        let gain = self.gain.step();
-        let cutoff = self.cutoff.step();
-        let mut out = [0.0; 2];
-        for (i, osc) in self.oscs.iter_mut().enumerate() {
-            let step = osc.hz.step() / self.sample_rate;
-            for (c, step) in [step / DETUNE, step * DETUNE].into_iter().enumerate() {
-                let phase = &mut osc.phase[c];
-                *phase = (*phase + step).fract();
-                out[c] += if i == 0 {
-                    (*phase * TAU).sin() * BASS_GAIN
-                } else {
-                    saw(*phase, step) * UPPER_GAIN
-                };
+    pub fn sample(&mut self, wow: f32) -> [f32; 2] {
+        if self.fade.is_none()
+            && let Some(chord) = self.waiting.take()
+            && chord != self.pads[0].hz
+        {
+            self.pads[1].hz = chord;
+            self.fade = Some(0.0);
+        }
+        let per_hz = wow / self.sample_rate;
+        let mut out = self.pads[0].sample(per_hz);
+        if let Some(fade) = &mut self.fade {
+            let next = self.pads[1].sample(per_hz);
+            let (rise, fall) = (*fade * FRAC_PI_2).sin_cos();
+            out = std::array::from_fn(|c| out[c] * fall + next[c] * rise);
+            *fade += 1.0 / (FADE_SECS * self.sample_rate);
+            if *fade >= 1.0 {
+                self.pads.swap(0, 1);
+                self.fade = None;
             }
         }
-        std::array::from_fn(|c| self.filter[c].sample(out[c], cutoff, self.sample_rate) * gain)
+        self.bass_phase = (self.bass_phase + self.bass_hz.step() * per_hz).fract();
+        let angle = self.bass_phase * TAU;
+        let bass = (angle.sin() + (angle * 2.0).sin() * BASS_OVERTONE) * BASS_GAIN;
+        let gain = self.gain.step();
+        let cutoff = self.cutoff.step();
+        std::array::from_fn(|c| {
+            (self.filter[c].sample(out[c], cutoff, self.sample_rate) + bass) * gain
+        })
     }
 }
 

@@ -114,11 +114,13 @@
 
 **かさねおと(2026-12-23)**
 
-- `mise run oto` を動かして描いたとき、筆を下ろした音・アルペジオ・土台の3つの音量の釣り合い、音色が心地よいか。10 分続けて聴いて疲れないか(値は `assets/music/default.json`)
+- `mise run oto` を動かして描いたとき、筆を下ろした音・旋律・遠い音・土台の4つの音量の釣り合い、音色が心地よいか。10 分続けて聴いて疲れないか(値は `assets/music/default.json`)
 - 筆を下ろしてから鳴るまでの遅れが気にならないか(Windows の実機。気になれば `--buffer 256` などで縮め、途切れないかも見る)
+- ドリアンらしい響き(短調だが暗すぎない)に聞こえるか。旋律がランダムでなく、繰り返しのあるフレーズに聞こえるか
+- 4小節ごとの休みや、描かない間に静まるのが、途切れでなく間として感じられるか
 - 色を替えると音色が変わったと分かるか。明るい色・暗い色で土台の明るさが変わるか
 - 「乾かす」を押した次の小節で和音が進むのが、描く手順の節目として気持ちよいか
-- 実ペンの筆圧でアルペジオの強弱が付くか。削る・消す間のこもった音が合っているか
+- 実ペンの筆圧で旋律の強弱が付くか。削る・消す間のこもった音が合っているか
 - 鳴らしている途中でイヤホンを抜き差し・出力先を切り替えたとき、2秒ほどで鳴り直すか
 
 **操作説明(2026-12-15)**
@@ -349,7 +351,7 @@
 ## 4. その他の仕組み
 
 - crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆など。wgpu / egui なし)と gpu-wire / work / store / gpu / video / app。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さは [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
-- かさねおと([crates/kasaneoto](../crates/kasaneoto/src/main.rs)): かさねいろの合図を同じ PC の UDP で受け、音を合成して鳴らす別の実行ファイル(画面なし)。筆を下ろすと鳴る音・引いている間のアルペジオ・鳴り続ける土台の3層。演奏の設定は保存すると鳴らしたまま反映する。`--play` で記録を繰り返し流し、`--render` で WAV に書き出す。キャンバス全体の色・濡れた面積はまだ送っていない(仕組みは [architecture.md](architecture.md) §13、判断は [design.md](design.md) §3.11)
+- かさねおと([crates/kasaneoto](../crates/kasaneoto/src/main.rs)): かさねいろの合図を同じ PC の UDP で受け、音を合成して鳴らす別の実行ファイル(画面なし)。筆を下ろすと鳴る音・引いている間の旋律(動機を繰り返しながら筆の高さへ寄る)・長さの違う周期で鳴る遠い音・鳴り続ける土台の4層。既定は D ドリアン・72 BPM で、和音は8小節ごとか「乾かす」で進み、描かない間は土台が静まる。演奏の設定は保存すると鳴らしたまま反映する。`--play` で記録を繰り返し流し、`--render` で WAV に書き出す。キャンバス全体の色・濡れた面積はまだ送っていない(仕組みは [architecture.md](architecture.md) §13、判断は [design.md](design.md) §3.11)
 - 日本語フォント: M PLUS 1p(OFL、[assets/fonts/](../assets/fonts/))を埋め込み、Windows のシステム日本語フォントをフォールバックに足す([crates/app/src/lib.rs](../crates/app/src/lib.rs) `install_japanese_font`)
 - アセットの基準ディレクトリと保存の共通化: [crates/store/src/assets.rs](../crates/store/src/assets.rs) の `base_dir`(通常 = リポジトリ直下 / 配布 = exe 隣)、保存名の正規化・アトミック書き込み・JSON ストア共通関数
 - WGSL 共通定義の連結ロード: SimParams / Splat の struct を [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) に1箇所化し、各シェーダーの先頭に連結してコンパイルする。さらに前に Rust と共有する定数のプレリュード([crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs))を足す

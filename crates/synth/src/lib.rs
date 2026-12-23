@@ -3,25 +3,33 @@
 //! [`Synth::render`] は音声のスレッドから呼ぶので、メモリを確保しない。
 
 mod bed;
+mod echo;
 mod filter;
 mod reverb;
 mod voice;
 
 use bed::Bed;
+use echo::Echo;
 use filter::{Lowpass, Smooth};
 use music::{Event, Mix, Sound};
 use reverb::Reverb;
+use std::f32::consts::{LN_2, TAU};
 use voice::Voice;
 
 const MAX_VOICES: usize = 32;
 /// 残響へ送る前の全体のこもりの、開いているときの周波数
-const OPEN_HZ: f32 = 14000.0;
+const OPEN_HZ: f32 = 8000.0;
+/// テープのような音程の揺れ
+const WOW_HZ: f32 = 0.5;
+const WOW_CENTS: f32 = 1.5;
 
 pub struct Synth {
     sample_rate: f32,
     voices: [Voice; MAX_VOICES],
     bed: Bed,
+    echo: Echo,
     reverb: Reverb,
+    wow: f32,
     tone: [Lowpass; 2],
     volume: Smooth,
     send: Smooth,
@@ -39,7 +47,9 @@ impl Synth {
             sample_rate: sr,
             voices: [Voice::SILENT; MAX_VOICES],
             bed: Bed::new(sr),
+            echo: Echo::new(sr),
             reverb: Reverb::new(sr),
+            wow: 0.0,
             tone: [Lowpass::default(); 2],
             volume: Smooth::new(0.0, 0.05, sr),
             send: Smooth::new(0.0, 0.6, sr),
@@ -78,16 +88,24 @@ impl Synth {
         self.volume.target = mix.volume * mix.volume;
         self.send.target = mix.reverb;
         self.muffle_hz.target = mix.muffle.unwrap_or(OPEN_HZ);
-        self.bed.set(mix.chord.map(hz), mix.bed, mix.bed_cutoff);
+        self.echo.set(mix.echo_secs, mix.echo, mix.echo_feedback);
+        self.bed
+            .set(hz(mix.bass), mix.chord.map(hz), mix.bed, mix.bed_cutoff);
     }
 
     fn sample(&mut self) -> [f32; 2] {
-        let mut mix = self.bed.sample();
+        self.wow = (self.wow + WOW_HZ / self.sample_rate).fract();
+        // 小さな音程の比は 1 + セント × ln2/1200 で足りる
+        let wow = 1.0 + (self.wow * TAU).sin() * WOW_CENTS * LN_2 / 1200.0;
+        let mut notes = [0.0; 2];
         for v in self.voices.iter_mut().filter(|v| v.active()) {
-            let [l, r] = v.sample();
-            mix[0] += l;
-            mix[1] += r;
+            let [l, r] = v.sample(wow);
+            notes[0] += l;
+            notes[1] += r;
         }
+        let bed = self.bed.sample(wow);
+        let echo = self.echo.sample(notes);
+        let mix: [f32; 2] = std::array::from_fn(|c| notes[c] + bed[c] + echo[c]);
         let send = self.send.step();
         let wet = self.reverb.sample([mix[0] * send, mix[1] * send]);
         let cutoff = self.muffle_hz.step();
@@ -111,10 +129,14 @@ mod tests {
             at: 0,
             sound: Sound::Mix(Mix {
                 volume: 1.0,
-                chord: [38.0, 50.0, 54.0, 59.0],
+                bass: 38.0,
+                chord: [57.0, 60.0, 65.0],
                 bed,
                 bed_cutoff: 2000.0,
                 reverb: 0.4,
+                echo: 0.0,
+                echo_feedback: 0.3,
+                echo_secs: 0.6,
                 muffle,
             }),
         }
@@ -128,6 +150,7 @@ mod tests {
                 amp: 0.3,
                 pan,
                 secs: 0.5,
+                attack: 0.01,
                 timbre: Timbre {
                     ratio: 2.0,
                     index: 1.0,
@@ -148,7 +171,7 @@ mod tests {
 
     #[test]
     fn note_starts_on_time_and_dies_away() {
-        let out = render(&[mix(0.0, None), note(1000, 0.0)], 6.0);
+        let out = render(&[mix(0.0, None), note(1000, 0.0)], 9.0);
         assert!(out[..2000].iter().all(|x| *x == 0.0));
         assert!(out[2000..20000].iter().any(|x| x.abs() > 0.05));
         assert!(out[out.len() - 2000..].iter().all(|x| x.abs() < 1e-3));
@@ -170,6 +193,39 @@ mod tests {
             energy(&diff, 0) / energy(tail, 0)
         };
         assert!(brightness(Some(300.0)) < brightness(None) * 0.7);
+    }
+
+    #[test]
+    fn echo_comes_back_on_the_other_side() {
+        let mut m = mix(0.0, None);
+        if let Sound::Mix(m) = &mut m.sound {
+            m.reverb = 0.0;
+            m.echo = 0.5;
+        }
+        let out = render(&[m, note(0, -1.0)], 1.1);
+        let at = |secs: f32| (SR as f32 * secs) as usize * 2;
+        let echoed = &out[at(0.62)..at(0.9)];
+        assert!(energy(echoed, 1) > 0.01);
+        assert!(energy(echoed, 1) > energy(echoed, 0) * 2.0);
+    }
+
+    #[test]
+    fn changing_chords_does_not_click() {
+        let mut next = mix(0.6, None);
+        next.at = SR * 2;
+        if let Sound::Mix(m) = &mut next.sound {
+            m.chord = [55.0, 59.0, 62.0];
+        }
+        let out = render(&[mix(0.6, None), next], 5.0);
+        let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+        let jump = |r: std::ops::Range<usize>| {
+            left[r]
+                .windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max)
+        };
+        let sr = SR as usize;
+        assert!(jump(2 * sr..5 * sr) < jump(sr..2 * sr) * 2.0);
     }
 
     #[test]

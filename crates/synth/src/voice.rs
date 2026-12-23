@@ -1,7 +1,6 @@
 use music::Note;
 use std::f32::consts::{FRAC_PI_4, TAU};
 
-const ATTACK_SECS: f32 = 0.008;
 /// 音の長さの終わりで、始まりの約 1/1000 になる
 const DECAY: f32 = 6.9;
 
@@ -39,7 +38,7 @@ impl Voice {
 
     pub fn new(note: &Note, hz: f32, sample_rate: f32) -> Self {
         let angle = (note.pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
-        let secs = note.secs.max(ATTACK_SECS);
+        let secs = note.secs.max(0.01);
         Self {
             step: hz / sample_rate,
             mod_step: hz * note.timbre.ratio / sample_rate,
@@ -47,7 +46,7 @@ impl Voice {
             index_fall: (-DECAY * 1.6 / (secs * sample_rate)).exp(),
             amp: note.amp,
             fall: (-DECAY / (secs * sample_rate)).exp(),
-            attack_step: 1.0 / (ATTACK_SECS * sample_rate),
+            attack_step: 1.0 / (note.attack.max(0.002) * sample_rate),
             gain: [angle.cos(), angle.sin()],
             ..Self::SILENT
         }
@@ -61,12 +60,12 @@ impl Voice {
         self.amp
     }
 
-    pub fn sample(&mut self) -> [f32; 2] {
+    pub fn sample(&mut self, wow: f32) -> [f32; 2] {
         let bend = self.index * (self.mod_phase * TAU).sin();
         self.attack = (self.attack + self.attack_step).min(1.0);
         let x = (self.phase * TAU + bend).sin() * self.amp * self.attack;
-        self.phase = (self.phase + self.step).fract();
-        self.mod_phase = (self.mod_phase + self.mod_step).fract();
+        self.phase = (self.phase + self.step * wow).fract();
+        self.mod_phase = (self.mod_phase + self.mod_step * wow).fract();
         self.index *= self.index_fall;
         self.amp *= self.fall;
         self.gain.map(|g| x * g)

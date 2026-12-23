@@ -54,7 +54,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ replay/             ストローク記録・再生(Recorder / Player / Recording、記録時パレット同梱の StoredRecording)
 │  ├─ cue/                かさねおとへ送る合図の型 Cue と、いつ何を送るかの CueTracker(間引き・速さ・位置の正規化)
 │  ├─ music/              演奏: Band(合図 → 音階と拍に乗った音の列)と設定 MusicSettings
-│  ├─ synth/              合成: Synth(音の列 → ステレオの波形。周波数変調の音・土台・残響)
+│  ├─ synth/              合成: Synth(音の列 → ステレオの波形。周波数変調の音・土台・こだま・残響)
 │  │  ── 形式と保存 ──
 │  ├─ gpu-wire/           GPU に送る Pod 型(SplatHeader / LineDispatch / LayerUniform / ViewUniform / BrushState)と
 │  │                      latent 枠・下地スライスの定数。bytemuck だけで wgpu なし
@@ -462,6 +462,6 @@ paint:
 
 - 版(`cue_link::VERSION`)が違う合図は読まずに警告を出す
 - `CueOut::send` をキャンバスの描画の直前に毎フレーム1回呼ぶ。送信はノンブロッキングで、失敗は無視する
-- `Band` はサンプル数で時刻を数え、16分音符ごとに音を置く。和音は「乾かす」の次の小節の頭で進む。設定を差し替えても拍と和音の位置を保つ
+- `Band` はサンプル数で時刻を数え、16分音符ごとに音を置く。裏の16分は `swing` だけ遅らせる。和音は `chord_bars` 小節ごとか「乾かす」の次の小節の頭で進む。旋律(`melody.rs`)は1小節の動機 `Motif` と、筆の高さへ寄る `Walker` で決め、乱数の種は固定。`Synth` は 音(FM)→ 付点8分のこだま、土台(和音ごとのパッドのクロスフェード + 中央の低音)を足して残響に送る。設定を差し替えても拍と和音の位置を保つ
 - 設定(`assets/music/<名前>.json`)は notify で見張り、保存で読み直す。読めなければ前の設定のまま鳴らす
 - 出力先が切れたら 2 秒ごとに開き直す。鳴らせない間の合図は捨てる
