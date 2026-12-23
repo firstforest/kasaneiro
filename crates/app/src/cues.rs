@@ -3,8 +3,9 @@
 use crate::PaintApp;
 use brush::load::BrushLoad;
 use canvas::CanvasSpec;
-use cue::{BrushTone, Contact, CueTool, CueTracker, DryAction, LayerInk};
+use cue::DryAction;
 use cue_link::Sender;
+use cue_track::{Contact, CueTracker, LayerInk, brush_tone, cue_tool};
 use eframe::egui;
 use layers::LayerStack;
 use pigment::Palette;
@@ -52,7 +53,7 @@ impl CueOut {
     }
 
     pub(crate) fn press(&mut self, tool: Tool, pos: [f32; 2], pressure: f32) {
-        if let Some(tool) = CueTool::of(tool) {
+        if let Some(tool) = cue_tool(tool) {
             self.tracker.press(tool, Contact { pos, pressure });
         }
     }
@@ -66,7 +67,7 @@ impl CueOut {
     }
 
     pub(crate) fn tone(&mut self, load: &BrushLoad, palette: &Palette) {
-        self.tracker.set_tone(BrushTone::of(load, palette));
+        self.tracker.set_tone(brush_tone(load, palette));
     }
 
     pub(crate) fn dry(&mut self, action: DryAction) {
@@ -85,7 +86,7 @@ impl CueOut {
     pub(crate) fn follow(&mut self, player: &Player, palette: &Palette) {
         for touch in player.touches() {
             self.tracker.follow(touch, || {
-                BrushTone::of(&player.brush_load().unwrap_or_default(), palette)
+                brush_tone(&player.brush_load().unwrap_or_default(), palette)
             });
         }
     }

@@ -52,7 +52,8 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │                      SimParams のツール欄への写し)
 │  ├─ history/            History(水彩1段・線画多段を1本の操作順で持つ統一 Undo)
 │  ├─ replay/             ストローク記録・再生(Recorder / Player / Recording、記録時パレット同梱の StoredRecording)
-│  ├─ cue/                かさねおとへ送る合図の型 Cue と、いつ何を送るかの CueTracker(間引き・速さ・位置の正規化)
+│  ├─ cue/                かさねおとへ送る合図の型 Cue(語彙だけ。描く側のドメインを知らない)
+│  ├─ cue-track/          描く操作を追って、いつ何を送るかを決める CueTracker(間引き・速さ・位置の正規化)と LayerInk
 │  ├─ music/              演奏: Band(合図 → 和音と拍に乗った音の列)・譜面の読み方 phrase・層の声 weave・設定 MusicSettings
 │  ├─ synth/              合成: Synth(音の列 → ステレオの波形。電子ピアノ・硝子・鐘・低音・打楽器・鳴り続ける和音・こだま・残響)
 │  │  ── 形式と保存 ──
@@ -133,9 +134,9 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 crate の依存の向き(上は下に依存しない)。正典は [crates/arch-check/tests/architecture.rs](../crates/arch-check/tests/architecture.rs) の `CRATES` 表で、下の図はそこから起こしたもの:
 
 ```
-kasaneoto ─→ cue-link, cue, music, synth, store, replay, brush, params, pigment
-synth ─→ music ─→ cue ─→ brush, lineart, pigment, replay, tool      cue-link ─→ cue
-app ─→ cue, cue-link, gpu, video, store, history, tool, layers, lineart, brush, canvas, …
+kasaneoto ─→ cue-link, cue-track, cue, music, synth, store, replay, brush, params, pigment
+synth ─→ music ─→ cue      cue-link ─→ cue      cue-track ─→ cue, brush, layers, lineart, pigment, replay, tool
+app ─→ cue, cue-track, cue-link, gpu, video, store, history, tool, layers, lineart, brush, canvas, …
 video ─→ gpu, store, journal, replay, brush, canvas, params, pigment
 gpu ─→ gpu-wire, work, journal, store, layers, lineart, tool, replay, paper, brush, canvas, params, pigment
 store ─→ work, journal, replay, params, pigment          work ─→ gpu-wire, layers, canvas, params, pigment
@@ -143,7 +144,7 @@ journal ─→ layers, lineart, brush, canvas, params, pigment
 gpu-wire ─→ lineart, layers, brush, canvas, params, pigment
 history ─→ lineart, params      tool ─→ lineart, params      replay ─→ tool, brush, params, pigment
 lineart ─→ brush, canvas, geom, params      layers ─→ pigment      brush ─→ params      canvas ─→ geom
-km, pigment, geom, params, paper, clock, keymap      (ドメインの葉。pigment だけが mixbox に依存する)
+km, pigment, geom, params, paper, clock, keymap, cue      (ドメインの葉。pigment だけが mixbox に依存する)
 ```
 
 - 仕様の概念(ツール・レイヤー・線画・Undo・表示・作品・記録)は各ドメイン crate の型が状態と規則を持ち、app はその型を操作して GPU と画面へつなぐだけ。GPU に送る形への変換は gpu-wire の `From` / コンストラクタに置く
@@ -426,7 +427,7 @@ paint:
 | canvas / geom crate | キャンバスの判の検証・印刷解像度、View の拡大・パン・回転と画面⇄テクセルの往復 |
 | lineart / layers / tool / history crate | 線画の履歴の引き直し規則と範囲の変形、乾いた層の統合・削除の詰め直しと不変条件、レイヤー切替とツール・一時消しゴムの規則、統一 Undo の順序規則 |
 | replay crate | 記録 → 再生の往復、記録時のツール・筆の中身の再現、記録時パレット同梱の JSON |
-| cue / cue-link / music / synth / kasaneoto crate | 合図の間引き・速さ・順序、JSON と UDP の往復と版違いの拒否、拍・和音・場面・譜面の規則、波形の時刻・左右・範囲、同梱の記録が合図になること・同梱の設定とコードの既定値の一致 |
+| cue / cue-track / cue-link / music / synth / kasaneoto crate | 合図の間引き・速さ・順序、JSON と UDP の往復と版違いの拒否、拍・和音・場面・譜面の規則、波形の時刻・左右・範囲、同梱の記録が合図になること・同梱の設定とコードの既定値の一致 |
 | gpu-wire / work / journal / store crate | GPU に送る Pod の配置と dispatch 範囲、作品ファイルの往復と破損の拒否、制作過程の記録の往復と書きかけの扱い、保存名の正規化・JSON ストア往復、同梱アセットの読込とコード既定値の一致 |
 | gpu / app crate | 各パスが書くテクスチャと WGSL の一致、シェーダーエラー行番号補正、混色皿の保存形式、筆圧の補間、キャプチャのパラメータ差分 |
 | [crates/arch-check](../crates/arch-check/tests/architecture.rs) | crate 構成: workspace 内の依存が表どおり・層ごとに許した外部 crate だけ・mixbox は pigment だけ・Domain / Format 層のソースがファイル・環境・時刻・プロセスを参照しない。コードの規則: Domain 層で公開フィールドを持つ構造体は `DATA_TYPES` 表のデータだけ・キー判定は `app::keys` だけ・`COMPUTE_SHADERS` 表と `assets/shaders/` と使う側の一致・全 crate が `[workspace.lints]` を引き継ぐ |
@@ -448,7 +449,7 @@ paint:
 かさねいろ(app)                               かさねおと(kasaneoto)
  apply_pointer_events / Player::touches          cue_link::Receiver(受信のスレッド)
  乾燥ボタン / 筆の中身(brush_load)               → mpsc → Engine(音声のスレッド)
-  → CueOut → cue::CueTracker                         → music::Band(合図 → 音の列)
+  → CueOut → cue_track::CueTracker                   → music::Band(合図 → 音の列)
   → cue_link::Sender ──── UDP 127.0.0.1:47810 ──→    → synth::Synth(音の列 → 波形)→ cpal
 ```
 
@@ -465,7 +466,7 @@ paint:
 | `layer` | index(下から), color(主な色), strength(濃度倍率。隠していれば 0) | 同上 |
 
 - 版(`cue_link::VERSION`)が違う合図は読まずに警告を出す
-- 層の主な色は `cue::LayerInk` が slot ごとに持つ。層の削除・統合では残った slot を `keep` に、作品の読込では `forget` を呼んで対応を保つ。送らない間も追い続ける
+- 層の主な色は `cue_track::LayerInk` が slot ごとに持つ。層の削除・統合では残った slot を `keep` に、作品の読込では `forget` を呼んで対応を保つ。送らない間も追い続ける
 - `CueOut::send` をキャンバスの描画の直前に毎フレーム1回呼ぶ。送信はノンブロッキングで、失敗は無視する
 - `Band` はサンプル数で時刻を数え、4/4 の1小節を16分音符16個で進める(裏の16分は `swing` の割合だけ遅れる)。曲の位置は `tune_bar`(AABB の32小節)で、和音・旋律・刻みを設定の譜面(`part_a` / `part_b` ほか。書き方は `phrase.rs`)から引く。乱数の種は固定。拍とずらして鳴らす音は `later` に残りのサンプル数で積む
 - **場面**(`Scene`)は小節の頭で、描く勢い(`energy`)と `scenes` の敷居から選ぶ。上がるのは1小節に1段、下がるのは敷居の 0.7 倍を下回ったとき

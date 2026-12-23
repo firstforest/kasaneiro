@@ -1,5 +1,6 @@
 use brush::load::BrushFrame;
-use cue::{BrushTone, Cue, CueTracker, DryAction};
+use cue::{Cue, DryAction};
+use cue_track::{CueTracker, brush_tone};
 use layers::LayerStack;
 use params::SimParams;
 use replay::{Player, Recording, StoredRecording};
@@ -87,7 +88,7 @@ impl Performance {
         for touch in self.player.touches() {
             self.tracker.follow(touch, || {
                 let load = self.player.brush_load().unwrap_or_default();
-                BrushTone::of(&load, &self.palette)
+                brush_tone(&load, &self.palette)
             });
         }
         if !more {

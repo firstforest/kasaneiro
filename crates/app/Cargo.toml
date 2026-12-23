@@ -17,6 +17,7 @@ canvas = { path = "../canvas" }
 clock = { path = "../clock" }
 cue = { path = "../cue" }
 cue-link = { path = "../cue-link" }
+cue-track = { path = "../cue-track" }
 keymap = { path = "../keymap" }
 geom = { path = "../geom" }
 gpu = { path = "../gpu" }

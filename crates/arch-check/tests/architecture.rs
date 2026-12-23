@@ -46,10 +46,13 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     ("tool", Domain, &["lineart", "params"]),
     ("history", Domain, &["lineart", "params"]),
     ("replay", Domain, &["tool", "brush", "params", "pigment"]),
+    ("cue", Domain, &[]),
     (
-        "cue",
+        "cue-track",
         Domain,
-        &["brush", "layers", "lineart", "pigment", "replay", "tool"],
+        &[
+            "cue", "brush", "layers", "lineart", "pigment", "replay", "tool",
+        ],
     ),
     ("music", Domain, &["cue"]),
     ("synth", Domain, &["music"]),
@@ -93,7 +96,16 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
         "kasaneoto",
         Infra,
         &[
-            "cue-link", "cue", "layers", "music", "synth", "store", "replay", "brush", "params",
+            "cue-link",
+            "cue-track",
+            "cue",
+            "layers",
+            "music",
+            "synth",
+            "store",
+            "replay",
+            "brush",
+            "params",
             "pigment",
         ],
     ),
@@ -131,7 +143,8 @@ const FORBIDDEN_PATHS: &[&str] = &[
 
 /// ドメイン層で全フィールドを公開してよい構造体。守る不変条件を持たない値だけを載せる
 const DATA_TYPES: &[(&str, &[&str])] = &[
-    ("cue", &["Hsv", "BrushTone", "Contact"]),
+    ("cue", &["Hsv", "BrushTone"]),
+    ("cue-track", &["Contact"]),
     (
         "music",
         &[

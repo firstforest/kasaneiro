@@ -1,0 +1,16 @@
+[package]
+name = "cue-track"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+brush = { path = "../brush" }
+cue = { path = "../cue" }
+layers = { path = "../layers" }
+lineart = { path = "../lineart" }
+pigment = { path = "../pigment" }
+replay = { path = "../replay" }
+tool = { path = "../tool" }
+
+[lints]
+workspace = true

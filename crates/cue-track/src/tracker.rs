@@ -1,6 +1,7 @@
 //! 描く操作の列から合図の列を作る。開始・終了・乾燥はその場で、動きと筆の色は間引いて出す。
 
-use crate::{BrushTone, Cue, CueTool, DryAction, LayerInk};
+use crate::{LayerInk, wet_tool};
+use cue::{BrushTone, Cue, CueTool, DryAction, FULL_SPEED};
 use layers::{LayerStack, MAX_LAYERS};
 use replay::Touch;
 use tool::WetTool;
@@ -15,8 +16,6 @@ const BRUSH_REPEAT: f32 = 1.0;
 const TAP_INK: f32 = 0.02;
 /// これ以下の変化は同じとみなす
 const BRUSH_EPS: f32 = 0.01;
-/// speed = 1 とする速さ(キャンバスの幅 / 秒)
-pub(crate) const FULL_SPEED: f32 = 1.5;
 /// 速さの平滑化の時定数(秒)
 const SPEED_TAU: f32 = 0.06;
 
@@ -181,7 +180,7 @@ impl CueTracker {
                     .find(|t| t.gpu_id() == tool)
                     .unwrap_or(WetTool::Paint);
                 self.tone = tone();
-                self.press(tool.into(), Contact { pos, pressure });
+                self.press(wet_tool(tool), Contact { pos, pressure });
             }
             Touch::Move { pos, pressure } => self.moved(Contact { pos, pressure }),
             Touch::Up => self.release(),
@@ -252,7 +251,7 @@ fn differs(a: &BrushTone, b: &BrushTone) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Hsv;
+    use cue::Hsv;
 
     const DT: f32 = 1.0 / 60.0;
 

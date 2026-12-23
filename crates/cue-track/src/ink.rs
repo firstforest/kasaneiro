@@ -1,6 +1,6 @@
 //! 乾いた層の主な色。層の中身は GPU にしかないので、乾かすまでに塗った筆の色から決める。
 
-use crate::Hsv;
+use cue::Hsv;
 use layers::{LayerStack, MAX_LAYERS};
 
 /// 色相の区切りの数。最後の1つは色味のない色

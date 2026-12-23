@@ -5,12 +5,6 @@ edition = "2024"
 
 [dependencies]
 serde = { version = "1.0.228", features = ["derive"] }
-brush = { path = "../brush" }
-layers = { path = "../layers" }
-lineart = { path = "../lineart" }
-pigment = { path = "../pigment" }
-replay = { path = "../replay" }
-tool = { path = "../tool" }
 
 [lints]
 workspace = true
