@@ -16,6 +16,7 @@ const DISPLAY_MODES: [(u32, &str); 8] = [
 ];
 
 impl PaintApp {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn tuning_dev_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         egui::CollapsingHeader::new("調整パラメータ(味付け)")

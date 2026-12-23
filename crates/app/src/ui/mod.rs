@@ -14,14 +14,14 @@ use eframe::egui;
 use std::path::PathBuf;
 
 /// 名前入力+保存+一覧の共通状態
-pub struct NamedStore {
+pub(crate) struct NamedStore {
     pub name: String,
     /// 保存時と ↻ で更新するキャッシュ
     pub list: Vec<String>,
 }
 
 impl NamedStore {
-    pub fn new(list: Vec<String>) -> Self {
+    pub(crate) fn new(list: Vec<String>) -> Self {
         Self {
             name: String::new(),
             list,
@@ -29,7 +29,7 @@ impl NamedStore {
     }
 
     /// 欄にも書き戻す。空になるなら Err で、欄は変えない
-    pub fn sanitize_input(&mut self) -> Result<String, String> {
+    pub(crate) fn sanitize_input(&mut self) -> Result<String, String> {
         let clean = store::assets::sanitize_name(&self.name)?;
         self.name = clean.clone();
         Ok(clean)
@@ -37,7 +37,7 @@ impl NamedStore {
 
     /// 保存が押されたら名前を正規化して欄へ反映してから `save(name)` を実行し、表示用ステータス
     /// 文字列を返す(押されなければ None)
-    pub fn save_controls(
+    pub(crate) fn save_controls(
         &mut self,
         ui: &mut egui::Ui,
         hint: &str,
@@ -74,7 +74,7 @@ impl NamedStore {
         status
     }
 
-    pub fn list_rows(&self, ui: &mut egui::Ui, button_label: &str) -> Option<String> {
+    pub(crate) fn list_rows(&self, ui: &mut egui::Ui, button_label: &str) -> Option<String> {
         let mut picked = None;
         for name in &self.list {
             ui.horizontal(|ui| {
@@ -88,25 +88,25 @@ impl NamedStore {
     }
 }
 
-pub struct PresetUi {
+pub(crate) struct PresetUi {
     pub store: NamedStore,
 }
 
-pub struct WorkUi {
+pub(crate) struct WorkUi {
     pub store: NamedStore,
     /// 確認モーダル(上書き保存 / 読込で現在の絵を破棄)の対象
     pub pending: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Eyedropper {
+pub(crate) enum Eyedropper {
     /// その点の湿レイヤーの顔料構成を筆へ取る
     Brush,
     /// 選択中スロットの基本色へ、その点の表示色を入れる
     Slot,
 }
 
-pub struct PaletteUi {
+pub(crate) struct PaletteUi {
     pub store: NamedStore,
     /// 次のキャンバスクリックで拾って解除する
     pub eyedropper: Option<Eyedropper>,
@@ -117,7 +117,7 @@ pub struct PaletteUi {
     pub color_modal: bool,
 }
 
-pub struct ReplayUi {
+pub(crate) struct ReplayUi {
     pub store: NamedStore,
     pub recorder: Option<Recorder>,
     pub pending_recording: Option<Recording>,

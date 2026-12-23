@@ -54,13 +54,13 @@
 - **線画の確認は2通り**。描き味(手ぶれ補正・筆圧・Undo/Redo など、ポインタ入力から splat への変換を含む)は e2e_ui で見る: レイヤー名(「清書(ペン)」など)をクリックしてから `pen_path` / `pen_stroke` で引き、`canvas_color` の画像(`target/tmp/e2e/ui-*.png`)を Read で見る。ラスタライズそのもの(レンダ格子での太さ・濃さ・縁、bbox dispatch、`line_block`)は headless で見る: `HeadlessCanvas::line_stroke` に splat 列を直接渡し、`read_line` か `export_image`(レンダ格子の書き出し画像)で確かめる。headless はポインタ入力の変換を通らない
 - **見た目の検査はレンダ格子の書き出し(`export_image`)とシミュ格子のスナップショット(`snapshot`)を使い分ける**。比 ≠ 1 のキャンバス(A6 縦・A4 縦)で線画・乾いた層の縁を見るなら `export_image`、流体の挙動だけなら `snapshot` で足りる
 - **線画のストローク → splat の変換は2か所**(ライブ描画 `app::apply_pointer_events` と引き直し `lineart::stroke_splats`)。片方だけ変えると Undo/Redo で線が変わるので両方に通し、`pen_undo_redo_restores_same_lines` で一致を確かめる
-- **キー・マウスの割り当ては `crates/keymap` の表に足し、app からは `keys::pressed` / `held` / `mouse_mods` で引く**。`egui::Key` や `modifiers.shift` を app に直書きすると操作説明とずれる
+- **キー・マウスの割り当ては `crates/keymap` の表に足し、app からは `keys::pressed` / `held` / `mouse_mods` で引く**。`egui::Key` や `modifiers.shift` を app に直書きすると操作説明とずれる(arch-check が検査する)
 
 ## 設計の核心原則: 試行錯誤の速度を最優先
 
 品質はアルゴリズム選択ではなく**パラメータ調整の反復回数**で決まる。これを支える構造を壊さないこと:
 
-- **仕様に関わるものはすべてドメインモデルの型で扱い、crate を概念ごとに細かく分ける**(design.md §3.1)。ツール・レイヤー・線画・Undo・表示・作品・記録などの状態と規則は各ドメイン crate の型のメソッドに置き、app(egui)と gpu(wgpu)はそれを呼ぶだけにする。ドメイン crate は wgpu / egui / ファイルに依存させない(GPU に送る形は gpu-wire、ファイル形式は work、置き場所は store)。この制約は `cargo test -p arch-check`([crates/arch-check/tests/architecture.rs](crates/arch-check/tests/architecture.rs))が検査し、crate を足したらその `CRATES` 表に1行足す。新しい仕様は、まず該当するドメイン crate(なければ新しい crate)に型と単体テストを足してから UI と GPU につなぐ
+- **仕様に関わるものはすべてドメインモデルの型で扱い、crate を概念ごとに細かく分ける**(design.md §3.1)。ツール・レイヤー・線画・Undo・表示・作品・記録などの状態と規則は各ドメイン crate の型のメソッドに置き、app(egui)と gpu(wgpu)はそれを呼ぶだけにする。ドメイン crate は wgpu / egui / ファイルに依存させない(GPU に送る形は gpu-wire、ファイル形式は work、置き場所は store)。この制約は `cargo test -p arch-check`([crates/arch-check/tests/architecture.rs](crates/arch-check/tests/architecture.rs))が検査し、crate を足したらその `CRATES` 表に1行足し、`Cargo.toml` に `[lints] workspace = true` を書く。ドメイン crate の構造体は全フィールド非公開が基本で、不変条件のない値だけ `DATA_TYPES` 表に足して公開する。新しい仕様は、まず該当するドメイン crate(なければ新しい crate)に型と単体テストを足してから UI と GPU につなぐ
 - **WGSL はビルドに埋め込まず `assets/shaders/` から実行時ロード**(ホットリロード H1)。シェーダーのコンパイルエラーでクラッシュさせず、オーバーレイ表示して直前の正常なパイプラインで続行する
 - 全シミュレーションパラメータは単一の `SimParams` 構造体に集約し uniform buffer 化。**パラメータ追加 = フィールド1行 + スライダー1行 + WGSL 1行**の定型作業を維持する(手順と 16 バイト整列の保ち方は parameters.md §11)
 - シェーダーは「Rust が生成する共有定数(`crates/gpu/src/prelude.rs` の `shader_prelude`)+ `common.wgsl`(`SimParams` / `Splat` の struct)+ 本体」の3段連結でコンパイルする。compute シェーダーの追加は `crates/gpu/src/lib.rs` の `COMPUTE_SHADERS` 表に1行、パスの実行順は `crates/gpu/src/callback.rs` の `encode_frame()` が正典(headless の e2e も同じ経路を通る)

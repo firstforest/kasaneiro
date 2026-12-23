@@ -80,7 +80,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │                      作品ファイルの encode / 読込も同じ経路で持つ)
 │  ├─ video/              動画書き出し(HeadlessCanvas で再生 → snapshot → ffmpeg)。ストローク記録のリプレイと、
 │  │                      制作過程の記録の早回し。VideoJob = 別スレッド実行・進捗・取り消し
-│  ├─ arch-check/         crate 構成の検査(tests/architecture.rs の CRATES 表が依存の向きの正典)
+│  ├─ arch-check/         crate 構成の検査とコードの規則の検査(tests/architecture.rs の CRATES 表が依存の向きの正典)
 │  └─ app/                PaintApp と egui UI
 │     └─ src/
 │        ├─ lib.rs        PaintApp の状態・ライフサイクル・Undo の振り分け・App::ui / save
@@ -130,7 +130,7 @@ gpu ─→ gpu-wire, work, journal, store, layers, lineart, tool, replay, paper,
 store ─→ work, journal, replay, params, pigment          work ─→ gpu-wire, layers, canvas, params, pigment
 journal ─→ layers, lineart, brush, canvas, params, pigment
 gpu-wire ─→ lineart, layers, brush, canvas, params, pigment
-history ─→ lineart      tool ─→ lineart, params      replay ─→ tool, brush, params, pigment
+history ─→ lineart, params      tool ─→ lineart, params      replay ─→ tool, brush, params, pigment
 lineart ─→ brush, canvas, geom, params      layers ─→ pigment      brush ─→ params      canvas ─→ geom
 km, pigment, geom, params, paper, clock, keymap      (ドメインの葉。pigment だけが mixbox に依存する)
 ```
@@ -139,7 +139,7 @@ km, pigment, geom, params, paper, clock, keymap      (ドメインの葉。pigme
 - 時々刻々の状態(ツール・筆の中身の割当て)のうち shader が分岐に使う値は、`SimParams` の該当欄へ `ToolState::write_params` で写してから uniform にする(フレームの頭と、ツールを変えた直後)
 - パスの基準は `store::assets::base_dir()` の1か所: 通常ビルドはリポジトリ直下(store crate の `CARGO_MANIFEST_DIR` の2つ上。どこから起動しても効く)、配布ビルドは exe のあるディレクトリ。assets/ works/ snapshots/ videos/ screenshots/ はすべてこの直下。works/ snapshots/ videos/ screenshots/ は git 管理外
 - 層は4つ: Domain(仕様の概念のモデル)・Format(gpu-wire / work / journal)・Infra(store / gpu / video / app)・Entry(ルート)。Domain と Format はファイル・環境・時刻・プロセスに触れず、直接の外部依存は serde / bytemuck(Format はさらに serde_json と flate2、Domain は pigment だけ mixbox)、推移的にも wgpu / egui / eframe / winit をリンクしない。ファイルの読み書きは Infra が持つ(gpu の WGSL 読み込み・app のフォントなども含む)
-- これらは `cargo test -p arch-check`(`mise run lint` と `test:quick` に含む)が `cargo metadata` の依存グラフとソースの禁止語で検査する。crate を足したら `CRATES` 表に層と依存してよい crate を1行足す
+- これらは `cargo test -p arch-check`(`mise run lint` と `test:quick` に含む)が `cargo metadata` の依存グラフと、構文解析したソースのパスで検査する。crate を足したら `CRATES` 表に層と依存してよい crate を1行足す
 - 配布ビルドの埋め込みは、WGSL が gpu の `embed-assets`、既定 JSON が store の `embed-assets` で、ルートの `embed-assets` が両方を有効にする
 
 ## 3. GPU リソース
@@ -417,7 +417,7 @@ paint:
 | replay crate | 記録 → 再生の往復、記録時のツール・筆の中身の再現、記録時パレット同梱の JSON |
 | gpu-wire / work / journal / store crate | GPU に送る Pod の配置と dispatch 範囲、作品ファイルの往復と破損の拒否、制作過程の記録の往復と書きかけの扱い、保存名の正規化・JSON ストア往復、同梱アセットの読込とコード既定値の一致 |
 | gpu / app crate | 各パスが書くテクスチャと WGSL の一致、シェーダーエラー行番号補正、混色皿の保存形式、筆圧の補間、キャプチャのパラメータ差分 |
-| [crates/arch-check](../crates/arch-check/tests/architecture.rs) | crate 構成: workspace 内の依存が表どおり・層ごとに許した外部 crate だけ・mixbox は pigment だけ・Domain / Format 層のソースにファイル・環境・時刻・プロセスの語がない |
+| [crates/arch-check](../crates/arch-check/tests/architecture.rs) | crate 構成: workspace 内の依存が表どおり・層ごとに許した外部 crate だけ・mixbox は pigment だけ・Domain / Format 層のソースがファイル・環境・時刻・プロセスを参照しない。コードの規則: Domain 層で公開フィールドを持つ構造体は `DATA_TYPES` 表のデータだけ・キー判定は `app::keys` だけ・`COMPUTE_SHADERS` 表と `assets/shaders/` と使う側の一致・全 crate が `[workspace.lints]` を引き継ぐ |
 | [tests/shader_compile.rs](../tests/shader_compile.rs) | 全シェーダーをキャンバスの全選択肢(とレンダ格子が比 1.5 の仕様)のプレリュード付きで naga 検証 |
 | [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) | SimParams の Rust 定義と common.wgsl の struct のフィールド名・順序・型の一致 |
 | [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / 同梱ストロークの再生 / アクティブタイルの不変条件を判定。線画は `line_stroke`(ライブ描画と同じ経路)/ `redraw_lines`(Undo と同じ経路)で引き、足跡の範囲と全面の dispatch の一致・レンダ格子 1.5 倍でのインク量と透水率を確かめる。レンダ格子の書き出しは、寸法・比 1 でスナップショットと一致・乾かす前後と下地への統合で見た目が変わらない(比 1.5 でも)・比 1.5 をリニア光で面積平均してシミュ格子へ縮小すると比 1 と一致(色の有無が一様な領域はテクセルごと、縁をまたぐ 8×8 窓は平均色)・作品の往復(比 1.5、下地あり)・A4 縦の寸法と pHYs を見る(A4 の絵を `target/tmp/e2e/a4_export.png` に残す) |

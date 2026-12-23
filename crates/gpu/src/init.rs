@@ -29,6 +29,7 @@ impl GpuCanvas {
 
     /// `brush_state` が Some なら別のキャンバスと同じ筆のバッファを使う。同じバッファを使うキャンバスの
     /// うち1つだけが `readback` = true で読み戻し、置き換えもそのキャンバスから行う
+    #[expect(clippy::too_many_lines)]
     pub fn with_brush(
         device: &wgpu::Device,
         queue: &wgpu::Queue,

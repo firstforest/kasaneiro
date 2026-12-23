@@ -342,7 +342,7 @@
 
 ## 4. その他の仕組み
 
-- crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆など。wgpu / egui なし)と gpu-wire / work / store / gpu / video / app。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さは [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
+- crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆など。wgpu / egui なし)と gpu-wire / work / store / gpu / video / app。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さと、コードの規則(ドメインの状態は非公開・キー判定の置き場・シェーダー表の一致)は [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
 - 日本語フォント: M PLUS 1p(OFL、[assets/fonts/](../assets/fonts/))を埋め込み、Windows のシステム日本語フォントをフォールバックに足す([crates/app/src/lib.rs](../crates/app/src/lib.rs) `install_japanese_font`)
 - アセットの基準ディレクトリと保存の共通化: [crates/store/src/assets.rs](../crates/store/src/assets.rs) の `base_dir`(通常 = リポジトリ直下 / 配布 = exe 隣)、保存名の正規化・アトミック書き込み・JSON ストア共通関数
 - WGSL 共通定義の連結ロード: SimParams / Splat の struct を [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) に1箇所化し、各シェーダーの先頭に連結してコンパイルする。さらに前に Rust と共有する定数のプレリュード([crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs))を足す

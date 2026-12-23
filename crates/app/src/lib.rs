@@ -104,6 +104,7 @@ pub(crate) enum FileModal {
 /// 制作過程を記録するか。Web 版は起点の筆の中身を GPU から同期で読み戻せず、動画にも書き出せないので取らない
 const JOURNALING: bool = cfg!(not(target_arch = "wasm32"));
 
+#[expect(clippy::struct_excessive_bools)]
 pub struct PaintApp {
     render_state: egui_wgpu::RenderState,
     params: SimParams,
@@ -276,6 +277,7 @@ impl PaintApp {
         Self::with_capture(cc, None)
     }
 
+    #[expect(clippy::too_many_lines)]
     pub fn with_capture(cc: &eframe::CreationContext<'_>, capture_dir: Option<PathBuf>) -> Self {
         install_japanese_font(&cc.egui_ctx);
 
@@ -733,10 +735,9 @@ impl PaintApp {
         let Some(target) = self.history.undo_line() else {
             return false;
         };
-        let base = self.history.lines.redraw_base(target);
+        let base = self.history.redraw_base(target);
         let ops: Vec<(LineOp, SimParams, Vec<Splat>)> = self
             .history
-            .lines
             .live_strokes(target)
             .map(|s| (s.op, s.params, stroke_splats(s)))
             .collect();
@@ -919,6 +920,7 @@ impl PaintApp {
 
     /// マウスとペンの共通経路。座標はウィンドウ論理ピクセル → キャンバステクセルに変換。
     /// 線画の点 → splat の変換は `lineart::stroke_splats`(Undo の引き直し)と揃える
+    #[expect(clippy::too_many_lines)]
     fn apply_pointer_events(
         &mut self,
         events: &[PointerEvent],
@@ -963,7 +965,7 @@ impl PaintApp {
                     }
                     self.line_smoother = line_target.and_then(|t| line_smoother(t, &self.params));
                     if let Some(target) = line_target {
-                        self.history.lines.begin(target, self.params);
+                        self.history.line_stroke_started(target, self.params);
                         if target == LineLayer::Pen {
                             self.run_canvas_action(|c, d, q| {
                                 c.snapshot_pen_base(d, q);
@@ -1044,7 +1046,7 @@ impl PaintApp {
                 }
             }
             if line_target.is_some() {
-                self.history.lines.push_point([px.x, px.y], ev.pressure);
+                self.history.push_line_point([px.x, px.y], ev.pressure);
             }
         }
     }
@@ -1067,7 +1069,7 @@ impl PaintApp {
     fn active_base_radius(&self) -> f32 {
         match self.tools.tool() {
             Tool::Raster { kind, eraser } => self.params.line_radius(kind.line_mode(), eraser),
-            _ => self.params.brush_radius,
+            Tool::Wet(_) | Tool::Select { .. } => self.params.brush_radius,
         }
     }
 
@@ -1078,7 +1080,9 @@ impl PaintApp {
                 self.params.line_radius_mut(kind.line_mode(), eraser),
                 params::LINE_RADIUS_MAX,
             ),
-            _ => (&mut self.params.brush_radius, params::BRUSH_RADIUS_MAX),
+            Tool::Wet(_) | Tool::Select { .. } => {
+                (&mut self.params.brush_radius, params::BRUSH_RADIUS_MAX)
+            }
         };
         *r = (*r + delta).clamp(1.0, max);
     }
@@ -1278,9 +1282,12 @@ impl PaintApp {
             }
             Closing::WaitingShot(waited) => {
                 let image = ctx.input(|i| {
-                    i.raw.events.iter().rev().find_map(|e| match e {
-                        egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                        _ => None,
+                    i.raw.events.iter().rev().find_map(|e| {
+                        if let egui::Event::Screenshot { image, .. } = e {
+                            Some(image.clone())
+                        } else {
+                            None
+                        }
                     })
                 });
                 match image {
@@ -1346,9 +1353,12 @@ impl PaintApp {
         }
         // 要求は自分だけが出すので、届いた Screenshot イベントは自分の要求への返答
         let image = ctx.input(|i| {
-            i.raw.events.iter().rev().find_map(|e| match e {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
+            i.raw.events.iter().rev().find_map(|e| {
+                if let egui::Event::Screenshot { image, .. } = e {
+                    Some(image.clone())
+                } else {
+                    None
+                }
             })
         });
         let Some(image) = image else {

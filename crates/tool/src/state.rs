@@ -79,7 +79,7 @@ impl ToolState {
     pub fn line_target(&self) -> Option<LineLayer> {
         match self.tool {
             Tool::Raster { kind, .. } => Some(kind),
-            _ => None,
+            Tool::Wet(_) | Tool::Select { .. } => None,
         }
     }
 
@@ -87,7 +87,7 @@ impl ToolState {
     pub fn select_target(&self) -> Option<LineLayer> {
         match self.tool {
             Tool::Select { kind } => Some(kind),
-            _ => None,
+            Tool::Wet(_) | Tool::Raster { .. } => None,
         }
     }
 
@@ -102,7 +102,7 @@ impl ToolState {
         match layer {
             ActiveLayer::Wet => self.tool = Tool::Wet(self.last_wet),
             ActiveLayer::Dried(_) => {}
-            line => {
+            line @ (ActiveLayer::Pencil | ActiveLayer::Pen | ActiveLayer::Highlight) => {
                 let kind = line.line().expect("線画レイヤー");
                 self.eraser = matches!(self.tool, Tool::Raster { eraser: true, .. });
                 self.tool = Tool::Raster {
@@ -131,7 +131,9 @@ impl ToolState {
                 self.active = ActiveLayer::Dried(i - n);
                 false
             }
-            _ => false,
+            ActiveLayer::Wet | ActiveLayer::Pencil | ActiveLayer::Pen | ActiveLayer::Highlight => {
+                false
+            }
         }
     }
 
@@ -163,7 +165,7 @@ impl ToolState {
             (true, ActiveLayer::Wet) => Some(Tool::Wet(WetTool::Erase)),
             (true, _) => match self.tool {
                 Tool::Raster { kind, .. } => Some(Tool::Raster { kind, eraser: true }),
-                other => Some(other),
+                other @ (Tool::Wet(_) | Tool::Select { .. }) => Some(other),
             },
         };
         match erase {

@@ -4,6 +4,8 @@
 
 ## エントリ
 
+**設計の規則を静的解析に足す(2026-12-23)**: ユーザーの依頼「設計を静的解析でチェックする方法が欲しい」から。3案(clippy の lint だけ / それに arch-check の拡張 / さらに cargo-modules・cargo-deny・cargo-shear)を出し、ユーザーがおすすめ(2つめ)を選んだ。cargo-pup と dylint は nightly 依存で外した。arch-check に `syn` を入れ、文字列一致だった禁止語をパスの解決に替え(`use std::{fs, env}` や別名も捕まる)、`domain_state_is_private`・`keys_are_read_only_through_keymap`・`compute_shader_table_matches_files`・`crates_inherit_workspace_lints` を足した。案にあった clippy の `disallowed-methods` は、同じ漏れを arch-check の1か所で塞げるので使っていない。`[workspace.lints]` に `unreachable_pub`・`wildcard_enum_match_arm`・`too_many_lines`・`struct_excessive_bools` を足し、長い関数 10 個と `PaintApp` には `#[expect]` を付けた。規則に反していた `History` / `LineHistory` は公開フィールドをやめ、`undo` / `redo` などのメソッドにした。挙動は変えていない(`cargo test --workspace` 全通過)。わざと違反を入れたコピーで、足した規則とパスの解決が捕まえることを確かめた
+
 **macOS 版でペンの筆圧を使う(2026-12-23、要目視確認)**: iPad で使う方法を調べた([memo/2026-12-23-ipad-support.md](memo/2026-12-23-ipad-support.md))あと、ユーザーの「そもそもネイティブで動かせば?」から。Mac のネイティブ版を iPad に Sidecar で映して Apple Pencil で描く形なら、保存・スポイトも使え、足りないのは筆圧だけだった。winit の macOS 版はペンをマウスとして渡して筆圧を捨てるので、NSEvent のローカルモニターで筆圧だけを拾う `app::mac_pen` を足し、`MouseSource` が使うようにした(Web 版の `web_pen` と同じ形)。調整パネルの「筆圧」の表示にも出る。テスト: app の `only_pen_events_carry_pressure`。Sidecar の Pencil で筆圧が届くかは実機で未確認
 
 **Web 版を GitHub Pages で公開する(2026-12-23、要目視確認)**: ユーザーの依頼「github pages で web 版を動かせるように」から。main への push で `mise run web:build` の出力を Pages へ置く `.github/workflows/pages.yml` を足した。Pages はサブパス(`/kasaneiro/`)で配信するので、trunk の `public_url` を既定の `/` から相対の `./` にした。Windows の Chrome で、手元の `/kasaneiro/` 配信から起動・塗り・筆の中の混色(黄+青が緑になる)を確かめた。機能は試作のままで、保存・PNG 書き出し・スポイトは使えない。要目視確認: 公開された URL での起動

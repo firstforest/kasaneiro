@@ -13,7 +13,7 @@
 use eframe::egui;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PointerPhase {
+pub(crate) enum PointerPhase {
     Down,
     Move,
     Up,
@@ -21,14 +21,14 @@ pub enum PointerPhase {
 
 /// 座標は egui のポイント(ウィンドウ論理ピクセル)
 #[derive(Clone, Copy, Debug)]
-pub struct PointerEvent {
+pub(crate) struct PointerEvent {
     pub phase: PointerPhase,
     pub pos: egui::Pos2,
     /// 筆圧 0..1。マウスは 1.0
     pub pressure: f32,
 }
 
-pub trait PointerSource {
+pub(crate) trait PointerSource {
     /// フレームごとに1回呼ぶ。canvas はキャンバス領域の Response(マウス実装がドラッグ状態を読む)
     fn poll(&mut self, canvas: &egui::Response) -> Vec<PointerEvent>;
 
@@ -37,7 +37,7 @@ pub trait PointerSource {
 }
 
 /// マウスとして届くペンの筆圧。マウスなら None
-pub fn mouse_pen_pressure() -> Option<f32> {
+pub(crate) fn mouse_pen_pressure() -> Option<f32> {
     #[cfg(target_arch = "wasm32")]
     return web_pen::pressure();
     #[cfg(target_os = "macos")]
@@ -47,7 +47,7 @@ pub fn mouse_pen_pressure() -> Option<f32> {
 }
 
 #[derive(Default)]
-pub struct MouseSource;
+pub(crate) struct MouseSource;
 
 impl PointerSource for MouseSource {
     fn poll(&mut self, canvas: &egui::Response) -> Vec<PointerEvent> {
@@ -86,7 +86,7 @@ impl PointerSource for MouseSource {
 
 /// 最初に接地した1本だけを追跡し、接地中の他のタッチは無視する(パーム対策を兼ねる)
 #[derive(Default)]
-pub struct PenSource {
+pub(crate) struct PenSource {
     /// 接地〜離れるまで安定
     active_id: Option<egui::TouchId>,
     /// 接地中のみ Some
@@ -96,7 +96,7 @@ pub struct PenSource {
 }
 
 impl PenSource {
-    pub fn last_pressure(&self) -> Option<f32> {
+    pub(crate) fn last_pressure(&self) -> Option<f32> {
         self.last_pressure
     }
 }

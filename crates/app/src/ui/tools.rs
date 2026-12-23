@@ -36,7 +36,10 @@ impl PaintApp {
                     }
                 });
             }
-            layer => {
+            layer @ (ActiveLayer::Wet
+            | ActiveLayer::Pencil
+            | ActiveLayer::Pen
+            | ActiveLayer::Highlight) => {
                 let emptied = layer == ActiveLayer::Wet && !self.history.can_clear_wet();
                 if ui
                     .add_enabled(
@@ -106,7 +109,7 @@ impl PaintApp {
         ui.horizontal(|ui| {
             let can_undo =
                 !self.painting && (self.history.can_undo() || self.line_select_changed());
-            let can_redo = !self.painting && !self.history.lines.redo.is_empty();
+            let can_redo = !self.painting && self.history.can_redo();
             if ui
                 .add_enabled(can_undo, egui::Button::new("元に戻す"))
                 .on_hover_text("直前の操作を戻す (Ctrl+Z)。水彩は1段、線画は多段")
@@ -153,6 +156,7 @@ impl PaintApp {
         });
     }
 
+    #[expect(clippy::too_many_lines)]
     fn wet_toolbar(&mut self, ui: &mut egui::Ui) {
         // 色・水・洗うは筆の中身を作る操作で、押すと塗るツールにもなる
         let swatches: Vec<(egui::Color32, String)> = self
@@ -404,7 +408,7 @@ impl PaintApp {
         ui.label(egui::RichText::new(kind.hint()).weak());
         let mut eraser = match self.tools.tool() {
             Tool::Raster { eraser, .. } => eraser,
-            _ => self.tools.eraser(),
+            Tool::Wet(_) | Tool::Select { .. } => self.tools.eraser(),
         };
         let mut selecting = matches!(self.tools.tool(), Tool::Select { .. });
         let before = (eraser, selecting);
@@ -613,8 +617,8 @@ impl PaintApp {
     fn line_history_status(&self, ui: &mut egui::Ui) {
         ui.label(format!(
             "線画履歴: {} 件(やり直し {} 件)",
-            self.history.lines.done.len(),
-            self.history.lines.redo.len()
+            self.history.line_undo_count(),
+            self.history.line_redo_count()
         ));
     }
 

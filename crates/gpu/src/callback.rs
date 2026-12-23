@@ -63,6 +63,7 @@ impl egui_wgpu::CallbackTrait for CanvasCallback {
 
 impl GpuCanvas {
     /// submit は呼び出し側が行う。筆の中身を書き換えうるパス(brush.wgsl)を積んだら true
+    #[expect(clippy::too_many_lines)]
     pub fn encode_frame(
         &mut self,
         queue: &wgpu::Queue,

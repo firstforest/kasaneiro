@@ -10,3 +10,6 @@ params = { path = "../params" }
 
 [dev-dependencies]
 serde_json = "1.0.150"
+
+[lints]
+workspace = true

@@ -12,3 +12,6 @@ gpu-wire = { path = "../gpu-wire" }
 layers = { path = "../layers" }
 params = { path = "../params" }
 pigment = { path = "../pigment" }
+
+[lints]
+workspace = true

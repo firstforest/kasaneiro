@@ -51,6 +51,7 @@ fn layer_row(
 }
 
 impl PaintApp {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn layer_stack_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("レイヤー");
         // パネル幅で読みやすいよう短い2行に手動で分け、.small() は小さすぎて読めないので使わない

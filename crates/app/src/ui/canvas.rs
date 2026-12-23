@@ -11,6 +11,7 @@ use gpu::CanvasCallback;
 use keymap::Action;
 
 impl PaintApp {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn canvas_ui(&mut self, ui: &mut egui::Ui) {
         let available = ui.available_size();
         let canvas = egui::vec2(self.canvas.width as f32, self.canvas.height as f32);
@@ -42,9 +43,12 @@ impl PaintApp {
             let wheel_notch: f32 = i
                 .events
                 .iter()
-                .filter_map(|e| match e {
-                    egui::Event::MouseWheel { delta, .. } => Some(delta.y),
-                    _ => None,
+                .filter_map(|e| {
+                    if let egui::Event::MouseWheel { delta, .. } = e {
+                        Some(delta.y)
+                    } else {
+                        None
+                    }
                 })
                 .sum();
             (

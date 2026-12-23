@@ -201,6 +201,7 @@ impl PaintApp {
     }
 
     /// クリックで選択中スロット(brush_channel)へ読み込む
+    #[expect(clippy::too_many_lines)]
     fn pigment_library_section(&mut self, ui: &mut egui::Ui) {
         let ch = self.params.brush_channel.min(3) as usize;
         ui.horizontal(|ui| {
@@ -318,6 +319,7 @@ impl PaintApp {
 
     /// 名前欄=「いま使っているパレットの保存名」: 読込で名前が入り、編集すると「変更あり」が
     /// 出て、[保存] 一発で上書きできる
+    #[expect(clippy::too_many_lines)]
     fn palette_file_section(&mut self, ui: &mut egui::Ui) {
         let current_name = self.palette_ui.store.name.trim().to_owned();
         let saved = self

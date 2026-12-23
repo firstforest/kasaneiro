@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 lineart = { path = "../lineart" }
-
-[dev-dependencies]
 params = { path = "../params" }
+
+[lints]
+workspace = true

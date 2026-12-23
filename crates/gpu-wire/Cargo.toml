@@ -11,3 +11,6 @@ layers = { path = "../layers" }
 lineart = { path = "../lineart" }
 params = { path = "../params" }
 pigment = { path = "../pigment" }
+
+[lints]
+workspace = true
