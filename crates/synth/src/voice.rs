@@ -1,55 +1,183 @@
-use music::Note;
-use std::f32::consts::{FRAC_PI_4, TAU};
+use crate::filter::{Lowpass, Smooth};
+use music::{Instrument, Note};
+use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 /// 音の長さの終わりで、始まりの約 1/1000 になる
 const DECAY: f32 = 6.9;
+/// 弦が鳴らせるいちばん低い音。これより低い音はこの高さになる
+const LOWEST_HZ: f32 = 40.0;
 
-/// 減衰する1音
-#[derive(Clone, Copy)]
+/// 1音
 pub struct Voice {
+    sample_rate: f32,
+    instrument: Instrument,
     phase: f32,
-    mod_phase: f32,
     step: f32,
-    mod_step: f32,
-    index: f32,
-    /// 1サンプルごとの変調の深さの減り
-    index_fall: f32,
+    /// 鳴り始めの大きさ。弦はそれ自体が減衰するのでこちらを掛ける
+    peak: f32,
+    /// 今の大きさの目安
     amp: f32,
+    /// 1サンプルごとの減り
     fall: f32,
-    attack: f32,
-    attack_step: f32,
+    age: f32,
+    secs: f32,
+    attack_secs: f32,
     gain: [f32; 2],
+    noise: u32,
+    fm: Fm,
+    string: Pluck,
+    breath: [Smooth; 2],
+}
+
+/// 2つの正弦波の周波数変調
+struct Fm {
+    phase: f32,
+    ratio: f32,
+    index: f32,
+    index_fall: f32,
+}
+
+/// はじいた弦(Karplus-Strong): 1周期ぶんの雑音を、高域を削りながら回し続ける
+struct Pluck {
+    line: Vec<f32>,
+    len: usize,
+    pos: usize,
+    /// 周期の端数を作る全域通過
+    tune: f32,
+    tuned: [f32; 2],
+    past: [f32; 2],
+    keep: f32,
+    /// 高域の残りやすさ。0..1
+    bright: f32,
 }
 
 impl Voice {
-    pub const SILENT: Self = Self {
-        phase: 0.0,
-        mod_phase: 0.0,
-        step: 0.0,
-        mod_step: 0.0,
-        index: 0.0,
-        index_fall: 0.0,
-        amp: 0.0,
-        fall: 0.0,
-        attack: 0.0,
-        attack_step: 0.0,
-        gain: [0.0; 2],
-    };
+    pub fn new(sample_rate: f32, seed: u32) -> Self {
+        Self {
+            sample_rate,
+            instrument: Instrument::Bell,
+            phase: 0.0,
+            step: 0.0,
+            peak: 0.0,
+            amp: 0.0,
+            fall: 0.0,
+            age: 0.0,
+            secs: 0.0,
+            attack_secs: 0.0,
+            gain: [0.0; 2],
+            noise: seed.wrapping_mul(0x9e37_79b9) | 1,
+            fm: Fm {
+                phase: 0.0,
+                ratio: 0.0,
+                index: 0.0,
+                index_fall: 0.0,
+            },
+            string: Pluck {
+                line: vec![0.0; (sample_rate / LOWEST_HZ) as usize + 2],
+                len: 1,
+                pos: 0,
+                tune: 0.0,
+                tuned: [0.0; 2],
+                past: [0.0; 2],
+                keep: 0.0,
+                bright: 0.0,
+            },
+            breath: [Smooth::new(0.0, 1.0, sample_rate); 2],
+        }
+    }
 
-    pub fn new(note: &Note, hz: f32, sample_rate: f32) -> Self {
+    pub fn start(&mut self, note: &Note, hz: f32) {
+        let sr = self.sample_rate;
         let angle = (note.pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
         let secs = note.secs.max(0.01);
-        Self {
-            step: hz / sample_rate,
-            mod_step: hz * note.timbre.ratio / sample_rate,
-            index: note.timbre.index,
-            index_fall: (-DECAY * 1.6 / (secs * sample_rate)).exp(),
-            amp: note.amp,
-            fall: (-DECAY / (secs * sample_rate)).exp(),
-            attack_step: 1.0 / (note.attack.max(0.002) * sample_rate),
-            gain: [angle.cos(), angle.sin()],
-            ..Self::SILENT
+        self.instrument = note.instrument;
+        self.phase = 0.0;
+        self.step = hz / sr;
+        self.peak = note.amp;
+        self.amp = note.amp;
+        self.age = 0.0;
+        self.secs = secs;
+        self.attack_secs = note.attack.max(0.002);
+        self.gain = [angle.cos(), angle.sin()];
+        self.fall = (-DECAY / (secs * sr)).exp();
+        match note.instrument {
+            Instrument::Bell => {
+                self.fm = Fm {
+                    phase: 0.0,
+                    ratio: note.timbre.ratio,
+                    index: note.timbre.index,
+                    index_fall: (-DECAY * 1.6 / (secs * sr)).exp(),
+                };
+            }
+            Instrument::Harp => {
+                let hz = hz.clamp(LOWEST_HZ, sr / 8.0);
+                // 高い弦ほど早く消える
+                let ring = secs * (294.0 / hz).sqrt();
+                self.fall = (-DECAY / (ring * sr)).exp();
+                let bright = (0.3 + 0.5 * note.timbre.index).clamp(0.0, 1.0);
+                let place = (0.45 / note.timbre.ratio.max(1.0)).max(0.08);
+                self.pluck(hz, ring, bright, place);
+            }
+            Instrument::Whistle => {
+                // 息の雑音を、音の高さのまわりだけ残す
+                self.breath = [hz * 1.2, hz * 0.8].map(|f| Smooth::new(0.0, 1.0 / (TAU * f), sr));
+            }
         }
+    }
+
+    /// `place` は弦のどこをはじくか(端 0..中央 0.5)
+    fn pluck(&mut self, hz: f32, ring: f32, bright: f32, place: f32) {
+        let sr = self.sample_rate;
+        // 高域を削るフィルタで1サンプル遅れる
+        let period = sr / hz - 1.0;
+        let len = ((period - 0.1) as usize).clamp(2, self.string.line.len());
+        let rest = period - len as f32;
+        let mut soft = [Lowpass::default(); 2];
+        // 同じ雑音を2周流し、フィルタの立ち上がりの段差を残さない
+        let seed = self.noise;
+        for _ in 0..2 {
+            self.noise = seed;
+            for i in 0..len {
+                let x = self.white();
+                let x = soft[0].sample(x, 1800.0, sr);
+                self.string.line[i] = soft[1].sample(x, 3500.0, sr);
+            }
+        }
+        // はじいた所に節を持つ倍音は鳴らない
+        let offset = ((len as f32 * place) as usize).max(1);
+        let line = &mut self.string.line[..len];
+        let mut sum = 0.0;
+        for i in (offset..len).rev() {
+            line[i] -= line[i - offset];
+        }
+        for x in line.iter() {
+            sum += x;
+        }
+        let mean = sum / len as f32;
+        let mut power = 0.0;
+        for x in line.iter_mut() {
+            *x -= mean;
+            power += *x * *x;
+        }
+        // 雑音の出方によらず同じ大きさにする
+        let level = 0.7 / (power / len as f32).sqrt().max(1e-6);
+        for x in line.iter_mut() {
+            *x *= level;
+        }
+        self.string.len = len;
+        self.string.pos = 0;
+        self.string.tune = (1.0 - rest) / (1.0 + rest);
+        self.string.tuned = [0.0; 2];
+        self.string.past = [0.0; 2];
+        self.string.keep = (-DECAY / (ring * hz)).exp();
+        self.string.bright = bright;
+    }
+
+    fn white(&mut self) -> f32 {
+        self.noise ^= self.noise << 13;
+        self.noise ^= self.noise >> 17;
+        self.noise ^= self.noise << 5;
+        self.noise as f32 / u32::MAX as f32 * 2.0 - 1.0
     }
 
     pub fn active(&self) -> bool {
@@ -60,14 +188,64 @@ impl Voice {
         self.amp
     }
 
+    /// `wow` は音程の揺れの比。弦は長さを変えられないので揺らさない
     pub fn sample(&mut self, wow: f32) -> [f32; 2] {
-        let bend = self.index * (self.mod_phase * TAU).sin();
-        self.attack = (self.attack + self.attack_step).min(1.0);
-        let x = (self.phase * TAU + bend).sin() * self.amp * self.attack;
-        self.phase = (self.phase + self.step * wow).fract();
-        self.mod_phase = (self.mod_phase + self.mod_step * wow).fract();
-        self.index *= self.index_fall;
-        self.amp *= self.fall;
+        let x = match self.instrument {
+            Instrument::Bell => self.bell(wow),
+            Instrument::Harp => self.string.sample() * self.peak * self.attack(),
+            Instrument::Whistle => self.whistle(wow),
+        };
+        self.age += 1.0 / self.sample_rate;
+        if self.instrument != Instrument::Whistle {
+            self.amp *= self.fall;
+        } else if self.age >= self.secs {
+            self.amp = 0.0;
+        }
         self.gain.map(|g| x * g)
+    }
+
+    fn attack(&self) -> f32 {
+        (self.age / self.attack_secs).min(1.0)
+    }
+
+    fn bell(&mut self, wow: f32) -> f32 {
+        let bend = self.fm.index * (self.fm.phase * TAU).sin();
+        let x = (self.phase * TAU + bend).sin() * self.amp * self.attack();
+        self.phase = (self.phase + self.step * wow).fract();
+        self.fm.phase = (self.fm.phase + self.step * self.fm.ratio * wow).fract();
+        self.fm.index *= self.fm.index_fall;
+        x
+    }
+
+    fn whistle(&mut self, wow: f32) -> f32 {
+        // ビブラートは吹き始めから少し遅れて深くなる
+        let sway = (self.age * 5.0 * TAU).sin() * ((self.age - 0.3) / 0.5).clamp(0.0, 1.0);
+        let release = ((self.secs - self.age) / (self.secs * 0.4)).clamp(0.0, 1.0);
+        let swell = |t: f32| 0.5 - 0.5 * (t * PI).cos();
+        let envelope = swell(self.attack()) * swell(release) * (1.0 + 0.08 * sway);
+        let a = self.phase * TAU;
+        let tone = a.sin() + 0.2 * (a * 2.0).sin() + 0.06 * (a * 3.0).sin();
+        self.breath[0].target = self.white();
+        let low = self.breath[0].step();
+        self.breath[1].target = low;
+        let air = low - self.breath[1].step();
+        // 6 セントの揺れ
+        self.phase = (self.phase + self.step * wow * (1.0 + 0.0035 * sway)).fract();
+        (tone + air * 0.25) * envelope * self.amp
+    }
+}
+
+impl Pluck {
+    fn sample(&mut self) -> f32 {
+        let x = self.line[self.pos];
+        let y = self.tune * (x - self.tuned[1]) + self.tuned[0];
+        self.tuned = [x, y];
+        let [one, two] = self.past;
+        let (h0, h1) = ((1.0 + self.bright) / 2.0, (1.0 - self.bright) / 4.0);
+        let back = self.keep * (h0 * one + h1 * (y + two));
+        self.past = [y, one];
+        self.line[self.pos] = if back.abs() < 1e-15 { 0.0 } else { back };
+        self.pos = (self.pos + 1) % self.len;
+        y
     }
 }

@@ -8,7 +8,9 @@ const BASS_GAIN: f32 = 0.22;
 const BASS_OVERTONE: f32 = 0.3;
 const UPPER_GAIN: f32 = 0.075;
 /// 和音が入れ替わる長さ(秒)
-const FADE_SECS: f32 = 2.4;
+const FADE_SECS: f32 = 1.1;
+/// 低音に重ねる、うなりのない(3:2 の)5度の大きさ
+const FIFTH: f32 = 0.35;
 
 /// 和音1つぶんの、のこぎり波の重なり。左右で位相を変えて広げる
 struct Pad {
@@ -110,9 +112,13 @@ impl Bed {
                 self.fade = None;
             }
         }
-        self.bass_phase = (self.bass_phase + self.bass_hz.step() * per_hz).fract();
+        // 5度を同じ位相から作るため、2周期で一巡させる
+        self.bass_phase = (self.bass_phase + self.bass_hz.step() * per_hz * 0.5).fract();
         let angle = self.bass_phase * TAU;
-        let bass = (angle.sin() + (angle * 2.0).sin() * BASS_OVERTONE) * BASS_GAIN;
+        let bass = ((angle * 2.0).sin()
+            + (angle * 3.0).sin() * FIFTH
+            + (angle * 4.0).sin() * BASS_OVERTONE)
+            * BASS_GAIN;
         let gain = self.gain.step();
         let cutoff = self.cutoff.step();
         std::array::from_fn(|c| {

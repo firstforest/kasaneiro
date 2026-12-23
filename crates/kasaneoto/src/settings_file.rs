@@ -50,7 +50,12 @@ impl SettingsFile {
     pub fn load(&mut self) -> Result<MusicSettings, String> {
         let bad = |e: &dyn std::fmt::Display| format!("{} を読めません: {e}", self.path.display());
         let bytes = std::fs::read(&self.path).map_err(|e| bad(&e))?;
-        let parsed = serde_json::from_slice(&bytes).map_err(|e| bad(&e));
+        let parsed = serde_json::from_slice::<MusicSettings>(&bytes)
+            .map_err(|e| bad(&e))
+            .and_then(|s| match s.unknown_chord() {
+                Some(name) => Err(bad(&format!("和音 {name} が chords にありません"))),
+                None => Ok(s),
+            });
         self.last = Some(bytes);
         parsed
     }
@@ -81,5 +86,12 @@ mod tests {
     fn bundled_default_matches_code() {
         let settings = SettingsFile::open("default").unwrap().load().unwrap();
         assert_eq!(settings, MusicSettings::default());
+    }
+
+    #[test]
+    fn every_bundled_setting_is_readable() {
+        for name in store::assets::json_list(&store::assets::asset_dir("music")) {
+            SettingsFile::open(&name).unwrap().load().unwrap();
+        }
     }
 }

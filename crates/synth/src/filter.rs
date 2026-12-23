@@ -14,8 +14,16 @@ impl Smooth {
         Self {
             target: value,
             value,
-            rate: 1.0 - (-1.0 / (tau * sample_rate)).exp(),
+            rate: Self::rate(tau, sample_rate),
         }
+    }
+
+    fn rate(tau: f32, sample_rate: f32) -> f32 {
+        1.0 - (-1.0 / (tau * sample_rate)).exp()
+    }
+
+    pub fn set_tau(&mut self, tau: f32, sample_rate: f32) {
+        self.rate = Self::rate(tau, sample_rate);
     }
 
     pub fn jump(&mut self, value: f32) {

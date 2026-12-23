@@ -3,24 +3,27 @@
   "bpm": 72,
   "root": 50,
   "scale": [0, 2, 3, 5, 7, 9, 10],
-  "chords": [
-    { "bass": -12, "upper": [7, 10, 15] },
-    { "bass": -12, "upper": [5, 9, 12] },
-    { "bass": -12, "upper": [5, 9, 14] },
-    { "bass": -12, "upper": [7, 10, 14] }
-  ],
-  "chord_bars": 8,
-  "swing": 0.54,
-  "touch": { "on": true, "volume": 0.3, "secs": 2.2, "attack": 0.01, "quantize": false, "low": 4, "range": 14 },
+  "gaps": [3, 9],
+  "chords": {
+    "D": { "bass": -12, "upper": [7, 12, 14] },
+    "Dm": { "bass": -12, "upper": [7, 12, 15] },
+    "C": { "bass": -12, "upper": [10, 17, 22] },
+    "G": { "bass": -12, "upper": [5, 9, 12] }
+  },
+  "part_a": "D D Dm C D D C D",
+  "part_b": "G G Dm D G Dm C D",
+  "lilt": [0.37, 0.30, 0.33],
+  "ornaments": 0.15,
+  "touch": { "on": true, "instrument": "harp", "volume": 0.36, "secs": 3.2, "attack": 0.003, "quantize": false, "low": 4, "range": 14 },
   "melody": {
-    "on": true, "volume": 0.2, "secs": 1.5, "attack": 0.02,
-    "slow":   "x.....x.....x...",
-    "normal": "x..x..x...x..x..",
-    "fast":   "x..x.x.x..x.x.x.",
-    "normal_speed": 0.1, "fast_speed": 0.35
+    "on": true, "instrument": "harp", "volume": 0.28, "secs": 2.6, "attack": 0.005,
+    "slow":   "x.....x.....",
+    "normal": "x...x.x.....",
+    "fast":   "x.x.x.x...x.",
+    "normal_speed": 0.1, "fast_speed": 0.35, "tail_secs": 1.7
   },
   "drift": {
-    "on": true, "volume": 0.07, "secs": 5, "attack": 0.06,
+    "on": true, "instrument": "whistle", "volume": 0.028, "secs": 3.4, "attack": 0.12,
     "timbre": { "ratio": 2, "index": 0.5 },
     "loops": [
       { "beats": 7, "note": 19, "pan": -0.6 },
@@ -28,7 +31,7 @@
       { "beats": 13, "note": 26, "pan": 0.1 }
     ]
   },
-  "bed": { "on": true, "volume": 0.5, "dark_cutoff": 300, "bright_cutoff": 1200, "idle_level": 0.5, "idle_bars": 8 },
+  "bed": { "on": true, "volume": 0.42, "dark_cutoff": 300, "bright_cutoff": 1200, "idle_level": 0.5, "idle_bars": 8, "silence_secs": 60 },
   "echo": { "volume": 0.22, "feedback": 0.3 },
   "reverb": { "dry": 0.2, "wet": 0.5 },
   "remove_cutoff": 900,

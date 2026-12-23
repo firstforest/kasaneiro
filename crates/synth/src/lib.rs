@@ -25,7 +25,7 @@ const WOW_CENTS: f32 = 1.5;
 
 pub struct Synth {
     sample_rate: f32,
-    voices: [Voice; MAX_VOICES],
+    voices: Vec<Voice>,
     bed: Bed,
     echo: Echo,
     reverb: Reverb,
@@ -45,7 +45,7 @@ impl Synth {
         let sr = sample_rate.max(1) as f32;
         Self {
             sample_rate: sr,
-            voices: [Voice::SILENT; MAX_VOICES],
+            voices: (0..MAX_VOICES).map(|i| Voice::new(sr, i as u32)).collect(),
             bed: Bed::new(sr),
             echo: Echo::new(sr),
             reverb: Reverb::new(sr),
@@ -80,13 +80,16 @@ impl Synth {
             .iter_mut()
             .min_by(|a, b| a.level().total_cmp(&b.level()))
         {
-            *v = Voice::new(note, hz(note.pitch), self.sample_rate);
+            v.start(note, hz(note.pitch));
         }
     }
 
     fn set_mix(&mut self, mix: &Mix) {
         self.volume.target = mix.volume * mix.volume;
         self.send.target = mix.reverb;
+        // 削る間はすぐこもり、終わるとゆっくり開く
+        let secs = if mix.muffle.is_some() { 0.15 } else { 0.6 };
+        self.muffle_hz.set_tau(secs, self.sample_rate);
         self.muffle_hz.target = mix.muffle.unwrap_or(OPEN_HZ);
         self.echo.set(mix.echo_secs, mix.echo, mix.echo_feedback);
         self.bed
@@ -120,7 +123,7 @@ impl Synth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use music::{Note, Timbre};
+    use music::{Instrument, Note, Timbre};
 
     const SR: u32 = 48000;
 
@@ -151,6 +154,7 @@ mod tests {
                 pan,
                 secs: 0.5,
                 attack: 0.01,
+                instrument: Instrument::Bell,
                 timbre: Timbre {
                     ratio: 2.0,
                     index: 1.0,
@@ -175,6 +179,41 @@ mod tests {
         assert!(out[..2000].iter().all(|x| *x == 0.0));
         assert!(out[2000..20000].iter().any(|x| x.abs() > 0.05));
         assert!(out[out.len() - 2000..].iter().all(|x| x.abs() < 1e-3));
+    }
+
+    /// 自己相関がいちばん高くなる周期
+    fn period(x: &[f32]) -> usize {
+        let score = |lag: usize| x.iter().zip(&x[lag..]).map(|(a, b)| a * b).sum::<f32>();
+        (80..400)
+            .max_by(|a, b| score(*a).total_cmp(&score(*b)))
+            .unwrap()
+    }
+
+    #[test]
+    fn every_instrument_is_in_tune_and_about_as_loud() {
+        for instrument in [Instrument::Harp, Instrument::Bell, Instrument::Whistle] {
+            let mut n = note(0, 0.0);
+            if let Sound::Note(n) = &mut n.sound {
+                // D4 = 293.66 Hz
+                (n.pitch, n.secs, n.instrument) = (62.0, 3.0, instrument);
+            }
+            let mut m = mix(0.0, None);
+            if let Sound::Mix(m) = &mut m.sound {
+                m.reverb = 0.0;
+            }
+            let out = render(&[m, n], 5.0);
+            let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+            let early = &left[SR as usize / 4..SR as usize / 4 + 9600];
+            // 周期 163.45 サンプル
+            assert!(
+                (163..=164).contains(&period(early)),
+                "{instrument:?} {}",
+                period(early)
+            );
+            let rms = (early.iter().map(|x| x * x).sum::<f32>() / early.len() as f32).sqrt();
+            assert!((0.03..0.3).contains(&rms), "{instrument:?} {rms}");
+            assert!(left[left.len() - 1000..].iter().all(|x| x.abs() < 2e-3));
+        }
     }
 
     #[test]
