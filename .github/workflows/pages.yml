@@ -1,0 +1,50 @@
+name: pages
+
+# Web 版を GitHub Pages(https://firstforest.github.io/kasaneiro/)へ公開する。PR ではビルドの確認だけ行う。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/pages.yml"
+      - "web/**"
+      - "mise.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # wasm だけをビルドするので、デスクトップ版と違って Linux で通る
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v5
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Web 版のリリースビルド
+        run: mise run web:build
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: target/web-dist-release
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
