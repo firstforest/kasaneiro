@@ -1,0 +1,58 @@
+{
+  "volume": 0.7,
+  "bpm": 72,
+  "root": 50,
+  "scale": [0, 2, 3, 5, 7, 9, 10],
+  "gaps": [3, 9],
+  "chords": {
+    "D": { "bass": -12, "upper": [7, 12, 14] },
+    "Dm": { "bass": -12, "upper": [7, 12, 15] },
+    "C": { "bass": -12, "upper": [10, 14, 17] },
+    "G": { "bass": -12, "upper": [5, 9, 12] }
+  },
+  "part_a": "D D Dm C D D C D",
+  "part_b": "G Dm G D G Dm C D",
+  "lilt": [0.37, 0.30, 0.33],
+  "ornaments": 0.15,
+  "touch": { "on": true, "instrument": "harp", "volume": 0.5, "secs": 3.2, "attack": 0.003, "quantize": false, "low": 4, "range": 14 },
+  "melody": {
+    "on": true, "instrument": "harp", "volume": 0.39, "secs": 2.6, "attack": 0.005,
+    "slow":   "x.....x.....",
+    "normal": "x...x.x.....",
+    "fast":   "x.x.x.x...x.",
+    "normal_speed": 0.1, "fast_speed": 0.35, "tail_secs": 1.7
+  },
+  "drift": {
+    "on": true, "instrument": "whistle", "volume": 0.024, "secs": 3.4, "attack": 0.12,
+    "timbre": { "ratio": 2, "index": 0.5 },
+    "loops": [
+      { "beats": 7, "note": 19, "pan": -0.6 },
+      { "beats": 11, "note": 24, "pan": 0.6 },
+      { "beats": 13, "note": 26, "pan": 0.1 }
+    ]
+  },
+  "weave": {
+    "on": true, "volume": 0.27, "secs": 4.5, "together": 4,
+    "instruments": [
+      { "hue": 0.02, "instrument": "harp", "level": 1 },
+      { "hue": 0.14, "instrument": "bell", "level": 0.6 },
+      { "hue": 0.36, "instrument": "whistle", "level": 0.3 },
+      { "hue": 0.6, "instrument": "bell", "level": 0.6 },
+      { "hue": 0.78, "instrument": "whistle", "level": 0.3 },
+      { "hue": 0.92, "instrument": "harp", "level": 1 }
+    ]
+  },
+  "bed": { "on": true, "volume": 0.42, "dark_cutoff": 300, "bright_cutoff": 1200, "idle_level": 0.5, "idle_bars": 8, "silence_secs": 60 },
+  "echo": { "volume": 0.22, "feedback": 0.3 },
+  "reverb": { "dry": 0.2, "wet": 0.5 },
+  "remove_cutoff": 900,
+  "timbres": [
+    { "hue": 0.02, "ratio": 2, "index": 0.8 },
+    { "hue": 0.12, "ratio": 1, "index": 0.8 },
+    { "hue": 0.38, "ratio": 3, "index": 0.35 },
+    { "hue": 0.6, "ratio": 1, "index": 0.35 },
+    { "hue": 0.75, "ratio": 2, "index": 0.4 },
+    { "hue": 0.9, "ratio": 3, "index": 0.7 }
+  ],
+  "plain_timbre": { "ratio": 1, "index": 0.3 }
+}

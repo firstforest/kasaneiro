@@ -100,6 +100,21 @@ impl Recorder {
     }
 }
 
+/// 再生が1刻みの間に行った操作。`tool` は [`WetTool::gpu_id`]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Touch {
+    Down {
+        tool: u32,
+        pos: [f32; 2],
+        pressure: f32,
+    },
+    Move {
+        pos: [f32; 2],
+        pressure: f32,
+    },
+    Up,
+}
+
 pub struct Player {
     recording: Recording,
     frame: u32,
@@ -107,6 +122,9 @@ pub struct Player {
     point_idx: usize,
     stroke_state: StrokeState,
     in_stroke: bool,
+    touches: Vec<Touch>,
+    /// 最後に筆を下ろしたストローク
+    last_stroke: Option<usize>,
 }
 
 impl Player {
@@ -118,7 +136,20 @@ impl Player {
             point_idx: 0,
             stroke_state: StrokeState::default(),
             in_stroke: false,
+            touches: Vec::new(),
+            last_stroke: None,
         }
+    }
+
+    /// 直前の [`Self::advance`] で行った操作
+    pub fn touches(&self) -> &[Touch] {
+        &self.touches
+    }
+
+    /// 最後に筆を下ろしたストロークの、下ろした時点の筆の中身
+    pub fn brush_load(&self) -> Option<BrushLoad> {
+        self.last_stroke
+            .map(|i| self.recording.strokes[i].brush_load())
     }
 
     /// 1刻み分を再生して splat を out に積む。再生し終えたら false。
@@ -130,6 +161,7 @@ impl Player {
         out: &mut Vec<Splat>,
         brush: &mut BrushFrame,
     ) -> bool {
+        self.touches.clear();
         if self.in_stroke
             && let Some(stroke) = self.recording.strokes.get(self.stroke_idx)
         {
@@ -142,6 +174,7 @@ impl Player {
                 if self.in_stroke {
                     self.stroke_state.end();
                     self.in_stroke = false;
+                    self.touches.push(Touch::Up);
                 }
                 self.stroke_idx += 1;
                 self.point_idx = 0;
@@ -153,12 +186,22 @@ impl Player {
             if !self.in_stroke {
                 self.stroke_state.begin();
                 self.in_stroke = true;
+                self.last_stroke = Some(self.stroke_idx);
+                self.touches.push(Touch::Down {
+                    tool: stroke.tool,
+                    pos: point.pos,
+                    pressure: point.pressure,
+                });
                 params.brush_channel = stroke.channel;
                 params.tool = stroke.tool;
                 if stroke.tool == WetTool::Paint.gpu_id() {
                     brush.set_load(stroke.brush_load());
                 }
             }
+            self.touches.push(Touch::Move {
+                pos: point.pos,
+                pressure: point.pressure,
+            });
             // ライブ描画(crates/app/src/lib.rs)と同じ式
             let base = params.brush_radius;
             let start = out.len();

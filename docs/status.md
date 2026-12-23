@@ -44,6 +44,8 @@
 - **永続化**(eframe storage): 開発モードの on/off、現行パレット、使っているパレットの保存名、筆の中身(自動補充の戻り先。穂先ごと)と自動補充の on/off(既定 off)。初回起動の筆は空
 - **フォント**: M PLUS 1p を埋め込み、欠けるグリフは Windows のシステム日本語フォントへフォールバック
 
+- **かさねおとへ送る**([crates/app/src/cues.rs](../crates/app/src/cues.rs)): 左パネル下端のチェック(既定 off、eframe storage に永続化)。入れている間、ストローク(手描きと記録の再生)・筆の色と水・乾燥3操作・乾いた層の重なり(枚数・順・主な色・濃さ・表示・下地の有無)を、別に起動した「かさねおと」へ送る。受け手がいなくても描画には影響しない。Web 版には出さない
+
 ### 1.3 ファイル形式と保存先
 
 | 対象 | 場所 | 形式 |
@@ -56,6 +58,7 @@
 | パレット(4色一式) | `assets/palettes/*.json`(git 管理) | `pigment::Palette`。同梱 4件(`default` は `default_palette()` と同値=テストで検査) |
 | 色ライブラリ | `assets/pigments/*.json`(git 管理) | `pigment::Pigment` 1個 = 1ファイル、保存名 = 顔料名。同梱 24色 |
 | ストローク記録 | `assets/strokes/*.json`(git 管理) | 生ポインタ入力+記録時パレット(`StoredRecording`)。同梱 [two-color-adjacent.json](../assets/strokes/two-color-adjacent.json)・[washed-brush-over-dense.json](../assets/strokes/washed-brush-over-dense.json)・[dark-pool-notches.json](../assets/strokes/dark-pool-notches.json)(e2e の再現用) |
+| 演奏の設定 | `assets/music/*.json`(git 管理) | `music::MusicSettings`。省いた欄は既定値、知らない欄はエラー、範囲の外の値は収める。同梱 `default`(コードの既定値と同値=テストで検査) |
 | PNG 書き出し | `snapshots/`(git 管理外) | キャンバス全体・無回転をレンダ格子の解像度で焼く(A4 縦は 2496×3528。切り抜かない)。A6 縦・A4 縦は印刷の解像度(pHYs。A4 縦は約 302dpi)を書く。ファイル名はタイムスタンプ+プリセット名 |
 | 制作過程の動画 | `videos/`(git 管理外) | 制作過程の記録を裏で流し直した早回しの MP4(H.264・30fps・キャンバス全体・無回転・長辺 1920px まで)。ファイル名はタイムスタンプ+作品名+`_制作過程`。外部の ffmpeg を使う([crates/video/src/lib.rs](../crates/video/src/lib.rs)) |
 | リプレイ動画 | `videos/`(git 管理外) | 開発モードの保存済みストローク記録(H5)を裏で再生した MP4(H.264・60fps・キャンバス全体・無回転)。ファイル名はタイムスタンプ+ストローク名。外部の ffmpeg を使う([crates/video/src/lib.rs](../crates/video/src/lib.rs)) |
@@ -108,6 +111,21 @@
 ### 1.6 要目視確認
 
 変更で目視確認が要るものが出たら、ここに日付つきのまとまりで足し、確かめたら消す。
+
+**かさねおと(2026-12-23)**
+
+- `mise run oto` を動かして描いたとき、筆を下ろした音・旋律・遠い音・層の声・土台の5つの音量の釣り合い、音色が心地よいか。10 分続けて聴いて疲れないか(値は `assets/music/default.json`)
+- 筆を下ろしてから鳴るまでの遅れが気にならないか(Windows の実機。気になれば `--buffer 256` などで縮め、途切れないかも見る)
+- ドリアンらしい響き(短調だが暗すぎない)に聞こえるか。旋律が繰り返しのあるフレーズに聞こえ、数分後に戻ってきたと分かるか
+- 旋律が伴奏より前に聞こえるか。弦の高い音が耳に痛くないか(強すぎれば `crates/synth/src/voice.rs` の `pluck` の `force` の係数を下げる)。残響が金属的でないか
+- ケルト風に聞こえるか。ハープの音が硬すぎないか、6/8 の揺れや飾りの音がわざとらしくないか
+- 乾かすたびに曲が厚くなったと分かるか。層を隠す・並べ替える・濃さを変えると音も変わったと分かるか。8枚でも混みすぎないか
+- 短い筆を続けたとき、旋律が途切れず続いて聞こえるか。離した後の終わり方が自然か
+- 4小節ごとの休みや、描かない間に静まるのが、途切れでなく間として感じられるか
+- 色を替えると音色が変わったと分かるか。明るい色・暗い色で土台の明るさが変わるか
+- 乾燥3操作の返事(上行・下行・深い残響)が、押したことへの返事に聞こえ、節目として気持ちよいか
+- 実ペンの筆圧で旋律の強弱が付くか。削る・消す間のこもった音が合っているか
+- 鳴らしている途中でイヤホンを抜き差し・出力先を切り替えたとき、2秒ほどで鳴り直すか
 
 **macOS のペンの筆圧(2026-12-23)**
 
@@ -343,6 +361,7 @@
 ## 4. その他の仕組み
 
 - crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆など。wgpu / egui なし)と gpu-wire / work / store / gpu / video / app。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さと、コードの規則(ドメインの状態は非公開・キー判定の置き場・シェーダー表の一致)は [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
+- かさねおと([crates/kasaneoto](../crates/kasaneoto/src/main.rs)): かさねいろの合図を同じ PC の UDP で受け、音を合成して鳴らす別の実行ファイル(画面なし)。筆を下ろすと鳴る音・描いている間の旋律(先に作って選んだ8小節の節を AABB に並べ、4曲で一巡して初めの曲へ戻る。筆の高さでオクターブが変わる)・長さの違う周期で鳴る遠い音・乾いた層の声(1枚に1つ。下ほど低く、上ほど高く細かい。色が楽器を決め、隠すと黙る)・鳴り続ける土台の5層。既定は D ドリアンのケルト風(遅い 6/8、ハープと笛)。描く勢いで分散和音が加わり、乾燥3操作にはそれぞれ短い句で返し(「乾かす」は次の節へ移る)、描かない間は静まって1分で土台が消える。人に見せるときは筆の音が大きい `--settings live`。演奏の設定は保存すると鳴らしたまま反映する。`--play` で記録を繰り返し流し(1回ごとに層が1枚増える。`--layers` で始めの枚数を選ぶ)、`--render` で WAV に書き出す。キャンバス全体の色・濡れた面積はまだ送っていない(仕組みは [architecture.md](architecture.md) §13、判断は [design.md](design.md) §3.11)
 - 日本語フォント: M PLUS 1p(OFL、[assets/fonts/](../assets/fonts/))を埋め込み、Windows のシステム日本語フォントをフォールバックに足す([crates/app/src/lib.rs](../crates/app/src/lib.rs) `install_japanese_font`)
 - アセットの基準ディレクトリと保存の共通化: [crates/store/src/assets.rs](../crates/store/src/assets.rs) の `base_dir`(通常 = リポジトリ直下 / 配布 = exe 隣)、保存名の正規化・アトミック書き込み・JSON ストア共通関数
 - WGSL 共通定義の連結ロード: SimParams / Splat の struct を [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) に1箇所化し、各シェーダーの先頭に連結してコンパイルする。さらに前に Rust と共有する定数のプレリュード([crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs))を足す
@@ -351,7 +370,7 @@
 - 性能の計測: [tests/perf_bench.rs](../tests/perf_bench.rs)(`#[ignore]`。`cargo test --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢のフレーム時間と表示時間、線画のライブ描画と Undo の引き直しの時間を表で出す)
 - e2e テスト(体験の回帰検知): [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) = ウィンドウなしの `HeadlessCanvas`([crates/gpu/src/headless.rs](../crates/gpu/src/headless.rs)。H5 の再生と同じ `Player` → `GpuCanvas::encode_frame` 経路)でストロークを再生し、wet-on-wet・グレージング・消去・削り・ステイニング差・同梱ストローク・縦長キャンバス(アクティブタイルの一致・指した位置への描画)を色相/明度の帯で判定し、線画をレンダ格子 1.5 倍で持ったときのインク量・透水率と、dispatch を足跡の範囲に絞っても全面と同じ線になることを確かめる / [tests/e2e_ui.rs](../tests/e2e_ui.rs) = egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧)・ボタン・「色をつくる」の入口(ボタン・右クリック。スウォッチの連打では開かない)・乾かす・新規キャンバス(A4 縦)と表示回転を実入力で判定。清書ペンの3本(重ね・弱い筆圧・Undo/Redo)は正方形 512 と A6 縦の両方で回す。要素はキャンバスと色スウォッチに付けた AccessKit 名(「キャンバス」「塗る色 N: 顔料名」)とボタン文字で引く。結果画像は `target/tmp/e2e/*.png`
 - 通常/開発モードの二層化: 通常は描くための UI だけを出し、味付け・診断・記録再生・シェーダー状態は開発モードのトグルの裏に置く
-- 配布ビルド(feature `embed-assets`): WGSL と既定 JSON を埋め込んだ exe 単体配布。「かさねいろについて」でライセンス一覧([assets/licenses/third-party.txt](../assets/licenses/third-party.txt))を表示する
+- 配布ビルド(feature `embed-assets`): WGSL と既定 JSON を埋め込んだ exe の配布(かさねいろとかさねおと)。「かさねいろについて」でライセンス一覧([assets/licenses/third-party.txt](../assets/licenses/third-party.txt))を表示する
 - CI: PR と main への push で [.github/workflows/ci.yml](../.github/workflows/ci.yml) が windows-latest で `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:quick` を回す(e2e は GPU が要るので手元)
 - Web 版(試作、WebGPU): `mise run web` で wasm にビルドし、0.0.0.0 の https(LAN の IP を入れた自己署名証明書)で配信する([web/](../web/))。描く・wet-on-wet・筆圧(ペンの Pointer Events)まで動く。保存・読み込み・動画・ホットリロードは無く、同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は Web 版では失敗する。main への push で [.github/workflows/pages.yml](../.github/workflows/pages.yml) が GitHub Pages(<https://firstforest.github.io/kasaneiro/>)へ公開する。確かめたブラウザは macOS と Windows の Chrome、macOS の Safari 27.2(Safari は合成イベントで起動・筆圧・混色まで)。iPad は未確認で、足りないものと実機の確認手順は [memo/2026-12-23-ipad-support.md](memo/2026-12-23-ipad-support.md)。リリースビルド(`mise run web:build`)の wasm は 11.5 MB(gzip 5.1 MB)。詰まった点・残課題・保存方式の案は [memo/2026-12-21-web-prototype.md](memo/2026-12-21-web-prototype.md)
-- GitHub Release: `v*` タグを push すると [.github/workflows/release.yml](../.github/workflows/release.yml) が windows-latest で `mise run release` を回し、`kasaneiro-<タグ>-windows-x64.zip`(exe とサードパーティのライセンス一覧)を添付した Release を作る(手動実行は Actions の artifact だけ)
+- GitHub Release: `v*` タグを push すると [.github/workflows/release.yml](../.github/workflows/release.yml) が windows-latest で `mise run release` を回し、`kasaneiro-<タグ>-windows-x64.zip`(2つの exe とサードパーティのライセンス一覧)を添付した Release を作る(手動実行は Actions の artifact だけ)

@@ -163,6 +163,7 @@ impl PaintApp {
             let mut more = true;
             for _ in 0..ticks {
                 more = player.advance(&mut self.params, &mut splats, &mut self.brush_frame);
+                self.cues.follow(player, &self.palette);
                 if !more {
                     break;
                 }
@@ -179,6 +180,18 @@ impl PaintApp {
         {
             self.brush_frame.dt = self.brush_clock.take();
         }
+
+        self.cues.tone(&self.brush_load, &self.palette);
+        if let Some(canvas) = self
+            .render_state
+            .renderer
+            .read()
+            .callback_resources
+            .get::<gpu::GpuCanvas>()
+        {
+            self.cues.layers(canvas.layers());
+        }
+        self.cues.send(ui.input(|i| i.stable_dt));
 
         let sim_steps = self.frame_sim_steps;
 

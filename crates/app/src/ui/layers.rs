@@ -190,10 +190,13 @@ impl PaintApp {
                 changed = true;
             }
             if let Some(n) = merge {
+                let above = &canvas.layers().layers()[n..];
+                let kept: Vec<usize> = above.iter().map(|l| l.slot as usize).collect();
                 match canvas.merge_into_base(&self.render_state.device, &self.render_state.queue, n)
                 {
                     Ok(()) => {
                         sanitize_to_wet |= self.tools.dried_merged(n);
+                        self.cues.ink().keep(&kept);
                         changed = true;
                         self.status_msg = Some(format!("乾いた層 {n} 枚を下地に統合しました"));
                     }

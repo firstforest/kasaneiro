@@ -16,6 +16,7 @@
 | シリアライズ | serde + serde_json(プリセット・パレット・色・ストローク記録・作品メタ) |
 | 画像 | png(作品の PNG 書き出し。印刷の解像度 pHYs を書く)/ image(検査・キャプチャ・UI スクショの PNG) |
 | 動画 | 外部の ffmpeg(子プロセス。生 RGBA を stdin に流して MP4 にする。クレート依存なし) |
+| 音(かさねおと) | cpal(音声の出力。依存は `crates/kasaneoto` だけ)/ hound(WAV の書き出し)。合成は自前 |
 | 配布ビルド | include_dir(feature `embed-assets` のときと、Web 版) |
 | Web 版(試作) | `wasm32-unknown-unknown` + eframe の WebRunner(WebGPU のみ)/ trunk(ビルド)/ wasm-bindgen-futures |
 | テスト | naga(WGSL 検証)/ egui_kittest(UI の e2e) |
@@ -51,6 +52,9 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │                      SimParams のツール欄への写し)
 │  ├─ history/            History(水彩1段・線画多段を1本の操作順で持つ統一 Undo)
 │  ├─ replay/             ストローク記録・再生(Recorder / Player / Recording、記録時パレット同梱の StoredRecording)
+│  ├─ cue/                かさねおとへ送る合図の型 Cue と、いつ何を送るかの CueTracker(間引き・速さ・位置の正規化)
+│  ├─ music/              演奏: Band(合図 → 音階と拍に乗った音の列)と設定 MusicSettings
+│  ├─ synth/              合成: Synth(音の列 → ステレオの波形。弦・鐘・笛の音・土台・こだま・残響)
 │  │  ── 形式と保存 ──
 │  ├─ gpu-wire/           GPU に送る Pod 型(SplatHeader / LineDispatch / LayerUniform / ViewUniform / BrushState)と
 │  │                      latent 枠・下地スライスの定数。bytemuck だけで wgpu なし
@@ -59,6 +63,9 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ store/              基準ディレクトリ(assets::base_dir)・配布ビルドの既定 JSON 書き出し・保存名の正規化・アトミック書き込み・
 │  │                      presets / palettes / pigments / strokes / works の各ストア・書き出し PNG(export。pHYs を添える)
 │  │                      backup = 自動バックアップ works/backup/(1世代)/ journals = 制作過程の記録と起点の作品 works/rec/
+│  │  ── 音 ──
+│  ├─ cue-link/           合図の JSON と UDP の送受信(Sender / Receiver)
+│  ├─ kasaneoto/          かさねおと(bin): 待ち受け・記録の再生・WAV の書き出し・設定のホットリロード・音声の出力
 │  │  ── GPU と UI ──
 │  ├─ gpu/                GpuCanvas(wgpu はここから下だけ)
 │  │  └─ src/
@@ -85,6 +92,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │     └─ src/
 │        ├─ lib.rs        PaintApp の状態・ライフサイクル・Undo の振り分け・App::ui / save
 │        ├─ input.rs      PointerSource trait(MouseSource / PenSource = egui Touch)
+│        ├─ cues.rs       CueOut(描く操作を合図にして送る)と「かさねおとへ送る」のチェック
 │        ├─ keys.rs       keymap の割り当てを egui の入力と照らす(pressed / held / mouse_mods)
 │        ├─ capture.rs    解析用キャプチャ(--capture): 保存先・ログの二重出力・起動直後からの記録・終了時の書き出し
 │        ├─ mixpad_store.rs  混色皿の中身 ⇄ eframe の保存先の mixpad.bin
@@ -116,6 +124,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
    ├─ strokes/*.json      テストストローク(git 管理。記録時パレット同梱)
    ├─ palettes/*.json     パレット = 4色一式(git 管理。default は default_palette() と同値)
    ├─ pigments/*.json     色単体ライブラリ(顔料1個 = 1ファイル。git 管理)
+   ├─ music/*.json        かさねおとの演奏の設定(git 管理。default は既定値と同値)
    ├─ fonts/              UI フォント M PLUS 1p(OFL。include_bytes で埋め込み)
    └─ licenses/third-party.txt  依存クレートのライセンス一覧(include_str で埋め込み、
                           「かさねいろについて」が表示する。再生成コマンドはファイル冒頭)
@@ -124,7 +133,9 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 crate の依存の向き(上は下に依存しない)。正典は [crates/arch-check/tests/architecture.rs](../crates/arch-check/tests/architecture.rs) の `CRATES` 表で、下の図はそこから起こしたもの:
 
 ```
-app ─→ gpu, video, store, history, tool, layers, lineart, brush, canvas, …
+kasaneoto ─→ cue-link, cue, music, synth, store, replay, brush, params, pigment
+synth ─→ music ─→ cue ─→ brush, lineart, pigment, replay, tool      cue-link ─→ cue
+app ─→ cue, cue-link, gpu, video, store, history, tool, layers, lineart, brush, canvas, …
 video ─→ gpu, store, journal, replay, brush, canvas, params, pigment
 gpu ─→ gpu-wire, work, journal, store, layers, lineart, tool, replay, paper, brush, canvas, params, pigment
 store ─→ work, journal, replay, params, pigment          work ─→ gpu-wire, layers, canvas, params, pigment
@@ -138,7 +149,7 @@ km, pigment, geom, params, paper, clock, keymap      (ドメインの葉。pigme
 - 仕様の概念(ツール・レイヤー・線画・Undo・表示・作品・記録)は各ドメイン crate の型が状態と規則を持ち、app はその型を操作して GPU と画面へつなぐだけ。GPU に送る形への変換は gpu-wire の `From` / コンストラクタに置く
 - 時々刻々の状態(ツール・筆の中身の割当て)のうち shader が分岐に使う値は、`SimParams` の該当欄へ `ToolState::write_params` で写してから uniform にする(フレームの頭と、ツールを変えた直後)
 - パスの基準は `store::assets::base_dir()` の1か所: 通常ビルドはリポジトリ直下(store crate の `CARGO_MANIFEST_DIR` の2つ上。どこから起動しても効く)、配布ビルドは exe のあるディレクトリ。assets/ works/ snapshots/ videos/ screenshots/ はすべてこの直下。works/ snapshots/ videos/ screenshots/ は git 管理外
-- 層は4つ: Domain(仕様の概念のモデル)・Format(gpu-wire / work / journal)・Infra(store / gpu / video / app)・Entry(ルート)。Domain と Format はファイル・環境・時刻・プロセスに触れず、直接の外部依存は serde / bytemuck(Format はさらに serde_json と flate2、Domain は pigment だけ mixbox)、推移的にも wgpu / egui / eframe / winit をリンクしない。ファイルの読み書きは Infra が持つ(gpu の WGSL 読み込み・app のフォントなども含む)
+- 層は4つ: Domain(仕様の概念のモデル)・Format(gpu-wire / work / journal)・Infra(store / cue-link / kasaneoto / gpu / video / app)・Entry(ルート)。Domain と Format はファイル・環境・時刻・プロセスに触れず、直接の外部依存は serde / bytemuck(Format はさらに serde_json と flate2、Domain は pigment だけ mixbox)、推移的にも wgpu / egui / eframe / winit をリンクしない。ファイルの読み書きは Infra が持つ(gpu の WGSL 読み込み・app のフォントなども含む)
 - これらは `cargo test -p arch-check`(`mise run lint` と `test:quick` に含む)が `cargo metadata` の依存グラフと、構文解析したソースのパスで検査する。crate を足したら `CRATES` 表に層と依存してよい crate を1行足す
 - 配布ビルドの埋め込みは、WGSL が gpu の `embed-assets`、既定 JSON が store の `embed-assets` で、ルートの `embed-assets` が両方を有効にする
 
@@ -391,7 +402,7 @@ paint:
 - `SimParams` は毎フレーム uniform へ書く(スライダー即時反映)。WGSL の uniform 規則(16 バイト整列)に合わせ、サイズと足すときの手順は [parameters.md](parameters.md) §11
 - **配布ビルド**(`cargo build --release --features embed-assets`):
   1. `assets/shaders/` を `include_dir!` で埋め込む(取得元の分岐は `GpuCanvas::shader_source` の1か所。ファイル監視は無効)
-  2. 既定 JSON(pigments / palettes / presets / strokes)も埋め込み、初回起動時に `assets::seed_default_assets()` が exe 隣へ書き出す(ディレクトリ単位で「無ければ書く」— ユーザーの編集・削除を復活させない)
+  2. 既定 JSON(pigments / palettes / presets / strokes / music)も埋め込み、初回起動時に `assets::seed_default_assets()` が exe 隣へ書き出す(ディレクトリ単位で「無ければ書く」— ユーザーの編集・削除を復活させない)
   3. パス基準が exe のディレクトリになる
 - **Web 版**(`wasm32-unknown-unknown`、試作): 埋め込みは配布ビルドと同じ `include_dir!` で、シェーダーと既定 JSON は feature なしで常に埋め込む。プラットフォーム依存の切り分けは `cfg(target_arch = "wasm32")` で、次の所だけにある
   - store: `read_named` / `list_names` は埋め込みから読み、`write_atomic` は Err(保存できない)
@@ -401,7 +412,7 @@ paint:
   - ビルドと配信は `mise run web`([web/serve.sh](../web/serve.sh): `trunk watch` で `target/web-dist/` を作り直しつつ、LAN の IP を SAN に入れた自己署名証明書で 0.0.0.0 の https 配信)。リリースビルドは `mise run web:build`(`target/web-dist-release/`)
 - **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で windows-latest 上の mise から `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:quick` を回す。e2e は GPU が要るので手元で回す。Linux でないのは eframe を wayland / x11 なしで使っていて Linux ではビルドできないため
 - **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、`target/web-dist-release/` を GitHub Pages へ置く。Web 版の設定に触る PR ではビルドだけ行う。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
-- **リリース**: [.github/workflows/release.yml](../.github/workflows/release.yml)。`v*` タグの push で windows-latest 上の mise(`mise.toml` の rust)から `mise run release` を回し、`target/release/kasaneiro.exe` と `assets/licenses/third-party.txt` を `kasaneiro-<タグ>/` フォルダごと `kasaneiro-<タグ>-windows-x64.zip` にまとめて Release に添付する(本文は `--generate-notes`)。exe を直接添付しないのは、Chrome が署名のない実行ファイルのダウンロードを止めるため。`workflow_dispatch` は artifact のアップロードまでで Release は作らない
+- **リリース**: [.github/workflows/release.yml](../.github/workflows/release.yml)。`v*` タグの push で windows-latest 上の mise(`mise.toml` の rust)から `mise run release` を回し、`target/release/kasaneiro.exe`・`kasaneoto.exe` と `assets/licenses/third-party.txt` を `kasaneiro-<タグ>/` フォルダごと `kasaneiro-<タグ>-windows-x64.zip` にまとめて Release に添付する(本文は `--generate-notes`)。exe を直接添付しないのは、Chrome が署名のない実行ファイルのダウンロードを止めるため。`workflow_dispatch` は artifact のアップロードまでで Release は作らない
 
 ## 12. テスト
 
@@ -415,6 +426,7 @@ paint:
 | canvas / geom crate | キャンバスの判の検証・印刷解像度、View の拡大・パン・回転と画面⇄テクセルの往復 |
 | lineart / layers / tool / history crate | 線画の履歴の引き直し規則と範囲の変形、乾いた層の統合・削除の詰め直しと不変条件、レイヤー切替とツール・一時消しゴムの規則、統一 Undo の順序規則 |
 | replay crate | 記録 → 再生の往復、記録時のツール・筆の中身の再現、記録時パレット同梱の JSON |
+| cue / cue-link / music / synth / kasaneoto crate | 合図の間引き・速さ・順序、JSON と UDP の往復と版違いの拒否、拍・音階・和音の規則、波形の時刻・左右・範囲、同梱の記録が合図になること・同梱の設定とコードの既定値の一致 |
 | gpu-wire / work / journal / store crate | GPU に送る Pod の配置と dispatch 範囲、作品ファイルの往復と破損の拒否、制作過程の記録の往復と書きかけの扱い、保存名の正規化・JSON ストア往復、同梱アセットの読込とコード既定値の一致 |
 | gpu / app crate | 各パスが書くテクスチャと WGSL の一致、シェーダーエラー行番号補正、混色皿の保存形式、筆圧の補間、キャプチャのパラメータ差分 |
 | [crates/arch-check](../crates/arch-check/tests/architecture.rs) | crate 構成: workspace 内の依存が表どおり・層ごとに許した外部 crate だけ・mixbox は pigment だけ・Domain / Format 層のソースがファイル・環境・時刻・プロセスを参照しない。コードの規則: Domain 層で公開フィールドを持つ構造体は `DATA_TYPES` 表のデータだけ・キー判定は `app::keys` だけ・`COMPUTE_SHADERS` 表と `assets/shaders/` と使う側の一致・全 crate が `[workspace.lints]` を引き継ぐ |
@@ -429,3 +441,35 @@ paint:
 - e2e の結果画像は `target/tmp/e2e/*.png`。落ちたらまず画像を見て、体験として正しければ閾値側を直す
 - UI 要素は AccessKit の名前(キャンバス・「塗る色 N: 顔料名」・ボタン文字)で引く。キャンバスのシミュは prepare で進むので毎フレーム `render()` する。step_dt は実機と同じ 1/60 秒
 - テスト用 wgpu デバイスは egui_kittest の `create_render_state`(ウィンドウなし)で、アダプタは実 GPU(ディスクリート → 内蔵の順)を選ぶ([tests/common/mod.rs](../tests/common/mod.rs) の `render_state`)。Adapter・Device・Queue はテストのプロセス全体で1つ(`OnceLock`)を使い回し、egui の `Renderer` だけ呼ぶたびに作る(`PaintApp` が callback_resources に `GpuCanvas` を入れるため。Device をテストごとに作ると並列実行で NVIDIA の Vulkan ドライバ内のデッドロックに入る)。`KASANEIRO_TEST_ADAPTER=cpu` で egui_kittest 既定のソフトウェアラスタライザ優先(Windows では DX12 WARP)に戻る
+
+## 13. かさねおと(音)
+
+```
+かさねいろ(app)                               かさねおと(kasaneoto)
+ apply_pointer_events / Player::touches          cue_link::Receiver(受信のスレッド)
+ 乾燥ボタン / 筆の中身(brush_load)               → mpsc → Engine(音声のスレッド)
+  → CueOut → cue::CueTracker                         → music::Band(合図 → 音の列)
+  → cue_link::Sender ──── UDP 127.0.0.1:47810 ──→    → synth::Synth(音の列 → 波形)→ cpal
+```
+
+- **合図**(1通 = 1つの JSON。`{"v":1,"type":"stroke_move",…}`。値は 0..1、位置は左上が原点)
+
+| type | 欄 | 出るとき |
+|---|---|---|
+| `stroke_begin` | tool, x, y, pressure | 筆を下ろしたフレーム。色が変わっていれば `brush` を先に出す |
+| `stroke_move` | x, y, pressure, speed | 触れている間、30Hz(止まっていても)。speed 1 = 毎秒 1.5 キャンバス幅 |
+| `stroke_end` | secs, distance | 離したフレーム |
+| `brush` | color(h, s, v。顔料がなければ null), water | 変わったとき(最大 10Hz)と、変わらなくても毎秒 |
+| `dry` | action = bake / stop / rewet | 乾燥操作が成功したとき |
+| `stack` | count, base(下地があるか) | 乾いた層の様子が変わったとき(最大 10Hz、乾かした直後はすぐ)と、変わらなくても毎秒。続けて `layer` を枚数分出す |
+| `layer` | index(下から), color(主な色), strength(濃度倍率。隠していれば 0) | 同上 |
+
+- 版(`cue_link::VERSION`)が違う合図は読まずに警告を出す
+- 層の主な色は `cue::LayerInk` が slot ごとに持つ。層の削除・統合では残った slot を `keep` に、作品の読込では `forget` を呼んで対応を保つ。送らない間も追い続ける
+- `CueOut::send` をキャンバスの描画の直前に毎フレーム1回呼ぶ。送信はノンブロッキングで、失敗は無視する
+- `Band` はサンプル数で時刻を数え、6/8 の1小節を16分音符12個で進める(8分音符3つの長さは `lilt`)。曲の位置は `tune_bar`(AABB の32小節)で、和音(`part_a` / `part_b`)と旋律(`Songbook::line`)を引く。「乾かす」は次の小節の頭で次の節へ飛ばす。描かないまま2小節経つと最初の和音に留まり、次に描き始めた小節から新しい曲を始める。旋律(`melody.rs`)は、`compose` が `draft` で64候補を作り `fault` の小さい1つを選んだ8小節の `Line`。8分音符すべてに音があり、描く勢いで変わる刻み(`slow` / `normal` / `fast`)はその中から拾う。`Songbook` が4曲で一巡する並びと変奏を持つ。乱数の種は固定。拍とずらして鳴らす音(飾り・分散和音)は `later` に残りのサンプル数で積む
+- 乾いた層の声は `weave.rs` の `Weave`。4小節 = 24個の8分音符のどこで何を歌うかを、色と層の位置から毎回計算する(状態を持たない)
+- `Synth` は音(`Instrument` = 弦 / 鐘 / 笛)→ 1拍ごとのこだま、土台(和音ごとのパッドのクロスフェード + 中央の低音と5度)を足して残響に送る。音の奥行き(`Place` = 手前 / 中ほど / 奥)が残響への送り量とプリディレイを決め、手前の音の大きさで土台を引く。残響(`reverb.rs`)は全域通過4段 → 8本の FDN。出力は -1dB で丸く抑える。弦の1周期ぶんのバッファは声ごとに最初に確保する
+- 設定を差し替えても拍と曲の位置を保つ。`part_a` / `part_b` に `chords` に無い名前があれば読み込みのエラーにする
+- 設定(`assets/music/<名前>.json`)は notify で見張り、保存で読み直す。読めなければ前の設定のまま鳴らす
+- 出力先が切れたら 2 秒ごとに開き直す。鳴らせない間の合図は捨てる

@@ -47,6 +47,13 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     ("history", Domain, &["lineart", "params"]),
     ("replay", Domain, &["tool", "brush", "params", "pigment"]),
     (
+        "cue",
+        Domain,
+        &["brush", "layers", "lineart", "pigment", "replay", "tool"],
+    ),
+    ("music", Domain, &["cue"]),
+    ("synth", Domain, &["music"]),
+    (
         "gpu-wire",
         Format,
         &["lineart", "layers", "brush", "canvas", "params", "pigment"],
@@ -81,6 +88,15 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
             "gpu", "store", "journal", "replay", "brush", "canvas", "params", "pigment",
         ],
     ),
+    ("cue-link", Infra, &["cue"]),
+    (
+        "kasaneoto",
+        Infra,
+        &[
+            "cue-link", "cue", "layers", "music", "synth", "store", "replay", "brush", "params",
+            "pigment",
+        ],
+    ),
     ("app", Infra, ANY),
     ("kasaneiro", Entry, ANY),
     ("arch-check", Entry, &[]),
@@ -97,6 +113,7 @@ const ONLY_FROM: &[(&str, &[&str])] = &[
     // CC BY-NC。商用化時に差し替える範囲を pigment に閉じる
     ("mixbox", &["pigment"]),
     ("eframe", &["gpu", "app", "kasaneiro"]),
+    ("cpal", &["kasaneoto"]),
 ];
 
 /// ドメイン層・形式層のソースから参照してはいけないパス(配下も含む。別名は `use` をたどって解決する)
@@ -114,6 +131,29 @@ const FORBIDDEN_PATHS: &[&str] = &[
 
 /// ドメイン層で全フィールドを公開してよい構造体。守る不変条件を持たない値だけを載せる
 const DATA_TYPES: &[(&str, &[&str])] = &[
+    ("cue", &["Hsv", "BrushTone", "Contact"]),
+    (
+        "music",
+        &[
+            "Note",
+            "Mix",
+            "Event",
+            "Layer",
+            "MusicSettings",
+            "Chord",
+            "TouchLayer",
+            "MelodyLayer",
+            "DriftLayer",
+            "DriftLoop",
+            "Echo",
+            "WeaveLayer",
+            "HueInstrument",
+            "BedLayer",
+            "Reverb",
+            "Timbre",
+            "HueTimbre",
+        ],
+    ),
     ("pigment", &["Pigment", "Palette"]),
     ("geom", &["Vec2", "Rect"]),
     ("params", &["SimParams"]),

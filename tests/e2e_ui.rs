@@ -149,6 +149,82 @@ fn starts_with_blank_canvas() {
     }
 }
 
+/// 「かさねおとへ送る」を入れて描くと、筆の色・ストローク・乾燥の合図がこの順に届く。
+/// 切ると届かなくなる。かさねおとが動いていてポートを使えないときは飛ばす
+#[test]
+fn painting_sends_cues() {
+    use cue::{Cue, CueTool, DryAction};
+    let Ok(receiver) = cue_link::Receiver::bind(
+        cue_link::DEFAULT_PORT,
+        std::time::Duration::from_millis(100),
+    ) else {
+        eprintln!("ポートが使用中なので飛ばします");
+        return;
+    };
+    let received = || -> Vec<Cue> {
+        std::iter::from_fn(|| receiver.recv())
+            .map(|c| c.expect("読める合図"))
+            .collect()
+    };
+    let mut harness = app();
+    harness.get_by_label("🎵 かさねおとへ送る").click();
+    frames(&mut harness, 2);
+    harness.get_by_label_contains("塗る色 1").click();
+    frames(&mut harness, 10);
+    pen_stroke(&mut harness, 0.25, 0.75, 0.5, 0.6);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 3);
+
+    let cues = received();
+    let find = |f: &dyn Fn(&Cue) -> bool| {
+        cues.iter()
+            .position(f)
+            .unwrap_or_else(|| panic!("届いていない: {cues:?}"))
+    };
+    let color = find(&|c| matches!(c, Cue::Brush(t) if t.color.is_some()));
+    let begin = find(&|c| {
+        matches!(c, Cue::StrokeBegin { tool: CueTool::Paint, x, y, .. }
+            if (x - 0.25).abs() < 0.02 && (y - 0.5).abs() < 0.02)
+    });
+    let moving = find(&|c| {
+        matches!(c, Cue::StrokeMove { speed, pressure, .. }
+            if *speed > 0.1 && (pressure - 0.6).abs() < 0.01)
+    });
+    let end =
+        find(&|c| matches!(c, Cue::StrokeEnd { distance, .. } if (distance - 0.5).abs() < 0.03));
+    let dry = find(&|c| {
+        *c == Cue::Dry {
+            action: DryAction::Bake,
+        }
+    });
+    assert!(color < begin && begin < moving && moving < end && end < dry);
+    let Cue::Brush(tone) = cues[color] else {
+        unreachable!()
+    };
+    let layer = |cues: &[Cue]| {
+        cues.iter().rev().find_map(|c| {
+            if let Cue::Layer {
+                index: 0,
+                color,
+                strength,
+            } = c
+            {
+                Some((color.unwrap().h, *strength))
+            } else {
+                None
+            }
+        })
+    };
+    let (hue, strength) = layer(&cues).expect("乾いた層が届く");
+    assert!((hue - tone.color.unwrap().h).abs() < 0.05 && strength == 1.0);
+
+    harness.get_by_label("🎵 かさねおとへ送る").click();
+    frames(&mut harness, 2);
+    received();
+    pen_stroke(&mut harness, 0.25, 0.75, 0.3, 0.6);
+    assert_eq!(received(), []);
+}
+
 /// ヘルプメニューと F1 で操作説明が開き、keymap の表がそのまま並ぶ
 #[test]
 fn shortcuts_help_opens_from_menu_and_f1() {
