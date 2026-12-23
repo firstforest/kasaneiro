@@ -33,6 +33,16 @@ tool = { path = "../tool" }
 video = { path = "../video" }
 work = { path = "../work" }
 
+# macOS のペンの筆圧(NSEvent)。バージョンは winit などが引いているものに揃える
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSEvent", "NSGraphicsContext", "NSResponder", "NSTouch"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes"] }
+
 # Web 版(wasm32): chrono の現在時刻をブラウザの Date から取る
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 chrono = { version = "0.4.42", features = ["wasmbind"] }

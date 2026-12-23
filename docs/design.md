@@ -63,7 +63,7 @@ GPU の数値が疑わしくなったカーネルが出たら、そのカーネ�
 - **ルート crate は起動の bin と、e2e テストが部品を引くための再エクスポートだけ**。PaintApp は app crate、ウィンドウなしの駆動(HeadlessCanvas)は gpu crate にあり、テストはどちらも同じ経路で駆動する
 - **依存クレートは egui の対応バージョンを起点にロックステップで固定**する(egui → egui-wgpu → wgpu → winit の順に合わせる。[note/04](note/04-platform-and-references.md) §1)
 - **コンパイル時間対策**: 依存クレートだけ opt-level 2、自前コードは opt-level 1。シミュレーションは GPU 側なので dev ビルドでも 60fps が出る
-- **筆圧は winit / egui 標準の Touch イベントで取る**。octotablet はメッセージループのデッドロック([issue #18](https://github.com/Fuzzyzilla/octotablet/issues/18))で使わない
+- **筆圧は winit / egui 標準の Touch イベントで取る**。octotablet はメッセージループのデッドロック([issue #18](https://github.com/Fuzzyzilla/octotablet/issues/18))で使わない。winit が筆圧を捨てる macOS と Web 版では、位置は winit / eframe のマウスイベントのまま、筆圧だけを OS・ブラウザのイベントから拾って足す(ストロークの経路を分けないため)
 
 ### 3.2 シェーダーとパラメータの置き場
 
@@ -247,7 +247,7 @@ GPU の数値が疑わしくなったカーネルが出たら、そのカーネ�
 | WinTab 対応 | やらない(Windows Ink のみ) | 古いドライバのタブレットを使いたくなったら |
 | ペンの拡張軸(傾き・ホバー距離・消しゴム検出) | やらない(筆圧のみ。egui Touch 経由) | 傾き等を使うブラシが欲しくなったら octotablet を再評価(ハングバグ issue #18 の修正確認が前提) |
 | キャンバス全体の色・濡れた面積で音を変える | やらない(筆の色と水、乾いた層の重なりで代える) | それだけでは BGM の変化が物足りなくなったら。64×64 の縮小表示とタイルの状態を非同期で読み戻す([memo/2026-12-23-live-painting-music.md](memo/2026-12-23-live-painting-music.md) §1) |
-| Web 版 | 試作だけ(描く・にじむ・筆圧まで。保存・動画なし。[memo/2026-12-21-web-prototype.md](memo/2026-12-21-web-prototype.md)) | 配りたくなったら。先に同期の GPU 読み戻しの非同期化と保存方式の選択(memo の3案)。input/保存の trait 抽象は維持 |
+| Web 版 | 試作を GitHub Pages で公開(描く・にじむ・筆圧まで。保存・動画なし。[memo/2026-12-21-web-prototype.md](memo/2026-12-21-web-prototype.md)) | 試し描き以上に使いたくなったら。先に同期の GPU 読み戻しの非同期化と保存方式の選択(memo の3案)。input/保存の trait 抽象は維持 |
 | パス実行の trait 抽象化 | やらない(`encode_frame()` の `run` クロージャが継ぎ目) | dispatch の差し替え方がさらに増えたら、その場で必要な分だけ |
 | WGSL の include 機構一般化 | やらない(プレリュード+common.wgsl 連結で足りている) | シェーダー間の共有関数が実際に増えたら |
 | GpuCanvas の全面再設計 | やらない(リソース定義が長いだけで責務は一貫) | テクスチャ生成ヘルパー・読み戻しの抽出で不足を感じたら |

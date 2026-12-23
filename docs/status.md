@@ -127,6 +127,12 @@
 - 実ペンの筆圧で旋律の強弱が付くか。削る・消す間のこもった音が合っているか
 - 鳴らしている途中でイヤホンを抜き差し・出力先を切り替えたとき、2秒ほどで鳴り直すか
 
+**macOS のペンの筆圧(2026-12-23)**
+
+- MacBook に iPad を Sidecar でつないで `mise run run` で起動し、Apple Pencil の強弱で線の太さが変わるか(開発モードの「筆圧」に接地中の値が出る)。1.0 のままなら Sidecar の筆圧が届いていない
+- 筆入れ・払いの先が丸く太くならないか。速く描いた線が角ばらないか、遅れが気にならないか(有線と無線で)
+- トラックパッド・マウスでは今までどおり一定の太さで描けるか
+
 **操作説明(2026-12-15)**
 
 - 「ヘルプ → 操作説明…」と F1 で開く一覧が読みやすいか。マウス操作の書き方(「色スウォッチを押す」「Shift+回転ハンドルのドラッグ」など)が伝わるか
@@ -331,7 +337,7 @@
 | M1b 顔料層 | ✅ 完了 | 浮遊・沈着の rgba32float ペア。浮遊顔料は水と同じく移流し、[diffuse.wgsl](../assets/shaders/diffuse.wgsl) で水依存の重み付き拡散(× `diffuse_iters`)、[transfer.wgsl](../assets/shaders/transfer.wgsl) で吸着/脱着+蒸発。同じ diffuse パスで水自身も毛細管拡散する |
 | M1c Mixbox 混色 | ✅ 完了 | rgba 4チャンネル = 4顔料スロット。CPU([crates/pigment/src/lib.rs](../crates/pigment/src/lib.rs))が顔料・紙の latent を計算して uniform で渡し、[display.wgsl](../assets/shaders/display.wgsl) が濃度比で latent を線形混合 → latent→RGB 多項式で発色する |
 | M1d 紙ハイト(+FlowOutward) | ✅ 完了(FlowOutward は先送り) | 紙は [crates/paper/src/lib.rs](../crates/paper/src/lib.rs) が起動時に生成する rgba32float(r = 紙ハイト = 値ノイズ4成分、g, b = 混ざりムラの場)。顔料の寄り(`paper_drift` / `mix_mottle`、diffuse.wgsl)は既定で効かせ、速度勾配(`paper_amp`)・にじみ拡張(`paper_wet`)・吸着(`paper_gran`)の変調は既定 0。FlowOutward([flowout.wgsl](../assets/shaders/flowout.wgsl))は `edge_eta`=0 で dispatch ごと省略 |
-| M1.5 筆圧 | ✅ 完了 | [crates/app/src/input.rs](../crates/app/src/input.rs) の `PointerSource`(マウス / ペン = egui Touch)。筆圧は Windows Ink → winit → egui Touch の標準経路で取り、`実効値 = 基準値 × mix(1, 筆圧^γ, 効き)` を半径・水量・顔料量に掛ける。既定は半径だけ完全比例(軽いタッチで細部を塗れる細さまで細くなる)で、水量・顔料量には効かせない(筆圧で濃さを変えない)。winit が筆圧 0 を送る `None` は常に 0 と読み(筆入れ・払いの末尾が太く丸くならない)、1フレームにまとめて同じ筆圧で届いた点には直前の筆圧から線形に割り振る(太さが階段状に変わらない)。ペン接地中はマウス入力を無視する |
+| M1.5 筆圧 | ✅ 完了 | [crates/app/src/input.rs](../crates/app/src/input.rs) の `PointerSource`(マウス / ペン = egui Touch)。筆圧は Windows Ink → winit → egui Touch の標準経路で取り(macOS はペンの NSEvent から拾う)、`実効値 = 基準値 × mix(1, 筆圧^γ, 効き)` を半径・水量・顔料量に掛ける。既定は半径だけ完全比例(軽いタッチで細部を塗れる細さまで細くなる)で、水量・顔料量には効かせない(筆圧で濃さを変えない)。winit が筆圧 0 を送る `None` は常に 0 と読み(筆入れ・払いの末尾が太く丸くならない)、1フレームにまとめて同じ筆圧で届いた点には直前の筆圧から線形に割り振る(太さが階段状に変わらない)。ペン接地中はマウス入力を無視する |
 | M2 乾燥とレイヤー | ✅ 完了 | 乾燥レイヤーは rgba32float texture array(最大8枚、顔料濃度のまま)。下の層は下地(`GpuCanvas::merge_into_base`)へ統合して枠を空けられる。「乾かす」= [bake.wgsl](../assets/shaders/bake.wgsl) で `(浮遊+沈着) × dry_shift × 粒状感ゲート × (1 + dry_edge×縁バンド)` を新スライスへ焼き、湿レイヤーをゼロに。Fast Dry([fastdry.wgsl](../assets/shaders/fastdry.wgsl))・Wet the Layer([rewet.wgsl](../assets/shaders/rewet.wgsl))で焼かずに止める/濡らし直す。焼き込みは一方通行 |
 | M3 削り・顔料個性・KM 合成 | ✅ 完了 | 削り = リフト(`lift_strength` × (1−ω) × 紙凸ゲートで浮かせ、`lift_blot` で吸い取る)と消す(完全消去)の2ツール。顔料個性は physics uniform(binding 9)で吸着・脱着・拡散を per-channel に変調。合成は KM: 各層を白地/黒地に置いた発色から `R=R_b`、`T²=(R_w−R_b)(1−R_b)` を導いて下から光学合成(CPU 参照実装は [crates/km/src/lib.rs](../crates/km/src/lib.rs)) |
 | M4 仕上げ | ✅ 完了 | 吸い取り(tool=3。`absorb_rate`)。先濡らし・ぼかしは水だけの筆で塗る(`paint_pickup` の溶かし戻し) |
@@ -366,5 +372,5 @@
 - 通常/開発モードの二層化: 通常は描くための UI だけを出し、味付け・診断・記録再生・シェーダー状態は開発モードのトグルの裏に置く
 - 配布ビルド(feature `embed-assets`): WGSL と既定 JSON を埋め込んだ exe の配布(かさねいろとかさねおと)。「かさねいろについて」でライセンス一覧([assets/licenses/third-party.txt](../assets/licenses/third-party.txt))を表示する
 - CI: PR と main への push で [.github/workflows/ci.yml](../.github/workflows/ci.yml) が windows-latest で `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:quick` を回す(e2e は GPU が要るので手元)
-- Web 版(試作、WebGPU): `mise run web` で wasm にビルドし、0.0.0.0 の https(LAN の IP を入れた自己署名証明書)で配信する([web/](../web/))。描く・wet-on-wet・筆圧(ペンの Pointer Events)まで動く。保存・読み込み・動画・ホットリロードは無く、同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は Web 版では失敗する。確かめたブラウザは macOS の Chrome だけ。リリースビルド(`mise run web:build`)の wasm は 11.5 MB(gzip 5.1 MB)。詰まった点・残課題・保存方式の案は [memo/2026-12-21-web-prototype.md](memo/2026-12-21-web-prototype.md)
+- Web 版(試作、WebGPU): `mise run web` で wasm にビルドし、0.0.0.0 の https(LAN の IP を入れた自己署名証明書)で配信する([web/](../web/))。描く・wet-on-wet・筆圧(ペンの Pointer Events)まで動く。保存・読み込み・動画・ホットリロードは無く、同期の GPU 読み戻しを使う操作(スポイト・PNG 書き出し・作品保存)は Web 版では失敗する。main への push で [.github/workflows/pages.yml](../.github/workflows/pages.yml) が GitHub Pages(<https://firstforest.github.io/kasaneiro/>)へ公開する。確かめたブラウザは macOS と Windows の Chrome、macOS の Safari 27.2(Safari は合成イベントで起動・筆圧・混色まで)。iPad は未確認で、足りないものと実機の確認手順は [memo/2026-12-23-ipad-support.md](memo/2026-12-23-ipad-support.md)。リリースビルド(`mise run web:build`)の wasm は 11.5 MB(gzip 5.1 MB)。詰まった点・残課題・保存方式の案は [memo/2026-12-21-web-prototype.md](memo/2026-12-21-web-prototype.md)
 - GitHub Release: `v*` タグを push すると [.github/workflows/release.yml](../.github/workflows/release.yml) が windows-latest で `mise run release` を回し、`kasaneiro-<タグ>-windows-x64.zip`(2つの exe とサードパーティのライセンス一覧)を添付した Release を作る(手動実行は Actions の artifact だけ)

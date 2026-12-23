@@ -357,6 +357,7 @@ paint:
   → 塊ごとに splat.wgsl(穂先と紙の受け渡しを集計)→ brush.wgsl
 ```
 
+- macOS の winit はペン(タブレット・Sidecar の Apple Pencil)をマウスとして渡し、筆圧を捨てる。`mac_pen` が NSEvent のローカルモニターでペン由来のマウスイベント(subtype = TabletPoint)の `pressure` だけを拾い、`MouseSource` が使う(Web 版の `web_pen` と同じ形)。マウス・トラックパッドは 1.0
 - winit(Windows)は筆圧 0 を `force: None` で送る。PenSource は `None` を常に筆圧 0 と読む(筆圧を返さない指タッチは最も細い線になる)
 - winit は1メッセージにまとまった過去の位置すべてに受け取った時点の筆圧を付ける。PenSource は同じ筆圧で続けて届いた Move を1つのまとまりとみなし、直前のまとまりの筆圧からこのまとまりの筆圧へ線形に割り振る(`spread_bundles`。記録・再生はこの後の値を使う)
 - **キーと修飾キー**: app のキー判定はすべて `keys::pressed` / `keys::held`(`keymap::Action` の割り当てを引く)を通す。マウス操作はホイール・ドラッグ・押下の判定をキャンバスやボタンの処理が持ち、修飾キー(回転の Shift、太さの Ctrl+Alt、持ち替えの Shift、15° 刻みの Shift)だけ `keys::mouse_mods` で表から引く。操作説明のモーダルも同じ表を描く
@@ -410,6 +411,7 @@ paint:
   - ルート: `main` が WebGPU だけ(`Backends::BROWSER_WEBGPU`)の `WebRunner` を `canvas#kasaneiro` へ起動する
   - ビルドと配信は `mise run web`([web/serve.sh](../web/serve.sh): `trunk watch` で `target/web-dist/` を作り直しつつ、LAN の IP を SAN に入れた自己署名証明書で 0.0.0.0 の https 配信)。リリースビルドは `mise run web:build`(`target/web-dist-release/`)
 - **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で windows-latest 上の mise から `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:quick` を回す。e2e は GPU が要るので手元で回す。Linux でないのは eframe を wayland / x11 なしで使っていて Linux ではビルドできないため
+- **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、`target/web-dist-release/` を GitHub Pages へ置く。Web 版の設定に触る PR ではビルドだけ行う。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
 - **リリース**: [.github/workflows/release.yml](../.github/workflows/release.yml)。`v*` タグの push で windows-latest 上の mise(`mise.toml` の rust)から `mise run release` を回し、`target/release/kasaneiro.exe`・`kasaneoto.exe` と `assets/licenses/third-party.txt` を `kasaneiro-<タグ>/` フォルダごと `kasaneiro-<タグ>-windows-x64.zip` にまとめて Release に添付する(本文は `--generate-notes`)。exe を直接添付しないのは、Chrome が署名のない実行ファイルのダウンロードを止めるため。`workflow_dispatch` は artifact のアップロードまでで Release は作らない
 
 ## 12. テスト

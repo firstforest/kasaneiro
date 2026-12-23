@@ -29,6 +29,10 @@ Windows で、ペンタブレット(Windows Ink 対応)での利用を想定し�
 
 テンポや音階は `assets/music/default.json` で変えられます。保存すると鳴らしたまま反映されます。
 
+### ブラウザ版(試作)
+
+[https://firstforest.github.io/kasaneiro/](https://firstforest.github.io/kasaneiro/) を WebGPU 対応のブラウザ(Chrome / Edge 113 以降)で開くと、インストールせずに試せます。絵の保存・PNG の書き出し・スポイトは使えません。
+
 ## ライセンス
 
 無料で使えます。ただし混色に [mixbox](https://github.com/scrtwpns/mixbox)(CC BY-NC)を使っているため非商用で、描いた絵の商用利用は保証しません。

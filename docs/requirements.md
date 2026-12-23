@@ -79,6 +79,7 @@ Rust + wgpu 製の**水彩シミュレーションペイントツール**(Window
 
 - **筆圧対応ペン**(Windows Ink / WM_POINTER)。経路は egui 標準の Touch イベントで完結(octotablet はデッドロックバグで不採用 — design.md §3.1)
 - 筆圧 → 半径・水量・顔料量へのマッピングは γ カーブ付きでスライダー調整可能
+- macOS では NSEvent のペンの筆圧を使う(タブレット、Sidecar の Apple Pencil)
 - マウスでも描ける(筆圧 1.0 固定)。ペン接地中はマウス入力を無視(パーム・二重ストローク対策)
 - WinTab 非対応、傾き・ホバー距離は使わない(先送り — design.md §4)
 

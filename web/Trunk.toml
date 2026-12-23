@@ -1,6 +1,7 @@
 [build]
 target = "index.html"
 dist = "../target/web-dist"
+public_url = "./"
 
 [watch]
 # Trunk.toml の置き場所(web/)だけでなく、Rust・シェーダー・既定 JSON の変更でも作り直す

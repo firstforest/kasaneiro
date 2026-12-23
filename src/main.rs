@@ -27,7 +27,11 @@ fn main() -> eframe::Result {
     eframe::run_native(
         kasaneiro::APP_ID,
         options,
-        Box::new(|cc| Ok(Box::new(app::PaintApp::with_capture(cc, capture_dir)))),
+        Box::new(|cc| {
+            #[cfg(target_os = "macos")]
+            app::mac_pen::install();
+            Ok(Box::new(app::PaintApp::with_capture(cc, capture_dir)))
+        }),
     )
 }
 
