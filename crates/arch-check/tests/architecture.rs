@@ -43,7 +43,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     (
         "cue",
         Domain,
-        &["brush", "lineart", "pigment", "replay", "tool"],
+        &["brush", "layers", "lineart", "pigment", "replay", "tool"],
     ),
     ("music", Domain, &["cue"]),
     ("synth", Domain, &["music"]),
@@ -87,7 +87,8 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
         "kasaneoto",
         Infra,
         &[
-            "cue-link", "cue", "music", "synth", "store", "replay", "brush", "params", "pigment",
+            "cue-link", "cue", "layers", "music", "synth", "store", "replay", "brush", "params",
+            "pigment",
         ],
     ),
     ("app", Infra, ANY),

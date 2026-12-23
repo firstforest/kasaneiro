@@ -16,6 +16,7 @@ serde_json = "1.0.150"
 brush = { path = "../brush" }
 cue = { path = "../cue" }
 cue-link = { path = "../cue-link" }
+layers = { path = "../layers" }
 music = { path = "../music" }
 pigment = { path = "../pigment" }
 params = { path = "../params" }

@@ -3,8 +3,10 @@
 //! 音楽の都合(音階・拍・平滑化)は持たない。位置はキャンバスの左上を原点に 0..1。
 //! 時刻は持たず、経過時間は [`CueTracker::tick`] の引数で受ける。
 
+mod ink;
 mod tracker;
 
+pub use ink::LayerInk;
 pub use tracker::{Contact, CueTracker};
 
 use brush::load::BrushLoad;
@@ -146,6 +148,20 @@ pub enum Cue {
     Brush(BrushTone),
     Dry {
         action: DryAction,
+    },
+    /// 乾いた層の重なり。1枚ずつの様子は続けて `Layer` で届く
+    Stack {
+        count: u8,
+        /// 下の層を焼き固めた下地がある
+        base: bool,
+    },
+    Layer {
+        /// 下から 0..count
+        index: u8,
+        /// 主な色
+        color: Option<Hsv>,
+        /// 濃度倍率。隠していれば 0
+        strength: f32,
     },
 }
 

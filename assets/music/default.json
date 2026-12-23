@@ -31,6 +31,17 @@
       { "beats": 13, "note": 26, "pan": 0.1 }
     ]
   },
+  "weave": {
+    "on": true, "volume": 0.32, "secs": 4.5, "together": 4,
+    "instruments": [
+      { "hue": 0.02, "instrument": "harp", "level": 1 },
+      { "hue": 0.14, "instrument": "bell", "level": 0.6 },
+      { "hue": 0.36, "instrument": "whistle", "level": 0.3 },
+      { "hue": 0.6, "instrument": "bell", "level": 0.6 },
+      { "hue": 0.78, "instrument": "whistle", "level": 0.3 },
+      { "hue": 0.92, "instrument": "harp", "level": 1 }
+    ]
+  },
   "bed": { "on": true, "volume": 0.42, "dark_cutoff": 300, "bright_cutoff": 1200, "idle_level": 0.5, "idle_bars": 8, "silence_secs": 60 },
   "echo": { "volume": 0.22, "feedback": 0.3 },
   "reverb": { "dry": 0.2, "wet": 0.5 },

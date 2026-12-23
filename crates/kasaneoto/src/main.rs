@@ -38,7 +38,7 @@ fn run() -> Result<(), String> {
     store::assets::seed_default_assets();
     let mut settings = SettingsFile::open(&args.settings)?;
     if let Source::Render { strokes, wav } = &args.source {
-        let performance = Performance::load(strokes, args.canvas)?;
+        let performance = Performance::load(strokes, args.canvas, args.layers)?;
         return render(performance, settings.load()?, wav);
     }
 
@@ -50,7 +50,7 @@ fn run() -> Result<(), String> {
         let tx = tx.clone();
         let args = args.clone();
         std::thread::spawn(move || match source {
-            Source::Play { strokes } => repeat(&strokes, args.canvas, &tx),
+            Source::Play { strokes } => repeat(&strokes, &args, &tx),
             _ => listen(args.port, &tx),
         })
     };
@@ -99,11 +99,11 @@ fn listen(port: u16, tx: &Sender<Message>) -> Result<(), String> {
     }
 }
 
-/// 記録を実時間で繰り返し流す
-fn repeat(strokes: &str, canvas: [u32; 2], tx: &Sender<Message>) -> Result<(), String> {
+/// 記録を実時間で繰り返し流す。1回ごとに乾いた層が1枚増える
+fn repeat(strokes: &str, args: &args::Args, tx: &Sender<Message>) -> Result<(), String> {
     log::info!("記録「{strokes}」を繰り返します。終わるには Ctrl+C");
+    let mut performance = Performance::load(strokes, args.canvas, args.layers)?;
     loop {
-        let mut performance = Performance::load(strokes, canvas)?;
         let start = Instant::now();
         let mut ticks = 0u32;
         while let Some(cues) = performance.tick() {
@@ -117,6 +117,7 @@ fn repeat(strokes: &str, canvas: [u32; 2], tx: &Sender<Message>) -> Result<(), S
             std::thread::sleep(due.saturating_duration_since(Instant::now()));
         }
         std::thread::sleep(Duration::from_secs_f32(TAIL_SECS));
+        performance.restart()?;
     }
 }
 

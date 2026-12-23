@@ -1,6 +1,7 @@
 //! 描く操作の列から合図の列を作る。開始・終了・乾燥はその場で、動きと筆の色は間引いて出す。
 
-use crate::{BrushTone, Cue, CueTool, DryAction};
+use crate::{BrushTone, Cue, CueTool, DryAction, LayerInk};
+use layers::{LayerStack, MAX_LAYERS};
 use replay::Touch;
 use tool::WetTool;
 
@@ -10,6 +11,8 @@ const MOVE_INTERVAL: f32 = 0.032;
 const BRUSH_INTERVAL: f32 = 0.1;
 /// 変わらなくても筆の様子を出し直す間隔(秒)。後から起動した受け手にも届くように
 const BRUSH_REPEAT: f32 = 1.0;
+/// 点を1つ打ったときの、塗った量(キャンバスの幅 = 1 の線の長さに換算)
+const TAP_INK: f32 = 0.02;
 /// これ以下の変化は同じとみなす
 const BRUSH_EPS: f32 = 0.01;
 /// speed = 1 とする速さ(キャンバスの幅 / 秒)
@@ -25,6 +28,7 @@ pub struct Contact {
 }
 
 struct Stroke {
+    tool: CueTool,
     at: Contact,
     secs: f32,
     distance: f32,
@@ -41,6 +45,11 @@ pub struct CueTracker {
     tone: BrushTone,
     sent_tone: Option<BrushTone>,
     since_tone: f32,
+    ink: LayerInk,
+    /// 先頭が Stack、続けて下から Layer
+    stack: Vec<Cue>,
+    sent_stack: Vec<Cue>,
+    since_stack: f32,
     out: Vec<Cue>,
 }
 
@@ -52,6 +61,10 @@ impl CueTracker {
             tone: BrushTone::default(),
             sent_tone: None,
             since_tone: 0.0,
+            ink: LayerInk::default(),
+            stack: Vec::new(),
+            sent_stack: Vec::new(),
+            since_stack: 0.0,
             out: Vec::new(),
         }
     }
@@ -71,7 +84,9 @@ impl CueTracker {
             y,
             pressure: at.pressure.clamp(0.0, 1.0),
         });
+        self.stain(tool, TAP_INK);
         self.stroke = Some(Stroke {
+            tool,
             at,
             secs: 0.0,
             distance: 0.0,
@@ -88,7 +103,46 @@ impl CueTracker {
             s.moved += d;
             s.distance += d;
             s.at = at;
+            let tool = s.tool;
+            self.stain(tool, d);
         }
+    }
+
+    fn stain(&mut self, tool: CueTool, amount: f32) {
+        if tool == CueTool::Paint
+            && let Some(color) = self.tone.color
+        {
+            self.ink.paint(color, amount);
+        }
+    }
+
+    /// 乾いた層の主な色の記録
+    pub fn ink(&mut self) -> &mut LayerInk {
+        &mut self.ink
+    }
+
+    /// 毎刻み、今の重なりを渡す
+    pub fn set_stack(&mut self, stack: &LayerStack) {
+        self.ink.fit(stack);
+        self.stack.clear();
+        self.stack.push(Cue::Stack {
+            count: stack.len() as u8,
+            base: stack.has_base(),
+        });
+        for (i, layer) in stack.layers().iter().enumerate().take(MAX_LAYERS) {
+            self.stack.push(Cue::Layer {
+                index: i as u8,
+                color: self.ink.color(stack, i),
+                strength: if layer.visible { layer.density } else { 0.0 },
+            });
+        }
+    }
+
+    /// 新しい受け手のために、筆と層の様子を次の刻みで出し直す
+    pub fn resend(&mut self) {
+        self.sent_tone = None;
+        self.since_tone = BRUSH_REPEAT;
+        self.since_stack = BRUSH_REPEAT;
     }
 
     /// 触れていなければ何もしない
@@ -102,6 +156,11 @@ impl CueTracker {
     }
 
     pub fn dry(&mut self, action: DryAction) {
+        if action == DryAction::Bake {
+            self.ink.bake();
+            // 増えた層は間引かずに知らせる
+            self.since_stack = BRUSH_REPEAT;
+        }
         self.out.push(Cue::Dry { action });
     }
 
@@ -134,6 +193,13 @@ impl CueTracker {
         let dt = dt.max(0.0);
         self.since_tone += dt;
         self.flush_tone(BRUSH_INTERVAL);
+        self.since_stack += dt;
+        let changed = self.stack != self.sent_stack && self.since_stack >= BRUSH_INTERVAL;
+        if changed || self.since_stack >= BRUSH_REPEAT {
+            self.out.extend_from_slice(&self.stack);
+            self.sent_stack.clone_from(&self.stack);
+            self.since_stack = 0.0;
+        }
         let mut due = None;
         if let Some(s) = &mut self.stroke
             && dt > 0.0
@@ -252,6 +318,51 @@ mod tests {
         };
         assert!((speed(512) - speed(2048)).abs() < 1e-3);
         assert!((speed(512) - 1.0 / FULL_SPEED).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_dried_layer_is_announced_with_the_color_painted() {
+        let mut t = CueTracker::new([512, 512]);
+        let mut stack = LayerStack::default();
+        let red = Hsv {
+            h: 0.0,
+            s: 1.0,
+            v: 1.0,
+        };
+        t.set_tone(BrushTone {
+            color: Some(red),
+            water: 1.0,
+        });
+        t.press(CueTool::Paint, at(0.0, 0.0));
+        t.release();
+        for _ in 0..10 {
+            t.set_stack(&stack);
+            t.tick(DT);
+        }
+        t.dry(DryAction::Bake);
+        stack
+            .push_dried(pigment::Palette::default_palette())
+            .unwrap();
+        t.set_stack(&stack);
+        let cues = t.tick(DT);
+        let layer = |strength| Cue::Layer {
+            index: 0,
+            color: Some(red),
+            strength,
+        };
+        assert!(cues.contains(&Cue::Stack {
+            count: 1,
+            base: false
+        }));
+        assert!(cues.contains(&layer(1.0)));
+        stack.set_visible(0, false);
+        let later: Vec<Cue> = (0..10)
+            .flat_map(|_| {
+                t.set_stack(&stack);
+                t.tick(DT)
+            })
+            .collect();
+        assert!(later.contains(&layer(0.0)));
     }
 
     #[test]

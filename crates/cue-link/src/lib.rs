@@ -136,6 +136,15 @@ mod tests {
             Cue::Dry {
                 action: DryAction::Bake,
             },
+            Cue::Stack {
+                count: 2,
+                base: true,
+            },
+            Cue::Layer {
+                index: 1,
+                color: None,
+                strength: 0.5,
+            },
         ]
     }
 

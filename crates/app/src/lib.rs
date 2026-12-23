@@ -630,6 +630,7 @@ impl PaintApp {
                     Ok(())
                 }) {
                     log::info!("水彩(乾く前)をクリア");
+                    self.cues.ink().clear_wet();
                     self.history.wet_layer_cleared();
                     self.status_msg = Some("水彩(乾く前)をクリアしました".to_owned());
                 }
@@ -649,7 +650,14 @@ impl PaintApp {
 
     /// 元に戻せない。水彩の 1 段 undo には触れない
     fn delete_dried_layer(&mut self, index: usize) {
-        if self.run_canvas_action(|c, d, q| c.delete_dried_layer(d, q, index)) {
+        let mut kept = Vec::new();
+        if self.run_canvas_action(|c, d, q| {
+            let layers = c.layers().layers();
+            kept = layers.iter().map(|l| l.slot as usize).collect();
+            c.delete_dried_layer(d, q, index)
+        }) {
+            kept.remove(index);
+            self.cues.ink().keep(&kept);
             log::info!("乾いた層 {index} を削除");
             self.select_layer(ActiveLayer::Wet);
             self.status_msg = Some("乾いた層を削除しました".to_owned());
@@ -1767,6 +1775,7 @@ impl PaintApp {
             self.status_msg = Some(e);
             return false;
         }
+        self.cues.ink().forget();
         self.params = file.params;
         self.palette = file.palette;
         self.apply_palette();

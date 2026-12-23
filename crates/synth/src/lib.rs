@@ -92,8 +92,13 @@ impl Synth {
         self.muffle_hz.set_tau(secs, self.sample_rate);
         self.muffle_hz.target = mix.muffle.unwrap_or(OPEN_HZ);
         self.echo.set(mix.echo_secs, mix.echo, mix.echo_feedback);
-        self.bed
-            .set(hz(mix.bass), mix.chord.map(hz), mix.bed, mix.bed_cutoff);
+        self.bed.set(
+            hz(mix.bass),
+            mix.fifth,
+            mix.chord.map(hz),
+            mix.bed,
+            mix.bed_cutoff,
+        );
     }
 
     fn sample(&mut self) -> [f32; 2] {
@@ -133,6 +138,7 @@ mod tests {
             sound: Sound::Mix(Mix {
                 volume: 1.0,
                 bass: 38.0,
+                fifth: 0.35,
                 chord: [57.0, 60.0, 65.0],
                 bed,
                 bed_cutoff: 2000.0,

@@ -198,6 +198,21 @@ fn painting_sends_cues() {
         }
     });
     assert!(color < begin && begin < moving && moving < end && end < dry);
+    let Cue::Brush(tone) = cues[color] else {
+        unreachable!()
+    };
+    let layer = |cues: &[Cue]| {
+        cues.iter().rev().find_map(|c| match c {
+            Cue::Layer {
+                index: 0,
+                color,
+                strength,
+            } => Some((color.unwrap().h, *strength)),
+            _ => None,
+        })
+    };
+    let (hue, strength) = layer(&cues).expect("乾いた層が届く");
+    assert!((hue - tone.color.unwrap().h).abs() < 0.05 && strength == 1.0);
 
     harness.get_by_label("🎵 かさねおとへ送る").click();
     frames(&mut harness, 2);

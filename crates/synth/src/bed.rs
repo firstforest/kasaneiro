@@ -9,8 +9,6 @@ const BASS_OVERTONE: f32 = 0.3;
 const UPPER_GAIN: f32 = 0.075;
 /// 和音が入れ替わる長さ(秒)
 const FADE_SECS: f32 = 1.1;
-/// 低音に重ねる、うなりのない(3:2 の)5度の大きさ
-const FIFTH: f32 = 0.35;
 
 /// 和音1つぶんの、のこぎり波の重なり。左右で位相を変えて広げる
 struct Pad {
@@ -51,6 +49,7 @@ pub struct Bed {
     sample_rate: f32,
     bass_hz: Smooth,
     bass_phase: f32,
+    fifth: Smooth,
     /// [鳴っている和音, 次の和音]
     pads: [Pad; 2],
     /// 次の和音へ移った割合。移っていなければ None
@@ -69,6 +68,7 @@ impl Bed {
             sample_rate,
             bass_hz: Smooth::new(0.0, 0.3, sample_rate),
             bass_phase: 0.0,
+            fifth: Smooth::new(0.0, 2.0, sample_rate),
             pads: [Pad::new(0.0), Pad::new(0.37)],
             fade: None,
             waiting: None,
@@ -79,7 +79,7 @@ impl Bed {
         }
     }
 
-    pub fn set(&mut self, bass: f32, chord: [f32; 3], gain: f32, cutoff: f32) {
+    pub fn set(&mut self, bass: f32, fifth: f32, chord: [f32; 3], gain: f32, cutoff: f32) {
         if self.started {
             self.bass_hz.target = bass;
             self.waiting = Some(chord);
@@ -88,6 +88,7 @@ impl Bed {
             self.pads[0].hz = chord;
             self.started = true;
         }
+        self.fifth.target = fifth;
         self.gain.target = gain;
         self.cutoff.target = cutoff;
     }
@@ -112,11 +113,11 @@ impl Bed {
                 self.fade = None;
             }
         }
-        // 5度を同じ位相から作るため、2周期で一巡させる
+        // うなりのない(3:2 の)5度を同じ位相から作るため、2周期で一巡させる
         self.bass_phase = (self.bass_phase + self.bass_hz.step() * per_hz * 0.5).fract();
         let angle = self.bass_phase * TAU;
         let bass = ((angle * 2.0).sin()
-            + (angle * 3.0).sin() * FIFTH
+            + (angle * 3.0).sin() * self.fifth.step()
             + (angle * 4.0).sin() * BASS_OVERTONE)
             * BASS_GAIN;
         let gain = self.gain.step();

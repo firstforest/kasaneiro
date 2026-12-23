@@ -4,14 +4,16 @@
 
 mod melody;
 mod settings;
+mod weave;
 
 pub use settings::{
-    BedLayer, Chord, DriftLayer, DriftLoop, Echo, HueTimbre, Instrument, MelodyLayer,
-    MusicSettings, Reverb, Timbre, TouchLayer,
+    BedLayer, Chord, DriftLayer, DriftLoop, Echo, HueInstrument, HueTimbre, Instrument,
+    MelodyLayer, MusicSettings, Reverb, Timbre, TouchLayer, WeaveLayer,
 };
 
 use cue::{BrushTone, Cue, CueTool, DryAction};
 use melody::{BAR, BEAT, Rng, Role, TUNE, Tune, Walker, nearest};
+use weave::{Layer, PHRASE_BARS, Weave};
 
 /// 動きの合図がこの秒数途切れたら、終了の合図を取りこぼしたとみなして筆を上げる
 const LOST_SECS: f64 = 0.5;
@@ -48,6 +50,13 @@ const FLOURISH_REST_BARS: u64 = 4;
 const SOAK_BARS: f64 = 2.0;
 const SOAK: f32 = 0.25;
 
+/// 描いていない間、層の声はこの割合まで小さくなる
+const WEAVE_IDLE: f32 = 0.6;
+/// 声が増えたときに1声を控える度合い。0.5 で全体の大きさが変わらず、小さいほど層の数だけ厚くなる
+const CROWD_EASE: f32 = 0.25;
+/// 低音に重ねる5度の大きさ。下地があると厚くなる
+const FIFTH: [f32; 2] = [0.35, 0.8];
+
 /// 耳に痛くなる高さを避け、これより上はオクターブ下げる(D6)
 const TOP_PITCH: f32 = 86.0;
 
@@ -71,6 +80,8 @@ pub struct Mix {
     pub volume: f32,
     /// 土台のいちばん下の音(MIDI ノート番号)
     pub bass: f32,
+    /// 低音に重ねる5度の大きさ
+    pub fifth: f32,
     /// 土台の和音(MIDI ノート番号)
     pub chord: [f32; 3],
     pub bed: f32,
@@ -151,6 +162,7 @@ pub struct Band {
     strumming: bool,
     flourish: Option<Flourish>,
     last_flourish: Option<u64>,
+    weave: Weave,
     tone: BrushTone,
     /// 16分を待っている、筆を下ろした音
     waiting: Option<Note>,
@@ -194,6 +206,7 @@ impl Band {
             strumming: false,
             flourish: None,
             last_flourish: None,
+            weave: Weave::default(),
             tone: BrushTone::default(),
             waiting: None,
             later: Vec::with_capacity(64),
@@ -235,6 +248,19 @@ impl Band {
                 self.mix_dirty = true;
             }
             Cue::Dry { action } => self.dry(action),
+            Cue::Stack { count, base } => {
+                self.weave.set_stack(usize::from(count), base);
+                self.mix_dirty = true;
+            }
+            Cue::Layer {
+                index,
+                color,
+                strength,
+            } => {
+                let strength = strength.clamp(0.0, 2.0);
+                self.weave
+                    .set_layer(usize::from(index), Layer { color, strength });
+            }
         }
     }
 
@@ -308,6 +334,13 @@ impl Band {
     fn dry(&mut self, action: DryAction) {
         self.wake();
         self.mix_dirty = true;
+        self.next_part |= action == DryAction::Bake;
+        if action == DryAction::Rewet {
+            self.soak = SOAK_BARS * self.bar_len();
+        }
+        if !self.settings.touch.on {
+            return;
+        }
         let chord = self.chord();
         let s = &self.settings;
         let up = |from: i32| {
@@ -324,7 +357,6 @@ impl Band {
         let secs = s.touch.secs;
         match action {
             DryAction::Bake => {
-                self.next_part = true;
                 self.play(self.touch_note(low, 0.7, secs));
                 if self
                     .last_flourish
@@ -346,10 +378,7 @@ impl Band {
                     on_beat: false,
                 });
             }
-            DryAction::Rewet => {
-                self.soak = SOAK_BARS * self.bar_len();
-                self.play(self.touch_note(second, 0.6, secs));
-            }
+            DryAction::Rewet => self.play(self.touch_note(second, 0.6, secs)),
         }
     }
 
@@ -477,6 +506,7 @@ impl Band {
             self.play_after(at, note);
         }
         self.drift(at);
+        self.weave(at, step);
         if self.play_flourish(at, step) {
             return;
         }
@@ -534,6 +564,62 @@ impl Band {
         }
     }
 
+    fn weave(&mut self, at: f64, step: usize) {
+        if !self.settings.weave.on || !step.is_multiple_of(2) {
+            return;
+        }
+        let chord = self.chord();
+        if step == 0
+            && let Some(i) = self.weave.take_newcomer()
+        {
+            let degree = self.weave.home(i, 0, &self.settings, &chord);
+            let mut note = self.layer_note(i, degree);
+            note.amp *= 1.3;
+            self.play_after(at, note);
+            return;
+        }
+        let bar = (self.bar as i64 - self.origin).rem_euclid(i64::MAX) as u64;
+        let phrase = bar / PHRASE_BARS as u64;
+        let eighth = (bar as usize % PHRASE_BARS * BAR + step) / 2;
+        // 土台まで消えた後は1声だけ残す
+        let together = if self.gone() > 0.0 {
+            1
+        } else {
+            self.settings.weave.together
+        };
+        for i in 0..weave::MAX_VOICES {
+            if self.weave.sings(i, phrase, together)
+                && let Some(degree) = self.weave.note(i, eighth, &self.settings, &chord)
+            {
+                self.play_after(at, self.layer_note(i, degree));
+            }
+        }
+    }
+
+    fn layer_note(&self, index: usize, degree: i32) -> Note {
+        let w = &self.settings.weave;
+        let layer = self.weave.layer(index);
+        let (instrument, level) = w.instrument(layer.color);
+        let crowd = self.weave.singing(w.together).max(1) as f32;
+        let quiet = 1.0 + (WEAVE_IDLE - 1.0) * self.sinking();
+        let mut note = self.note(
+            degree,
+            w.volume * level * layer.strength.min(1.5) * quiet / crowd.powf(CROWD_EASE),
+            w.secs * (1.0 - 0.07 * index as f32),
+            match instrument {
+                Instrument::Harp => 0.004,
+                Instrument::Bell => 0.03,
+                Instrument::Whistle => 0.15,
+            },
+            instrument,
+        );
+        note.timbre = self.settings.timbre(layer.color);
+        // 下から左右へ交互に広げる
+        let side = if index.is_multiple_of(2) { -1.0 } else { 1.0 };
+        note.pan = side * (0.2 + 0.07 * index as f32);
+        note
+    }
+
     /// 鳴らしている間は true。その間は旋律を休む
     fn play_flourish(&mut self, at: f64, step: usize) -> bool {
         let Some(f) = &mut self.flourish else {
@@ -558,7 +644,11 @@ impl Band {
 
     /// 句の頭で、低い和音を下から順にはじく
     fn strum(&mut self, at: f64, step: usize) {
-        if !self.strumming || self.singing <= 0.0 || step != 0 || !self.tune_bar().is_multiple_of(4)
+        if !self.settings.melody.on
+            || !self.strumming
+            || self.singing <= 0.0
+            || step != 0
+            || !self.tune_bar().is_multiple_of(4)
         {
             return;
         }
@@ -669,19 +759,23 @@ impl Band {
         }
     }
 
+    /// 描いていない間に静まった度合い。0..1
+    fn sinking(&self) -> f32 {
+        let bar = self.bar_len();
+        let over = self.idle - IDLE_WAIT_BARS * bar;
+        ramp(over, f64::from(self.settings.bed.idle_bars) * bar)
+    }
+
+    /// 土台が消えた度合い。0..1
+    fn gone(&self) -> f32 {
+        let wait = f64::from(self.settings.bed.silence_secs) * self.sample_rate;
+        ramp(self.idle - wait, SILENCE_FADE_BARS * self.bar_len())
+    }
+
     fn mix(&self) -> Mix {
         let s = &self.settings;
         let chord = self.chord();
-        let ramp = |over: f64, len: f64| (over / len.max(1.0)).clamp(0.0, 1.0) as f32;
-        let bar = self.bar_len();
-        let idle = ramp(
-            self.idle - IDLE_WAIT_BARS * bar,
-            f64::from(s.bed.idle_bars) * bar,
-        );
-        let gone = ramp(
-            self.idle - f64::from(s.bed.silence_secs) * self.sample_rate,
-            SILENCE_FADE_BARS * bar,
-        );
+        let (idle, gone) = (self.sinking(), self.gone());
         let color = self
             .tone
             .color
@@ -693,6 +787,7 @@ impl Band {
         Mix {
             volume: s.volume,
             bass: s.root + chord.bass,
+            fifth: FIFTH[usize::from(self.weave.base)],
             chord: chord.upper.map(|n| s.root + n),
             bed: if s.bed.on {
                 s.bed.volume * (1.0 + (s.bed.idle_level - 1.0) * idle) * (1.0 - gone)
@@ -707,6 +802,10 @@ impl Band {
             muffle: (self.down && self.hand.tool.removes()).then_some(s.remove_cutoff),
         }
     }
+}
+
+fn ramp(over: f64, len: f64) -> f32 {
+    (over / len.max(1.0)).clamp(0.0, 1.0) as f32
 }
 
 #[cfg(test)]
@@ -994,6 +1093,61 @@ mod tests {
         };
         assert!(head(0) <= 1);
         assert_eq!(head(4), 4);
+    }
+
+    fn stack(b: &mut Band, count: u8, base: bool) {
+        b.cue(&Cue::Stack { count, base });
+        for index in 0..count {
+            b.cue(&Cue::Layer {
+                index,
+                color: None,
+                strength: 1.0,
+            });
+        }
+    }
+
+    #[test]
+    fn layers_that_are_off_stay_silent() {
+        let mut b = band(|s| {
+            s.touch.on = false;
+            s.melody.on = false;
+            s.weave.on = false;
+        });
+        stack(&mut b, 3, false);
+        b.cue(&begin(CueTool::Paint, 0.5));
+        let mut n = notes(&play(&mut b, BAR_BLOCKS * 5, Some(moving(1.0))));
+        b.cue(&bake());
+        n.extend(notes(&play(&mut b, BAR_BLOCKS, None)));
+        assert_eq!(n, []);
+    }
+
+    #[test]
+    fn dried_layers_sing_by_themselves_and_more_layers_sing_more() {
+        let heard = |count| {
+            let mut b = band(|_| {});
+            stack(&mut b, count, false);
+            notes(&play(&mut b, BAR_BLOCKS * 16, None)).len()
+        };
+        assert_eq!(heard(0), 0);
+        assert!(heard(1) >= 4 && heard(1) < heard(3) && heard(3) < heard(8));
+    }
+
+    #[test]
+    fn a_new_layer_introduces_itself_at_the_next_bar() {
+        let mut b = band(|_| {});
+        stack(&mut b, 0, false);
+        play(&mut b, 50, None);
+        stack(&mut b, 1, false);
+        let n = notes(&play(&mut b, BAR_BLOCKS, None));
+        assert_eq!(n[0].0, (BAR_BLOCKS - 50) * BLOCK);
+    }
+
+    #[test]
+    fn a_base_thickens_the_bass() {
+        let mut b = band(|_| {});
+        let plain = mixes(&play(&mut b, 1, None))[0].1.fifth;
+        stack(&mut b, 0, true);
+        assert!(mixes(&play(&mut b, 1, None))[0].1.fifth > plain);
     }
 
     #[test]

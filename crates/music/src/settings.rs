@@ -29,6 +29,7 @@ pub struct MusicSettings {
     pub touch: TouchLayer,
     pub melody: MelodyLayer,
     pub drift: DriftLayer,
+    pub weave: WeaveLayer,
     pub bed: BedLayer,
     pub echo: Echo,
     pub reverb: Reverb,
@@ -137,6 +138,30 @@ pub struct Echo {
     pub feedback: f32,
 }
 
+/// 乾いた層の声。1枚が1つの声を持つ
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WeaveLayer {
+    pub on: bool,
+    pub volume: f32,
+    /// いちばん下の層の音の長さ(秒)。上の層ほど短い
+    pub secs: f32,
+    /// 同時に歌う声の数。層がこれより多ければ交代で歌う
+    pub together: usize,
+    /// 層の主な色 → 楽器。色相がいちばん近いものを使う
+    pub instruments: Vec<HueInstrument>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HueInstrument {
+    /// 0..1
+    pub hue: f32,
+    pub instrument: Instrument,
+    /// 楽器どうしの大きさをそろえる倍率
+    pub level: f32,
+}
+
 /// 鳴り続ける土台
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -205,6 +230,7 @@ impl Default for MusicSettings {
             touch: TouchLayer::default(),
             melody: MelodyLayer::default(),
             drift: DriftLayer::default(),
+            weave: WeaveLayer::default(),
             bed: BedLayer::default(),
             echo: Echo::default(),
             reverb: Reverb::default(),
@@ -289,6 +315,30 @@ impl Default for Echo {
     }
 }
 
+impl Default for WeaveLayer {
+    fn default() -> Self {
+        let of = |hue, instrument, level| HueInstrument {
+            hue,
+            instrument,
+            level,
+        };
+        Self {
+            on: true,
+            volume: 0.32,
+            secs: 4.5,
+            together: 4,
+            instruments: vec![
+                of(0.02, Instrument::Harp, 1.0),
+                of(0.14, Instrument::Bell, 0.6),
+                of(0.36, Instrument::Whistle, 0.3),
+                of(0.6, Instrument::Bell, 0.6),
+                of(0.78, Instrument::Whistle, 0.3),
+                of(0.92, Instrument::Harp, 1.0),
+            ],
+        }
+    }
+}
+
 impl Default for BedLayer {
     fn default() -> Self {
         Self {
@@ -349,6 +399,14 @@ impl MusicSettings {
             l.beats = l.beats.max(1);
             fit(&mut l.note, -24.0, 48.0, 0.0);
             fit(&mut l.pan, -1.0, 1.0, 0.0);
+        }
+        let (w, dw) = (&mut self.weave, &d.weave);
+        fit(&mut w.volume, 0.0, 1.0, dw.volume);
+        fit(&mut w.secs, 0.1, 20.0, dw.secs);
+        w.together = w.together.clamp(1, 8);
+        for i in &mut w.instruments {
+            fit(&mut i.hue, 0.0, 1.0, 0.0);
+            fit(&mut i.level, 0.0, 4.0, 1.0);
         }
         fit(&mut self.echo.volume, 0.0, 1.0, d.echo.volume);
         fit(&mut self.echo.feedback, 0.0, 0.8, d.echo.feedback);
@@ -428,20 +486,35 @@ impl MusicSettings {
 
     /// 淡い色は色相が当てにならないので plain に寄せず、色がある限り色相で選ぶ
     pub fn timbre(&self, color: Option<Hsv>) -> Timbre {
-        let around = |a: f32, b: f32| {
-            let d = (a - b).abs();
-            d.min(1.0 - d)
-        };
         color
             .and_then(|c| {
                 self.timbres
                     .iter()
-                    .min_by(|a, b| around(a.hue, c.h).total_cmp(&around(b.hue, c.h)))
+                    .min_by(|a, b| hue_gap(a.hue, c.h).total_cmp(&hue_gap(b.hue, c.h)))
             })
             .map_or(self.plain_timbre, |t| Timbre {
                 ratio: t.ratio,
                 index: t.index,
             })
+    }
+}
+
+fn hue_gap(a: f32, b: f32) -> f32 {
+    let d = (a - b).abs();
+    d.min(1.0 - d)
+}
+
+impl WeaveLayer {
+    /// 色がなければ弦
+    pub fn instrument(&self, color: Option<Hsv>) -> (Instrument, f32) {
+        color
+            .and_then(|c| {
+                let gap = |i: &HueInstrument| hue_gap(i.hue, c.h);
+                self.instruments
+                    .iter()
+                    .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+            })
+            .map_or((Instrument::Harp, 1.0), |i| (i.instrument, i.level))
     }
 }
 

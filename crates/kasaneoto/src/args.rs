@@ -9,6 +9,7 @@ pub const USAGE: &str = "\
 
   --settings <名前>   assets/music/<名前>.json を使う(既定 default)。保存すると鳴らしたまま反映する
   --canvas <幅>x<高さ>  記録したキャンバスの寸法(既定 512x512)
+  --layers <枚数>     --play / --render を、乾いた層が 0〜8 枚ある所から始める(既定 0)
   --port <番号>       待ち受けるポート(既定 47810)
   --buffer <サンプル数>  音声の出力の刻み。小さいほど遅れが減り、途切れやすくなる
 
@@ -26,6 +27,7 @@ pub struct Args {
     pub source: Source,
     pub settings: String,
     pub canvas: [u32; 2],
+    pub layers: usize,
     pub port: u16,
     pub buffer: Option<u32>,
 }
@@ -36,6 +38,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, Str
         source: Source::Listen,
         settings: "default".to_owned(),
         canvas: [512, 512],
+        layers: 0,
         port: cue_link::DEFAULT_PORT,
         buffer: None,
     };
@@ -59,6 +62,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, Str
                     .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))
                     .filter(|c| c.iter().all(|n| *n > 0))
                     .ok_or(format!("--canvas は 512x512 の形で書いてください({v})"))?;
+            }
+            "--layers" => {
+                out.layers = number(&arg, &value()?)?;
+                if out.layers > layers::MAX_LAYERS {
+                    return Err(format!("--layers は {} までです", layers::MAX_LAYERS));
+                }
             }
             "--port" => out.port = number(&arg, &value()?)?,
             "--buffer" => out.buffer = Some(number(&arg, &value()?)?),
@@ -100,7 +109,14 @@ mod tests {
 
     #[test]
     fn refuses_mistakes() {
-        for line in ["--canvas 512", "--canvas 0x5", "--port x", "--play", "foo"] {
+        for line in [
+            "--canvas 512",
+            "--canvas 0x5",
+            "--port x",
+            "--play",
+            "foo",
+            "--layers 9",
+        ] {
             assert!(run(line).is_err(), "{line}");
         }
     }
