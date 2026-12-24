@@ -1,6 +1,7 @@
 //! 左パネル上部(スクロール外)のレイヤースタックと合成方式。上から合成順(手前 → 奥)に並べる。
 
 use crate::PaintApp;
+use crate::ui::{danger_button, name_button};
 use ::tool::ActiveLayer;
 use eframe::egui;
 use gpu::GpuCanvas;
@@ -8,6 +9,27 @@ use layers::MAX_LAYERS;
 
 /// 値は SimParams::compose_mode / display.wgsl の分岐と対応
 const COMPOSE_MODES: [(u32, &str); 2] = [(0, "乗算(重ねて暗く)"), (1, "グレーズ(内側から光る)")];
+
+/// 表示の切り替え。変わったら true。`visible = None` は常時表示で、チェックを無効表示にする
+fn visibility_check(ui: &mut egui::Ui, label: &str, visible: Option<&mut bool>) -> bool {
+    let enabled = visible.is_some();
+    let mut always = true;
+    let value = visible.unwrap_or(&mut always);
+    let resp = ui
+        .add_enabled(enabled, egui::Checkbox::new(value, ""))
+        .on_hover_text("表示/非表示")
+        .on_disabled_hover_text("常に表示");
+    let shown = *value;
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            enabled,
+            shown,
+            format!("表示: {label}"),
+        )
+    });
+    resp.changed()
+}
 
 /// `visible = None` は常時表示のレイヤーで、チェックを無効表示にする。
 /// 戻り値 = (ラベルがクリックされた, 表示が変わった)
@@ -20,16 +42,7 @@ fn layer_row(
     let mut clicked = false;
     let mut vis_changed = false;
     ui.horizontal(|ui| {
-        match visible {
-            Some(v) => {
-                vis_changed = ui.checkbox(v, "").on_hover_text("表示/非表示").changed();
-            }
-            None => {
-                let mut always = true;
-                ui.add_enabled(false, egui::Checkbox::new(&mut always, ""))
-                    .on_disabled_hover_text("描画先レイヤーは常に表示");
-            }
-        }
+        vis_changed = visibility_check(ui, label, visible);
         clicked = ui.selectable_label(selected, label).clicked();
     });
     (clicked, vis_changed)
@@ -128,35 +141,42 @@ impl PaintApp {
                 let label = format!("乾いた層 {}", layer.slot + 1);
                 ui.horizontal(|ui| {
                     let mut visible = layer.visible;
-                    if ui
-                        .checkbox(&mut visible, "")
-                        .on_hover_text("表示/非表示")
-                        .changed()
-                    {
+                    if visibility_check(ui, &label, Some(&mut visible)) {
                         visibility = Some((k, visible));
                     }
                     if ui
-                        .selectable_label(active == ActiveLayer::Dried(k), label)
+                        .selectable_label(active == ActiveLayer::Dried(k), label.as_str())
                         .clicked()
                     {
                         clicked_layer = Some(ActiveLayer::Dried(k));
                     }
-                    if ui
-                        .add_enabled(k + 1 < count, egui::Button::new("⬆"))
-                        .clicked()
-                    {
+                    let arrow = |ui: &mut egui::Ui, enabled, mark, name: &str| {
+                        let button = egui::Button::new(mark).min_size(egui::vec2(24.0, 24.0));
+                        let resp = ui.add_enabled(enabled, button).on_hover_text(name);
+                        name_button(&resp, &format!("{name}: {label}"));
+                        resp.clicked()
+                    };
+                    if arrow(ui, k + 1 < count, "⬆", "手前へ") {
                         swap = Some((k, k + 1));
                     }
-                    if ui.add_enabled(k > 0, egui::Button::new("⬇")).clicked() {
+                    if arrow(ui, k > 0, "⬇", "奥へ") {
                         swap = Some((k, k - 1));
                     }
-                    if ui
-                        .button("⤓")
-                        .on_hover_text("ここから下を下地に統合(非表示の層は消える・元に戻せない)")
-                        .clicked()
-                    {
-                        merge = Some(k + 1);
-                    }
+                    let hides = canvas.layers().layers()[..=k].iter().any(|l| !l.visible);
+                    let menu = ui.menu_button("統合…", |ui| {
+                        ui.label("元に戻せません");
+                        if hides {
+                            ui.label("非表示の層は消えます");
+                        }
+                        if ui
+                            .add(danger_button("ここから下を下地に統合する"))
+                            .clicked()
+                        {
+                            merge = Some(k + 1);
+                            ui.close();
+                        }
+                    });
+                    name_button(&menu.response, &format!("統合…: {label}"));
                 });
             }
             if let Some((a, b)) = swap {
@@ -195,13 +215,12 @@ impl PaintApp {
         }
 
         ui.horizontal(|ui| {
-            let mut always = true;
-            ui.add_enabled(false, egui::Checkbox::new(&mut always, ""));
             let label = if has_base {
                 "下地(統合した層+紙)"
             } else {
                 "紙(最下層)"
             };
+            visibility_check(ui, label, None);
             ui.label(egui::RichText::new(label).weak());
         });
 

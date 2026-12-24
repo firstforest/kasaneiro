@@ -72,7 +72,7 @@ impl PaintApp {
                 match self.pen.last_pressure().or_else(mouse_pen) {
                     Some(p) => {
                         ui.colored_label(
-                            egui::Color32::from_rgb(64, 160, 64),
+                            crate::ui::ok_color(ui),
                             format!("ペン接地中(筆圧 {p:.2})"),
                         );
                     }

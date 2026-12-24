@@ -97,20 +97,20 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │        ├─ shot_request.rs  UI スクショ要求の監視
 │        ├─ input.rs      PointerSource trait(MouseSource / PenSource = egui Touch)
 │        ├─ cues.rs       CueOut(描く操作を合図にして送る)と「かさねおとへ送る」のチェック
-│        ├─ keys.rs       keymap の割り当てを egui の入力と照らす(pressed / held / mouse_mods)
+│        ├─ keys.rs       keymap の割り当てを egui の入力と照らす(pressed / pressed_once / held / held_chord / mouse_mods)
 │        ├─ capture.rs    解析用キャプチャ(--capture): 保存先・ログの二重出力・起動直後からの記録・終了時の書き出し
 │        ├─ mixpad_store.rs  混色皿の中身 ⇄ eframe の保存先の mixpad.bin
 │        ├─ lineselect.rs 線画の範囲選択の画面側(枠と取っ手のヒットテスト・カーソル・描画・ボタン)
 │        └─ ui/           パネルごとに impl PaintApp を分割
-│           ├─ mod.rs     UI 状態(PresetUi / WorkUi / PaletteUi / ReplayUi)+ 共通部品 NamedStore
+│           ├─ mod.rs     UI 状態(PresetUi / WorkUi / PaletteUi / ReplayUi)+ 共通部品(NamedStore・confirm_modal・ツール/色見本/危険な操作のボタン)
 │           ├─ tools.rs   乾燥ボタン・開発モード切替と、アクティブレイヤーごとのツールパネル
 │           ├─ palette.rs 色ライブラリ+パレット、「色をつくる」モーダル
 │           ├─ layers.rs  左パネル上部のレイヤースタック(選択・可視性・並べ替え・合成方式)
 │           ├─ tuning.rs  調整・診断・シミュ制御(開発モード時のみ)
-│           ├─ panels.rs  表示 / 記録再生 / シェーダー状態 / ステータスバー
-│           ├─ file_menu.rs  メニューバー(ファイル・ヘルプ)とそのモーダル(操作説明は keymap の表を描く)
+│           ├─ panels.rs  表示 / 記録再生 / シェーダー状態 / ステータスバー(パネルを隠している間は重ねて出す)
+│           ├─ file_menu.rs  メニューバー(ファイル・表示・ヘルプ)とそのモーダル(操作説明は keymap の表を描く)
 │           ├─ mixpad.rs  右パネルの混色皿(皿のストローク・スポイト・洗う)
-│           └─ canvas.rs  キャンバス描画・初回ガイド・エラーオーバーレイ
+│           └─ canvas.rs  キャンバス描画・エラーオーバーレイ
 ├─ tests/
 │  ├─ shader_compile.rs     全シェーダーをキャンバスの全選択肢のプレリュード付きで naga 検証
 │  ├─ sim_params_layout.rs  SimParams の Rust 定義と common.wgsl の struct の一致検査

@@ -64,7 +64,8 @@ impl PaintApp {
                 i.pointer.hover_pos(),
             )
         });
-        let over_canvas = hover.is_some_and(|p| rect.contains(p));
+        // モーダルの一覧を送るホイールで、裏のキャンバスを拡大しない
+        let over_canvas = !self.modal_open() && hover.is_some_and(|p| rect.contains(p));
         if over_canvas && rotate_mods && wheel_notch != 0.0 {
             // 上=時計回り / 下=反時計回り
             self.view
@@ -216,7 +217,7 @@ impl PaintApp {
             }
         } else if self.drawing_locked() {
             let pressed = ui.input(|i| i.pointer.primary_pressed());
-            if pressed && hover.is_some_and(|p| rect.contains(p)) {
+            if pressed && response.hover_pos().is_some_and(|p| rect.contains(p)) {
                 self.status_msg = Some("乾いた層には描けません".to_owned());
             }
         } else if !panning && !resizing {
@@ -246,12 +247,16 @@ impl PaintApp {
         // 手描きと合流できる
         if let Some(player) = &mut self.replay_ui.player {
             let mut more = true;
+            let before = splats.len();
             for _ in 0..ticks {
                 more = player.advance(&mut self.params, &mut splats, &mut self.brush_frame);
                 self.cues.follow(player, &self.palette);
                 if !more {
                     break;
                 }
+            }
+            if splats.len() > before {
+                self.history.wet_painted_elsewhere();
             }
             if !more {
                 self.stop_replay();

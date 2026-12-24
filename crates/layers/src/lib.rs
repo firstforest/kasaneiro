@@ -54,7 +54,7 @@ impl LayerStack {
     ) -> Result<Self, String> {
         let count = layers.len();
         if count > MAX_LAYERS {
-            return Err(format!("乾燥レイヤーが多すぎます({count} > {MAX_LAYERS})"));
+            return Err(format!("乾いた層が多すぎます({count} > {MAX_LAYERS})"));
         }
         if palettes.len() != count {
             return Err(format!(
@@ -154,7 +154,7 @@ impl LayerStack {
     pub fn next_slot(&self) -> Result<usize, String> {
         if self.is_full() {
             return Err(format!(
-                "乾燥レイヤーの上限({MAX_LAYERS}枚)に達しています。レイヤーパネルで下の層を下地に統合すると空きます"
+                "乾いた層の上限({MAX_LAYERS}枚)に達しています。レイヤーパネルで下の層を下地に統合すると空きます"
             ));
         }
         Ok(self.layers.len())

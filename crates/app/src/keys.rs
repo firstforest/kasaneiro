@@ -38,6 +38,25 @@ pub(crate) fn held(i: &egui::InputState, action: Action) -> bool {
         })
 }
 
+/// `pressed` と同じ判定で、押しっぱなしのキーリピートは数えない(続けて起きると困る操作用)
+pub(crate) fn pressed_once(i: &egui::InputState, action: Action) -> bool {
+    pressed(i, action)
+        && i.events.iter().any(|e| {
+            matches!(e, egui::Event::Key { key: k, pressed: true, repeat: false, .. }
+                if keymap::binding(action).chords.iter().any(
+                    |c| matches!(c.input, Input::Press(name) if key(name) == *k)))
+        })
+}
+
+/// 押し続けている割り当ての、`Binding::chords` での番号
+pub(crate) fn held_chord(i: &egui::InputState, action: Action) -> Option<usize> {
+    let m = mods(i.modifiers);
+    keymap::binding(action)
+        .chords
+        .iter()
+        .position(|c| matches!(c.input, Input::Hold(k) if i.key_down(key(k)) && c.accepts(m)))
+}
+
 /// マウス操作に割り当てた修飾キーが押されているか(ホイール・ドラッグ・押下そのものは呼び出し側が判定する)
 pub(crate) fn mouse_mods(m: egui::Modifiers, action: Action) -> bool {
     keymap::binding(action)

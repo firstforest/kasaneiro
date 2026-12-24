@@ -1,6 +1,7 @@
 //! ストローク記録再生・シェーダー状態・操作結果表示・ビューのパネル。
 
 use crate::PaintApp;
+use crate::ui::{confirm_modal, name_button, ok_color};
 use ::replay::{Recorder, Recording};
 use eframe::egui;
 use video::{self, VideoJob, VideoSettings};
@@ -14,6 +15,32 @@ impl PaintApp {
             ui.add_space(2.0);
         }
         self.video_progress(ui);
+    }
+
+    /// パネルを隠している間の知らせ。場所を取るとキャンバスの大きさが変わって次の一筆の狙いがずれるので、重ねて出す
+    pub(crate) fn status_overlay(&mut self, ctx: &egui::Context) {
+        let exporting = self.replay_ui.video.is_some();
+        if self.status_msg.is_none() && !exporting {
+            return;
+        }
+        egui::Area::new(egui::Id::new("status_overlay"))
+            .order(egui::Order::Middle)
+            .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(8.0, -8.0))
+            // 押すものがなければ、下の紙にそのまま描ける
+            .interactable(exporting)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(420.0);
+                    self.status_bar(ui);
+                });
+            });
+    }
+
+    /// 紙に触れたら、重ねて出している知らせを消す
+    pub(crate) fn dismiss_status_overlay(&mut self) {
+        if self.panels_hidden {
+            self.status_msg = None;
+        }
     }
 
     /// 走っている動画の書き出しの進み具合と取り消し
@@ -39,6 +66,37 @@ impl PaintApp {
         ui.add_space(2.0);
     }
 
+    /// 保存には記録時のパレット(現行パレット)を添える
+    fn save_strokes(&mut self, name: &str) {
+        let Some(recording) = &self.replay_ui.pending_recording else {
+            return;
+        };
+        match store::strokes::save(name, recording, &self.palette) {
+            Ok(path) => {
+                self.replay_ui.store.error = None;
+                self.replay_ui.store.list = store::strokes::list();
+                self.status_msg = Some(format!("保存: {}", path.display()));
+            }
+            Err(e) => self.replay_ui.store.error = Some(e),
+        }
+    }
+
+    pub(crate) fn stroke_overwrite_modal(&mut self, ctx: &egui::Context) {
+        let Some(name) = self.replay_ui.pending_name.clone() else {
+            self.file_modal = None;
+            return;
+        };
+        let text = format!("ストローク記録「{name}」は既にあります。いまの記録で上書きしますか?");
+        if let Some(ok) = confirm_modal(ctx, "stroke_overwrite", "上書き保存", &text, "上書きする")
+        {
+            self.replay_ui.pending_name = None;
+            self.file_modal = None;
+            if ok {
+                self.save_strokes(&name);
+            }
+        }
+    }
+
     pub(crate) fn replay_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("ストローク記録・再生 (H5)");
@@ -59,27 +117,29 @@ impl PaintApp {
                             self.replay_ui.pending_recording = Some(recording);
                         }
                     }
-                    ui.colored_label(egui::Color32::from_rgb(220, 80, 80), "記録中…");
+                    ui.colored_label(ui.visuals().error_fg_color, "記録中…");
                 }
             }
             if self.replay_ui.player.is_some() {
                 if ui.button("■ 再生停止").clicked() {
                     self.stop_replay();
                 }
-                ui.colored_label(egui::Color32::from_rgb(64, 160, 64), "再生中…");
+                ui.colored_label(ok_color(ui), "再生中…");
             }
         });
-        // 保存には記録時のパレット(現行パレット)を添える
         let mut replay_now: Option<(Recording, pigment::Palette)> = None;
         if let Some(recording) = self.replay_ui.pending_recording.clone() {
-            let palette = self.palette.clone();
-            if let Some(status) = self.replay_ui.store.save_controls(
-                ui,
-                "ストローク名",
-                |name| store::strokes::save(name, &recording, &palette),
-                store::strokes::list,
-            ) {
-                self.status_msg = Some(status);
+            let named = self
+                .replay_ui
+                .store
+                .name_row(ui, "ストローク名", store::strokes::list);
+            if let Some(name) = named {
+                if store::strokes::list().contains(&name) {
+                    self.replay_ui.pending_name = Some(name);
+                    self.file_modal = Some(crate::FileModal::StrokeOverwrite);
+                } else {
+                    self.save_strokes(&name);
+                }
             }
             if ui.button("試し再生").clicked() {
                 replay_now = Some((recording, self.palette.clone()));
@@ -89,24 +149,31 @@ impl PaintApp {
         let exporting = self.replay_ui.video.is_some();
         for name in &self.replay_ui.store.list {
             ui.horizontal(|ui| {
-                if ui.button("▶ 再生").clicked() {
+                let play = ui.button("▶ 再生");
+                name_button(&play, &format!("再生: {name}"));
+                if play.clicked() {
                     match store::strokes::load(name) {
                         Ok(stored) => replay_now = Some((stored.recording, stored.palette)),
                         Err(e) => self.status_msg = Some(e),
                     }
                 }
-                if ui
+                let export = ui
                     .add_enabled(!exporting, egui::Button::new("🎬 動画"))
-                    .on_hover_text("MP4 に書き出す")
-                    .clicked()
-                {
+                    .on_hover_text("MP4 に書き出す");
+                name_button(&export, &format!("動画に書き出す: {name}"));
+                if export.clicked() {
                     video_name = Some(name.clone());
                 }
                 ui.label(name);
             });
         }
         if let Some((recording, palette)) = replay_now {
-            self.start_replay(recording, palette);
+            if self.canvas_has_content() {
+                self.replay_ui.pending_replay = Some((recording, palette));
+                self.file_modal = Some(crate::FileModal::Replay);
+            } else {
+                self.start_replay(recording, palette);
+            }
         }
         if let Some(name) = video_name {
             self.start_video_export(name);
@@ -157,26 +224,25 @@ impl PaintApp {
         }
     }
 
+    /// 描いている途中で全体を見られるよう、右パネルのスクロール域の外に置く。
     /// 拡大/パンの実操作はキャンバス上のホイール・中ボタンドラッグで行う(canvas.rs)
     pub(crate) fn view_panel(&mut self, ui: &mut egui::Ui) {
-        // 呼び出し側の直前に区切り線があるので、先頭の区切り線は付けない
         ui.add_space(4.0);
-        ui.heading("表示(ズーム・回転)");
         ui.horizontal(|ui| {
             ui.label(format!("拡大 {:.0}%", self.view.zoom() * 100.0));
-            let rotated = self.view.is_moved();
+            let moved = self.view.is_moved();
             if ui
-                .add_enabled(rotated, egui::Button::new("全体表示に戻す"))
+                .add_enabled(moved, egui::Button::new("全体表示に戻す"))
+                .on_hover_text(keymap::binding(keymap::Action::ResetView).chords[0].label())
                 .clicked()
             {
                 self.view.reset();
             }
         });
-        egui::CollapsingHeader::new("表示の詳細")
+        egui::CollapsingHeader::new("回転")
             .default_open(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("回転");
                     let mut deg = self.view.angle().to_degrees();
                     if ui
                         .add(egui::Slider::new(&mut deg, -180.0..=180.0).suffix("°"))
@@ -184,13 +250,13 @@ impl PaintApp {
                     {
                         self.view.set_angle(deg.to_radians());
                     }
-                    if ui.small_button("−15°").clicked() {
+                    if ui.button("−15°").clicked() {
                         self.view.rotate_by(-canvas::ROTATE_STEP);
                     }
-                    if ui.small_button("+15°").clicked() {
+                    if ui.button("+15°").clicked() {
                         self.view.rotate_by(canvas::ROTATE_STEP);
                     }
-                    if ui.small_button("0°").clicked() {
+                    if ui.button("0°").clicked() {
                         self.view.set_angle(0.0);
                     }
                 });
@@ -210,10 +276,10 @@ impl PaintApp {
         }
         match &self.shader_error {
             None => {
-                ui.colored_label(egui::Color32::from_rgb(64, 160, 64), "コンパイル OK");
+                ui.colored_label(ok_color(ui), "コンパイル OK");
             }
             Some(_) => {
-                ui.colored_label(egui::Color32::from_rgb(220, 80, 80), "コンパイルエラー");
+                ui.colored_label(ui.visuals().error_fg_color, "コンパイルエラー");
             }
         }
     }

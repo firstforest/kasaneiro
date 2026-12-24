@@ -155,7 +155,7 @@ impl PaintApp {
         }
     }
 
-    fn end_mixpad_stroke(&mut self) {
+    pub(crate) fn end_mixpad_stroke(&mut self) {
         if self.mixpad.painting {
             log::debug!("混色皿: ストローク終了");
         }
