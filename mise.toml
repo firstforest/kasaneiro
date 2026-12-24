@@ -34,6 +34,10 @@ run = [
 description = "e2e テスト(GPU 必須。失敗時は target/tmp/e2e/*.png を確認)"
 run = "cargo test --test e2e_watercolor --test e2e_ui --test e2e_video"
 
+[tasks."ui:gallery"]
+description = "主な画面の PNG と部品表を target/tmp/ui-gallery/ に書き出す(UI レビュー用。GPU 必須)"
+run = "cargo test --test ui_gallery -- --ignored --nocapture"
+
 [tasks.bench]
 description = "512/1024/2048 のフレーム時間を計測(GPU 必須)"
 run = "cargo test --test perf_bench -- --ignored --nocapture"
