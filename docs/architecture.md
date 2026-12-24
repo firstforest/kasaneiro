@@ -375,7 +375,7 @@ paint:
 ## 10. 保存
 
 - **JSON ストア**(プリセット・パレット・色・ストローク): `assets.rs` の `json_save` / `json_load` / `json_delete` / `json_list` を共通に使う。保存名は `sanitize_name` で正規化し、書き込みは `.tmp` → rename でアトミックにする
-- **作品ファイル**(`works/*.kasane`、[crates/work/src/lib.rs](../crates/work/src/lib.rs)): 先頭に `MAGIC "KSN1"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成 `[slot, visible, density]`・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)、続けて生ブロブを固定順(f32 の湿レイヤー3 → 乾燥レイヤー → 線画3 → `has_base` のときだけ下地2スライスの f16 生ビット)で並べる。混色の内部データは持たず、読込時に記録パレットから作る。メタに `latent_blob: false` がない作品は線画の後ろに 78 vec4 のブロブを持ち、読み飛ばす。`has_base` は省略時 false、`density` は省略時 1
+- **作品ファイル**(`works/*.kasane`、[crates/work/src/lib.rs](../crates/work/src/lib.rs)): 先頭に `MAGIC "KSN2"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成 `[slot, visible, density]`・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)、続けて生ブロブを固定順(f32 の湿レイヤー3 → 乾燥レイヤー → 線画3 → `has_base` のときだけ下地2スライスの f16 生ビット)で並べる。混色の内部データは持たず、読込時に記録パレットから作る。`has_base` は省略時 false、`density` は省略時 1
   - ブロブの寸法: 湿レイヤー・乾燥レイヤーはシミュ格子(`width × height` テクセル)、線画と下地はレンダ格子(`render_width × render_height`)
   - decode はキャンバスの寸法(`CanvasSpec::validate`。選択肢とは照合しない)・メタの layer_palettes と層数の一致・レイヤー構成・ブロブの長さ・末尾の余分なバイトを検査する(`layer_palettes` の不変条件の入口)。現行形式だけを読む
   - 読込時に寸法が現在と違えば、その寸法でキャンバスを作り直してから復元する

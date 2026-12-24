@@ -9,14 +9,11 @@ use params::SimParams;
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
 
-/// 形式バージョン 1。リリース前は互換を持たない方針なので、形式を変えたらここを上げて
+/// 形式バージョン 2。リリース前は互換を持たない方針なので、形式を変えたらここを上げて
 /// 古いファイルは拒否する
-const MAGIC: &[u8; 4] = b"KSN1";
+const MAGIC: &[u8; 4] = b"KSN2";
 
 pub const EXT: &str = "kasane";
-
-/// `latent_blob` のある作品が線画の後ろに持つブロブのバイト数(vec4 × 78)
-const LATENT_BLOB_BYTES: usize = 78 * 16;
 
 /// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
 #[derive(Clone, PartialEq)]
@@ -47,14 +44,6 @@ struct WorkMeta {
     layer_palettes: Vec<Palette>,
     /// true のときだけ末尾に下地のブロブが続く
     has_base: bool,
-    /// true なら線画と下地の間に mix の内部データのブロブがある。色は `layer_palettes` から作れるので読み飛ばす。
-    /// この項目のない作品は必ず持つ
-    #[serde(default = "with_latent_blob")]
-    latent_blob: bool,
-}
-
-fn with_latent_blob() -> bool {
-    true
 }
 
 impl WorkMeta {
@@ -90,7 +79,6 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
         layers: work.layers.layers().to_vec(),
         layer_palettes: work.layers.palettes().to_vec(),
         has_base: work.layers.has_base(),
-        latent_blob: false,
     };
     let meta_json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
@@ -118,7 +106,7 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
 pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     let mut cur = 0usize;
     if bytes.len() < 8 || &bytes[0..4] != MAGIC {
-        return Err("識別子が一致しません(作品ファイルではありません)".to_owned());
+        return Err("識別子が一致しません(現行形式の作品ファイルではありません)".to_owned());
     }
     cur += 4;
     let meta_len = u32::from_le_bytes(bytes[cur..cur + 4].try_into().unwrap()) as usize;
@@ -162,12 +150,6 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
         take_f32(bytes, &mut cur, line_len)?,
         take_f32(bytes, &mut cur, line_len)?,
     ];
-    if meta.latent_blob {
-        cur += LATENT_BLOB_BYTES;
-        if cur > bytes.len() {
-            return Err("テクスチャデータが途中で切れています".to_owned());
-        }
-    }
     // 下地もレンダ格子
     let base = if layers.has_base() {
         Some(take_u16(bytes, &mut cur, BASE_SLICES * line_len * 4)?)
@@ -302,46 +284,6 @@ mod tests {
         }
     }
 
-    /// `latent_blob` の項目がなく、線画と下地の間にブロブを持つ作品を読める
-    #[test]
-    fn skips_the_latent_blob() {
-        let canvas = CanvasSpec::square(512);
-        let texels = canvas.texels();
-        let base: Vec<u16> = (0..BASE_SLICES * texels * 4).map(|i| i as u16).collect();
-        let work = WorkFile {
-            canvas,
-            params: SimParams::default(),
-            palette: Palette::default_palette(),
-            layers: LayerStack::from_parts(Vec::new(), Vec::new(), true).unwrap(),
-            textures: WorkTextures {
-                wet: [1.0, 2.0, 3.0].map(|v| vec![v; texels * 4]),
-                dried: Vec::new(),
-                lines: [4.0, 5.0, 6.0].map(|v| vec![v; texels]),
-                base: Some(base),
-            },
-        };
-        let new = encode(&work).unwrap();
-        let meta_end = 8 + u32::from_le_bytes(new[4..8].try_into().unwrap()) as usize;
-        let mut meta: serde_json::Value = serde_json::from_slice(&new[8..meta_end]).unwrap();
-        meta.as_object_mut().unwrap().remove("latent_blob");
-        let meta = serde_json::to_vec(&meta).unwrap();
-        let base_at = new.len() - BASE_SLICES * texels * 4 * 2;
-
-        let mut old = MAGIC.to_vec();
-        old.extend((meta.len() as u32).to_le_bytes());
-        old.extend(&meta);
-        old.extend(&new[meta_end..base_at]);
-        old.extend([0xAB; LATENT_BLOB_BYTES]);
-        old.extend(&new[base_at..]);
-
-        let back = decode(&old).unwrap();
-        assert!(
-            back.textures == work.textures,
-            "テクスチャの並びがずれています"
-        );
-        expect_err(&old[..base_at], "途中で切れています");
-    }
-
     #[test]
     fn rejects_layer_palette_count_mismatch() {
         let meta = serde_json::to_vec(&WorkMeta {
@@ -366,7 +308,6 @@ mod tests {
             ],
             layer_palettes: vec![Palette::default_palette()], // 2層なのに1個
             has_base: false,
-            latent_blob: false,
         })
         .unwrap();
         let mut bytes = Vec::new();
@@ -421,7 +362,6 @@ mod tests {
                 .collect(),
             layer_palettes: vec![Palette::default_palette(); layer_count as usize],
             has_base: false,
-            latent_blob: false,
         };
         let too_many: Vec<u32> = (0..MAX_LAYERS as u32 + 1).collect();
         expect_err(
@@ -476,7 +416,6 @@ mod tests {
             layers: Vec::new(),
             layer_palettes: Vec::new(),
             has_base: false,
-            latent_blob: false,
         };
         expect_err(&meta_only(&with(123_456, 512, 123_456, 512)), "上限");
         expect_err(&meta_only(&with(520, 512, 520, 512)), "倍数");

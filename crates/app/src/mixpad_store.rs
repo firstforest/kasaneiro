@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn rejects_garbage() {
-        assert!(decode(b"KSN1\0\0\0\0").is_err());
+        assert!(decode(b"KSN2\0\0\0\0").is_err());
         assert!(decode(b"KS").is_err());
     }
 }
