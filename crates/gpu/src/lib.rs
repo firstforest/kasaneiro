@@ -686,8 +686,8 @@ impl GpuCanvas {
         self.brush.state.clone()
     }
 
-    /// 版を進めるだけで、読み戻しのコピーはこのキャンバスの encode_frame が積む。ここで積むと、
-    /// 同じフレームの後で poll_brush が staging の map を始め、map 待ちのバッファを submit してしまう
+    /// 筆を共有する別のキャンバスの [`Self::step`] が筆の中身を変えたら、このキャンバスの `step` の前に呼ぶ。
+    /// 版を進めるだけで、読み戻しのコピーはこのキャンバスの `step` が積む
     pub fn brush_touched_elsewhere(&mut self) {
         self.brush.touched();
     }
@@ -708,7 +708,7 @@ impl GpuCanvas {
     }
 
     /// フレームのコマンドを submit した後、次の encode_frame の前に呼ぶ
-    pub fn poll_brush(&mut self) {
+    pub(crate) fn poll_brush(&mut self) {
         if let Err(e) = self.brush.poll(&self.device, false) {
             log::warn!("{e}");
         }

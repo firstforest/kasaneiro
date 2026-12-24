@@ -90,7 +90,7 @@ impl HeadlessCanvas {
             view: ViewUniform::default(),
             brush,
         };
-        self.canvas.submit_frame(&frame);
+        self.canvas.step(&frame);
         self.canvas.poll_brush();
     }
 
@@ -108,7 +108,7 @@ impl HeadlessCanvas {
 
     /// 組み立て済みの1フレームをそのまま流す(制作過程の記録の再生)
     pub(crate) fn raw_frame(&mut self, frame: &Frame) {
-        self.canvas.submit_frame(frame);
+        self.canvas.step(frame);
         self.canvas.poll_brush();
     }
 
@@ -132,7 +132,7 @@ impl HeadlessCanvas {
                 view: ViewUniform::default(),
                 brush: BrushFrame::default(),
             };
-            self.canvas.submit_frame(&frame);
+            self.canvas.step(&frame);
         }
     }
 

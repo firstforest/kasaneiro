@@ -24,8 +24,7 @@ fn app() -> Harness<'static, PaintApp> {
     harness
 }
 
-/// 1フレーム進めて描画する。キャンバスのシミュは描画時(ペイントコールバックの prepare)に
-/// 進むので、step() だけだとそのフレームの筆の入力が GPU に届かない
+/// 1フレーム進めて描画する
 fn frame(harness: &mut Harness<'_, PaintApp>) {
     harness.step();
     harness.render().expect("描画");
@@ -1777,4 +1776,84 @@ fn timelapse_export_from_menu() {
     assert_eq!(made.len(), 1, "動画が1本できていない: {made:?}");
     assert!(std::fs::metadata(&made[0]).unwrap().len() > 0);
     std::fs::remove_file(&made[0]).unwrap();
+}
+
+/// 筆に水と青を付けて線を1本引いたアプリ
+fn app_with_wet_stroke(prepare: impl FnOnce(&Harness<'_, PaintApp>)) -> Harness<'static, PaintApp> {
+    let mut harness = app();
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    prepare(&harness);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    harness
+}
+
+fn water(harness: &Harness<'_, PaintApp>) -> f32 {
+    let state = harness.state().debug_journal().unwrap().textures;
+    state.wet[0].iter().step_by(4).sum()
+}
+
+/// 絵の具の時間は描画では進まない: 同じフレームを描き直しても紙の状態は変わらない
+#[test]
+fn repaint_does_not_advance_canvas() {
+    let mut harness = app_with_wet_stroke(|_| {});
+    let before = water(&harness);
+    for _ in 0..5 {
+        harness.render().expect("描画");
+    }
+    assert!(before > 0.0, "線が引けていない");
+    assert_eq!(before, water(&harness), "描き直しただけで絵の具が進んだ");
+    frames(&mut harness, 5);
+    assert_ne!(
+        before,
+        water(&harness),
+        "フレームを進めても絵の具が進まない"
+    );
+}
+
+/// egui が1フレームの中で UI を組み直しても、筆の入力が消えず、時間も二重に進まない
+#[test]
+fn discarded_ui_pass_keeps_input_and_time() {
+    let plain = app_with_wet_stroke(|_| {});
+    let discarding = app_with_wet_stroke(|harness| {
+        harness.ctx.on_end_pass(
+            "discard",
+            std::sync::Arc::new(|ui: &mut egui::Ui| {
+                if ui.ctx().current_pass_index() == 0 {
+                    ui.ctx().request_discard("テスト");
+                }
+            }),
+        );
+    });
+    let [plain, discarding] = [plain, discarding].map(|h| h.state().debug_journal().unwrap());
+    assert!(
+        plain.journal == discarding.journal,
+        "組み直すと、流した命令が変わる"
+    );
+    assert!(
+        plain.textures == discarding.textures,
+        "組み直すと、紙の状態が変わる"
+    );
+}
+
+/// ウィンドウを最小化している間は乾かない
+#[test]
+fn minimized_window_stops_time() {
+    let mut harness = app_with_wet_stroke(|_| {});
+    let minimize = |harness: &mut Harness<'_, PaintApp>, on: bool| {
+        harness
+            .input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .minimized = Some(on);
+    };
+    let before = water(&harness);
+    minimize(&mut harness, true);
+    frames(&mut harness, 5);
+    assert_eq!(before, water(&harness), "最小化中に絵の具が進んだ");
+    minimize(&mut harness, false);
+    frames(&mut harness, 5);
+    assert_ne!(before, water(&harness), "元に戻しても絵の具が進まない");
 }

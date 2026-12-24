@@ -4,7 +4,7 @@
 //! 本体のキャンバスと違い、ストロークは記録(ストローク記録・解析用キャプチャ)にも Undo にも載せない。
 //! 皿は拡大・回転せず、1 テクセル = 皿の幅 / [`MIX_CANVAS_SIZE`] の画面 px で写す。
 
-use crate::callback::MixCallback;
+use crate::callback::DrawCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
 use crate::{PaintApp, Surface, mixpad_texel};
 use ::brush::Splat;
@@ -36,11 +36,40 @@ impl PaintApp {
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "混色皿の紙"));
 
-        let pen_events = self.mixpad.pen.poll(&response);
+        if crate::takes_input(ui.ctx()) {
+            self.mixpad_input(ui, &response);
+        }
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            DrawCallback(Surface::MixPad),
+        ));
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::ZERO,
+            (1.0, ui.visuals().weak_text_color()),
+            egui::StrokeKind::Outside,
+        );
+
+        let hover = response.hover_pos().filter(|p| rect.contains(*p));
+        if let Some(pos) = hover
+            && self.palette_ui.eyedropper.is_none()
+            && self.tools.tool().wet().is_some()
+        {
+            let scale = rect.width() / MIX_CANVAS_SIZE as f32;
+            let r = (self.params.brush_radius * scale).max(1.5);
+            let painter = ui.painter().with_clip_rect(rect);
+            painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));
+            painter.circle_stroke(pos, r, (1.0, egui::Color32::from_white_alpha(210)));
+        }
+    }
+
+    fn mixpad_input(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        let rect = response.rect;
+        let pen_events = self.mixpad.pen.poll(response);
         let events = if self.mixpad.pen.is_active() || !pen_events.is_empty() {
             pen_events
         } else {
-            self.mixpad.mouse.poll(&response)
+            self.mixpad.mouse.poll(response)
         };
         let hover = response.hover_pos().filter(|p| rect.contains(*p));
 
@@ -75,34 +104,14 @@ impl PaintApp {
             brush.dt = self.brush_clock.take();
             self.brush_external = true;
         }
-        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
-            rect,
-            MixCallback(Frame {
-                params: self.params,
-                splats,
-                sim_steps: self.frame_sim_steps,
-                line_target: None,
-                view: ViewUniform::default(),
-                brush,
-            }),
-        ));
-        ui.painter().rect_stroke(
-            rect,
-            egui::CornerRadius::ZERO,
-            (1.0, ui.visuals().weak_text_color()),
-            egui::StrokeKind::Outside,
-        );
-
-        if let Some(pos) = hover
-            && self.palette_ui.eyedropper.is_none()
-            && self.tools.tool().wet().is_some()
-        {
-            let scale = rect.width() / MIX_CANVAS_SIZE as f32;
-            let r = (self.params.brush_radius * scale).max(1.5);
-            let painter = ui.painter().with_clip_rect(rect);
-            painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));
-            painter.circle_stroke(pos, r, (1.0, egui::Color32::from_white_alpha(210)));
-        }
+        self.mixpad_frame = Some(Frame {
+            params: self.params,
+            splats,
+            sim_steps: self.frame_sim_steps,
+            line_target: None,
+            view: ViewUniform::default(),
+            brush,
+        });
     }
 
     fn mixpad_pointer_events(

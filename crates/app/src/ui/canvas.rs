@@ -1,6 +1,6 @@
 //! 中央のキャンバス描画とシェーダーエラーのオーバーレイ。
 
-use crate::callback::CanvasCallback;
+use crate::callback::DrawCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
 use crate::keys;
 use crate::{PaintApp, Surface};
@@ -94,13 +94,100 @@ impl PaintApp {
             self.adjust_active_radius(ptr_delta.x / scale.max(1e-3));
         }
 
+        if crate::takes_input(ui.ctx()) {
+            self.canvas_input(ui, &response, panning, resizing, snap_mods);
+        }
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            DrawCallback(Surface::Canvas),
+        ));
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::ZERO,
+            (1.0, ui.visuals().weak_text_color()),
+            egui::StrokeKind::Outside,
+        );
+
+        self.draw_line_select(ui, rect);
+        self.line_select_bar(ui, rect);
+        if select_target.is_some()
+            && over_canvas
+            && !panning
+            && let Some(pos) = hover
+        {
+            ui.ctx().set_cursor_icon(self.line_select_cursor(pos, rect));
+        }
+
+        // 半径はテクセル単位なので画面 px へ = ×(枠の幅/キャンバス幅)×zoom。
+        // 明暗どちらの下地でも見えるよう黒→白の二重リングにする
+        let show_cursor = over_canvas
+            && select_target.is_none()
+            && (resizing
+                || (!panning && self.palette_ui.eyedropper.is_none() && !self.drawing_locked()));
+        if show_cursor && let Some(pos) = hover {
+            let base = self.active_base_radius();
+            let scale = rect.width() / self.canvas.width as f32 * self.view.zoom();
+            let r = (base * scale).max(1.5);
+            let painter = ui.painter();
+            painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));
+            painter.circle_stroke(pos, r, (1.0, egui::Color32::from_white_alpha(210)));
+            // 黒縁つき白文字で下地に依らず読める
+            if resizing {
+                let text = format!("{base:.0} px");
+                let anchor = pos + egui::vec2(r + 8.0, 0.0);
+                let font = egui::FontId::proportional(13.0);
+                for (off, col) in [
+                    (egui::vec2(1.0, 1.0), egui::Color32::from_black_alpha(180)),
+                    (egui::Vec2::ZERO, egui::Color32::WHITE),
+                ] {
+                    painter.text(
+                        anchor + off,
+                        egui::Align2::LEFT_CENTER,
+                        &text,
+                        font.clone(),
+                        col,
+                    );
+                }
+            }
+        }
+
+        if self.fast_forward {
+            let text = format!("⏩ 早送り ×{}", ::clock::FAST_FORWARD_SPEED);
+            let painter = ui.painter();
+            let galley = painter.layout_no_wrap(
+                text,
+                egui::FontId::proportional(15.0),
+                egui::Color32::WHITE,
+            );
+            let pad = egui::vec2(8.0, 4.0);
+            let badge = egui::Rect::from_min_size(
+                rect.left_top() + egui::vec2(8.0, 8.0),
+                galley.size() + pad * 2.0,
+            );
+            painter.rect_filled(badge, 4.0, egui::Color32::from_black_alpha(170));
+            painter.galley(badge.min + pad, galley, egui::Color32::WHITE);
+        }
+    }
+
+    /// ポインタ・記録・再生から、このフレームで流す splat を組み立てる
+    fn canvas_input(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        panning: bool,
+        resizing: bool,
+        snap_mods: bool,
+    ) {
+        let rect = response.rect;
+        let hover = ui.input(|i| i.pointer.hover_pos());
+        let select_target = self.select_target();
         // ペンの接地中はマウスを無視する(egui-winit は Touch からポインタもエミュレートするため、
         // 両方を処理すると二重ストロークになる)
-        let pen_events = self.pen.poll(&response);
+        let pen_events = self.pen.poll(response);
         let events = if self.pen.is_active() || !pen_events.is_empty() {
             pen_events
         } else {
-            self.mouse.poll(&response)
+            self.mouse.poll(response)
         };
 
         let mut splats: Vec<Splat> = Vec::new();
@@ -191,85 +278,14 @@ impl PaintApp {
         }
         self.cues.send(ui.input(|i| i.stable_dt));
 
-        let sim_steps = self.frame_sim_steps;
-
-        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
-            rect,
-            CanvasCallback(gpu::Frame {
-                params: self.params,
-                splats,
-                sim_steps,
-                line_target: self.line_target(),
-                view: self.view_uniform(),
-                brush: std::mem::take(&mut self.brush_frame),
-            }),
-        ));
-        ui.painter().rect_stroke(
-            rect,
-            egui::CornerRadius::ZERO,
-            (1.0, ui.visuals().weak_text_color()),
-            egui::StrokeKind::Outside,
-        );
-
-        self.draw_line_select(ui, rect);
-        self.line_select_bar(ui, rect);
-        if select_target.is_some()
-            && over_canvas
-            && !panning
-            && let Some(pos) = hover
-        {
-            ui.ctx().set_cursor_icon(self.line_select_cursor(pos, rect));
-        }
-
-        // 半径はテクセル単位なので画面 px へ = ×(枠の幅/キャンバス幅)×zoom。
-        // 明暗どちらの下地でも見えるよう黒→白の二重リングにする
-        let show_cursor = over_canvas
-            && select_target.is_none()
-            && (resizing
-                || (!panning && self.palette_ui.eyedropper.is_none() && !self.drawing_locked()));
-        if show_cursor && let Some(pos) = hover {
-            let base = self.active_base_radius();
-            let scale = rect.width() / self.canvas.width as f32 * self.view.zoom();
-            let r = (base * scale).max(1.5);
-            let painter = ui.painter();
-            painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));
-            painter.circle_stroke(pos, r, (1.0, egui::Color32::from_white_alpha(210)));
-            // 黒縁つき白文字で下地に依らず読める
-            if resizing {
-                let text = format!("{base:.0} px");
-                let anchor = pos + egui::vec2(r + 8.0, 0.0);
-                let font = egui::FontId::proportional(13.0);
-                for (off, col) in [
-                    (egui::vec2(1.0, 1.0), egui::Color32::from_black_alpha(180)),
-                    (egui::Vec2::ZERO, egui::Color32::WHITE),
-                ] {
-                    painter.text(
-                        anchor + off,
-                        egui::Align2::LEFT_CENTER,
-                        &text,
-                        font.clone(),
-                        col,
-                    );
-                }
-            }
-        }
-
-        if self.fast_forward {
-            let text = format!("⏩ 早送り ×{}", ::clock::FAST_FORWARD_SPEED);
-            let painter = ui.painter();
-            let galley = painter.layout_no_wrap(
-                text,
-                egui::FontId::proportional(15.0),
-                egui::Color32::WHITE,
-            );
-            let pad = egui::vec2(8.0, 4.0);
-            let badge = egui::Rect::from_min_size(
-                rect.left_top() + egui::vec2(8.0, 8.0),
-                galley.size() + pad * 2.0,
-            );
-            painter.rect_filled(badge, 4.0, egui::Color32::from_black_alpha(170));
-            painter.galley(badge.min + pad, galley, egui::Color32::WHITE);
-        }
+        self.main_frame = Some(gpu::Frame {
+            params: self.params,
+            splats,
+            sim_steps: self.frame_sim_steps,
+            line_target: self.line_target(),
+            view: self.view_uniform(),
+            brush: std::mem::take(&mut self.brush_frame),
+        });
     }
 
     pub(crate) fn error_overlay(&self, ui: &mut egui::Ui) {

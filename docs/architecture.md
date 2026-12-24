@@ -74,7 +74,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     ├─ lib.rs        型定義(GpuCanvas / Pipelines)・COMPUTE_SHADERS 表・
 │  │     │                clear / apply_layers / bake_dry / fast_dry / rewet / rebuild_pipelines
 │  │     ├─ init.rs       GpuCanvas::new / with_brush(テクスチャ・バッファ・bind group の生成。with_brush は筆のバッファを共有)
-│  │     ├─ frame.rs      Frame(1フレーム分の入力)と encode_frame(パス実行順の正典)・draw
+│  │     ├─ frame.rs      Frame(1フレーム分の入力)と step(encode_frame を積んで submit)・encode_frame(パス実行順の正典)・draw
 │  │     ├─ brush.rs      GpuBrush(塗る筆の中身の GPU バッファ・受け渡しの集計・CPU への非同期読み戻しと完了待ち)
 │  │     ├─ snapshot.rs   export_image(PNG 書き出し。レンダ格子)/ snapshot(動画・「色をつくる」のスポイト・検査用。
 │  │     │                シミュ格子)/ read_wet_sample(筆へのスポイト用に湿レイヤーの水位と浮遊+沈着を小さな窓で読み戻す)/
@@ -85,7 +85,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     ├─ prelude.rs    Rust と WGSL で共有する定数と、それを WGSL の const にする shader_prelude
 │  │     ├─ shader_error.rs  WGSL の連結(ShaderSource)と、コンパイルエラーの行を元のファイルへ戻す規則
 │  │     ├─ hot_reload.rs WGSL ファイル監視
-│  │     └─ headless.rs   ウィンドウなしの GPU 駆動(HeadlessCanvas: encode_frame → snapshot / export_image。
+│  │     └─ headless.rs   ウィンドウなしの GPU 駆動(HeadlessCanvas: step → snapshot / export_image。
 │  │                      作品ファイルの encode / 読込も同じ経路で持つ)
 │  ├─ video/              動画書き出し(HeadlessCanvas で再生 → snapshot → ffmpeg)。ストローク記録のリプレイと、
 │  │                      制作過程の記録の早回し。VideoJob = 別スレッド実行・進捗・取り消し
@@ -93,7 +93,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  └─ app/                PaintApp と egui UI
 │     └─ src/
 │        ├─ lib.rs        PaintApp の状態・ライフサイクル・Undo の振り分け・App::ui / save
-│        ├─ callback.rs   CanvasCallback / MixCallback(egui の prepare / paint から gpu の encode_frame / draw を呼ぶ)・MixCanvas
+│        ├─ callback.rs   DrawCallback(egui の paint から gpu の draw を呼ぶ)・MixCanvas
 │        ├─ shot_request.rs  UI スクショ要求の監視
 │        ├─ input.rs      PointerSource trait(MouseSource / PenSource = egui Touch)
 │        ├─ cues.rs       CueOut(描く操作を合図にして送る)と「かさねおとへ送る」のチェック
@@ -238,15 +238,17 @@ display: `0/1/2` 水 / 浮遊 / 沈着、`3` SimParams、`4` 混色の uniform�
 
 ## 4. フレームの流れ
 
-egui-wgpu の `CallbackTrait`(`app/callback.rs` の `CanvasCallback`。中身は `gpu::Frame`)で駆動する。compute は `GpuCanvas::encode_frame` に集約してあり、prepare と headless 駆動(e2e)が同じ経路を通る:
+`PaintApp::ui` がウィジェットから `gpu::Frame`(本体と混色皿の1フレーム分の入力)を組み立て、最後に `step_canvases` が `GpuCanvas::step` で進める。egui の描画コールバック(`app/callback.rs` の `DrawCallback`)は `draw` を呼ぶだけ。compute は `encode_frame` に集約してあり、アプリと headless 駆動(e2e)が同じ `step` を通る:
 
 ```
 app(毎フレームの頭に1回 advance_clock): SimClock がフレームの経過時間(F で早送り中は FAST_FORWARD_SPEED 倍)を 1/60 秒の刻み数(最大4。
   シミュが重くて追いつけない間は上限を下げ、時間の進みを遅らせる)に変える。
   記録・再生は刻みごとに進め、sim_steps = 刻み数 × 速度倍率(一時停止中は 0、1ステップなら 1)。
-  本体と混色皿は同じ sim_steps で進む。右パネルの混色皿の MixCallback が本体の CanvasCallback より先に積まれる
-prepare(毎フレーム)= encode_frame:
-  (prepare の頭で、前のフレームまでに積んだ筆の中身の読み戻しを進める)
+  本体と混色皿は同じ sim_steps で進む。最小化中と、egui が UI を組み直す2回目以降のパスは 0
+ui の各パネル: 入力から Frame を組み立てる(1回目のパスだけ。皿を折りたたんでいれば皿の分は無い)
+ui の最後 = step_canvases: 混色皿 → 本体の順に step。step は
+  前のフレームまでに積んだ筆の中身の読み戻しを進める → encode_frame → submit
+encode_frame:
   SimParams を uniform に write_buffer(スライダー即時反映)
   筆の中身の置き換え(再生のストローク開始)があれば筆バッファへ write_buffer
     (アプリの色・水・拭う・洗う・自動補充はフレーム外でその場で write_buffer)
@@ -324,7 +326,7 @@ paint:
 
 下書き鉛筆・清書ペン・白ハイライトのラスタツール(`Tool::Raster`)。
 
-- **描画経路**: 選択中ツールが `Tool::Raster` のとき `ToolState::line_target()` が `Some(LineLayer)` を返し、`CanvasCallback` がブラシ入力を `linesplat.wgsl` へ回す。`line_mode` が見た目を分岐(鉛筆 = 柔エッジ・紙目粒状・筆圧→濃さ / ペン = 硬エッジ・筆圧→太さ / ハイライト = 硬めエッジの不透明白・筆圧→不透明度)
+- **描画経路**: 選択中ツールが `Tool::Raster` のとき `ToolState::line_target()` が `Some(LineLayer)` を返し、`encode_frame` がブラシ入力を `linesplat.wgsl` へ回す。`line_mode` が見た目を分岐(鉛筆 = 柔エッジ・紙目粒状・筆圧→濃さ / ペン = 硬エッジ・筆圧→太さ / ハイライト = 硬めエッジの不透明白・筆圧→不透明度)
 - **入力点 → splat**: 清書ペンだけ、生ポインタ点を `LineSmoother`([crates/brush/src/stroke.rs](../crates/brush/src/stroke.rs))に通す。入力1点を1刻みとする 1€ フィルタで位置と筆圧を均し(速度 0 での強さ `pen_smooth`、遮断周波数が速度に比例して上がる割合 `pen_smooth_speed`。速度は生の移動ベクトルを低域通過した大きさ)、0.5px 以上離れた点を centripetal Catmull-Rom で 1px ごとに刻む。次の点が来てから前の区間を確定し、離したとき平滑化した位置を終点まで追わせ、その区間の筆圧に残りの距離に応じた `1 − pen_tail×(1 − 残り/最初の遅れ)` を掛ける。出た点は他の線種と同じく `StrokeState::add_motion` で等間隔にする。ライブ描画と引き直し(`linehist::stroke_splats`)は同じ `linehist::line_smoother` で作る
 - **蓄積**: 目標濃度への `max`(1フレーム内で密にサンプルしても一定の濃度へ収束)。清書ペンは目標を `下地 + 量×(1 − 下地)` にする。下地はストローク開始時(ライブは Down、引き直しは `rasterize_line` の頭)に `snapshot_pen_base` でペン層を `pen_base` へ複製したもの
 - **格子と単位**: 線画3枚と `pen_base` はレンダ格子(シミュ格子 × `RENDER_SCALE`)。splat の位置・半径・履歴はシミュのテクセル単位のままで、換算は linesplat.wgsl の中だけ: 画素中心をシミュ座標 `(画素 + 0.5) / RENDER_SCALE` に直して splat との距離を測り、ペンの縁の遷移帯と `PEN_MIN_RADIUS`・ハイライトの縁は線画の画素の単位、鉛筆の紙目はシミュ格子の紙ハイトをシミュ座標で引く
@@ -367,7 +369,7 @@ paint:
 - `PointerSource` trait で Mouse / Pen を抽象化する。ペン接地中はマウス入力を無視する(egui-winit が Touch からポインタをエミュレートするため二重ストロークになる)
 - 筆圧マッピングは `実効値 = 基準値 × mix(1, 筆圧^γ, 効き)` を半径・水量・顔料量に適用(splat.wgsl と CPU 側で同式)
 - **筆の中身**: 正典は GPU の筆バッファ(`GpuBrush`)。`PaintApp` は `brush_load`(フレーム頭に読み戻した値。描いている間は数フレーム遅れる)と `brush_refill`(自動補充の戻り先 = 最後に色・水・洗うで作った中身)を持つ。色・水・拭う・洗う・自動補充・再生の停止は、`sync_brush`(GPU の完了を待って最新の値を得る。読み戻しが追いついていれば待たない)→ CPU で `BrushLoad` を変える → `set_brush` で筆バッファへその場で write_buffer、の順で置き換える。置き換えをフレームのコールバックに載せないのは、egui が UI を組み直したパスのコールバックを捨てるため。ツールバーの色・水スウォッチと拭うは押した瞬間と押し続けている間の2段で中身を変える。`brush_refill` と自動補充の on/off は eframe storage に保存する
-- **混色皿**: `MixCanvas` は本体と同じ筆の中身のバッファ(binding 12)を bind する(`GpuCanvas::with_brush`)。読み戻しと CPU からの置き換えは本体の `GpuBrush` だけが受け持ち、皿の側は読み戻さない。皿のフレームで brush.wgsl を積んだら、`MixCallback` は本体の筆の版を進めるだけで(`brush_touched_elsewhere`)、読み戻しのコピーは同じフレームで後に積まれる本体の `encode_frame` が積む(皿の側で積むと、その後の本体の `poll_brush` が staging の map を始め、map 待ちのバッファを submit してしまう)。皿のストロークは `PaintApp.mixpad`(別の `StrokeState`・`PenSource`・`MouseSource`)で splat にし、記録・Undo・線画は通さない。`PenSource` は接地点が自分の面の矩形の中のときだけ追跡を始めるので、面ごとに持っても1本のペンを取り合わない。本体の作り直しでは旧キャンバスの筆のバッファを新しいキャンバスへ渡し、皿は作り直さない
+- **混色皿**: `MixCanvas` は本体と同じ筆の中身のバッファ(binding 12)を bind する(`GpuCanvas::with_brush`)。読み戻しと CPU からの置き換えは本体の `GpuBrush` だけが受け持ち、皿の側は読み戻さない。`step_canvases` は皿 → 本体の順に進め、皿のフレームで brush.wgsl を積んだら本体の筆の版を進める(`brush_touched_elsewhere`)。読み戻しのコピーは続く本体の `step` が積む。皿のストロークは `PaintApp.mixpad`(別の `StrokeState`・`PenSource`・`MouseSource`)で splat にし、記録・Undo・線画は通さない。`PenSource` は接地点が自分の面の矩形の中のときだけ追跡を始めるので、面ごとに持っても1本のペンを取り合わない。本体の作り直しでは旧キャンバスの筆のバッファを新しいキャンバスへ渡し、皿は作り直さない
 - **受け渡しと補充**: CPU はフレームごとに `BrushFrame`(穂先の残りの予測 `scale` と補充の時間 `dt`)を `Frame.brush` で渡すだけで、筆の中身そのものは GPU で進む。受け渡しの塊は `Splat.chunk`(塊の頭に 1)で splat 列に載る。塊の数は1フレーム `MAX_BRUSH_CHUNKS`(16)まで。`GpuCanvas::write_brush_chunks` が塊ごとの「ヘッダ + splat 列」を `splat_chunks`(`MAX_BRUSH_CHUNKS` 個のヘッダ + `MAX_SPLATS` 個の splat の大きさ)へ書き、encode_frame が塊ごとに splat_buffer の先頭へコピーして splat → brush パスを回す(線画の引き直し `rasterize_line` と同じ形)。補充の時間は `BrushClock` が刻みを溜め、brush パスが走るフレーム(塗るツールで流体へ splat を流すフレーム)でまとめて渡す(上限 2 秒)。記録の再生は `Player` がストロークの始めに `BrushFrame.set` で記録した中身へ置き換えるので、受け渡しまで含めて画面と headless で同じ経路を通る
 - **置いたまま**: 塗る筆を置いたまま動かないフレームは、読み戻した穂先か腹に水が残る間、`PaintApp::hold_still` が毎フレーム置いたままの splat(`Splat.feed=1`)を1つ積む。受け渡しの式は同じなので、紙と釣り合うまで色水が出続け、毛細管拡散が外へ運ぶ。ストローク記録は生ポインタ点のみなので置いたままの splat は再生で再現されない
 - ストローク記録は補間前の生ポインタ入力と、ストロークごとに筆を下ろした時点の筆の中身(`RecordedStroke.load`)を保存する。`load` の無い記録はそのストロークの顔料スロットを標準の1回分含んだ筆で再生する。時刻は 1/60 秒の刻み番号(JSON のキー名は `frame`)
@@ -442,7 +444,7 @@ paint:
 | [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。`cargo test --test perf_bench -- --ignored --nocapture` |
 
 - e2e の結果画像は `target/tmp/e2e/*.png`。落ちたらまず画像を見て、体験として正しければ閾値側を直す
-- UI 要素は AccessKit の名前(キャンバス・「塗る色 N: 顔料名」・ボタン文字)で引く。キャンバスのシミュは prepare で進むので毎フレーム `render()` する。step_dt は実機と同じ 1/60 秒
+- UI 要素は AccessKit の名前(キャンバス・「塗る色 N: 顔料名」・ボタン文字)で引く。step_dt は実機と同じ 1/60 秒
 - テスト用 wgpu デバイスは egui_kittest の `create_render_state`(ウィンドウなし)で、アダプタは実 GPU(ディスクリート → 内蔵の順)を選ぶ([tests/common/mod.rs](../tests/common/mod.rs) の `render_state`)。Adapter・Device・Queue はテストのプロセス全体で1つ(`OnceLock`)を使い回し、egui の `Renderer` だけ呼ぶたびに作る(`PaintApp` が callback_resources に `GpuCanvas` を入れるため。Device をテストごとに作ると並列実行で NVIDIA の Vulkan ドライバ内のデッドロックに入る)。`KASANEIRO_TEST_ADAPTER=cpu` で egui_kittest 既定のソフトウェアラスタライザ優先(Windows では DX12 WARP)に戻る
 
 ## 13. かさねおと(音)

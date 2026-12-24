@@ -24,15 +24,18 @@ pub struct Frame {
 }
 
 impl GpuCanvas {
-    /// [`Self::encode_frame`] を積んで submit する(ウィンドウのない駆動用)
-    pub(crate) fn submit_frame(&mut self, frame: &Frame) {
+    /// 1フレーム進める。筆の中身を書き換えうるパス(brush.wgsl)を積んだら true
+    pub fn step(&mut self, frame: &Frame) -> bool {
+        // 前のフレームの読み戻しのコピーは submit 済み
+        self.poll_brush();
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("headless_frame"),
+                label: Some("frame"),
             });
-        self.encode_frame(&mut encoder, frame);
+        let brush_ran = self.encode_frame(&mut encoder, frame);
         self.queue.submit([encoder.finish()]);
+        brush_ran
     }
 
     /// `pass` のビューポートいっぱいにキャンバスを描く。シェーダーが一度も通っていなければ何もしない
@@ -53,9 +56,8 @@ impl GpuCanvas {
         });
     }
 
-    /// submit は呼び出し側が行う。筆の中身を書き換えうるパス(brush.wgsl)を積んだら true
     #[expect(clippy::too_many_lines)]
-    pub fn encode_frame(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) -> bool {
+    fn encode_frame(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) -> bool {
         let canvas = self;
         canvas.rec(|j| {
             let splats = &frame.splats[..frame.splats.len().min(MAX_SPLATS)];

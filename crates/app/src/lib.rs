@@ -184,6 +184,10 @@ pub struct PaintApp {
     frame_ticks: u32,
     /// 一時停止・1ステップ込み。本体と混色皿で共有
     frame_sim_steps: u32,
+    /// ウィジェットが組み立てた1フレーム分の入力。step_canvases が GPU へ流す
+    main_frame: Option<gpu::Frame>,
+    /// 皿を折りたたんでいる間は None
+    mixpad_frame: Option<gpu::Frame>,
     /// まだ一度も描いていない間だけ空キャンバスにヒントを出す。最初の一筆・作品の読込・再生開始で true
     has_painted: bool,
     /// いま開いている作品の名前(最後に保存・読込した作品)。Some なら Ctrl+S で確認なしに上書き保存する。
@@ -247,6 +251,12 @@ const EYEDROPPER_RADIUS: u32 = 3;
 const EYEDROPPER_MIN_PIGMENT: f32 = 0.005;
 /// これ未満の割合の色は落とす
 const EYEDROPPER_MIN_SHARE: f32 = 0.02;
+
+/// egui は1フレームの中で UI を組み直すことがある。入力と時間は1回目だけで受け取る
+/// (組み直しの回にはイベントが届かず、捨てられた回の描画も実行されない)
+fn takes_input(ctx: &egui::Context) -> bool {
+    ctx.current_pass_index() == 0
+}
 
 fn surface_canvas(
     resources: &egui_wgpu::CallbackResources,
@@ -436,6 +446,8 @@ impl PaintApp {
             mixpad_persist,
             frame_ticks: 0,
             frame_sim_steps: 0,
+            main_frame: None,
+            mixpad_frame: None,
             has_painted: false,
             current_work: None,
             unsaved: false,
@@ -1793,6 +1805,12 @@ impl PaintApp {
 
     /// 本体のキャンバスと混色皿は同じ時間を進む
     fn advance_clock(&mut self, ctx: &egui::Context) {
+        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        if minimized || !takes_input(ctx) {
+            self.frame_ticks = 0;
+            self.frame_sim_steps = 0;
+            return;
+        }
         // 時間は固定刻み(1/60 秒)で数える。リフレッシュレートに依らず同じ実時間で同じだけ乾き、
         // 記録再生も刻み単位なので別のモニタで再生しても同じテンポになる
         let dt = ctx.input(|i| i.stable_dt);
@@ -1817,6 +1835,24 @@ impl PaintApp {
         } else {
             ticks * self.steps_per_tick
         };
+    }
+
+    /// 絵の具の時間が進むのはここだけ。筆の中身を共有しているので、混色皿 → 本体の順に進める
+    fn step_canvases(&mut self) {
+        let resources = &mut self.render_state.renderer.write().callback_resources;
+        let mixpad_used_brush = self.mixpad_frame.take().is_some_and(|frame| {
+            resources
+                .get_mut::<MixCanvas>()
+                .is_some_and(|mix| mix.0.step(&frame))
+        });
+        if let Some(canvas) = resources.get_mut::<GpuCanvas>() {
+            if mixpad_used_brush {
+                canvas.brush_touched_elsewhere();
+            }
+            if let Some(frame) = self.main_frame.take() {
+                canvas.step(&frame);
+            }
+        }
     }
 
     fn tool_panel(&mut self, ui: &mut egui::Ui) {
@@ -1921,6 +1957,8 @@ impl eframe::App for PaintApp {
         let ctx = ui.ctx().clone();
         self.file_modals(&ctx);
         self.color_edit_modal(&ctx);
+
+        self.step_canvases();
 
         // 常時シミュレーションが走るため連続再描画
         ui.ctx().request_repaint();
