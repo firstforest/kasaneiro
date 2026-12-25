@@ -18,18 +18,36 @@ const STROKE = { x0: 330, x1: 510, y: 165 };
 const CANVAS = { x: 290, y: 33, width: 268, height: 268 };
 const MIN_BLUE = 500;
 
-/** キャンバスの中の、紙よりはっきり青い画素の数 */
-async function bluePixels(page) {
-  const png = (await page.screenshot({ clip: CANVAS })).toString("base64");
-  return page.evaluate(async (b64) => {
-    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
-    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
-    context.drawImage(bitmap, 0, 0);
-    const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
-    let count = 0;
-    for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i] + 20) count++;
-    return count;
-  }, png);
+/** アプリは常に描き直すので、遅いソフトウェア描画では撮影の番が回ってこない。requestAnimationFrame を止められるようにする */
+function holdableFrames() {
+  const request = window.requestAnimationFrame.bind(window);
+  const waiting = [];
+  window.holdFrames = false;
+  window.requestAnimationFrame = (f) => request((t) => (window.holdFrames ? waiting.push(f) : f(t)));
+  window.resumeFrames = () => {
+    window.holdFrames = false;
+    waiting.splice(0).forEach((f) => window.requestAnimationFrame(f));
+  };
+}
+
+/** 描き直しを止めて画面を撮り、キャンバスの中の、紙よりはっきり青い画素の数を返す */
+async function shoot(page, name) {
+  await page.evaluate(() => (window.holdFrames = true));
+  const png = (await page.screenshot({ path: join(out, name) })).toString("base64");
+  const count = await page.evaluate(
+    async ([b64, { x, y, width, height }]) => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(x, y, width, height);
+      let blue = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i] + 20) blue++;
+      return blue;
+    },
+    [png, CANVAS],
+  );
+  await page.evaluate(() => window.resumeFrames());
+  return count;
 }
 
 const server = createServer(async (req, res) => {
@@ -61,11 +79,11 @@ try {
   const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
   page.on("pageerror", (e) => errors.push(`例外: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && !m.location().url.endsWith("/favicon.ico") && errors.push(m.text()));
+  await page.addInitScript(holdableFrames);
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(() => document.getElementById("status").textContent === "", null, { timeout: 60_000 });
   await page.waitForTimeout(3000);
-  await page.screenshot({ path: join(out, "before.png") });
-  const blank = await bluePixels(page);
+  const blank = await shoot(page, "before.png");
 
   // 青を筆に取って(押している間増える)横に1本引き、カーソルの輪をキャンバスの外へどける
   await page.mouse.move(BLUE.x, BLUE.y);
@@ -79,8 +97,7 @@ try {
   await page.mouse.up();
   await page.mouse.move(420, 450);
   await page.waitForTimeout(1500);
-  await page.screenshot({ path: join(out, "after.png") });
-  const drawn = await bluePixels(page);
+  const drawn = await shoot(page, "after.png");
   console.log(`青い画素: 描く前 ${blank} → 描いた後 ${drawn}`);
   if (blank !== 0 || drawn < MIN_BLUE) errors.push("1本描いても、キャンバスに青い線が出ない");
 } catch (e) {
