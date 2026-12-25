@@ -411,9 +411,7 @@ impl PaintApp {
             Some(canvas.brush_buffer()),
             false,
         );
-        if let Err(e) = mix.rebuild_pipelines() {
-            log::error!("混色皿の WGSL の初回ビルドに失敗: {e}");
-        }
+        mix.share_pipelines(&canvas);
         mix.set_palette(&palette);
         // 保存先を持たない起動(e2e の egui_kittest)では読まず、書きもしない。Web 版は GPU の
         // 読み戻しを同期で待てない(待つとタブが固まる)ので保存しない
@@ -548,31 +546,28 @@ impl PaintApp {
         // 筆の中身は旧キャンバスの GPU にあるので、確定させてから新キャンバスへ書き直す。
         // 筆のバッファは混色皿と共有しているので、新キャンバスも同じバッファを使う
         self.sync_brush();
-        let brush_buffer = self
-            .render_state
-            .renderer
-            .read()
-            .callback_resources
-            .get::<GpuCanvas>()
-            .map(GpuCanvas::brush_buffer);
-        let mut canvas = GpuCanvas::with_brush(
-            self.render_state.device.clone(),
-            self.render_state.queue.clone(),
-            self.render_state.target_format,
-            self.shader_dir.clone(),
-            spec,
-            brush_buffer,
-            true,
-        );
-        self.shader_error = canvas.rebuild_pipelines().err();
-        // 新キャンバスは既定パレットで生成される
-        canvas.set_palette(&self.palette);
-        canvas.set_brush(self.brush_load);
-        self.render_state
-            .renderer
-            .write()
-            .callback_resources
-            .insert(canvas);
+        {
+            let resources = &mut self.render_state.renderer.write().callback_resources;
+            let old = resources.get::<GpuCanvas>();
+            let mut canvas = GpuCanvas::with_brush(
+                self.render_state.device.clone(),
+                self.render_state.queue.clone(),
+                self.render_state.target_format,
+                self.shader_dir.clone(),
+                spec,
+                old.map(GpuCanvas::brush_buffer),
+                true,
+            );
+            // シェーダーのコンパイルは画面を数秒止めうるので、旧キャンバスのものを引き継ぐ
+            // (shader_error もそのまま。コンパイルし直すのは起動時とホットリロードだけ)
+            if let Some(old) = old {
+                canvas.share_pipelines(old);
+            }
+            // 新キャンバスは既定パレットで生成される
+            canvas.set_palette(&self.palette);
+            canvas.set_brush(self.brush_load);
+            resources.insert(canvas);
+        }
         self.canvas = spec;
         self.has_painted = false;
         self.cues.set_canvas(spec);
@@ -645,12 +640,13 @@ impl PaintApp {
         if let Some(canvas) = resources.get_mut::<GpuCanvas>() {
             self.shader_error = canvas.rebuild_pipelines().err();
         }
-        // エラーは本体と同じ内容になるので、表示は本体のものだけにする
-        if let Some(MixCanvas(mix)) = resources.get_mut::<MixCanvas>()
-            && let Err(e) = mix.rebuild_pipelines()
-        {
-            log::warn!("混色皿のシェーダーの再ビルドに失敗: {e}");
+        let Some(MixCanvas(mut mix)) = resources.remove::<MixCanvas>() else {
+            return;
+        };
+        if let Some(canvas) = resources.get::<GpuCanvas>() {
+            mix.share_pipelines(canvas);
         }
+        resources.insert(MixCanvas(mix));
     }
 
     fn save_mixpad(&self) {

@@ -36,15 +36,11 @@ pub fn tile_counts(spec: &CanvasSpec) -> [u32; 2] {
     [spec.width / TILE_SIZE, spec.height / TILE_SIZE]
 }
 
-/// common.wgsl より前に連結する。TILES_X / TILES_Y / RENDER_SCALE はキャンバスの仕様で決まるので
-/// ファイルでなく Rust が生成する
-pub fn shader_prelude(spec: &CanvasSpec) -> String {
-    let [tiles_x, tiles_y] = tile_counts(spec);
+/// common.wgsl より前に連結する。キャンバスの寸法に依る値は入れない(入れると寸法ごとにパイプラインの
+/// コンパイルが要り、[`crate::GpuCanvas::share_pipelines`] で使い回せなくなる)
+pub fn shader_prelude() -> String {
     format!(
         "const TILE_SIZE: u32 = {TILE_SIZE}u;\n\
-         const TILES_X: u32 = {tiles_x}u;\n\
-         const TILES_Y: u32 = {tiles_y}u;\n\
-         const RENDER_SCALE: f32 = {render_scale:?};\n\
          const TILE_COLD: u32 = {TILE_COLD}u;\n\
          const TILE_COPY: u32 = {TILE_COPY}u;\n\
          const TILE_ACTIVE: u32 = {TILE_ACTIVE}u;\n\
@@ -59,7 +55,6 @@ pub fn shader_prelude(spec: &CanvasSpec) -> String {
          const BRUSH_REF_RADIUS: f32 = {brush_ref:?};\n\
          const SAT_RATIO: f32 = {sat:?};\n\
          const CHORD_MAX: f32 = {chord:?};\n",
-        render_scale = spec.render_scale(),
         order = MAX_LAYERS / 4,
         mix_global = mix::GLOBAL_VEC4S,
         mix_pigment = mix::PIGMENT_VEC4S,

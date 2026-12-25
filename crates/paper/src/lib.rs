@@ -47,50 +47,91 @@ pub fn generate(width: u32, height: u32, seed: u32) -> Vec<f32> {
     heights
 }
 
-/// Perlin 型、おおよそ [-0.5, 0.5]。値ノイズより格子の四角い形が出にくいので、強めて使う混ざりムラに使う
-fn gradient_noise(x: f32, y: f32, seed: u32) -> f32 {
-    let x0 = x.floor();
-    let y0 = y.floor();
-    let fx = x - x0;
-    let fy = y - y0;
-    let (ix, iy) = (x0 as i32, y0 as i32);
-    let dot = |gx: i32, gy: i32, dx: f32, dy: f32| {
-        let a = hash(gx, gy, seed) * std::f32::consts::TAU;
-        a.cos() * dx + a.sin() * dy
-    };
-    let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    let (sx, sy) = (fade(fx), fade(fy));
-    let n00 = dot(ix, iy, fx, fy);
-    let n10 = dot(ix + 1, iy, fx - 1.0, fy);
-    let n01 = dot(ix, iy + 1, fx, fy - 1.0);
-    let n11 = dot(ix + 1, iy + 1, fx - 1.0, fy - 1.0);
-    let a = n00 + (n10 - n00) * sx;
-    let b = n01 + (n11 - n01) * sx;
-    a + (b - a) * sy
+/// Perlin 型、おおよそ [-0.5, 0.5]。値ノイズより格子の四角い形が出にくいので、強めて使う混ざりムラに使う。
+/// 格子点の勾配は画素ごとに求めると三角関数が大半を占めて遅い(2048² で秒単位)ので、先に表にしておく
+struct GradientNoise {
+    /// 表の左上の格子点
+    origin: [i32; 2],
+    columns: usize,
+    /// 行優先の (cos, sin)
+    gradients: Vec<[f32; 2]>,
+}
+
+impl GradientNoise {
+    /// [min, max] の座標を引ける表を作る
+    fn covering(min: [f32; 2], max: [f32; 2], seed: u32) -> Self {
+        let [x0, y0] = min.map(|v| v.floor() as i32);
+        // 右下の格子点は floor + 1
+        let [x1, y1] = max.map(|v| v.floor() as i32 + 1);
+        let gradients = (y0..=y1)
+            .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let a = hash(x, y, seed) * std::f32::consts::TAU;
+                [a.cos(), a.sin()]
+            })
+            .collect();
+        Self {
+            origin: [x0, y0],
+            columns: (x1 - x0 + 1) as usize,
+            gradients,
+        }
+    }
+
+    fn at(&self, x: f32, y: f32) -> f32 {
+        let x0 = x.floor();
+        let y0 = y.floor();
+        let fx = x - x0;
+        let fy = y - y0;
+        let i = (y0 as i32 - self.origin[1]) as usize * self.columns
+            + (x0 as i32 - self.origin[0]) as usize;
+        let dot = |i: usize, dx: f32, dy: f32| {
+            let [cos, sin] = self.gradients[i];
+            cos * dx + sin * dy
+        };
+        let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        let (sx, sy) = (fade(fx), fade(fy));
+        let n00 = dot(i, fx, fy);
+        let n10 = dot(i + 1, fx - 1.0, fy);
+        let n01 = dot(i + self.columns, fx, fy - 1.0);
+        let n11 = dot(i + self.columns + 1, fx - 1.0, fy - 1.0);
+        let a = n00 + (n10 - n00) * sx;
+        let b = n01 + (n11 - n01) * sx;
+        a + (b - a) * sy
+    }
 }
 
 /// diffuse.wgsl の `mix_mottle` 用の場2枚(行優先、各 [0,1])。紙ハイトとは独立な seed から作る
 pub fn generate_mottle(width: u32, height: u32, seed: u32) -> Vec<[f32; 2]> {
     // (周期 px, 重み, 回転角)
     const OCTAVES: [(f32, f32, f32); 3] = [(48.0, 0.55, 0.0), (21.0, 0.3, 0.9), (9.0, 0.15, 2.1)];
-    let field = |fx: f32, fy: f32, s: u32| {
-        let mut v = 0.0;
-        for (k, &(period, weight, angle)) in OCTAVES.iter().enumerate() {
-            let (sa, ca) = angle.sin_cos();
-            let rx = (ca * fx - sa * fy) / period;
-            let ry = (sa * fx + ca * fy) / period;
-            v += weight * gradient_noise(rx, ry, s.wrapping_add(k as u32));
-        }
-        (0.5 + v).clamp(0.0, 1.0)
-    };
+    let (w, h) = (width as f32, height as f32);
+    let octaves: [_; 3] = std::array::from_fn(|k| {
+        let (period, weight, angle) = OCTAVES[k];
+        let (sa, ca) = angle.sin_cos();
+        let rotate =
+            move |fx: f32, fy: f32| [(ca * fx - sa * fy) / period, (sa * fx + ca * fy) / period];
+        let corners = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)].map(|(x, y)| rotate(x, y));
+        let bound = |pick: fn(f32, f32) -> f32| {
+            [0, 1].map(|axis| corners.iter().map(|c| c[axis]).reduce(pick).unwrap())
+        };
+        let noises = [10, 20].map(|field: u32| {
+            let seed = seed.wrapping_add(field).wrapping_add(k as u32);
+            GradientNoise::covering(bound(f32::min), bound(f32::max), seed)
+        });
+        (weight, rotate, noises)
+    });
     let mut out = Vec::with_capacity(width as usize * height as usize);
     for y in 0..height {
         for x in 0..width {
             let (fx, fy) = (x as f32, y as f32);
-            out.push([
-                field(fx, fy, seed.wrapping_add(10)),
-                field(fx, fy, seed.wrapping_add(20)),
-            ]);
+            let mut v = [0.0; 2];
+            for (weight, rotate, noises) in &octaves {
+                let [rx, ry] = rotate(fx, fy);
+                for (v, noise) in v.iter_mut().zip(noises) {
+                    *v += weight * noise.at(rx, ry);
+                }
+            }
+            out.push(v.map(|v| (0.5 + v).clamp(0.0, 1.0)));
         }
     }
     out

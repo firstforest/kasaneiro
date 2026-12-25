@@ -12,10 +12,11 @@ const SUSP_EPS: f32 = 1e-6;
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
-    if (gid.x >= TILES_X || gid.y >= TILES_Y) {
+    let tiles = tile_counts(textureDimensions(src_water));
+    if (gid.x >= tiles.x || gid.y >= tiles.y) {
         return;
     }
-    let idx = gid.y * TILES_X + gid.x;
+    let idx = gid.y * tiles.x + gid.x;
 
     if (params.active_tiles == 0u) {
         raw_active[idx] = 1u;

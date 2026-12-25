@@ -4,7 +4,7 @@
 // 蓄積は「目標濃度への max」なので、splat が密でも一定の線濃度に収束する。ペンは描き始めに複製した下地
 // (pen_base)に1本ぶんの濃さを重ねた値を目標にするので、別のストロークと重なった所だけ濃くなる。
 //
-// 線画テクスチャと pen_base はレンダ格子(シミュ格子 × RENDER_SCALE)、splat の位置と半径はシミュのテクセル単位。
+// 線画テクスチャと pen_base はレンダ格子(シミュ格子 × render_scale)、splat の位置と半径はシミュのテクセル単位。
 // dispatch は splat の足跡を覆う範囲だけ(SplatBuffer.line_origin がその左上の workgroup)。
 // 足跡の外の画素は値が変わらないので、全面を回しても同じ線になる
 
@@ -27,8 +27,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let ip = vec2i(px);
-    let p = (vec2f(px) + 0.5) / RENDER_SCALE;
-    let paper_last = vec2i(textureDimensions(paper_tex)) - 1;
+    let sim = textureDimensions(paper_tex);
+    let scale = render_scale(dims, sim);
+    let p = (vec2f(px) + 0.5) / scale;
+    let paper_last = vec2i(sim) - 1;
     let h = textureLoad(paper_tex, clamp(vec2i(floor(p)), vec2i(0), paper_last), 0).r;
     var ink = textureLoad(line_tex, ip).r;
     let under = textureLoad(pen_base, ip, 0).r;
@@ -51,13 +53,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         var deposit = 0.0;
         if (params.line_mode == 1u) {
             // ペン: 縁に 1 画素の遷移帯。細すぎる線は太さの代わりに濃さを落とす(線画の画素の単位で比べる)
-            let r_raw = base_radius * mix(1.0, press, params.pressure_radius) * RENDER_SCALE;
+            let r_raw = base_radius * mix(1.0, press, params.pressure_radius) * scale;
             let r = max(r_raw, PEN_MIN_RADIUS);
-            let cover = clamp(r + 0.5 - dist * RENDER_SCALE, 0.0, 1.0);
+            let cover = clamp(r + 0.5 - dist * scale, 0.0, 1.0);
             deposit = cover * params.pen_strength * clamp(r_raw / PEN_MIN_RADIUS, 0.0, 1.0);
         } else if (params.line_mode == 2u) {
             // ハイライト: 縁は線画の 1 画素、筆圧→不透明度
-            let band = 1.0 / RENDER_SCALE;
+            let band = 1.0 / scale;
             let cover = 1.0 - smoothstep(radius - band, radius, dist);
             deposit = cover * params.highlight_strength * mix(1.0, press, params.pressure_pigment);
         } else {
