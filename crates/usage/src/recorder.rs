@@ -48,9 +48,9 @@ impl Recorder {
     }
 
     /// 最初の1回だけ残す
-    pub fn start(&mut self, build: &str, os: &'static str, window: [u32; 2]) {
+    pub fn start(&mut self, build: &str, os: &str, window: [u32; 2]) {
         if !std::mem::replace(&mut self.started, true) {
-            let build = build.to_owned();
+            let (build, os) = (build.to_owned(), os.to_owned());
             self.push(Event::Start {
                 v: VERSION,
                 build,

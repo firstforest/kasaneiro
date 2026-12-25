@@ -1,29 +1,31 @@
-//! 使い方のログ: 描いている間の UI 操作のうち、何を残し、どうまとめるか。
+//! 使い方のログ: 描いている間の UI 操作のうち、何を残し、どうまとめ、どう数えるか([`report`])。
 //!
-//! 残すのは事実(いつ・何を・どう押したか)だけで、使いにくさの判定は集計の側で行う。
+//! 残すのは事実(いつ・何を・どう押したか)だけで、使いにくさの判定は読む側で行う。
 //! ユーザーが付けた名前・入力した文字・線の座標は残さない([`op_name`])。
 //! 時刻はどれも起動からのミリ秒で、その出来事が**始まった**時。
 
 mod name;
 mod recorder;
+mod report;
 
 pub use name::{BUTTONS, op_name};
 pub use recorder::Recorder;
+pub use report::{Session, report};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 行の形を変えたら上げる
 pub const VERSION: u32 = 1;
 
 /// ログの1行
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub t: u64,
     #[serde(flatten)]
     pub event: Event,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum By {
     Key,
@@ -32,7 +34,7 @@ pub enum By {
 }
 
 /// 操作を断った理由
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Refusal {
     /// 乾いた層を選んだまま描こうとした
@@ -47,7 +49,7 @@ pub enum Refusal {
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Undone {
     Wet,
@@ -56,13 +58,13 @@ pub enum Undone {
     Selection,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "e", rename_all = "snake_case")]
 pub enum Event {
     Start {
         v: u32,
         build: String,
-        os: &'static str,
+        os: String,
         window: [u32; 2],
     },
     Canvas {

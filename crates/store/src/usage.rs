@@ -5,7 +5,7 @@ use crate::assets::base_dir;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use usage::Entry;
+use usage::{Entry, Session};
 
 /// これより古いログと画像は起動時に消す
 const KEEP: Duration = Duration::from_secs(365 * 24 * 60 * 60);
@@ -62,6 +62,50 @@ impl UsageFile {
     pub fn shot_path(&self, name: &str) -> PathBuf {
         self.dir.join("shots").join(name)
     }
+}
+
+/// 読み込んだログ
+pub struct Loaded {
+    pub sessions: Vec<Session>,
+    /// JSON として読めなかった行の数(落ちて途中で切れた行など)
+    pub unread: usize,
+}
+
+/// `since`〜`until`(`YYYYMMDD`、両端を含む)に起動した分を、古い順に読む。フォルダがなければ空
+pub fn load(dir: &Path, since: Option<&str>, until: Option<&str>) -> Result<Loaded, String> {
+    let mut paths: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(files) => files.flatten().map(|f| f.path()).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{} を読めません: {e}", dir.display())),
+    };
+    paths.sort();
+    let mut loaded = Loaded {
+        sessions: Vec::new(),
+        unread: 0,
+    };
+    for path in paths {
+        if path.extension().is_none_or(|e| e != "jsonl") {
+            continue;
+        }
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let day = name.split('-').next().unwrap_or_default();
+        if since.is_some_and(|s| day < s) || until.is_some_and(|u| day > u) {
+            continue;
+        }
+        let bytes =
+            std::fs::read(&path).map_err(|e| format!("{} を読めません: {e}", path.display()))?;
+        let mut entries: Vec<Entry> = Vec::new();
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            match serde_json::from_str(line) {
+                Ok(entry) => entries.push(entry),
+                Err(_) => loaded.unread += 1,
+            }
+        }
+        loaded
+            .sessions
+            .push(Session::new(name.into_owned(), entries));
+    }
+    Ok(loaded)
 }
 
 fn remove_older_than(dir: &Path, ext: &str, keep: Duration) {
@@ -136,6 +180,34 @@ mod tests {
         let text = std::fs::read_to_string(dir.join(format!("{}.jsonl", file.stamp))).unwrap();
         let line = r#"{"t":42,"e":"use","op":"Dry","by":"key"}"#;
         assert_eq!(text, format!("{line}\n{line}\n"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn written_logs_load_back_by_day() {
+        let dir = temp("usage-load");
+        assert!(load(&dir, None, None).unwrap().sessions.is_empty());
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = |event| serde_json::to_string(&Entry { t: 1, event }).unwrap();
+        let start = Event::Start {
+            v: usage::VERSION,
+            build: "abc".to_owned(),
+            os: "windows".to_owned(),
+            window: [1, 2],
+        };
+        let mark = Event::Mark { shot: None };
+        let text = format!("{}\n{}\n{{\"t\":5,\"e\"", line(start), line(mark));
+        for day in ["20270101", "20270102", "20270103"] {
+            std::fs::write(dir.join(format!("{day}-100000.jsonl")), &text).unwrap();
+        }
+        let loaded = load(&dir, Some("20270102"), Some("20270102")).unwrap();
+        assert_eq!((loaded.sessions.len(), loaded.unread), (1, 1));
+        let report = usage::report(&loaded.sessions);
+        assert!(report.contains("abc(20270102 から 1 回)"), "{report}");
+        assert!(
+            report.contains("20270102-100000 0:00 — 画像なし"),
+            "{report}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

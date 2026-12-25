@@ -112,6 +112,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
             "pigment",
         ],
     ),
+    ("usage-report", Entry, &["store", "usage"]),
     ("app", Infra, ANY),
     ("kasaneiro", Entry, ANY),
     ("arch-check", Entry, &[]),

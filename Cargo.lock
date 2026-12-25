@@ -3944,6 +3944,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "usage-report"
+version = "0.1.0"
+dependencies = [
+ "store",
+ "usage",
+]
+
+[[package]]
 name = "utf8_iter"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

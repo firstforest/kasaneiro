@@ -47,7 +47,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ clock/              SimClock(フレームの経過時間 → 固定刻みの数)
 │  ├─ keymap/             キー・マウスの割り当ての表(Action ↔ Chord の SECTIONS。修飾キーの一致規則と表示の文字もここ)
 │  ├─ usage/              使い方のログ: 出来事の型 Event / Entry・続きものを1件にまとめる Recorder・部品の名前から
-│  │                      ユーザーの付けた名前を落とす op_name(キーと同じ操作のボタンは Action の名前にそろえる)
+│  │                      ユーザーの付けた名前を落とす op_name(キーと同じ操作のボタンは Action の名前にそろえる)・集計 report
 │  ├─ lineart/            LineLayer(鉛筆・ペン・ハイライト)・LineTransform(範囲の変形)・
 │  │                      history(線画の多段 Undo/Redo と再ラスタライズの splat 列 stroke_splats)・select(範囲選択の状態機械)
 │  ├─ layers/             LayerStack(乾いた層の重ね順・表示・濃度倍率・層ごとパレット・下地。統合と削除の詰め直し SlotMoves)
@@ -71,6 +71,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │  ── 音 ──
 │  ├─ cue-link/           合図の JSON と UDP の送受信(Sender / Receiver)
 │  ├─ kasaneoto/          かさねおと(bin): 待ち受け・記録の再生・WAV の書き出し・設定のホットリロード・音声の出力
+│  ├─ usage-report/       使い方のログの集計(bin): usage/*.jsonl → target/usage-report.md(mise run ui:usage)
 │  │  ── GPU と UI ──
 │  ├─ gpu/                描画エンジン GpuCanvas(egui を知らない。Device / Queue は作るときに受け取って持つ)
 │  │  └─ src/

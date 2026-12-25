@@ -46,7 +46,7 @@
 - **永続化**(eframe storage): 開発モードの on/off、現行パレット、使っているパレットの保存名、筆の中身(自動補充の戻り先。穂先ごと)と自動補充の on/off(既定 off)。初回起動の筆は空
 - **フォント**: M PLUS 1p を埋め込み、欠けるグリフは Windows のシステム日本語フォントへフォールバック
 
-- **使い方のログと印**([crates/usage/src/lib.rs](../crates/usage/src/lib.rs)・[crates/app/src/usage_log.rs](../crates/app/src/usage_log.rs)): 通常の起動では、UI の操作を手元のファイルに常に残す(ストローク・使った部品とキー・モーダルの開閉・元に戻す・断った操作・レイヤーとパネルの切り替え・窓が裏にいた時間)。F2 で、使いにくかった所に画面の画像つきの印を付ける。作品や色の名前・入力した文字・線の座標は残さない(印の画像には画面がそのまま写る)。配布ビルドは環境変数 `KASANEIRO_USAGE=1` のときだけ取り、`0` ならどのビルドでも取らない。Web 版は取らない。集計はまだなく、[2026-12-25 の設計案](memo/2026-12-25-ui-usage-log.md)の段階1まで
+- **使い方のログと印**([crates/usage/src/lib.rs](../crates/usage/src/lib.rs)・[crates/app/src/usage_log.rs](../crates/app/src/usage_log.rs)): 通常の起動では、UI の操作を手元のファイルに常に残す(ストローク・使った部品とキー・モーダルの開閉・元に戻す・断った操作・レイヤーとパネルの切り替え・窓が裏にいた時間)。F2 で、使いにくかった所に画面の画像つきの印を付ける。作品や色の名前・入力した文字・線の座標は残さない(印の画像には画面がそのまま写る)。配布ビルドは環境変数 `KASANEIRO_USAGE=1` のときだけ取り、`0` ならどのビルドでも取らない。Web 版は取らない。`mise run ui:usage`([crates/usage/src/report.rs](../crates/usage/src/report.rs))で `target/usage-report.md` に集計し、エージェント [usage-analyst](../.claude/agents/usage-analyst.md) が集計・印の画像・コードを読んで直す候補を返す。閾値(止まった = 10秒、すぐ = 3秒、★ = 3日)は実際のログで決めたものではない
 - **かさねおとへ送る**([crates/app/src/cues.rs](../crates/app/src/cues.rs)): 左パネル下端のチェック(既定 off、eframe storage に永続化)。入れている間、ストローク(手描きと記録の再生)・筆の色と水・乾燥3操作・乾いた層の重なり(枚数・順・主な色・濃さ・表示・下地の有無)を、別に起動した「かさねおと」へ送る。受け手がいなくても描画には影響しない。Web 版には出さない
 
 ### 1.3 ファイル形式と保存先

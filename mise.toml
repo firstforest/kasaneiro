@@ -19,6 +19,10 @@ run = "cargo run -- --capture"
 description = "いちばん新しいキャプチャを headless で再生して replay.png を書く(別のものは KASANEIRO_CAPTURE=<dir>)"
 run = "cargo test --test capture_replay -- --ignored --nocapture"
 
+[tasks."ui:usage"]
+description = "使い方のログを数えて target/usage-report.md に書く(期間は `-- --since YYYYMMDD --until YYYYMMDD`)"
+run = "cargo run -p usage-report --"
+
 [tasks.test]
 description = "全テスト(e2e は GPU 必須)"
 run = "cargo test --workspace"
