@@ -41,6 +41,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     ("paper", Domain, &[]),
     ("clock", Domain, &[]),
     ("keymap", Domain, &[]),
+    ("document", Domain, &[]),
     ("usage", Domain, &["keymap"]),
     ("canvas", Domain, &["geom"]),
     ("brush", Domain, &["params"]),

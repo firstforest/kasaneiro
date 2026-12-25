@@ -54,6 +54,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ tool/               Tool = Wet / Raster / Select の階層 enum・ToolState(描画先レイヤーと選択中ツール、E の一時消しゴム、
 │  │                      SimParams のツール欄への写し)
 │  ├─ history/            History(水彩1段・線画多段を1本の操作順で持つ統一 Undo)
+│  ├─ document/           Document(開いている作品の名前・未保存の印・自動バックアップの要否)
 │  ├─ replay/             ストローク記録・再生(Recorder / Player / Recording、記録時パレット同梱の StoredRecording)
 │  ├─ cue/                かさねおとへ送る合図の型 Cue(語彙だけ。描く側のドメインを知らない)
 │  ├─ cue-track/          描く操作を追って、いつ何を送るかを決める CueTracker(間引き・速さ・位置の正規化)と LayerInk
@@ -145,7 +146,7 @@ crate の依存の向き(上は下に依存しない)。正典は [crates/arch-c
 ```
 kasaneoto ─→ cue-link, cue-track, cue, music, synth, store, replay, brush, params, pigment
 synth ─→ music ─→ cue      cue-link ─→ cue      cue-track ─→ cue, brush, layers, lineart, mix, pigment, replay, tool
-app ─→ cue, cue-track, cue-link, gpu, mix, video, store, history, tool, layers, lineart, brush, canvas, …
+app ─→ cue, cue-track, cue-link, gpu, mix, video, store, document, history, tool, layers, lineart, brush, canvas, …
 video ─→ gpu, store, journal, replay, brush, canvas, params, pigment
 gpu ─→ gpu-wire, work, journal, layers, lineart, mix, tool, paper, brush, canvas, params, pigment
 store ─→ work, journal, replay, usage, params, pigment          work ─→ gpu-wire, layers, canvas, params, pigment
@@ -153,7 +154,7 @@ journal ─→ layers, lineart, brush, canvas, params, pigment
 gpu-wire ─→ lineart, layers, brush, canvas, params, pigment
 history ─→ lineart, params      tool ─→ lineart, params      replay ─→ tool, brush, params, pigment
 lineart ─→ brush, canvas, geom, params      layers ─→ pigment      brush ─→ params      canvas ─→ geom
-km, pigment, geom, params, paper, clock, keymap, cue      (ドメインの葉)      mix ─→ pigment      (mix だけが mixbox に依存する)
+km, pigment, geom, params, paper, clock, keymap, document, cue      (ドメインの葉)      mix ─→ pigment      (mix だけが mixbox に依存する)
 usage ─→ keymap
 ```
 
@@ -392,7 +393,7 @@ paint:
   - 湿レイヤーだけの読み戻し / 書き戻しは `export_wet` / `import_wet`(`import_state` も湿レイヤーはこれを通す。混色皿の保存が使う)
   - GPU ⇄ f32 配列は `export_state` / `import_state`([crates/gpu/src/persist.rs](../crates/gpu/src/persist.rs))。読み戻しは全テクスチャのコピーを1回の submit にまとめる。parity は保存せず、読込時に `current=0` へ正規化する
   - 線画の Undo 履歴は保存しない(読込直後の Undo と水彩の undo は効かない)。読み込んだ線画は、そのあとの線画の引き直しの起点として CPU にも持つ(空でないレイヤーだけ。A4 縦で1枚 約 35MB)
-- **自動バックアップ**(`works/backup/<作品名>.kasane`、[crates/store/src/backup.rs](../crates/store/src/backup.rs)): 作品ファイルと同じバイト列。`PaintApp::poll_backup` が毎フレーム条件(`backup_stale`・`backup::INTERVAL` の経過・ストローク中でない・ポインタを押していない)を見て、`export_work` で読み戻した `WorkFile` を別スレッドへ渡し、`backup::write` がエンコードしてアトミックに書いてから同じディレクトリの他の `.kasane` を消す。終了時(`on_exit`)は同期で書く。`backup::latest` は更新時刻がいちばん新しい1件を返し、復元は `backup::read` → `PaintApp::apply_work`(作品の読込と同じ差し替え)。eframe の保存先があるときだけ動く(`auto_backup`)
+- **自動バックアップ**(`works/backup/<作品名>.kasane`、[crates/store/src/backup.rs](../crates/store/src/backup.rs)): 作品ファイルと同じバイト列。`PaintApp::poll_backup` が毎フレーム条件(`Document::backup_due` = 描き足しがあり `BACKUP_INTERVAL` を過ぎた・ストローク中でない・ポインタを押していない)を見て、`export_work` で読み戻した `WorkFile` を別スレッドへ渡し、`backup::write` がエンコードしてアトミックに書いてから同じディレクトリの他の `.kasane` を消す。終了時(`on_exit`)は同期で書く。`backup::latest` は更新時刻がいちばん新しい1件を返し、復元は `backup::read` → `PaintApp::apply_work`(作品の読込と同じ差し替え)。eframe の保存先があるときだけ動く(`auto_backup`)
 - **制作過程の記録**(`works/rec/<作品名>.rec`、[crates/journal/src/lib.rs](../crates/journal/src/lib.rs) / [crates/store/src/journals.rs](../crates/store/src/journals.rs)): `GpuCanvas` が `journal: Mutex<Option<Journal>>` を持ち、Some の間、絵を変える命令を受けるたびに足す
   - 足す所: `encode_frame`(フレーム = パラメータ・上限で切った splat 列・ステップ数・線画の描画先・筆への指示)と、`clear` / `clear_wet` / `backup_wet` / `restore_wet` / `clear_line` / `snapshot_line_base` / `restore_line_base` / `apply_line_transform` / `transform_line` / `rasterize_line` / `write_line` / `set_brush` / `sync_layers`(レイヤーの並び・可視性・濃度倍率の全体)/ `merge_into_base` / `delete_dried_layer` / `set_palette` / `bake_dry` / `fast_dry` / `rewet`。失敗して何も変えなかった呼び出しは足さない。別の操作の内側から呼ぶ分は `_quiet` 版(`sync_layers_quiet` など)を通り、足さない。`import_state` / `import_wet` は足さない(作品の読込は記録の起点を替える)
   - params バッファへ最後に書いた値を `params_written` に覚え、記録の起点(ヘッダ)に残す(フレームの外の操作はその値で走る)
@@ -437,6 +438,7 @@ paint:
 | pigment / mix crate | 物性の範囲とクランプ、古い JSON の既定値 / 黄+青=緑、地の色と顔料の色の往復 |
 | params / brush / paper / clock crate | SimParams 整列・筆圧式、splat 補間と間隔、清書ペンの手ぶれ補正、筆の中身(取る・浸す・拭う・洗う・受け渡しの予測)、紙の生成、固定刻みの時計 |
 | canvas / geom crate | キャンバスの判の検証・印刷解像度、View の拡大・パン・回転と画面⇄テクセルの往復 |
+| document crate | 保存・読込・復元・白紙に戻したときの作品名と未保存の印、自動バックアップの時機 |
 | lineart / layers / tool / history crate | 線画の履歴の引き直し規則と範囲の変形、乾いた層の統合・削除の詰め直しと不変条件、レイヤー切替とツール・一時消しゴムの規則、統一 Undo の順序規則 |
 | replay crate | 記録 → 再生の往復、記録時のツール・筆の中身の再現、記録時パレット同梱の JSON |
 | cue / cue-track / cue-link / music / synth / kasaneoto crate | 合図の間引き・速さ・順序、JSON と UDP の往復と版違いの拒否、拍・和音・場面・譜面の規則、波形の時刻・左右・範囲、同梱の記録が合図になること・同梱の設定とコードの既定値の一致 |
