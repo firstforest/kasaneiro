@@ -155,7 +155,7 @@ impl Journal {
                 }
                 Event::Idle { sim_steps, count } => steps += sim_steps as u64 * count as u64,
                 Event::Blob(_) => blobs += 1,
-                _ => {}
+                Event::Op(_) | Event::RasterizeLine { .. } | Event::WriteLine { .. } => {}
             }
         }
         Ok(Self {
@@ -461,7 +461,10 @@ pub fn total_steps(bytes: &[u8]) -> Result<u64, String> {
         match event? {
             Event::Frame { sim_steps, .. } => steps += sim_steps as u64,
             Event::Idle { sim_steps, count } => steps += sim_steps as u64 * count as u64,
-            _ => {}
+            Event::Op(_)
+            | Event::RasterizeLine { .. }
+            | Event::Blob(_)
+            | Event::WriteLine { .. } => {}
         }
     }
     Ok(steps)
@@ -485,6 +488,7 @@ mod tests {
     /// 書いたレコードが同じ順・同じ中身で読める。入力のないフレームは1レコードにまとまり、
     /// パラメータは変わったフレームにだけ付き、同じ線画の絵は1回だけ残る
     #[test]
+    #[expect(clippy::wildcard_enum_match_arm)]
     fn roundtrip() {
         let mut journal = Journal::new(&header());
         let params = SimParams::default();

@@ -166,7 +166,7 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 
 ## 9. 顔料個性 ρ/ω/γ/μ([crates/pigment/src/lib.rs](../crates/pigment/src/lib.rs))
 
-SimParams とは別に、顔料ごとの物性4値を uniform(binding 9、vec4 の xyzw)で渡す。**ランタイムで編集できる**([`Palette`]、パレットパネルで色・ρ/ω/γ/μ を編集 → `set_palette` が physics/latents バッファへ即時反映)。物性は湿シミュ専用=全レイヤー共通で、編集は過去の乾燥レイヤーに遡らない。色(latent)は「乾かす」時にレイヤーへ記録するため乾燥済みは変色しない。**per-顔料の密度 ρ(`density`、沈着の速さ)と、表示の被覆率カーブ `pigment_density`(§8)は別概念**。
+SimParams とは別に、顔料ごとの物性4値を uniform(binding 9、vec4 の xyzw)で渡す。**ランタイムで編集できる**([`Palette`]、パレットパネルで色・ρ/ω/γ/μ を編集 → `set_palette` が physics と混色のバッファへ即時反映)。物性は湿シミュ専用=全レイヤー共通で、編集は過去の乾燥レイヤーに遡らない。色は「乾かす」時にレイヤーへ記録するため乾燥済みは変色しない。**per-顔料の密度 ρ(`density`、沈着の速さ)と、表示の被覆率カーブ `pigment_density`(§8)は別概念**。
 
 | 物性 | 範囲(UI) | 意味 |
 |---|---|---|

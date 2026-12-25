@@ -8,4 +8,5 @@ pub mod palettes;
 pub mod pigments;
 pub mod presets;
 pub mod strokes;
+pub mod usage;
 pub mod works;

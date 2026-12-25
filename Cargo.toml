@@ -2,10 +2,21 @@
 members = ["crates/*"]
 resolver = "3"
 
+[workspace.lints.rust]
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+too_many_lines = "warn"
+struct_excessive_bools = "warn"
+wildcard_enum_match_arm = "warn"
+
 [package]
 name = "kasaneiro"
 version = "0.1.0"
 edition = "2024"
+
+[lints]
+workspace = true
 
 [features]
 # リリース配布用: WGSL と既定 JSON アセットをバイナリへ埋め込み、exe 単体で動かす
@@ -31,6 +42,8 @@ web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasEleme
 # e2e・検査テストが直接触るドメイン crate
 brush = { path = "crates/brush" }
 canvas = { path = "crates/canvas" }
+cue = { path = "crates/cue" }
+cue-link = { path = "crates/cue-link" }
 journal = { path = "crates/journal" }
 keymap = { path = "crates/keymap" }
 lineart = { path = "crates/lineart" }
@@ -38,6 +51,7 @@ params = { path = "crates/params" }
 pigment = { path = "crates/pigment" }
 replay = { path = "crates/replay" }
 tool = { path = "crates/tool" }
+usage = { path = "crates/usage" }
 
 # 作品 PNG の pHYs の検査と、記録・パラメータ JSON の読み戻し
 png = "0.18"

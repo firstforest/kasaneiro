@@ -6,40 +6,58 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     ToggleHelp,
+    /// 使い方のログ(crates/usage)に印を付ける
+    Mark,
+    Cancel,
     Save,
     Undo,
     Redo,
     HoldEyedropper,
     HoldErase,
     FastForward,
+    Dry,
+    TogglePanels,
+    ResetView,
     Zoom,
     RotateView,
     Pan,
     ResizeBrush,
+    /// 押し方の並びがスロットの並び(0〜3)
+    TakeColor,
+    TakeWater,
+    WipeBrush,
+    WashBrush,
     AddColor,
     SwitchColor,
     ConfirmSelect,
-    CancelSelect,
     SnapRotate,
 }
 
 impl Action {
-    pub const ALL: [Action; 16] = [
+    pub const ALL: [Action; 24] = [
         Action::ToggleHelp,
+        Action::Mark,
+        Action::Cancel,
         Action::Save,
         Action::Undo,
         Action::Redo,
         Action::HoldEyedropper,
         Action::HoldErase,
         Action::FastForward,
+        Action::Dry,
+        Action::TogglePanels,
+        Action::ResetView,
         Action::Zoom,
         Action::RotateView,
         Action::Pan,
         Action::ResizeBrush,
+        Action::TakeColor,
+        Action::TakeWater,
+        Action::WipeBrush,
+        Action::WashBrush,
         Action::AddColor,
         Action::SwitchColor,
         Action::ConfirmSelect,
-        Action::CancelSelect,
         Action::SnapRotate,
     ];
 }
@@ -196,11 +214,27 @@ pub const SECTIONS: &[Section] = &[
                 &[press(Mods::CTRL, "S")],
                 "開いている作品へ上書き保存(名前がなければ付けて保存)",
             ),
+            b(
+                Action::Cancel,
+                &[press(Mods::NONE, "Esc")],
+                "範囲選択の変形・スポイトの待機をやめる",
+            ),
+            b(
+                Action::Mark,
+                &[press(Mods::NONE, "F2")],
+                "使いにくかった所に印を付ける(手元のログに画面ごと残る)",
+            ),
             b(Action::Undo, &[press(Mods::CTRL, "Z")], "元に戻す"),
             b(
                 Action::Redo,
                 &[press(Mods::CTRL_SHIFT, "Z"), press(Mods::CTRL, "Y")],
                 "やり直し",
+            ),
+            b(Action::Dry, &[press(Mods::SHIFT, "D")], "乾かす(固定)"),
+            b(
+                Action::TogglePanels,
+                &[press(Mods::NONE, "P")],
+                "左右のパネルを隠す / 出す",
             ),
         ],
     },
@@ -246,6 +280,11 @@ pub const SECTIONS: &[Section] = &[
                 ],
                 "表示を動かす(拡大か回転しているとき)",
             ),
+            b(
+                Action::ResetView,
+                &[press(Mods::NONE, "V")],
+                "全体表示に戻す",
+            ),
         ],
     },
     Section {
@@ -258,13 +297,39 @@ pub const SECTIONS: &[Section] = &[
                 "いまのツールの太さを変える(横に動かす)",
             ),
             b(
+                Action::TakeColor,
+                &[hold("1"), hold("2"), hold("3"), hold("4")],
+                "塗る色 1〜4 を筆に取る(水彩レイヤーのとき)",
+            ),
+            b(
+                Action::TakeWater,
+                &[hold("W")],
+                "筆に水を含ませる(水彩レイヤーのとき)",
+            ),
+            b(
+                Action::WipeBrush,
+                &[hold("R")],
+                "筆を拭う(水彩レイヤーのとき)",
+            ),
+            b(
+                Action::WashBrush,
+                &[press(Mods::NONE, "Q")],
+                "筆を洗う(水彩レイヤーのとき)",
+            ),
+            b(
                 Action::AddColor,
-                &[mouse(Mods::NONE, "色スウォッチを押す")],
+                &[
+                    mouse(Mods::NONE, "色スウォッチを押す"),
+                    mouse(Mods::NONE, "スポイトでクリック"),
+                ],
                 "今の筆の色に足して混ぜる",
             ),
             b(
                 Action::SwitchColor,
-                &[mouse(Mods::SHIFT, "色スウォッチを押す")],
+                &[
+                    mouse(Mods::SHIFT, "色スウォッチを押す"),
+                    mouse(Mods::SHIFT, "スポイトでクリック"),
+                ],
                 "その色に持ち替える",
             ),
         ],
@@ -274,11 +339,6 @@ pub const SECTIONS: &[Section] = &[
         note: "",
         bindings: &[
             b(Action::ConfirmSelect, &[press(Mods::NONE, "Enter")], "確定"),
-            b(
-                Action::CancelSelect,
-                &[press(Mods::NONE, "Esc")],
-                "取り消し(動かす前へ戻す)",
-            ),
             b(
                 Action::SnapRotate,
                 &[mouse(Mods::SHIFT, "回転ハンドルのドラッグ")],

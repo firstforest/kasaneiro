@@ -28,9 +28,13 @@ pub fn asset_dir(sub: &str) -> PathBuf {
     base_dir().join("assets").join(sub)
 }
 
+pub fn shader_dir() -> PathBuf {
+    asset_dir("shaders")
+}
+
 /// 起動時に seed_default_assets が exe 隣へ書き出す。Web 版はファイルを持てないので、ここから直接読む
 #[cfg(any(feature = "embed-assets", target_arch = "wasm32"))]
-static EMBEDDED_JSON_ASSETS: [(&str, include_dir::Dir<'static>); 4] = [
+static EMBEDDED_JSON_ASSETS: [(&str, include_dir::Dir<'static>); 5] = [
     (
         "pigments",
         include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/pigments"),
@@ -46,6 +50,10 @@ static EMBEDDED_JSON_ASSETS: [(&str, include_dir::Dir<'static>); 4] = [
     (
         "strokes",
         include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/strokes"),
+    ),
+    (
+        "music",
+        include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../assets/music"),
     ),
 ];
 

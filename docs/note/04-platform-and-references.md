@@ -19,6 +19,7 @@ Rust + wgpu + egui で水彩シミュレーションのペイントツールを�
 - **筆圧だけなら追加クレートは要らない**。eframe 0.35(winit 0.30 系)の時点で winit が WM_POINTER を処理し、`GetPointerPenInfo` の筆圧を `Touch{force}` として届ける。egui-winit がそれを `egui::Event::Touch{force}` に変換する
 - **[octotablet](https://github.com/Fuzzyzilla/octotablet) は Windows でハングする既知バグがある**。Manager を作ると RTS コールバックスレッド(COM マーシャリングで UI スレッドのメッセージポンプ待ち)と UI スレッド(`pump()` の mutex でコールバック待ち)が相互待ちし、アプリが「応答なし」になる(crates.io 0.1.0 / git master とも再現。[issue #18](https://github.com/Fuzzyzilla/octotablet/issues/18))。傾き・ホバー距離・消しゴム検出が欲しくなったときの候補だが、この修正の確認が前提
 - winit 0.31 は [Pointer Event Overhaul(Issue #3833)](https://github.com/rust-windowing/winit/issues/3833) でマウス・タッチ・ペンを統一 Pointer イベントに集約し、ペン入力(Windows / Wayland / Web)を扱う
+- **macOS の winit(0.30 系)はペンをマウスとして渡し、筆圧を捨てる**。`NSEvent::addLocalMonitorForEventsMatchingMask` で subtype が TabletPoint のマウスイベントの `pressure` を拾えばよい(Sidecar でつないだ iPad の Apple Pencil の筆圧もこれで届く)。トラックパッドの押し込みも `pressure` を持つので subtype で分ける
 - **WinTab と Windows Ink**: 現代の Wacom/XP-Pen ドライバは Windows Ink をサポートしており、個人ツールなら Windows Ink 一本で足りる。WinTab は古いドライバ設定のユーザーを救う段階になってから([Krita Manual](https://docs.krita.org/en/user_manual/drawing_tablets.html)、[解説](https://docs.thesevenpens.com/drawtab/developers/wintab-vs-windows-ink))。低レベルのバインディングは [wintab_lite](https://github.com/thehappycheese/wintab_lite)
 - ネイティブではイベントが OS のレートでそのまま届くので、Web の `getCoalescedEvents()` / `pointerrawupdate` に相当する手当ては要らない(Windows Ink は 133Hz 以上)
 

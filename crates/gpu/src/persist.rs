@@ -3,8 +3,7 @@
 //! ping-pong の parity は保存しない。復元時は常に parity 0 側へ書き込み `current = 0` に正規化する
 //! (次フレームの sim が 0 を読んで 1 へ書くので ping-pong の一貫性は保たれる)。
 
-use super::{BASE_SLICES, GpuCanvas, LATENT_TOTAL, TEX_KINDS};
-use eframe::egui_wgpu::wgpu;
+use super::{BASE_SLICES, GpuCanvas, TEX_KINDS};
 use layers::LayerStack;
 use work::WorkTextures;
 
@@ -14,47 +13,40 @@ const RGBA16: u32 = 8;
 
 impl GpuCanvas {
     /// 全コピーを1回 submit し、全 staging を map してから1回だけ GPU 完了を待つ
-    pub fn export_state(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Result<WorkTextures, String> {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("work_readback_encoder"),
-        });
+    pub fn export_state(&self) -> Result<WorkTextures, String> {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("work_readback_encoder"),
+            });
         let wet: Vec<wgpu::Buffer> = (0..TEX_KINDS)
-            .map(|kind| self.copy_texture(device, &mut encoder, self.live_texture(kind), 0, RGBA32))
+            .map(|kind| self.copy_texture(&mut encoder, self.live_texture(kind), 0, RGBA32))
             .collect();
         // bake は slot = layers.len() で採番し解放しないので使用スロットは常に連続 0..len
         let dried: Vec<wgpu::Buffer> = (0..self.layers.len() as u32)
-            .map(|slot| self.copy_texture(device, &mut encoder, &self.dried_texture, slot, RGBA32))
+            .map(|slot| self.copy_texture(&mut encoder, &self.dried_texture, slot, RGBA32))
             .collect();
         let lines: Vec<wgpu::Buffer> = self
             .line_textures
             .iter()
-            .map(|t| self.copy_texture(device, &mut encoder, t, 0, R32))
+            .map(|t| self.copy_texture(&mut encoder, t, 0, R32))
             .collect();
         let base: Vec<wgpu::Buffer> = if self.layers.has_base() {
             (0..BASE_SLICES as u32)
-                .map(|slice| {
-                    self.copy_texture(device, &mut encoder, &self.base_texture, slice, RGBA16)
-                })
+                .map(|slice| self.copy_texture(&mut encoder, &self.base_texture, slice, RGBA16))
                 .collect()
         } else {
             Vec::new()
         };
-        let latents = copy_buffer(
-            device,
-            &mut encoder,
-            &self.latents_buffer,
-            (LATENT_TOTAL * 4 * 4) as u64,
-        );
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
 
-        let mut all: Vec<&wgpu::Buffer> = wet.iter().chain(&dried).chain(&lines).collect();
-        all.push(&latents);
-        all.extend(&base);
-        let mut blobs = map_read_all(device, &all)?.into_iter();
+        let all: Vec<&wgpu::Buffer> = wet
+            .iter()
+            .chain(&dried)
+            .chain(&lines)
+            .chain(&base)
+            .collect();
+        let mut blobs = map_read_all(&self.device, &all)?.into_iter();
         let mut take = |n: usize| -> Vec<Vec<u8>> { blobs.by_ref().take(n).collect() };
         let f32s = |v: Vec<u8>| -> Vec<f32> { bytemuck::pod_collect_to_vec(&v) };
         let wet: [Vec<f32>; TEX_KINDS] = take(TEX_KINDS)
@@ -70,7 +62,6 @@ impl GpuCanvas {
             .collect::<Vec<_>>()
             .try_into()
             .expect("線画3枚");
-        let latents = f32s(take(1).pop().expect("latent"));
         let base = (!base.is_empty()).then(|| {
             take(BASE_SLICES)
                 .iter()
@@ -81,57 +72,41 @@ impl GpuCanvas {
             wet,
             dried,
             lines,
-            latents,
             base,
         })
     }
 
-    pub fn read_line(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        target: lineart::LineLayer,
-    ) -> Result<Vec<f32>, String> {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("line_readback_encoder"),
-        });
-        let staging = self.copy_texture(
-            device,
-            &mut encoder,
-            &self.line_textures[target.index()],
-            0,
-            R32,
-        );
-        queue.submit([encoder.finish()]);
-        let blob = map_read_all(device, &[&staging])?.pop().expect("線画1枚");
+    pub fn read_line(&self, target: lineart::LineLayer) -> Result<Vec<f32>, String> {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("line_readback_encoder"),
+            });
+        let staging = self.copy_texture(&mut encoder, &self.line_textures[target.index()], 0, R32);
+        self.queue.submit([encoder.finish()]);
+        let blob = map_read_all(&self.device, &[&staging])?
+            .pop()
+            .expect("線画1枚");
         Ok(bytemuck::pod_collect_to_vec(&blob))
     }
 
     /// 検査用。アクティブタイルが書き込みを省くタイルでは2枚が一致している前提なので、
     /// シミュが止まった(全部乾いた)状態では全種類 0 になるはず
-    pub fn pingpong_mismatch(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Result<[usize; TEX_KINDS], String> {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("pingpong_readback_encoder"),
-        });
+    pub fn pingpong_mismatch(&self) -> Result<[usize; TEX_KINDS], String> {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("pingpong_readback_encoder"),
+            });
         let stagings: Vec<wgpu::Buffer> = (0..TEX_KINDS)
             .flat_map(|kind| [0, 1].map(|parity| (kind, parity)))
             .map(|(kind, parity)| {
-                self.copy_texture(
-                    device,
-                    &mut encoder,
-                    &self.textures[kind][parity],
-                    0,
-                    RGBA32,
-                )
+                self.copy_texture(&mut encoder, &self.textures[kind][parity], 0, RGBA32)
             })
             .collect();
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         let all: Vec<&wgpu::Buffer> = stagings.iter().collect();
-        let blobs = map_read_all(device, &all)?;
+        let blobs = map_read_all(&self.device, &all)?;
         Ok(std::array::from_fn(|kind| {
             blobs[kind * 2]
                 .chunks(RGBA32 as usize)
@@ -141,20 +116,18 @@ impl GpuCanvas {
         }))
     }
 
-    pub fn export_wet(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Result<[Vec<f32>; TEX_KINDS], String> {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("wet_readback_encoder"),
-        });
+    pub fn export_wet(&self) -> Result<[Vec<f32>; TEX_KINDS], String> {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("wet_readback_encoder"),
+            });
         let buffers: Vec<wgpu::Buffer> = (0..TEX_KINDS)
-            .map(|kind| self.copy_texture(device, &mut encoder, self.live_texture(kind), 0, RGBA32))
+            .map(|kind| self.copy_texture(&mut encoder, self.live_texture(kind), 0, RGBA32))
             .collect();
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         let all: Vec<&wgpu::Buffer> = buffers.iter().collect();
-        let wet: Vec<Vec<f32>> = map_read_all(device, &all)?
+        let wet: Vec<Vec<f32>> = map_read_all(&self.device, &all)?
             .into_iter()
             .map(|v| bytemuck::pod_collect_to_vec(&v))
             .collect();
@@ -162,11 +135,7 @@ impl GpuCanvas {
     }
 
     /// 書き始める前に3枚とも寸法を検査する
-    pub fn import_wet(
-        &mut self,
-        queue: &wgpu::Queue,
-        wet: &[Vec<f32>; TEX_KINDS],
-    ) -> Result<(), String> {
+    pub fn import_wet(&mut self, wet: &[Vec<f32>; TEX_KINDS]) -> Result<(), String> {
         let expected = self.spec.texels() * 4;
         if let Some(bad) = wet.iter().find(|v| v.len() != expected) {
             return Err(format!(
@@ -176,7 +145,6 @@ impl GpuCanvas {
         }
         for (kind, data) in wet.iter().enumerate() {
             self.write_texture(
-                queue,
                 &self.textures[kind][0],
                 0,
                 RGBA32,
@@ -184,22 +152,16 @@ impl GpuCanvas {
             );
         }
         self.current = 0;
-        self.mark_tiles_dirty(queue);
+        self.mark_tiles_dirty();
         Ok(())
     }
 
-    pub fn write_line(
-        &self,
-        queue: &wgpu::Queue,
-        target: lineart::LineLayer,
-        data: &[f32],
-    ) -> Result<(), String> {
+    pub fn write_line(&self, target: lineart::LineLayer, data: &[f32]) -> Result<(), String> {
         if data.len() != self.spec.render_texels() {
             return Err("線画のサイズが不正です".to_owned());
         }
         self.rec(|j| j.write_line(target, data));
         self.write_texture(
-            queue,
             &self.line_textures[target.index()],
             0,
             R32,
@@ -208,14 +170,9 @@ impl GpuCanvas {
         Ok(())
     }
 
-    /// テクスチャを書き戻し、乾いた層の重なりを `layers` に置き換える。
+    /// テクスチャを書き戻し、乾いた層の重なりを `layers` に置き換える(層の色は記録パレットから作り直す)。
     /// 現行パレット(顔料個性と live 枠)は呼び出し側が [`GpuCanvas::set_palette`] で整える
-    pub fn import_state(
-        &mut self,
-        queue: &wgpu::Queue,
-        work: &WorkTextures,
-        layers: LayerStack,
-    ) -> Result<(), String> {
+    pub fn import_state(&mut self, work: &WorkTextures, layers: LayerStack) -> Result<(), String> {
         // スライス数を超える書き込みは検証エラーになるので、書き始める前に弾く
         if work.dried.len() != layers.len() {
             return Err(format!(
@@ -228,14 +185,13 @@ impl GpuCanvas {
             return Err("作品データの下地の有無が層の構成と一致しません".to_owned());
         }
         let texels = self.spec.texels();
-        self.import_wet(queue, &work.wet)?;
+        self.import_wet(&work.wet)?;
 
         for (slot, data) in work.dried.iter().enumerate() {
             if data.len() != texels * 4 {
                 return Err("作品データの乾燥レイヤーのサイズが不正です".to_owned());
             }
             self.write_texture(
-                queue,
                 &self.dried_texture,
                 slot as u32,
                 RGBA32,
@@ -248,7 +204,6 @@ impl GpuCanvas {
                 return Err("作品データの線画のサイズが不正です".to_owned());
             }
             self.write_texture(
-                queue,
                 &self.line_textures[i],
                 0,
                 R32,
@@ -264,7 +219,6 @@ impl GpuCanvas {
             }
             for (slice, data) in base.chunks_exact(slice_len).enumerate() {
                 self.write_texture(
-                    queue,
                     &self.base_texture,
                     slice as u32,
                     RGBA16,
@@ -272,12 +226,11 @@ impl GpuCanvas {
                 );
             }
         }
-        if work.latents.len() != LATENT_TOTAL * 4 {
-            return Err("作品データのパレット latent のサイズが不正です".to_owned());
+        for (slot, palette) in layers.palettes().iter().enumerate() {
+            self.write_layer_mix(slot, &mix::palette_data(palette));
         }
-        queue.write_buffer(&self.latents_buffer, 0, bytemuck::cast_slice(&work.latents));
         self.layers = layers;
-        self.sync_layers(queue);
+        self.sync_layers();
         Ok(())
     }
 
@@ -285,7 +238,6 @@ impl GpuCanvas {
     /// なので行バイト数が 256 の倍数になり、パディングは生じない
     fn copy_texture(
         &self,
-        device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
         base_layer: u32,
@@ -293,7 +245,7 @@ impl GpuCanvas {
     ) -> wgpu::Buffer {
         let extent = slice_extent(texture);
         let bytes_per_row = extent.width * texel_bytes;
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("work_texture_readback"),
             size: (bytes_per_row * extent.height) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
@@ -325,7 +277,6 @@ impl GpuCanvas {
 
     fn write_texture(
         &self,
-        queue: &wgpu::Queue,
         texture: &wgpu::Texture,
         base_layer: u32,
         texel_bytes: u32,
@@ -333,7 +284,7 @@ impl GpuCanvas {
     ) {
         let extent = slice_extent(texture);
         let bytes_per_row = extent.width * texel_bytes;
-        queue.write_texture(
+        self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
                 mip_level: 0,
@@ -360,22 +311,6 @@ fn slice_extent(texture: &wgpu::Texture) -> wgpu::Extent3d {
         depth_or_array_layers: 1,
         ..texture.size()
     }
-}
-
-fn copy_buffer(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
-    buffer: &wgpu::Buffer,
-    size: u64,
-) -> wgpu::Buffer {
-    let staging = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("work_buffer_readback"),
-        size,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, size);
-    staging
 }
 
 /// 戻り値は `stagings` と同順

@@ -3,15 +3,15 @@
 //! GPU ⇄ f32 配列の変換は GPU 側が受け持ち、ここはファイル形式だけを扱う。
 
 use canvas::CanvasSpec;
-use gpu_wire::{BASE_SLICES, LATENT_TOTAL};
+use gpu_wire::BASE_SLICES;
 use layers::{DriedLayer, LayerStack};
 use params::SimParams;
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
 
-/// 形式バージョン 1。リリース前は互換を持たない方針なので、形式を変えたらここを上げて
+/// 形式バージョン 2。リリース前は互換を持たない方針なので、形式を変えたらここを上げて
 /// 古いファイルは拒否する
-const MAGIC: &[u8; 4] = b"KSN1";
+const MAGIC: &[u8; 4] = b"KSN2";
 
 pub const EXT: &str = "kasane";
 
@@ -24,8 +24,6 @@ pub struct WorkTextures {
     pub dried: Vec<Vec<f32>>,
     /// [鉛筆, ペン, ハイライト]。r32float
     pub lines: [Vec<f32>; 3],
-    /// LATENT_TOTAL·4 f32
-    pub latents: Vec<f32>,
     /// BASE_SLICES 枚の rgba16float の生ビット。下地がなければ None
     pub base: Option<Vec<u16>>,
 }
@@ -44,7 +42,7 @@ struct WorkMeta {
     layers: Vec<DriedLayer>,
     /// index = slot。decode が layer_count との個数一致を検査する
     layer_palettes: Vec<Palette>,
-    /// true のときだけ latent の後ろに下地のブロブが続く
+    /// true のときだけ末尾に下地のブロブが続く
     has_base: bool,
 }
 
@@ -87,7 +85,7 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(meta_json.len() as u32).to_le_bytes());
     out.extend_from_slice(&meta_json);
-    // 生ブロブ: 湿レイヤー3 → 乾燥レイヤー → 線画3 → latent(以上 f32)→ 下地(f16、あるときだけ)。
+    // 生ブロブ: 湿レイヤー3 → 乾燥レイヤー → 線画3(以上 f32)→ 下地(f16、あるときだけ)。
     // gpu/persist.rs の export と同順
     for v in &work.textures.wet {
         out.extend_from_slice(bytemuck::cast_slice(v));
@@ -98,7 +96,6 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     for v in &work.textures.lines {
         out.extend_from_slice(bytemuck::cast_slice(v));
     }
-    out.extend_from_slice(bytemuck::cast_slice(&work.textures.latents));
     if let Some(base) = &work.textures.base {
         out.extend_from_slice(bytemuck::cast_slice(base));
     }
@@ -109,7 +106,7 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
 pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     let mut cur = 0usize;
     if bytes.len() < 8 || &bytes[0..4] != MAGIC {
-        return Err("識別子が一致しません(作品ファイルではありません)".to_owned());
+        return Err("識別子が一致しません(現行形式の作品ファイルではありません)".to_owned());
     }
     cur += 4;
     let meta_len = u32::from_le_bytes(bytes[cur..cur + 4].try_into().unwrap()) as usize;
@@ -136,7 +133,6 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
 
     let texels = canvas.texels();
     let rgba = texels * 4;
-    let latent_len = LATENT_TOTAL * 4;
 
     let wet = [
         take_f32(bytes, &mut cur, rgba)?,
@@ -154,7 +150,6 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
         take_f32(bytes, &mut cur, line_len)?,
         take_f32(bytes, &mut cur, line_len)?,
     ];
-    let latents = take_f32(bytes, &mut cur, latent_len)?;
     // 下地もレンダ格子
     let base = if layers.has_base() {
         Some(take_u16(bytes, &mut cur, BASE_SLICES * line_len * 4)?)
@@ -177,7 +172,6 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
             wet,
             dried,
             lines,
-            latents,
             base,
         },
     })
@@ -247,7 +241,6 @@ mod tests {
                     ramp(7.0, canvas.render_texels()),
                     ramp(8.0, canvas.render_texels()),
                 ],
-                latents: ramp(9.0, LATENT_TOTAL * 4),
                 base: Some(
                     (0..BASE_SLICES * canvas.render_texels() * 4)
                         .map(|i| i as u16)
@@ -395,7 +388,6 @@ mod tests {
                 ],
                 dried: Vec::new(),
                 lines: [vec![0.0; texels], vec![0.0; texels], vec![0.0; texels]],
-                latents: vec![0.0; LATENT_TOTAL * 4],
                 base: None,
             },
         };

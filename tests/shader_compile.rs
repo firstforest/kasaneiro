@@ -10,14 +10,18 @@ use std::path::Path;
 #[test]
 fn all_shaders_compile() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/shaders");
-    let common_src = std::fs::read_to_string(dir.join("common.wgsl")).expect("common.wgsl");
+    let read = |name: &str| {
+        std::fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let shared = prelude::shared_shaders("display.wgsl");
 
     let mut names: Vec<String> = std::fs::read_dir(&dir)
         .expect("assets/shaders")
         .filter_map(|e| {
             let path = e.ok()?.path();
             let name = path.file_name()?.to_str()?.to_owned();
-            (path.extension().is_some_and(|x| x == "wgsl") && name != "common.wgsl").then_some(name)
+            (path.extension().is_some_and(|x| x == "wgsl") && !shared.contains(&name.as_str()))
+                .then_some(name)
         })
         .collect();
     names.sort();
@@ -34,11 +38,12 @@ fn all_shaders_compile() {
     }]);
     for spec in specs {
         let size = spec.label();
-        let common = format!("{}{common_src}", prelude::shader_prelude(&spec));
         for name in &names {
-            let src =
-                std::fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-            let full = format!("{common}\n{src}");
+            let mut full = prelude::shader_prelude(&spec);
+            for file in prelude::shared_shaders(name).iter().chain([&name.as_str()]) {
+                full += &read(file);
+                full.push('\n');
+            }
             let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| {
                 panic!(
                     "{name}(size={size}): パースエラー:\n{}",

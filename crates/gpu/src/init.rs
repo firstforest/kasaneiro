@@ -8,7 +8,6 @@ use ::brush::Splat;
 use ::brush::load::MAX_BRUSH_CHUNKS;
 use ::paper;
 use canvas::CanvasSpec;
-use eframe::egui_wgpu::wgpu;
 use gpu_wire::MAX_SPLATS;
 use gpu_wire::SplatHeader;
 use params::SimParams;
@@ -18,8 +17,8 @@ use std::sync::atomic::AtomicBool;
 impl GpuCanvas {
     /// 全テクスチャ・バッファの寸法がここで固定されるため、寸法の変更はインスタンスの作り直しで行う
     pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
         target_format: wgpu::TextureFormat,
         shader_dir: PathBuf,
         spec: CanvasSpec,
@@ -29,9 +28,10 @@ impl GpuCanvas {
 
     /// `brush_state` が Some なら別のキャンバスと同じ筆のバッファを使う。同じバッファを使うキャンバスの
     /// うち1つだけが `readback` = true で読み戻し、置き換えもそのキャンバスから行う
+    #[expect(clippy::too_many_lines)]
     pub fn with_brush(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
         target_format: wgpu::TextureFormat,
         shader_dir: PathBuf,
         spec: CanvasSpec,
@@ -304,26 +304,22 @@ impl GpuCanvas {
             usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // レイアウト = グローバル光学(紙/白/黒)+ PALETTE_SLOTS × 顔料ブロック
-        // (display.wgsl の array<vec4f, LATENT_TOTAL> と対応)。起動時は既定パレットで全スロットを埋める
+        // 地の色 + パレット PALETTE_SLOTS 個。起動時は既定パレットで全スロットを埋める
         let palette = pigment::Palette::default_palette();
-        let live_pigment_latents = palette.pigment_latents();
-        let mut latents = [[0.0f32; 4]; super::LATENT_TOTAL];
-        latents[..pigment::GLOBAL_LATENTS].copy_from_slice(&pigment::global_latents());
+        let live_mix = mix::palette_data(&palette);
+        let mut mix_data = [[0.0f32; 4]; super::MIX_DATA_VEC4S];
+        mix_data[..mix::GLOBAL_VEC4S].copy_from_slice(&mix::global_data());
         for pal in 0..super::PALETTE_SLOTS {
-            let base = pigment::GLOBAL_LATENTS + pal * pigment::PIGMENT_LATENTS;
-            latents[base..base + pigment::PIGMENT_LATENTS].copy_from_slice(&live_pigment_latents);
+            let base = mix::GLOBAL_VEC4S + pal * mix::PIGMENT_VEC4S;
+            mix_data[base..base + mix::PIGMENT_VEC4S].copy_from_slice(&live_mix);
         }
-        let latents_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("pigment_latents"),
-            size: std::mem::size_of_val(&latents) as u64,
-            // COPY_SRC は作品保存でレイヤーごとパレットを読み戻すため
-            usage: wgpu::BufferUsages::UNIFORM
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
+        let mix_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mix_data"),
+            size: std::mem::size_of_val(&mix_data) as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&latents_buffer, 0, bytemuck::cast_slice(&latents));
+        queue.write_buffer(&mix_buffer, 0, bytemuck::cast_slice(&mix_data));
 
         // 顔料個性 ρ/ω/γ(binding 9、全レイヤー共通)
         let physics = palette.physics_uniform();
@@ -495,7 +491,7 @@ impl GpuCanvas {
             ],
         });
 
-        // dried_cache_main: params(3)・latents(4)・乾燥レイヤー(6)・レイヤー構成(7)・下地(15)を読み、キャッシュ(14)へ書く
+        // dried_cache_main: params(3)・混色(4)・乾燥レイヤー(6)・レイヤー構成(7)・下地(15)を読み、キャッシュ(14)へ書く
         let dried_cache_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dried_cache_bgl"),
             entries: &[
@@ -650,7 +646,7 @@ impl GpuCanvas {
             ],
         });
 
-        let brush = super::brush::GpuBrush::new(device, brush_state, readback);
+        let brush = super::brush::GpuBrush::new(&device, brush_state, readback);
         // current の値ごと: 3枚それぞれ src = 最新の面 / dst = もう片方
         let make_compute_bg = |current: usize| {
             let mut entries = Vec::new();
@@ -721,7 +717,7 @@ impl GpuCanvas {
             });
             entries.push(wgpu::BindGroupEntry {
                 binding: 4,
-                resource: latents_buffer.as_entire_binding(),
+                resource: mix_buffer.as_entire_binding(),
             });
             entries.push(wgpu::BindGroupEntry {
                 binding: 5,
@@ -769,7 +765,7 @@ impl GpuCanvas {
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: latents_buffer.as_entire_binding(),
+                    resource: mix_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
@@ -930,10 +926,10 @@ impl GpuCanvas {
             params_buffer,
             splat_buffer,
             splat_chunks,
-            latents_buffer,
+            mix_buffer,
             physics_buffer,
             view_buffer,
-            live_pigment_latents,
+            live_mix,
             compute_layout,
             display_layout,
             dried_cache_bind_group,
@@ -969,10 +965,12 @@ impl GpuCanvas {
             clear_texture: device.features().contains(wgpu::Features::CLEAR_TEXTURE),
             journal: std::sync::Mutex::new(None),
             params_written: std::sync::Mutex::new(bytemuck::Zeroable::zeroed()),
+            device,
+            queue,
         };
         // テクスチャ・バッファは wgpu が作成時にゼロ初期化する(= 乾いた白い紙・線なし)。
         // レイヤー uniform だけ空の構成で明示的に書いておく
-        canvas.sync_layers_quiet(queue);
+        canvas.sync_layers_quiet();
         canvas
     }
 }

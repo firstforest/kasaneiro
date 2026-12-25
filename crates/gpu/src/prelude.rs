@@ -7,7 +7,20 @@ use canvas::CanvasSpec;
 /// LayerUniform.order を vec4u 単位で詰めるため 4 の倍数に限る
 pub use layers::MAX_LAYERS;
 
-pub use gpu_wire::{LATENT_TOTAL, LIVE_PALETTE};
+pub use gpu_wire::LIVE_PALETTE;
+
+/// 混色の uniform の vec4 の個数(地の色 + パレット枠)
+pub(crate) const MIX_DATA_VEC4S: usize =
+    mix::GLOBAL_VEC4S + gpu_wire::PALETTE_SLOTS * mix::PIGMENT_VEC4S;
+
+/// プレリュードに続けて本体 `name` の前に連結するファイル
+pub fn shared_shaders(name: &str) -> &'static [&'static str] {
+    if name == "display.wgsl" {
+        &["common.wgsl", mix::SHADER]
+    } else {
+        &["common.wgsl"]
+    }
+}
 
 pub const TILE_SIZE: u32 = 16;
 
@@ -37,10 +50,10 @@ pub fn shader_prelude(spec: &CanvasSpec) -> String {
          const TILE_ACTIVE: u32 = {TILE_ACTIVE}u;\n\
          const MAX_LAYERS: u32 = {MAX_LAYERS}u;\n\
          const LAYER_ORDER_VEC4S: u32 = {order}u;\n\
-         const GLOBAL_LATENTS: u32 = {global}u;\n\
-         const PIGMENT_LATENTS: u32 = {pigment}u;\n\
+         const MIX_GLOBAL_VEC4S: u32 = {mix_global}u;\n\
+         const MIX_PIGMENT_VEC4S: u32 = {mix_pigment}u;\n\
          const LIVE_PALETTE: u32 = {LIVE_PALETTE}u;\n\
-         const LATENT_TOTAL: u32 = {LATENT_TOTAL}u;\n\
+         const MIX_DATA_VEC4S: u32 = {MIX_DATA_VEC4S}u;\n\
          const PIGMENT_MAX: f32 = {pigment_max:?};\n\
          const CROSS_RATIO: f32 = {cross:?};\n\
          const BRUSH_REF_RADIUS: f32 = {brush_ref:?};\n\
@@ -48,8 +61,8 @@ pub fn shader_prelude(spec: &CanvasSpec) -> String {
          const CHORD_MAX: f32 = {chord:?};\n",
         render_scale = spec.render_scale(),
         order = MAX_LAYERS / 4,
-        global = pigment::GLOBAL_LATENTS,
-        pigment = pigment::PIGMENT_LATENTS,
+        mix_global = mix::GLOBAL_VEC4S,
+        mix_pigment = mix::PIGMENT_VEC4S,
         pigment_max = ::brush::load::PIGMENT_MAX,
         cross = params::CROSS_RATIO,
         brush_ref = params::BRUSH_REF_RADIUS,

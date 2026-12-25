@@ -11,7 +11,7 @@ const FILE_NAME: &str = "mixpad.bin";
 
 /// 各 size²·4 f32、行連続
 #[derive(Debug, PartialEq)]
-pub struct MixpadState {
+pub(crate) struct MixpadState {
     pub size: u32,
     pub wet: [Vec<f32>; 3],
 }
@@ -27,7 +27,7 @@ fn path() -> Option<PathBuf> {
     None
 }
 
-pub fn save(state: &MixpadState) -> Result<PathBuf, String> {
+pub(crate) fn save(state: &MixpadState) -> Result<PathBuf, String> {
     let path = path().ok_or("保存先のフォルダが分かりません")?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
@@ -36,7 +36,7 @@ pub fn save(state: &MixpadState) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub fn load() -> Result<Option<MixpadState>, String> {
+pub(crate) fn load() -> Result<Option<MixpadState>, String> {
     let Some(path) = path() else {
         return Ok(None);
     };
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn rejects_garbage() {
-        assert!(decode(b"KSN1\0\0\0\0").is_err());
+        assert!(decode(b"KSN2\0\0\0\0").is_err());
         assert!(decode(b"KS").is_err());
     }
 }

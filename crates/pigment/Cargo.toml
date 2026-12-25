@@ -4,11 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-# mixbox(CC BY-NC)の隔離点: この crate だけが依存する(docs/design.md §3.1)
-mixbox = "2.0.0"
 # パレット・ライブラリ(M5d): Palette を JSON 保存/読込するため。バージョンはルートとロックステップ
 serde = { version = "1.0.228", features = ["derive"] }
 
 [dev-dependencies]
 # 旧 JSON(mobility なし)の前進互換テスト用
 serde_json = "1"
+
+[lints]
+workspace = true

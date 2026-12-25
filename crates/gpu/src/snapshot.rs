@@ -1,7 +1,6 @@
 //! 見た目の読み戻し: 書き出し(レンダ格子)とスナップショット(シミュ格子)、スポイト。
 
 use super::{GpuCanvas, ViewUniform};
-use eframe::egui_wgpu::wgpu;
 use std::sync::atomic::Ordering;
 
 #[derive(Clone, Copy, Debug)]
@@ -13,18 +12,16 @@ pub struct WetSample {
 impl GpuCanvas {
     /// RGBA8(行連続、シミュ格子の幅×高さ)。view_buffer は表示と共有で、
     /// 次フレームの encode_frame が表示用に書き直す。GPU 完了を同期で待つ
-    pub fn snapshot(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        view: &ViewUniform,
-    ) -> Result<Vec<u8>, String> {
+    pub fn snapshot(&self, view: &ViewUniform) -> Result<Vec<u8>, String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
 
-        queue.write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(view));
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("snapshot_encoder"),
-        });
+        self.queue
+            .write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(view));
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("snapshot_encoder"),
+            });
         self.encode_display_to(&mut encoder, pipelines, &self.snapshot_view);
         encoder.copy_texture_to_buffer(
             self.snapshot_texture.as_image_copy(),
@@ -39,21 +36,16 @@ impl GpuCanvas {
             },
             self.extent(),
         );
-        queue.submit([encoder.finish()]);
-        read_mapped(device, &self.snapshot_buffer)
+        self.queue.submit([encoder.finish()]);
+        read_mapped(&self.device, &self.snapshot_buffer)
     }
 
     /// RGBA8(行連続、レンダ格子の幅×高さ)。`view` が全体・無回転ならレンダ格子の画素と 1:1。
     /// view_buffer の扱いと同期待ちは [`Self::snapshot`] と同じ
-    pub fn export_image(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        view: &ViewUniform,
-    ) -> Result<Vec<u8>, String> {
+    pub fn export_image(&self, view: &ViewUniform) -> Result<Vec<u8>, String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let extent = self.render_extent();
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("export_target"),
             size: extent,
             mip_level_count: 1,
@@ -66,17 +58,20 @@ impl GpuCanvas {
         let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
         // レンダ幅は 64 の倍数(CanvasSpec::validate)なので 1 行 = 幅×4 バイトが 256B 整列を満たす
         let bytes_per_row = self.spec.render_width * 4;
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("export_readback"),
             size: u64::from(bytes_per_row) * u64::from(self.spec.render_height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
 
-        queue.write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(view));
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("export_encoder"),
-        });
+        self.queue
+            .write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(view));
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("export_encoder"),
+            });
         self.encode_display_to(&mut encoder, pipelines, &target);
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),
@@ -90,20 +85,13 @@ impl GpuCanvas {
             },
             extent,
         );
-        queue.submit([encoder.finish()]);
-        read_mapped(device, &buffer)
+        self.queue.submit([encoder.finish()]);
+        read_mapped(&self.device, &buffer)
     }
 
     /// キャンバステクセル (x, y) を中心とする (2·radius+1)² の窓の平均。窓はキャンバス内に切り詰める。
     /// GPU 完了を同期で待つ
-    pub fn read_wet_sample(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        x: u32,
-        y: u32,
-        radius: u32,
-    ) -> Result<WetSample, String> {
+    pub fn read_wet_sample(&self, x: u32, y: u32, radius: u32) -> Result<WetSample, String> {
         const TEXEL: u32 = 16; // rgba32float
         let (width, height) = (self.spec.width, self.spec.height);
         let x0 = x.min(width - 1).saturating_sub(radius);
@@ -112,15 +100,17 @@ impl GpuCanvas {
         let h = (y.min(height - 1) + radius + 1).min(height) - y0;
         let row = (w * TEXEL).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let kind_bytes = (row * h) as u64;
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("eyedropper_readback"),
             size: kind_bytes * 3,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("eyedropper_encoder"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("eyedropper_encoder"),
+            });
         // [水(r = 水位), 浮遊, 沈着] の3種類
         for (i, kind) in [0usize, 1, 2].into_iter().enumerate() {
             encoder.copy_texture_to_buffer(
@@ -145,14 +135,14 @@ impl GpuCanvas {
                 },
             );
         }
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
 
         let slice = buffer.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
-        device
+        self.device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,
                 timeout: None,
@@ -189,32 +179,28 @@ impl GpuCanvas {
     }
 
     /// 焼き直しコストの計測(tests/perf_bench.rs)用で、完了は待たない
-    pub fn render_dried_cache(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Result<(), String> {
+    pub fn render_dried_cache(&self) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("dried_cache_encoder"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("dried_cache_encoder"),
+            });
         self.encode_dried_cache(&mut encoder, pipelines);
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         Ok(())
     }
 
     /// 表示コストの計測(tests/perf_bench.rs)用で、完了は待たない
-    pub fn render_offscreen(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Result<(), String> {
+    pub fn render_offscreen(&self) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("offscreen_encoder"),
-        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("offscreen_encoder"),
+            });
         self.encode_display_to(&mut encoder, pipelines, &self.snapshot_view);
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
         Ok(())
     }
 

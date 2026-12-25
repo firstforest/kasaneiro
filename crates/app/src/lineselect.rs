@@ -72,8 +72,8 @@ impl PaintApp {
             return false;
         }
         let target = sel.layer();
-        self.run_canvas_action(move |c, d, q| {
-            c.restore_line_base(d, q, target);
+        self.run_canvas_action(move |c| {
+            c.restore_line_base(target);
             Ok(())
         });
         sel.changed()
@@ -114,15 +114,15 @@ impl PaintApp {
         self.line_select = None;
     }
 
-    /// Enter = 確定 / Esc = 取り消し(テキスト入力中は奪わない)
+    /// Enter = 確定 / Esc = 取り消し(テキスト入力中・モーダルを開いている間は奪わない)
     pub(crate) fn line_select_keys(&mut self, ctx: &egui::Context) {
-        if !self.has_line_select() || ctx.egui_wants_keyboard_input() {
+        if !self.has_line_select() || !crate::keys_free(self, ctx) {
             return;
         }
         let (enter, escape) = ctx.input(|i| {
             (
                 crate::keys::pressed(i, keymap::Action::ConfirmSelect),
-                crate::keys::pressed(i, keymap::Action::CancelSelect),
+                crate::keys::pressed(i, keymap::Action::Cancel),
             )
         });
         if enter {
@@ -153,6 +153,8 @@ impl PaintApp {
                     if !rect.contains(ev.pos) {
                         continue;
                     }
+                    // 押して前の選択を確定したときの知らせは残す
+                    self.dismiss_status_overlay();
                     let grab = self
                         .line_select
                         .as_ref()
@@ -161,6 +163,7 @@ impl PaintApp {
                         (Some(grab), Some(sel)) => sel.grab(grab, p),
                         _ => {
                             self.commit_line_select();
+                            self.show_line_layer(target);
                             self.line_select = Some(Selection::start(target, bounds.clamp(p)));
                         }
                     }
@@ -193,11 +196,11 @@ impl PaintApp {
             return;
         };
         let target = sel.layer();
-        let ok = self.run_canvas_action(move |c, d, q| {
+        let ok = self.run_canvas_action(move |c| {
             if first {
-                c.snapshot_line_base(d, q, target);
+                c.snapshot_line_base(target);
             }
-            c.apply_line_transform(d, q, target, &transform)
+            c.apply_line_transform(target, &transform)
         });
         if ok && let Some(sel) = &mut self.line_select {
             sel.mark_applied();
@@ -226,14 +229,11 @@ impl PaintApp {
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        commit = ui
-                            .button("確定")
-                            .on_hover_text("変形を確定する(Enter)")
-                            .clicked();
-                        cancel = ui
-                            .button("取り消し")
-                            .on_hover_text("動かす前に戻して選択を外す(Esc)")
-                            .clicked();
+                        let button =
+                            |label| egui::Button::new(label).min_size(egui::vec2(48.0, 32.0));
+                        commit = ui.add(button("確定")).on_hover_text("Enter").clicked();
+                        ui.add_space(8.0);
+                        cancel = ui.add(button("取り消し")).on_hover_text("Esc").clicked();
                     });
                 });
             });

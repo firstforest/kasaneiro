@@ -1,0 +1,11 @@
+[package]
+name = "usage-report"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+store = { path = "../store" }
+usage = { path = "../usage" }
+
+[lints]
+workspace = true

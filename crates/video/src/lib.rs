@@ -265,7 +265,14 @@ pub fn encode_journal(
         std::fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
     }
     let stride = timelapse_stride(journal::total_steps(journal)?, secs);
-    let (mut replay, mut canvas) = Replay::start(journal, device, queue, format, base)?;
+    let (mut replay, mut canvas) = Replay::start(
+        journal,
+        device,
+        queue,
+        format,
+        store::assets::shader_dir(),
+        base,
+    )?;
     let spec = canvas.spec();
     // 長辺を上限に収め、H.264(yuv420p)が受け付ける偶数の寸法にする
     let filter = format!(
@@ -330,7 +337,8 @@ impl VideoJob {
         let shared = Arc::clone(&progress);
         let out = path.clone();
         let handle = std::thread::spawn(move || {
-            let mut canvas = HeadlessCanvas::new(device, queue, settings.canvas)?;
+            let mut canvas =
+                HeadlessCanvas::new(device, queue, store::assets::shader_dir(), settings.canvas)?;
             canvas.params = settings.params;
             canvas.steps_per_frame = settings.steps_per_frame;
             canvas.set_palette(palette);

@@ -6,7 +6,6 @@
 //! 混色皿は本体と同じ `state` を共有し、読み戻しと置き換えは本体の `GpuBrush` が受け持つ。
 
 use ::brush::load::BrushLoad;
-use eframe::egui_wgpu::wgpu;
 use gpu_wire::BrushState;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -95,7 +94,7 @@ impl GpuBrush {
         }
     }
 
-    /// コピーを積んだコマンドが submit 済みのときに呼ぶ(egui の prepare の頭 / headless の submit の後)
+    /// コピーを積んだコマンドが submit 済みのときに呼ぶ(次のフレームを積む前)
     pub(super) fn poll(&mut self, device: &wgpu::Device, wait: bool) -> Result<(), String> {
         if let Some(version) = self.copied.take() {
             let flag = Arc::new(AtomicU8::new(MAP_PENDING));

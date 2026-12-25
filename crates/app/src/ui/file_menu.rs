@@ -1,6 +1,7 @@
 //! 上部のメニューバー(ファイル・ヘルプ)と、そこから開くモーダル群。
 //! 破壊操作(新規キャンバス・全部消す・同名作品への上書き保存・描いた絵を破棄する作品読込)はモーダル内の明示ボタンで確認する。
 
+use crate::ui::{confirm_modal, danger_button};
 use crate::{FileModal, PaintApp};
 use canvas::CANVAS_PRESETS;
 use canvas::CanvasSpec;
@@ -12,25 +13,21 @@ impl PaintApp {
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("ファイル", |ui| {
+                menu_spacing(ui);
                 // コンボの初期表示を現在の仕様に合わせてからモーダルへ
                 if ui.button("新規キャンバス…").clicked() {
                     self.pending_canvas = self.canvas;
                     self.file_modal = Some(FileModal::NewCanvas);
                 }
                 if ui.button("作品…").clicked() {
-                    self.work_ui.store.list = store::works::list();
-                    self.file_modal = Some(FileModal::Work);
+                    self.open_work_modal();
                 }
                 // 上書き保存: 開いている作品へ確認なしで保存。まだ名前がなければ作品モーダルが開く
-                let save_hint = match &self.current_work {
-                    Some(name) => format!("作品「{name}」へ上書き保存"),
-                    None => "まだ名前がないので、作品の画面で名前を付けて保存".to_owned(),
-                };
                 if ui
-                    .add(egui::Button::new("上書き保存").shortcut_text(
-                        keymap::binding(keymap::Action::Save).chords[0].label(),
-                    ))
-                    .on_hover_text(save_hint)
+                    .add(
+                        egui::Button::new("上書き保存")
+                            .shortcut_text(keymap::binding(keymap::Action::Save).chords[0].label()),
+                    )
                     .clicked()
                 {
                     self.save_current();
@@ -39,10 +36,7 @@ impl PaintApp {
                 let found = backup::latest();
                 if ui
                     .add_enabled(found.is_some(), egui::Button::new("バックアップから復元…"))
-                    .on_hover_text(format!(
-                        "描いている間 {} 分ごとと終了時に、保存していない絵を1つだけ自動で残しています",
-                        backup::INTERVAL.as_secs() / 60
-                    ))
+                    .on_disabled_hover_text("バックアップなし")
                     .clicked()
                 {
                     self.backup_found = found;
@@ -50,6 +44,7 @@ impl PaintApp {
                 }
                 if ui.button("設定プリセット…").clicked() {
                     self.preset_ui.store.list = store::presets::list();
+                    self.preset_ui.store.error = None;
                     self.file_modal = Some(FileModal::Preset);
                 }
                 ui.separator();
@@ -63,9 +58,6 @@ impl PaintApp {
                         self.replay_ui.video.is_none(),
                         egui::Button::new("制作過程の動画を書き出す (MP4)…"),
                     )
-                    .on_hover_text(
-                        "描き始めてからの操作の記録を別のキャンバスで流し直して、早回しの動画にする(ffmpeg を使う)",
-                    )
                     .clicked()
                 {
                     self.file_modal = Some(FileModal::Timelapse);
@@ -75,7 +67,24 @@ impl PaintApp {
                     self.file_modal = Some(FileModal::Clear);
                 }
             });
+            ui.menu_button("表示", |ui| {
+                menu_spacing(ui);
+                let label = if self.panels_hidden {
+                    "左右のパネルを出す"
+                } else {
+                    "左右のパネルを隠す"
+                };
+                if ui
+                    .add(egui::Button::new(label).shortcut_text(
+                        keymap::binding(keymap::Action::TogglePanels).chords[0].label(),
+                    ))
+                    .clicked()
+                {
+                    self.set_panels_hidden(!self.panels_hidden);
+                }
+            });
             ui.menu_button("ヘルプ", |ui| {
+                menu_spacing(ui);
                 if ui
                     .add(egui::Button::new("操作説明…").shortcut_text(
                         keymap::binding(keymap::Action::ToggleHelp).chords[0].label(),
@@ -98,6 +107,10 @@ impl PaintApp {
             Some(FileModal::WorkOverwrite) => self.work_overwrite_modal(ctx),
             Some(FileModal::WorkLoad) => self.work_load_modal(ctx),
             Some(FileModal::Preset) => self.preset_modal(ctx),
+            Some(FileModal::PaletteOverwrite) => self.palette_overwrite_modal(ctx),
+            Some(FileModal::Replay) => self.replay_modal(ctx),
+            Some(FileModal::StrokeOverwrite) => self.stroke_overwrite_modal(ctx),
+            Some(FileModal::PresetOverwrite) => self.preset_overwrite_modal(ctx),
             Some(FileModal::NewCanvas) => self.new_canvas_modal(ctx),
             Some(FileModal::Clear) => self.clear_modal(ctx),
             Some(FileModal::Shortcuts) => self.shortcuts_modal(ctx),
@@ -108,41 +121,27 @@ impl PaintApp {
         }
     }
 
-    /// save_work/load_work は &mut self なので NamedStore::save_controls を使わず直書きする
+    pub(crate) fn open_work_modal(&mut self) {
+        self.work_ui.store.list = store::works::list();
+        self.work_ui.store.error = None;
+        self.file_modal = Some(FileModal::Work);
+    }
+
+    /// 保存できたら閉じる。できなければ開いたまま、名前の欄の下に理由を出す
     fn work_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_work")).show(ctx, |ui| {
             ui.heading("作品");
 
-            let mut do_save = false;
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.work_ui.store.name)
-                        .hint_text("作品名")
-                        .desired_width(200.0),
-                )
-                .widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "作品名")
-                });
-                let has_name = !self.work_ui.store.name.trim().is_empty();
-                if ui
-                    .add_enabled(has_name, egui::Button::new("保存"))
-                    .on_hover_text("描きかけの全状態(湿レイヤー・乾燥レイヤー・線画・パレット)を1ファイルに保存")
-                    .clicked()
-                {
-                    do_save = true;
-                }
-                if ui.button("↻").on_hover_text("一覧を再読込").clicked() {
-                    self.work_ui.store.list = store::works::list();
-                }
-            });
-            if do_save {
-                match self.work_ui.store.sanitize_input() {
-                    Ok(name) if store::works::exists(&name) => {
-                        self.work_ui.pending = Some(name);
-                        self.file_modal = Some(FileModal::WorkOverwrite);
-                    }
-                    Ok(name) => self.save_work_with_status(&name),
-                    Err(e) => self.status_msg = Some(e),
+            let named = self
+                .work_ui
+                .store
+                .name_row(ui, "作品名", store::works::list);
+            if let Some(name) = named {
+                if store::works::exists(&name) {
+                    self.work_ui.pending = Some(name);
+                    self.file_modal = Some(FileModal::WorkOverwrite);
+                } else if self.save_work_with_status(&name) {
+                    self.file_modal = None;
                 }
             }
 
@@ -150,13 +149,15 @@ impl PaintApp {
 
             ui.label("保存済みの作品");
             let mut do_load = None;
-            egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                if self.work_ui.store.list.is_empty() {
-                    ui.label(egui::RichText::new("保存された作品はありません").weak());
-                } else {
-                    do_load = self.work_ui.store.list_rows(ui, "読込");
-                }
-            });
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .show(ui, |ui| {
+                    if self.work_ui.store.list.is_empty() {
+                        ui.label(egui::RichText::new("まだありません").weak());
+                    } else {
+                        do_load = self.work_ui.store.list_rows(ui, "開く");
+                    }
+                });
             if let Some(name) = do_load {
                 if self.canvas_has_content() {
                     self.work_ui.pending = Some(name);
@@ -177,69 +178,41 @@ impl PaintApp {
         }
     }
 
-    pub(crate) fn save_work_with_status(&mut self, name: &str) {
-        self.status_msg = Some(match self.save_work(name) {
+    /// 保存できたら true
+    pub(crate) fn save_work_with_status(&mut self, name: &str) -> bool {
+        let result = self.save_work(name);
+        let saved = result.is_ok();
+        self.status_msg = Some(match result {
             Ok(path) => {
                 self.work_ui.store.list = store::works::list();
+                self.work_ui.store.error = None;
                 format!("保存: {}", path.display())
             }
-            Err(e) => e,
+            Err(e) => {
+                self.work_ui.store.error = Some(e.clone());
+                e
+            }
         });
+        saved
     }
 
     /// [キャンセル]・背景クリック・Esc は保存せず作品モーダルへ戻る
     fn work_overwrite_modal(&mut self, ctx: &egui::Context) {
         let name = self.work_ui.pending.clone().unwrap_or_default();
-        let mut decided = None;
-        let response =
-            egui::Modal::new(egui::Id::new("file_modal_work_overwrite")).show(ctx, |ui| {
-                ui.heading("上書き保存");
-                ui.label(format!(
-                    "作品「{name}」は既にあります。いまのキャンバスで上書きしますか?"
-                ));
-                ui.horizontal(|ui| {
-                    if ui.add(danger_button("上書きする")).clicked() {
-                        decided = Some(true);
-                    }
-                    if ui.button("キャンセル").clicked() {
-                        decided = Some(false);
-                    }
-                });
-            });
-        if response.should_close() && decided.is_none() {
-            decided = Some(false);
-        }
-        if let Some(ok) = decided {
+        let text = format!("作品「{name}」は既にあります。いまのキャンバスで上書きしますか?");
+        if let Some(ok) = confirm_modal(ctx, "work_overwrite", "上書き保存", &text, "上書きする")
+        {
             self.work_ui.pending = None;
-            if ok {
-                self.save_work_with_status(&name);
-            }
-            self.file_modal = Some(FileModal::Work);
+            let saved = ok && self.save_work_with_status(&name);
+            self.file_modal = (!saved).then_some(FileModal::Work);
         }
     }
 
     /// [キャンセル]・背景クリック・Esc は読み込まず作品モーダルへ戻る
     fn work_load_modal(&mut self, ctx: &egui::Context) {
         let name = self.work_ui.pending.clone().unwrap_or_default();
-        let mut decided = None;
-        let response = egui::Modal::new(egui::Id::new("file_modal_work_load")).show(ctx, |ui| {
-            ui.heading("作品を開く");
-            ui.label(format!(
-                "「{name}」を開くと、いまのキャンバスは破棄されます。元に戻すで復帰できません\
-                 (残すなら先に作品保存を)"
-            ));
-            ui.horizontal(|ui| {
-                if ui.add(danger_button("破棄して開く")).clicked() {
-                    decided = Some(true);
-                }
-                if ui.button("キャンセル").clicked() {
-                    decided = Some(false);
-                }
-            });
-        });
-        if response.should_close() && decided.is_none() {
-            decided = Some(false);
-        }
+        let text = format!("「{name}」を開くと、いまの絵は消えます(元に戻せません)");
+        let decided = confirm_modal(ctx, "work_load", "作品を開く", &text, "破棄して開く");
         match decided {
             Some(true) => {
                 self.work_ui.pending = None;
@@ -265,19 +238,10 @@ impl PaintApp {
         let response =
             egui::Modal::new(egui::Id::new("file_modal_backup_restore")).show(ctx, |ui| {
                 ui.heading("バックアップから復元");
-                ui.label(format!(
-                    "「{}」の自動バックアップ({})があります。",
-                    info.name,
-                    info.time_label()
-                ));
-                ui.label(
-                    egui::RichText::new(
-                        "復元すると、いまのキャンバスは破棄されます。復元した絵は、\
-                         作品の画面で名前を確かめて保存してください",
-                    )
-                    .weak()
-                    .small(),
-                );
+                ui.label(format!("「{}」({})", info.name, info.time_label()));
+                if self.canvas_has_content() {
+                    ui.label("いまの絵は消えます(元に戻せません)");
+                }
                 ui.horizontal(|ui| {
                     let restore = if self.canvas_has_content() {
                         ui.add(danger_button("破棄して復元する"))
@@ -313,23 +277,17 @@ impl PaintApp {
             match steps {
                 Some(steps) => {
                     let secs = steps / 60;
-                    ui.label(format!(
-                        "記録の長さ: {}分{:02}秒",
-                        secs / 60,
-                        secs % 60
-                    ));
+                    ui.label(format!("記録の長さ: {}分{:02}秒", secs / 60, secs % 60));
                 }
                 None => {
-                    ui.label("この絵は制作過程を記録していません");
+                    ui.label("記録がありません");
                 }
             }
             if self.journal_base.is_some() {
                 ui.label(
-                    egui::RichText::new(
-                        "記録を持たない作品を開いて描き足した絵なので、動画は開いた時点の絵から始まります",
-                    )
-                    .weak()
-                    .small(),
+                    egui::RichText::new("作品を開いた時点から始まります")
+                        .weak()
+                        .small(),
                 );
             }
             ui.horizontal(|ui| {
@@ -338,14 +296,6 @@ impl PaintApp {
                     ui.selectable_value(&mut self.timelapse_secs, secs, label);
                 }
             });
-            ui.label(
-                egui::RichText::new(
-                    "描いたときの計算をやり直すので、長く描いた絵ほど書き出しに時間がかかります。\
-                     書き出しの間も描き続けられます(進み具合は左下に出ます)",
-                )
-                .weak()
-                .small(),
-            );
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(steps.is_some(), egui::Button::new("書き出す"))
@@ -369,23 +319,18 @@ impl PaintApp {
     fn preset_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_preset")).show(ctx, |ui| {
             ui.heading("設定プリセット");
-            ui.label(
-                egui::RichText::new(
-                    "味付けスライダーなどのパラメータ(SimParams)一式を名前を付けて保存/読込します",
-                )
-                .weak()
-                .small(),
-            );
 
-            // store::presets::save は params 値だけ要るので save_controls の closure に載る
-            let params = self.params;
-            if let Some(status) = self.preset_ui.store.save_controls(
-                ui,
-                "プリセット名",
-                |name| store::presets::save(name, &params),
-                store::presets::list,
-            ) {
-                self.status_msg = Some(status);
+            let named = self
+                .preset_ui
+                .store
+                .name_row(ui, "プリセット名", store::presets::list);
+            if let Some(name) = named {
+                if store::presets::list().contains(&name) {
+                    self.preset_ui.pending = Some(name);
+                    self.file_modal = Some(FileModal::PresetOverwrite);
+                } else if self.save_preset(&name) {
+                    self.file_modal = None;
+                }
             }
 
             ui.separator();
@@ -396,7 +341,7 @@ impl PaintApp {
                 .max_height(240.0)
                 .show(ui, |ui| {
                     if self.preset_ui.store.list.is_empty() {
-                        ui.label(egui::RichText::new("保存されたプリセットはありません").weak());
+                        ui.label(egui::RichText::new("まだありません").weak());
                     } else {
                         do_load = self.preset_ui.store.list_rows(ui, "読込");
                     }
@@ -404,12 +349,24 @@ impl PaintApp {
             if let Some(name) = do_load {
                 match store::presets::load(&name) {
                     Ok(params) => {
-                        self.params = params;
-                        self.preset_ui.store.name = name;
+                        self.replace_preset(params, name.clone());
+                        self.status_msg = Some(format!("プリセット読込: {name}"));
                         self.file_modal = None;
                     }
-                    Err(e) => self.status_msg = Some(e),
+                    Err(e) => self.preset_ui.store.error = Some(e),
                 }
+            }
+            if ui
+                .add_enabled(
+                    self.preset_ui.previous.is_some(),
+                    egui::Button::new("前の設定に戻す"),
+                )
+                .clicked()
+                && let Some((params, name)) = self.preset_ui.previous.take()
+            {
+                self.replace_preset(params, name);
+                self.status_msg = Some("前の設定に戻しました".to_owned());
+                self.file_modal = None;
             }
 
             ui.separator();
@@ -422,24 +379,55 @@ impl PaintApp {
         }
     }
 
+    /// 前の値は「前の設定に戻す」のために残す
+    fn replace_preset(&mut self, params: params::SimParams, name: String) {
+        let old_params = std::mem::replace(&mut self.params, params);
+        let old_name = std::mem::replace(&mut self.preset_ui.store.name, name);
+        self.preset_ui.previous = Some((old_params, old_name));
+    }
+
+    /// 保存できたら true。できなければ名前の欄の下に理由を出す
+    fn save_preset(&mut self, name: &str) -> bool {
+        match store::presets::save(name, &self.params) {
+            Ok(path) => {
+                self.preset_ui.store.list = store::presets::list();
+                self.preset_ui.store.error = None;
+                self.status_msg = Some(format!("保存: {}", path.display()));
+                true
+            }
+            Err(e) => {
+                self.preset_ui.store.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// [キャンセル]・背景クリック・Esc は保存せずプリセットのモーダルへ戻る
+    fn preset_overwrite_modal(&mut self, ctx: &egui::Context) {
+        let name = self.preset_ui.pending.clone().unwrap_or_default();
+        let text = format!("プリセット「{name}」は既にあります。いまの設定で上書きしますか?");
+        if let Some(ok) = confirm_modal(ctx, "preset_overwrite", "上書き保存", &text, "上書きする")
+        {
+            self.preset_ui.pending = None;
+            let saved = ok && self.save_preset(&name);
+            self.file_modal = (!saved).then_some(FileModal::Preset);
+        }
+    }
+
     fn new_canvas_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_new_canvas")).show(ctx, |ui| {
+            // 選び直すたびに大きさが変わると、中央に置き直されてボタンの位置がずれる
+            ui.set_width(300.0);
             ui.heading("新規キャンバス");
-            ui.label(
-                egui::RichText::new(
-                    "現在のキャンバスを破棄して選択した紙で作り直します。\
-                     保存していない絵は消えます(残すなら先に作品保存を)",
-                )
-                .weak()
-                .small(),
-            );
-            if self.pending_canvas != self.canvas {
-                ui.label(
-                    egui::RichText::new(format!("現在 {}", canvas_title(self.canvas)))
-                        .weak()
-                        .small(),
-                );
+            let loses = self.canvas_has_content();
+            if loses {
+                ui.label("いまの絵は消えます(元に戻せません)");
             }
+            ui.label(
+                egui::RichText::new(format!("現在 {}", canvas_title(self.canvas)))
+                    .weak()
+                    .small(),
+            );
             egui::ComboBox::from_id_salt("new_canvas_size")
                 .selected_text(canvas_title(self.pending_canvas))
                 .show_ui(ui, |ui| {
@@ -452,7 +440,12 @@ impl PaintApp {
                     }
                 });
             ui.horizontal(|ui| {
-                if ui.button("作成する").clicked() {
+                let create = if loses {
+                    ui.add(danger_button("破棄して作成する"))
+                } else {
+                    ui.button("作成する")
+                };
+                if create.clicked() {
                     let spec = self.pending_canvas;
                     self.recreate_canvas(spec);
                     self.status_msg = Some(format!("新規キャンバス: {}", canvas_title(spec)));
@@ -470,7 +463,7 @@ impl PaintApp {
 
     fn shortcuts_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_shortcuts")).show(ctx, |ui| {
-            ui.set_max_width(560.0);
+            ui.set_width(820.0_f32.min(ctx.content_rect().width() - 60.0));
             ui.heading("操作説明");
             ui.separator();
             // 節ごとに Grid を分けると列の位置が節ごとにずれるので、1つの Grid に見出し行を挟む
@@ -586,35 +579,44 @@ impl PaintApp {
     }
 
     fn clear_modal(&mut self, ctx: &egui::Context) {
-        let response = egui::Modal::new(egui::Id::new("file_modal_clear")).show(ctx, |ui| {
-            ui.heading("全部消す");
-            ui.label(
-                egui::RichText::new(
-                    "キャンバスを空に戻します。元に戻すで復帰できません(残すなら先に作品保存を)",
-                )
-                .weak()
-                .small(),
-            );
-            ui.horizontal(|ui| {
-                if ui.add(danger_button("はい、全部消す")).clicked() {
-                    self.clear_canvas();
-                    self.status_msg = Some("全部消しました".to_owned());
-                    self.file_modal = None;
-                }
-                if ui.button("キャンセル").clicked() {
-                    self.file_modal = None;
-                }
-            });
-        });
-        if response.should_close() {
+        let decided = confirm_modal(
+            ctx,
+            "clear",
+            "全部消す",
+            "いまの絵は、下書き・清書・乾いた層もすべて消えます(元に戻せません)",
+            "全部消す",
+        );
+        if let Some(ok) = decided {
             self.file_modal = None;
+            if ok {
+                self.clear_canvas();
+                self.status_msg = Some("全部消しました".to_owned());
+            }
+        }
+    }
+
+    fn replay_modal(&mut self, ctx: &egui::Context) {
+        let decided = confirm_modal(
+            ctx,
+            "replay",
+            "再生",
+            "再生は白紙から始めます。いまの絵は消えます(元に戻せません)",
+            "破棄して再生する",
+        );
+        if let Some(ok) = decided {
+            self.file_modal = None;
+            if let Some((recording, palette)) = self.replay_ui.pending_replay.take()
+                && ok
+            {
+                self.start_replay(recording, palette);
+            }
         }
     }
 }
 
-fn danger_button(label: &str) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
-        .fill(egui::Color32::from_rgb(200, 60, 60))
+/// ペンで押せるよう、メニューの項目の高さを確保する
+fn menu_spacing(ui: &mut egui::Ui) {
+    ui.spacing_mut().button_padding.y = 4.0;
 }
 
 /// 選択肢にあれば「名前(寸法)」、なければ寸法だけ(作品から読んだ仕様など)

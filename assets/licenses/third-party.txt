@@ -1,8 +1,8 @@
-かさねいろ が使用しているサードパーティ Rust クレートとライセンスの一覧
+かさねいろ と かさねおと が使用しているサードパーティ Rust クレートとライセンスの一覧
 (Windows バイナリに入る依存のみ。アプリ内「かさねいろについて」から表示される)。
 
 依存クレートを追加・更新したら次のコマンドの出力から再生成する:
-cargo tree -e normal --target x86_64-pc-windows-msvc --prefix none --format "{p}|{l}" --features embed-assets
+cargo tree -e normal --target x86_64-pc-windows-msvc --prefix none --format "{p}|{l}" --features embed-assets -p kasaneiro -p kasaneoto
 
 accesskit v0.24.1 — MIT OR Apache-2.0
 adler2 v2.0.1 — 0BSD OR MIT OR Apache-2.0
@@ -29,8 +29,10 @@ clipboard-win v5.4.1 — BSL-1.0
 codespan-reporting v0.13.1 — Apache-2.0
 color v0.3.3 — Apache-2.0 OR MIT
 colorchoice v1.0.5 — MIT OR Apache-2.0
+cpal v0.18.2 — Apache-2.0
 crc32fast v1.5.0 — MIT OR Apache-2.0
 cursor-icon v1.2.0 — MIT OR Apache-2.0 OR Zlib
+dasp_sample v0.11.0 — MIT OR Apache-2.0
 displaydoc v0.2.6 — MIT OR Apache-2.0
 document-features v0.2.12 — MIT OR Apache-2.0
 dpi v0.1.2 — Apache-2.0 AND MIT
@@ -69,6 +71,7 @@ hashbrown v0.16.1 — MIT OR Apache-2.0
 hashbrown v0.17.1 — MIT OR Apache-2.0
 hexf-parse v0.2.1 — CC0-1.0
 home v0.5.12 — MIT OR Apache-2.0
+hound v3.5.1 — Apache-2.0
 icu_collections v2.2.0 — Unicode-3.0
 icu_locale_core v2.2.0 — Unicode-3.0
 icu_normalizer v2.2.0 — Unicode-3.0

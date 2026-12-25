@@ -9,3 +9,6 @@ brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 geom = { path = "../geom" }
 params = { path = "../params" }
+
+[lints]
+workspace = true

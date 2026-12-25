@@ -18,8 +18,12 @@ journal = { path = "../journal" }
 params = { path = "../params" }
 pigment = { path = "../pigment" }
 replay = { path = "../replay" }
+usage = { path = "../usage" }
 work = { path = "../work" }
 
 # Web 版(wasm32)は既定 JSON を埋め込みから読む
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 include_dir = "0.7"
+
+[lints]
+workspace = true

@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use eframe::egui;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, wgpu::WgpuTestRenderer};
 use kasaneiro::app::PaintApp;
 use std::path::PathBuf;
@@ -24,8 +24,7 @@ fn app() -> Harness<'static, PaintApp> {
     harness
 }
 
-/// 1フレーム進めて描画する。キャンバスのシミュは描画時(ペイントコールバックの prepare)に
-/// 進むので、step() だけだとそのフレームの筆の入力が GPU に届かない
+/// 1フレーム進めて描画する
 fn frame(harness: &mut Harness<'_, PaintApp>) {
     harness.step();
     harness.render().expect("描画");
@@ -149,6 +148,82 @@ fn starts_with_blank_canvas() {
     }
 }
 
+/// 「かさねおとへ送る」を入れて描くと、筆の色・ストローク・乾燥の合図がこの順に届く。
+/// 切ると届かなくなる。かさねおとが動いていてポートを使えないときは飛ばす
+#[test]
+fn painting_sends_cues() {
+    use cue::{Cue, CueTool, DryAction};
+    let Ok(receiver) = cue_link::Receiver::bind(
+        cue_link::DEFAULT_PORT,
+        std::time::Duration::from_millis(100),
+    ) else {
+        eprintln!("ポートが使用中なので飛ばします");
+        return;
+    };
+    let received = || -> Vec<Cue> {
+        std::iter::from_fn(|| receiver.recv())
+            .map(|c| c.expect("読める合図"))
+            .collect()
+    };
+    let mut harness = app();
+    harness.get_by_label("🎵 かさねおとへ送る").click();
+    frames(&mut harness, 2);
+    harness.get_by_label_contains("塗る色 1").click();
+    frames(&mut harness, 10);
+    pen_stroke(&mut harness, 0.25, 0.75, 0.5, 0.6);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 3);
+
+    let cues = received();
+    let find = |f: &dyn Fn(&Cue) -> bool| {
+        cues.iter()
+            .position(f)
+            .unwrap_or_else(|| panic!("届いていない: {cues:?}"))
+    };
+    let color = find(&|c| matches!(c, Cue::Brush(t) if t.color.is_some()));
+    let begin = find(&|c| {
+        matches!(c, Cue::StrokeBegin { tool: CueTool::Paint, x, y, .. }
+            if (x - 0.25).abs() < 0.02 && (y - 0.5).abs() < 0.02)
+    });
+    let moving = find(&|c| {
+        matches!(c, Cue::StrokeMove { speed, pressure, .. }
+            if *speed > 0.1 && (pressure - 0.6).abs() < 0.01)
+    });
+    let end =
+        find(&|c| matches!(c, Cue::StrokeEnd { distance, .. } if (distance - 0.5).abs() < 0.03));
+    let dry = find(&|c| {
+        *c == Cue::Dry {
+            action: DryAction::Bake,
+        }
+    });
+    assert!(color < begin && begin < moving && moving < end && end < dry);
+    let Cue::Brush(tone) = cues[color] else {
+        unreachable!()
+    };
+    let layer = |cues: &[Cue]| {
+        cues.iter().rev().find_map(|c| {
+            if let Cue::Layer {
+                index: 0,
+                color,
+                strength,
+            } = c
+            {
+                Some((color.unwrap().h, *strength))
+            } else {
+                None
+            }
+        })
+    };
+    let (hue, strength) = layer(&cues).expect("乾いた層が届く");
+    assert!((hue - tone.color.unwrap().h).abs() < 0.05 && strength == 1.0);
+
+    harness.get_by_label("🎵 かさねおとへ送る").click();
+    frames(&mut harness, 2);
+    received();
+    pen_stroke(&mut harness, 0.25, 0.75, 0.3, 0.6);
+    assert_eq!(received(), []);
+}
+
 /// ヘルプメニューと F1 で操作説明が開き、keymap の表がそのまま並ぶ
 #[test]
 fn shortcuts_help_opens_from_menu_and_f1() {
@@ -164,7 +239,7 @@ fn shortcuts_help_opens_from_menu_and_f1() {
     assert!(open(&harness), "メニューから開かない");
     for section in keymap::SECTIONS {
         assert!(
-            harness.query_by_label(section.title).is_some(),
+            harness.query_all_by_label(section.title).count() > 0,
             "{} が出ていない",
             section.title
         );
@@ -295,20 +370,8 @@ fn eyedropper_copies_pigment_to_brush() {
     frames(&mut harness, 30);
 
     harness.get_by_label("洗う").click();
-    harness.get_by_label("💧 スポイト").click();
-    frames(&mut harness, 2);
-    let at = canvas_rect(&harness).lerp_inside(egui::vec2(0.5, 0.2));
-    let button = |pressed| egui::Event::PointerButton {
-        pos: at,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    harness.event(egui::Event::PointerMoved(at));
-    harness.event(button(true));
-    frame(&mut harness);
-    harness.event(button(false));
-    frames(&mut harness, 2);
+    let rect = canvas_rect(&harness);
+    eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::NONE);
     mouse_drag(&mut harness, 0.2, 0.8, 0.5);
 
     harness
@@ -339,6 +402,79 @@ fn eyedropper_copies_pigment_to_brush() {
     );
 }
 
+/// ツールバーのスポイトを待機させ、`rect` の中の `uv` を `modifiers` を押しながらクリックする
+fn eyedropper_click(
+    harness: &mut Harness<'_, PaintApp>,
+    rect: egui::Rect,
+    uv: (f32, f32),
+    modifiers: egui::Modifiers,
+) {
+    harness.get_by_label("💧 スポイト").click();
+    frames(harness, 2);
+    let at = rect.lerp_inside(egui::vec2(uv.0, uv.1));
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    harness.event(egui::Event::PointerMoved(at));
+    harness.event_modifiers(button(true), modifiers);
+    frame(harness);
+    harness.event(button(false));
+    frames(harness, 2);
+}
+
+/// スポイトのクリックは拾った配合を今の筆に足し、Shift+クリックは持ち替える(スウォッチと同じ割り当て)。
+/// 青の所を黄の筆で拾うと、足した筆は黄と混ざって緑寄りに、持ち替えた筆は元の青のまま塗れる
+#[test]
+fn eyedropper_adds_and_shift_switches() {
+    let mut harness = app();
+    harness
+        .get_by_label_contains("塗る色 2:")
+        .click_modifiers(egui::Modifiers::SHIFT); // フタロブルー
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.2);
+    frames(&mut harness, 30);
+    let rect = canvas_rect(&harness);
+
+    harness
+        .get_by_label_contains("塗る色 1:")
+        .click_modifiers(egui::Modifiers::SHIFT); // ハンザイエロー
+    eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::NONE);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.5);
+
+    harness
+        .get_by_label_contains("塗る色 1:")
+        .click_modifiers(egui::Modifiers::SHIFT);
+    eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::SHIFT);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.8);
+    frames(&mut harness, 60);
+
+    let colors = canvas_color(
+        &mut harness,
+        "eyedropper-add",
+        &[(0.5, 0.2), (0.5, 0.5), (0.5, 0.8)],
+    );
+    let (source, added, switched) = (hsv(colors[0]), hsv(colors[1]), hsv(colors[2]));
+    let ctx = format!(
+        "元の青 {:?} {source:?} / 足した筆 {:?} {added:?} / 持ち替えた筆 {:?} {switched:?}",
+        colors[0], colors[1], colors[2]
+    );
+    assert!(
+        added.1 > 0.15 && switched.1 > 0.15,
+        "スポイトの筆で色が乗らない: {ctx}"
+    );
+    assert!(
+        (switched.0 - source.0).abs() < 20.0,
+        "持ち替えた筆の色相が元の青と違う(黄が残った?): {ctx}"
+    );
+    assert!(
+        (60.0..source.0 - 20.0).contains(&added.0),
+        "足した筆が黄と青の混ざった色になっていない: {ctx}"
+    );
+}
+
 /// 混色皿で混ぜた色をスポイトで拾ってキャンバスに塗れる。皿で黄を塗った上へ濡れているうちに青を重ねると
 /// 皿の中で黄より緑寄りに混ざり、そこを拾った筆の線は皿と同じ色相になる。皿に塗ってもキャンバスには何も乗らない
 #[test]
@@ -365,20 +501,8 @@ fn mixpad_mixes_and_eyedropper_picks() {
     let dish = rect_color(&mut harness, pad, "mixpad", &[(0.5, 0.5)]);
 
     harness.get_by_label("洗う").click();
-    harness.get_by_label("💧 スポイト").click();
-    frames(&mut harness, 2);
-    let at = mixpad_rect(&harness).lerp_inside(egui::vec2(0.5, 0.5));
-    let button = |pressed| egui::Event::PointerButton {
-        pos: at,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    harness.event(egui::Event::PointerMoved(at));
-    harness.event(button(true));
-    frame(&mut harness);
-    harness.event(button(false));
-    frames(&mut harness, 2);
+    let pad = mixpad_rect(&harness);
+    eyedropper_click(&mut harness, pad, (0.5, 0.5), egui::Modifiers::NONE);
     mouse_drag(&mut harness, 0.2, 0.8, 0.5);
     frames(&mut harness, 60);
 
@@ -463,27 +587,15 @@ fn pen_lift_without_force_does_not_fatten_tail() {
     );
 }
 
-/// ツールボタンを押すと選択中ツールが切り替わり、説明の1行も変わる
+/// ツールボタンを押すと選択中ツールが切り替わり、そのツールのスライダーが出る
 #[test]
 fn tool_button_switches_tool() {
     let mut harness = app();
-    assert!(
-        harness
-            .query_by_label("水と顔料を置いて描く基本のブラシ")
-            .is_some()
-    );
+    let shown = |h: &Harness<'_, PaintApp>, name| h.query_all_by_label(name).count() > 0;
+    assert!(shown(&harness, "筆の含み") && !shown(&harness, "削りの強さ"));
     harness.get_by_label("削り").click();
     frames(&mut harness, 2);
-    assert!(
-        harness
-            .query_by_label("濡らして押さえ、乾いた色を抜いて白に近づける")
-            .is_some()
-    );
-    assert!(
-        harness
-            .query_by_label("水と顔料を置いて描く基本のブラシ")
-            .is_none()
-    );
+    assert!(shown(&harness, "削りの強さ") && !shown(&harness, "筆の含み"));
 }
 
 /// 「色をつくる」ボタンで選択中スロット(最後に押した色スウォッチ)の編集モーダルが開き、
@@ -611,14 +723,14 @@ fn portrait_canvas_paints_where_dragged() {
     assert!(lightness(away) > 0.9, "離れた位置に色が付いた: {away:?}");
 
     // 表示を +90° 回してから画面の横方向へドラッグする(キャンバス上では縦の線になる)
-    click_in_panel(&mut harness, "表示の詳細");
+    click_in_panel(&mut harness, "回転");
     frames(&mut harness, 2);
     for _ in 0..6 {
         harness.get_by_label("+15°").click_accesskit();
         frames(&mut harness, 2);
     }
     frames(&mut harness, 2);
-    // 1本目で減った筆を水に浸して青を足す(パレットは表示の詳細へ送ったときに窓の外へ出ている)
+    // 1本目で減った筆を水に浸して青を足す
     click_in_panel(&mut harness, "水");
     harness.get_by_label_contains("塗る色 2:").click();
     frames(&mut harness, 2);
@@ -702,6 +814,515 @@ fn dried_layer_delete() {
         "削除しても色が残った: {deleted:?}"
     );
     assert_eq!(harness.query_all_by_label("乾いた層 1").count(), 0);
+}
+
+/// キーだけで塗って乾かせる: 2 を押している間に青を取り、Shift+D で乾いた層になる。
+/// 押しっぱなしのキーリピートでは層が増えない。P で左右のパネルが隠れてキャンバスが広がり、もう一度で戻る
+#[test]
+fn painting_keys_take_color_dry_and_hide_panels() {
+    let mut harness = app();
+    harness.key_down(egui::Key::W);
+    frames(&mut harness, 5);
+    harness.key_up(egui::Key::W);
+    harness.key_down(egui::Key::Num2);
+    frames(&mut harness, 5);
+    harness.key_up(egui::Key::Num2);
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 10);
+    let painted = canvas_color(&mut harness, "keys-painted", &[(0.5, 0.5)])[0];
+    assert!(
+        (170.0..260.0).contains(&hsv(painted).0) && hsv(painted).1 > 0.15,
+        "キーで取った青で塗れていない: {painted:?}"
+    );
+
+    // 離さずに続けて届いた「押した」は egui がキーリピートとして扱う
+    for _ in 0..3 {
+        harness.key_down_modifiers(egui::Modifiers::SHIFT, egui::Key::D);
+        frames(&mut harness, 2);
+    }
+    harness.key_up(egui::Key::D);
+    frames(&mut harness, 2);
+    assert!(
+        harness.query_by_label("乾いた層 1").is_some(),
+        "乾いていない"
+    );
+    assert!(
+        harness.query_by_label("乾いた層 2").is_none(),
+        "キーリピートで層が増えた"
+    );
+
+    let narrow = canvas_rect(&harness);
+    harness.key_press(egui::Key::P);
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("乾かす(固定)").is_none());
+    assert!(canvas_rect(&harness).width() > narrow.width() + 100.0);
+    // ツールバーを描いていなくても色のキーが効く(黄に持ち替えて塗る)
+    harness.key_press(egui::Key::Q);
+    frames(&mut harness, 2);
+    for (key, n) in [(egui::Key::W, 5), (egui::Key::Num1, 5)] {
+        harness.key_down(key);
+        frames(&mut harness, n);
+        harness.key_up(key);
+        frames(&mut harness, 2);
+    }
+    mouse_drag(&mut harness, 0.3, 0.7, 0.2);
+    frames(&mut harness, 10);
+    let painted = canvas_color(&mut harness, "keys-hidden-panels", &[(0.5, 0.2)])[0];
+    // 知らせが出てもキャンバスの大きさは変わらない
+    let wide = canvas_rect(&harness);
+    let at = wide.lerp_inside(egui::vec2(0.5, 0.9));
+    harness.key_down(egui::Key::I);
+    harness.event(egui::Event::PointerMoved(at));
+    frame(&mut harness);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        frames(&mut harness, 2);
+    }
+    harness.key_up(egui::Key::I);
+    frames(&mut harness, 2);
+    assert!(harness.query_by_label_contains("スポイト: ").is_some());
+    assert_eq!(canvas_rect(&harness), wide);
+    assert!(
+        (30.0..75.0).contains(&hsv(painted).0) && hsv(painted).1 > 0.15,
+        "パネルを隠すと色のキーが効かない: {painted:?}"
+    );
+    harness.key_press(egui::Key::P);
+    frames(&mut harness, 3);
+    assert_eq!(canvas_rect(&harness), narrow);
+}
+
+/// 何も描いていない水彩は乾かせない(空の層が増えない)
+#[test]
+fn empty_wet_layer_cannot_be_dried() {
+    let mut harness = app();
+    let disabled = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label("乾かす(固定)")
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(disabled(&harness));
+    harness.key_down_modifiers(egui::Modifiers::SHIFT, egui::Key::D);
+    harness.key_up(egui::Key::D);
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("乾いた層 1").is_none());
+
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 2);
+    assert!(!disabled(&harness));
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 5);
+    assert!(harness.query_by_label("乾いた層 1").is_some());
+    assert!(disabled(&harness), "続けて乾かすと空の層が増える");
+}
+
+/// 非表示の線画レイヤーに描くと、表示に戻る
+#[test]
+fn drawing_on_hidden_line_layer_shows_it() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    let shown = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label("表示: 清書(ペン)")
+            .accesskit_node()
+            .toggled()
+            == Some(egui::accesskit::Toggled::True)
+    };
+    harness.get_by_label("表示: 清書(ペン)").click();
+    frames(&mut harness, 2);
+    assert!(!shown(&harness));
+    pen_stroke(&mut harness, 0.3, 0.7, 0.5, 0.8);
+    frames(&mut harness, 2);
+    assert!(shown(&harness));
+}
+
+/// 記録の再生は絵を消すので、描いてあるときだけ確認する
+#[test]
+fn replay_asks_before_discarding_painting() {
+    let mut harness = app();
+    harness.get_by_label("🔧 開発モード").click();
+    frames(&mut harness, 3);
+    let play = "再生: two-color-adjacent";
+    let ask = "破棄して再生する";
+    click_in_panel(&mut harness, play);
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label(ask).is_none(), "白紙なのに聞いた");
+    assert!(harness.query_by_label("再生中…").is_some());
+    click_in_panel(&mut harness, "■ 再生停止");
+    frames(&mut harness, 2);
+
+    mouse_drag(&mut harness, 0.3, 0.7, 0.8);
+    click_in_panel(&mut harness, play);
+    frames(&mut harness, 3);
+    assert!(
+        harness.query_by_label("再生中…").is_none(),
+        "確認なしに消した"
+    );
+    harness.get_by_label("キャンセル").click();
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("再生中…").is_none());
+    click_in_panel(&mut harness, play);
+    frames(&mut harness, 3);
+    harness.get_by_label(ask).click();
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("再生中…").is_some());
+}
+
+/// 読み込んでいない既存のパレットと同じ名前では、確認するまで保存しない
+#[test]
+fn saving_over_another_palette_asks_first() {
+    let mut harness = app();
+    let file = PathBuf::from("assets/palettes/favorite-vivid.json");
+    let before = std::fs::read(&file).expect("既定のパレット");
+    harness.get_by_label("パレット名").click();
+    frames(&mut harness, 2);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.event(egui::Event::Text("favorite-vivid".to_owned()));
+    frames(&mut harness, 2);
+    click_in_panel(&mut harness, "パレットを保存");
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("上書きする").is_some());
+    harness.get_by_label("キャンセル").click();
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("上書きする").is_none());
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+/// スポイトの待機は Esc とボタンの再押下でやめられる
+#[test]
+fn eyedropper_can_be_cancelled() {
+    let mut harness = app();
+    let armed = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label("💧 スポイト").accesskit_node().toggled()
+            == Some(egui::accesskit::Toggled::True)
+    };
+    for by_key in [true, false] {
+        harness.get_by_label("💧 スポイト").click();
+        frames(&mut harness, 2);
+        assert!(armed(&harness));
+        if by_key {
+            harness.key_press(egui::Key::Escape);
+        } else {
+            harness.get_by_label("💧 スポイト").click();
+        }
+        frames(&mut harness, 2);
+        assert!(!armed(&harness), "やめられない(Esc: {by_key})");
+    }
+}
+
+/// 下地への統合は、確認のボタンを押すまで実行されない
+#[test]
+fn merge_into_base_asks_first() {
+    let mut harness = app();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 5);
+    harness.get_by_label("統合…: 乾いた層 1").click();
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("乾いた層 1").is_some());
+    harness.get_by_label("ここから下を下地に統合する").click();
+    frames(&mut harness, 5);
+    assert!(harness.query_by_label("乾いた層 1").is_none());
+    assert!(harness.query_by_label("下地(統合した層+紙)").is_some());
+}
+
+/// 色を入れ替えても「前の4色に戻す」で戻り、もう一度押すと入れ替えた後の色になる
+#[test]
+fn replaced_palette_can_be_swapped_back() {
+    let mut harness = app();
+    let first = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label_contains("塗る色 1:")
+            .accesskit_node()
+            .label()
+            .unwrap()
+    };
+    let before = first(&harness);
+    harness
+        .get_by_label("ライブラリの色: カドミウムレッド")
+        .click();
+    frames(&mut harness, 3);
+    let after = first(&harness);
+    assert_ne!(before, after);
+    for expected in [&before, &after] {
+        click_in_panel(&mut harness, "前の4色に戻す");
+        frames(&mut harness, 3);
+        assert_eq!(&first(&harness), expected);
+    }
+}
+
+/// キャンバスから拾った色に名前を付け直しても、「前の4色に戻す」で拾う前の4色へ戻る
+#[test]
+fn picked_color_can_be_reverted_after_renaming() {
+    let mut harness = app();
+    let first = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label_contains("塗る色 1:")
+            .accesskit_node()
+            .label()
+            .unwrap()
+    };
+    let before = first(&harness);
+    harness.get_by_label("色をつくる(#1)…").click();
+    frames(&mut harness, 2);
+    harness.get_by_label("キャンバスから拾う").click();
+    frames(&mut harness, 2);
+    let at = canvas_rect(&harness).center();
+    harness.event(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        frames(&mut harness, 2);
+    }
+    harness.get_by_label("色の名前").click();
+    frames(&mut harness, 2);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.event(egui::Event::Text("拾った色".to_owned()));
+    frames(&mut harness, 2);
+    harness.get_by_label("閉じる").click();
+    frames(&mut harness, 3);
+    assert!(first(&harness).contains("拾った色"));
+    click_in_panel(&mut harness, "前の4色に戻す");
+    frames(&mut harness, 3);
+    assert_eq!(first(&harness), before);
+}
+
+/// モーダルを開いている間のキーは、裏の絵にも別のモーダルにも効かない
+#[test]
+fn keys_do_not_reach_canvas_behind_modal() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    pen_stroke(&mut harness, 0.3, 0.7, 0.5, 0.8);
+    frames(&mut harness, 2);
+    click_in_panel(&mut harness, "水彩(乾く前)");
+    frames(&mut harness, 2);
+    harness.get_by_label("色をつくる(#1)…").click();
+    frames(&mut harness, 2);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    harness.key_press(egui::Key::F1);
+    frames(&mut harness, 2);
+    assert!(harness.query_by_label("操作説明").is_none());
+    harness.get_by_label("閉じる").click();
+    frames(&mut harness, 3);
+    let can_undo =
+        |h: &Harness<'_, PaintApp>| !h.get_by_label("元に戻す").accesskit_node().is_disabled();
+    assert!(can_undo(&harness), "モーダルの裏で元に戻した");
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    frames(&mut harness, 2);
+    assert!(!can_undo(&harness));
+}
+
+/// 再生で4色が替わっても「前の4色に戻す」で戻り、再生の途中で乾かした後の色も乾かせる
+#[test]
+fn replay_keeps_previous_palette_and_can_be_dried_midway() {
+    let mut harness = app();
+    let first = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label_contains("塗る色 1:")
+            .accesskit_node()
+            .label()
+            .unwrap()
+    };
+    harness
+        .get_by_label("ライブラリの色: カドミウムレッド")
+        .click();
+    harness.get_by_label("🔧 開発モード").click();
+    frames(&mut harness, 3);
+    let mine = first(&harness);
+    click_in_panel(&mut harness, "再生: two-color-adjacent");
+    frames(&mut harness, 2);
+    assert_ne!(first(&harness), mine);
+    let can_dry = |h: &Harness<'_, PaintApp>| {
+        !h.get_by_label("乾かす(固定)")
+            .accesskit_node()
+            .is_disabled()
+    };
+    for layer in ["乾いた層 1", "乾いた層 2"] {
+        for _ in 0..200 {
+            if can_dry(&harness) {
+                break;
+            }
+            frame(&mut harness);
+        }
+        assert!(can_dry(&harness), "再生で色が載ったのに乾かせない");
+        harness.get_by_label("乾かす(固定)").click();
+        frames(&mut harness, 2);
+        assert!(harness.query_by_label(layer).is_some());
+    }
+    click_in_panel(&mut harness, "前の4色に戻す");
+    frames(&mut harness, 2);
+    assert_eq!(first(&harness), mine);
+}
+
+/// 再生中に絵を消す・線画レイヤーを選ぶと再生は止まる(続きが新しい絵や線画へ描かれない)
+#[test]
+fn replay_stops_when_canvas_or_layer_changes() {
+    let mut harness = app();
+    harness.get_by_label("🔧 開発モード").click();
+    frames(&mut harness, 3);
+    for by_layer in [true, false] {
+        click_in_panel(&mut harness, "再生: two-color-adjacent");
+        frames(&mut harness, 3);
+        assert!(harness.query_by_label("再生中…").is_some());
+        if by_layer {
+            click_in_panel(&mut harness, "清書(ペン)");
+        } else {
+            harness.get_by_label("ファイル").click();
+            frames(&mut harness, 2);
+            harness.get_by_label("全部消す…").click();
+            frames(&mut harness, 2);
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::Button, "全部消す")
+                .click();
+        }
+        frames(&mut harness, 3);
+        assert!(
+            harness.query_by_label("再生中…").is_none(),
+            "止まらない(レイヤーの切り替え: {by_layer})"
+        );
+    }
+}
+
+fn app_with_usage_log(dir: &std::path::Path) -> Harness<'static, PaintApp> {
+    let _ = std::fs::remove_dir_all(dir);
+    let dir = dir.to_owned();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1100.0, 780.0))
+        .with_step_dt(1.0 / 60.0)
+        .renderer(WgpuTestRenderer::from_render_state(render_state()))
+        .build_eframe(move |cc| PaintApp::new(cc).with_usage_log(dir.clone(), "test".to_owned()));
+    frames(&mut harness, 3);
+    harness
+}
+
+fn usage_lines(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    let file = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .expect("ログのファイル");
+    let text = std::fs::read_to_string(file).unwrap();
+    text.lines()
+        .map(|l| serde_json::from_str(l).expect("1行 = 1つの JSON"))
+        .collect()
+}
+
+/// 使い方のログ: 描く・部品を押す・キーを押す・断られる・モーダルを閉じる・印を付けるが、1回ずつ残る。
+/// UI を組み直すフレームがあっても二重に数えず、ユーザーの付けた名前は残らない
+#[test]
+fn usage_log_keeps_operations_once() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("e2e-usage");
+    let mut harness = app_with_usage_log(&dir);
+    harness.ctx.on_end_pass(
+        "discard",
+        std::sync::Arc::new(|ui: &mut egui::Ui| {
+            if ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("テスト");
+            }
+        }),
+    );
+    harness.key_press(egui::Key::W);
+    // 空の水彩は乾かせない
+    harness.key_down_modifiers(egui::Modifiers::SHIFT, egui::Key::D);
+    harness.key_up(egui::Key::D);
+    frames(&mut harness, 3);
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 3);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 2);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 3);
+    harness
+        .get_by_label("ライブラリの色: カドミウムレッド")
+        .click();
+    frames(&mut harness, 3);
+    harness.key_press(egui::Key::F1);
+    frames(&mut harness, 3);
+    harness.get_by_label("閉じる").click();
+    frames(&mut harness, 3);
+    harness.key_press(egui::Key::F2);
+    frames(&mut harness, 10);
+    assert!(harness.query_by_label("印を付けました").is_some());
+
+    let lines = usage_lines(&dir);
+    let count = |pairs: &[(&str, &str)]| {
+        lines
+            .iter()
+            .filter(|l| pairs.iter().all(|(k, v)| l[*k] == *v))
+            .count()
+    };
+    let text = format!("{lines:#?}");
+    assert_eq!(lines[0]["e"], "start", "{text}");
+    for once in [
+        &[("e", "use"), ("op", "TakeWater"), ("by", "key")][..],
+        &[("e", "use"), ("op", "TakeColor"), ("by", "pointer")],
+        &[("e", "use"), ("op", "Dry"), ("by", "key")],
+        &[("e", "use"), ("op", "Dry"), ("by", "pointer")],
+        &[("e", "use"), ("op", "ライブラリの色")],
+        &[("e", "refused"), ("why", "empty_wet")],
+        &[("e", "stroke"), ("tool", "Wet(Paint)")],
+        &[("e", "modal"), ("id", "Shortcuts"), ("by", "閉じる")],
+    ] {
+        assert_eq!(count(once), 1, "{once:?} が1回でない: {text}");
+    }
+    assert!(
+        lines
+            .iter()
+            .any(|l| l["e"] == "stroke" && l["pen"] == false),
+        "マウスで描いたと残っていない: {text}"
+    );
+    assert!(!text.contains("カドミウムレッド"), "名前が残った: {text}");
+    let marks: Vec<_> = lines.iter().filter(|l| l["e"] == "mark").collect();
+    assert_eq!(marks.len(), 1, "{text}");
+    let shot = dir.join("shots").join(marks[0]["shot"].as_str().unwrap());
+    let written = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        shot.is_file()
+    });
+    assert!(written, "印の画像がない: {}", shot.display());
+}
+
+/// ログでキーとボタンを同じ名前にそろえる表が、画面のボタンの名前とずれていない
+#[test]
+fn usage_log_button_names_match_screen() {
+    let mut harness = app();
+    let mut unseen: Vec<&str> = usage::BUTTONS.iter().map(|(name, _)| *name).collect();
+    let mut look = |h: &Harness<'_, PaintApp>| {
+        unseen.retain(|name| h.query_all_by_label_contains(name).next().is_none());
+    };
+    look(&harness);
+    for menu in ["ファイル", "表示", "ヘルプ"] {
+        harness.get_by_label(menu).click();
+        frames(&mut harness, 3);
+        look(&harness);
+        harness.key_press(egui::Key::Escape);
+        frames(&mut harness, 3);
+    }
+    harness.key_press(egui::Key::P);
+    frames(&mut harness, 3);
+    harness.get_by_label("表示").click();
+    frames(&mut harness, 3);
+    look(&harness);
+    harness.key_press(egui::Key::Escape);
+    harness.key_press(egui::Key::P);
+    frames(&mut harness, 3);
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 3);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 3);
+    pen_path(&mut harness, &[(0.2, 0.2), (0.6, 0.4)], 1.0);
+    frames(&mut harness, 3);
+    look(&harness);
+    assert!(unseen.is_empty(), "画面にない名前: {unseen:?}");
 }
 
 /// 解析用キャプチャ: 描いてウィンドウを閉じようとすると、閉じる前に記録一式を書き出してから閉じる
@@ -1035,7 +1656,7 @@ fn pen_eraser_keeps_own_radius() {
         "消しゴム中に消しゴムの太さのスライダーが出ていない"
     );
     pen_path(&mut harness, &[(0.5, 0.3), (0.5, 0.7)], 1.0);
-    harness.get_by_label("消しゴム").click();
+    harness.get_by_label("描く").click();
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.7), (0.8, 0.7)], 1.0);
     frames(&mut harness, 2);
@@ -1150,7 +1771,7 @@ fn check_line_select_moves_scales_and_undoes(mut harness: Harness<'_, PaintApp>,
     // 選択の途中で描くツールへ戻ると、動かした分はそのまま確定する
     pen_path(&mut harness, &[(0.2, 0.4), (0.4, 0.5)], 1.0);
     pen_path(&mut harness, &[(0.3, 0.45), (0.4, 0.25)], 1.0);
-    harness.get_by_label("範囲選択").click();
+    harness.get_by_label("描く").click();
     frames(&mut harness, 2);
     let c = canvas_color(
         &mut harness,
@@ -1318,7 +1939,9 @@ fn ctrl_s_overwrites_and_backup_restores() {
     frames(&mut harness, 3);
     harness.get_by_label("全部消す…").click();
     frames(&mut harness, 3);
-    harness.get_by_label("はい、全部消す").click();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "全部消す")
+        .click();
     frames(&mut harness, 3);
     let blank = canvas_color(&mut harness, "restore-blank", &[(0.5, 0.5)])[0];
     assert!(lightness(blank) > 0.9, "全部消しても白くない: {blank:?}");
@@ -1326,7 +1949,7 @@ fn ctrl_s_overwrites_and_backup_restores() {
     frames(&mut harness, 3);
     harness.get_by_label("バックアップから復元…").click();
     frames(&mut harness, 3);
-    harness.get_by_label("破棄して復元する").click();
+    harness.get_by_label("復元する").click();
     frames(&mut harness, 5);
     std::fs::remove_file(&backup).unwrap();
     remove_work_files(name);
@@ -1350,6 +1973,7 @@ fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str)
         state.device.clone(),
         state.queue.clone(),
         state.target_format,
+        store::assets::shader_dir(),
         base.as_deref(),
     )
     .expect("再生の準備");
@@ -1379,11 +2003,6 @@ fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str)
         let n = diff(&actual.lines[i], &replayed.lines[i]);
         assert_eq!(n, 0, "{name}: 線画({label})が {n} 個の値で違う");
     }
-    assert_eq!(
-        diff(&actual.latents, &replayed.latents),
-        0,
-        "{name}: latent"
-    );
     assert!(actual.base == replayed.base, "{name}: 下地が違う");
 }
 
@@ -1451,7 +2070,7 @@ fn press_ctrl_s(harness: &mut Harness<'_, PaintApp>) {
     frames(harness, 3);
 }
 
-/// いまの絵を作品 `name` として保存する(Ctrl+S → 名前を入れて保存 → 作品の画面を閉じる)
+/// いまの絵を作品 `name` として保存する(Ctrl+S → 名前を入れて保存すると作品の画面が閉じる)
 fn save_work_as(harness: &mut Harness<'_, PaintApp>, name: &str) {
     press_ctrl_s(harness);
     let field = harness.get_by_label("作品名");
@@ -1478,15 +2097,7 @@ fn open_work(harness: &mut Harness<'_, PaintApp>, name: &str) {
     frames(harness, 3);
     harness.get_by_label("作品…").click();
     frames(harness, 3);
-    let row = harness.get_by_label(name).rect().center().y;
-    harness
-        .get_all_by_label("読込")
-        .min_by(|a, b| {
-            let d = |n: &egui_kittest::Node<'_>| (n.rect().center().y - row).abs();
-            d(a).total_cmp(&d(b))
-        })
-        .unwrap()
-        .click();
+    harness.get_by_label(&format!("開く: {name}")).click();
     frames(harness, 3);
     if let Some(confirm) = harness.query_by_label("破棄して開く") {
         confirm.click();
@@ -1668,4 +2279,84 @@ fn timelapse_export_from_menu() {
     assert_eq!(made.len(), 1, "動画が1本できていない: {made:?}");
     assert!(std::fs::metadata(&made[0]).unwrap().len() > 0);
     std::fs::remove_file(&made[0]).unwrap();
+}
+
+/// 筆に水と青を付けて線を1本引いたアプリ
+fn app_with_wet_stroke(prepare: impl FnOnce(&Harness<'_, PaintApp>)) -> Harness<'static, PaintApp> {
+    let mut harness = app();
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    prepare(&harness);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    harness
+}
+
+fn water(harness: &Harness<'_, PaintApp>) -> f32 {
+    let state = harness.state().debug_journal().unwrap().textures;
+    state.wet[0].iter().step_by(4).sum()
+}
+
+/// 絵の具の時間は描画では進まない: 同じフレームを描き直しても紙の状態は変わらない
+#[test]
+fn repaint_does_not_advance_canvas() {
+    let mut harness = app_with_wet_stroke(|_| {});
+    let before = water(&harness);
+    for _ in 0..5 {
+        harness.render().expect("描画");
+    }
+    assert!(before > 0.0, "線が引けていない");
+    assert_eq!(before, water(&harness), "描き直しただけで絵の具が進んだ");
+    frames(&mut harness, 5);
+    assert_ne!(
+        before,
+        water(&harness),
+        "フレームを進めても絵の具が進まない"
+    );
+}
+
+/// egui が1フレームの中で UI を組み直しても、筆の入力が消えず、時間も二重に進まない
+#[test]
+fn discarded_ui_pass_keeps_input_and_time() {
+    let plain = app_with_wet_stroke(|_| {});
+    let discarding = app_with_wet_stroke(|harness| {
+        harness.ctx.on_end_pass(
+            "discard",
+            std::sync::Arc::new(|ui: &mut egui::Ui| {
+                if ui.ctx().current_pass_index() == 0 {
+                    ui.ctx().request_discard("テスト");
+                }
+            }),
+        );
+    });
+    let [plain, discarding] = [plain, discarding].map(|h| h.state().debug_journal().unwrap());
+    assert!(
+        plain.journal == discarding.journal,
+        "組み直すと、流した命令が変わる"
+    );
+    assert!(
+        plain.textures == discarding.textures,
+        "組み直すと、紙の状態が変わる"
+    );
+}
+
+/// ウィンドウを最小化している間は乾かない
+#[test]
+fn minimized_window_stops_time() {
+    let mut harness = app_with_wet_stroke(|_| {});
+    let minimize = |harness: &mut Harness<'_, PaintApp>, on: bool| {
+        harness
+            .input_mut()
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .minimized = Some(on);
+    };
+    let before = water(&harness);
+    minimize(&mut harness, true);
+    frames(&mut harness, 5);
+    assert_eq!(before, water(&harness), "最小化中に絵の具が進んだ");
+    minimize(&mut harness, false);
+    frames(&mut harness, 5);
+    assert_ne!(before, water(&harness), "元に戻しても絵の具が進まない");
 }

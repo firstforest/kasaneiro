@@ -16,6 +16,7 @@ const DISPLAY_MODES: [(u32, &str); 8] = [
 ];
 
 impl PaintApp {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn tuning_dev_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         egui::CollapsingHeader::new("調整パラメータ(味付け)")
@@ -26,7 +27,9 @@ impl PaintApp {
                     egui::Slider::new(&mut self.params.dry_shift, 0.0..=1.5)
                         .text("乾燥シフト(<1で乾くと薄く)"),
                 );
-                ui.add(egui::Slider::new(&mut self.params.rewet_water, 0.0..=2.0).text("再湿潤の水量"));
+                ui.add(
+                    egui::Slider::new(&mut self.params.rewet_water, 0.0..=2.0).text("再湿潤の水量"),
+                );
                 ui.add(
                     egui::Slider::new(&mut self.params.dry_gran, 0.0..=1.0)
                         .text("焼き込み粒状感ゲート(凹部に濃く)"),
@@ -40,49 +43,50 @@ impl PaintApp {
                 ui.separator();
                 ui.heading("筆");
                 ui.add(
-                    egui::Slider::new(&mut self.params.brush_pigment, 0.0..=1.0).text("色1回分の顔料量"),
-                )
-                .on_hover_text("色スウォッチを1回押したときに筆へ入る顔料の基準量(濃さ ×1.0 の濃さ)");
+                    egui::Slider::new(&mut self.params.brush_pigment, 0.0..=1.0)
+                        .text("色1回分の顔料量"),
+                );
                 ui.add(
                     egui::Slider::new(&mut self.params.brush_refill_time, 0.0..=2.0)
                         .text("腹から穂先へ送る時間")
                         .suffix(" 秒"),
                 )
-                .on_hover_text(
-                    "腹が穂先より濡れていれば、濡れ具合の差をこの時間で約 6 割詰める(腹 → 穂先の一方向)。\
-                     短いほど速く描いても穂先が乾きにくく、吸った色は腹へは戻らない。0 = 送らない",
+                .on_hover_text("短いほど穂先が乾きにくい(0 = 送らない)");
+                ui.add(
+                    egui::Slider::new(&mut self.params.brush_exchange, 0.0..=1.0)
+                        .text("受け渡しの速さ"),
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.params.brush_exchange, 0.0..=1.0).text("受け渡しの速さ"),
+                    egui::Slider::new(&mut self.params.brush_contact, 0.0..=3.0)
+                        .text("濡れた所へのにじみ込み"),
                 )
-                .on_hover_text(
-                    "1回の筆跡で、筆と紙の濡れ具合の差のこの割合だけ水が動く(筆が濡れていれば紙へ出て、\
-                         紙が濡れていれば筆が吸う)。上げるほど1回なぞるだけで紙が筆の濡れ具合に近づく",
-                );
-                ui.add(egui::Slider::new(&mut self.params.brush_contact, 0.0..=3.0).text("濡れた所へのにじみ込み"))
-                    .on_hover_text(
-                        "濡れた紙に触れている間、筆の色水が紙の色水より濃ければ、水と別に顔料が紙へ移る強さ。\
-                         水の少ない濃い筆を濡れた所に置いても色がにじみ込む(たらし込み)。乾いた紙には効かない。0 = 移らない",
-                    );
+                .on_hover_text("水の少ない濃い筆でも、濡れた紙へ色が移る強さ(0 = 移らない)");
 
                 ui.separator();
                 ui.heading("筆圧");
-                match self.pen.last_pressure() {
+                let mouse_pen = || {
+                    self.painting
+                        .then(crate::input::mouse_pen_pressure)
+                        .flatten()
+                };
+                match self.pen.last_pressure().or_else(mouse_pen) {
                     Some(p) => {
                         ui.colored_label(
-                            egui::Color32::from_rgb(64, 160, 64),
+                            crate::ui::ok_color(ui),
                             format!("ペン接地中(筆圧 {p:.2})"),
                         );
                     }
                     None => {
-                        ui.label("ペンでキャンバスに触れると筆圧が表示されます(マウスは 1.0 固定)");
+                        ui.label("ペン接地なし");
                     }
                 }
                 ui.add(
-                    egui::Slider::new(&mut self.params.pressure_radius, 0.0..=1.0).text("筆圧→半径の効き"),
+                    egui::Slider::new(&mut self.params.pressure_radius, 0.0..=1.0)
+                        .text("筆圧→半径の効き"),
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.params.pressure_water, 0.0..=1.0).text("筆圧→水量の効き"),
+                    egui::Slider::new(&mut self.params.pressure_water, 0.0..=1.0)
+                        .text("筆圧→水量の効き"),
                 );
                 ui.add(
                     egui::Slider::new(&mut self.params.pressure_pigment, 0.0..=1.0)
@@ -221,11 +225,7 @@ impl PaintApp {
                 let mut active = self.params.active_tiles != 0;
                 if ui
                     .checkbox(&mut active, "アクティブタイル最適化(濡れ面積に比例)")
-                    .on_hover_text(
-                        "濡れているタイル+ブラシ近傍だけシミュレーションを走らせる。\
-                         オフにすると全面計算に戻る(A/B・不具合時の退避)。\
-                         「アクティブタイル」表示モードで計算中の範囲を確認できる",
-                    )
+                    .on_hover_text("オフ = 全面計算")
                     .changed()
                 {
                     self.params.active_tiles = active as u32;
@@ -257,11 +257,7 @@ impl PaintApp {
         );
         if ui
             .button("📷 UI スクショ (AI 用)")
-            .on_hover_text(
-                "画面全体(パネル込みの UI レイアウト)を screenshots/ui-latest.png へ上書き保存する。\
-                 キャンバスだけの PNG スナップショットと違い、UI の見た目そのものを撮る。\
-                 AI が同じパスから最新の UI を読めるので、UI 改善ループで使う",
-            )
+            .on_hover_text("screenshots/ui-latest.png へ上書き保存")
             .clicked()
         {
             self.request_ui_screenshot(ui.ctx());

@@ -1,24 +1,35 @@
 //! 左パネル上部(スクロール外)のレイヤースタックと合成方式。上から合成順(手前 → 奥)に並べる。
 
 use crate::PaintApp;
+use crate::ui::{danger_button, name_button};
 use ::tool::ActiveLayer;
 use eframe::egui;
 use gpu::GpuCanvas;
 use layers::MAX_LAYERS;
 
 /// 値は SimParams::compose_mode / display.wgsl の分岐と対応
-const COMPOSE_MODES: [(u32, &str, &str); 2] = [
-    (
-        0,
-        "乗算(重ねて暗く)",
-        "multiply(M2)の乗算合成(重ねるほど暗く。散乱を無視した安価な近似)",
-    ),
-    (
-        1,
-        "グレーズ(内側から光る)",
-        "Kubelka-Munk の光学合成(M3)。各層を白地/黒地に置いた発色から反射率・透過率を導き、下から光学混色する。薄い層ほど下が透ける「内側から光る」グレーズ",
-    ),
-];
+const COMPOSE_MODES: [(u32, &str); 2] = [(0, "乗算(重ねて暗く)"), (1, "グレーズ(内側から光る)")];
+
+/// 表示の切り替え。変わったら true。`visible = None` は常時表示で、チェックを無効表示にする
+fn visibility_check(ui: &mut egui::Ui, label: &str, visible: Option<&mut bool>) -> bool {
+    let enabled = visible.is_some();
+    let mut always = true;
+    let value = visible.unwrap_or(&mut always);
+    let resp = ui
+        .add_enabled(enabled, egui::Checkbox::new(value, ""))
+        .on_hover_text("表示/非表示")
+        .on_disabled_hover_text("常に表示");
+    let shown = *value;
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            enabled,
+            shown,
+            format!("表示: {label}"),
+        )
+    });
+    resp.changed()
+}
 
 /// `visible = None` は常時表示のレイヤーで、チェックを無効表示にする。
 /// 戻り値 = (ラベルがクリックされた, 表示が変わった)
@@ -26,36 +37,21 @@ fn layer_row(
     ui: &mut egui::Ui,
     selected: bool,
     label: &str,
-    hint: &str,
     visible: Option<&mut bool>,
 ) -> (bool, bool) {
     let mut clicked = false;
     let mut vis_changed = false;
     ui.horizontal(|ui| {
-        match visible {
-            Some(v) => {
-                vis_changed = ui.checkbox(v, "").on_hover_text("表示/非表示").changed();
-            }
-            None => {
-                let mut always = true;
-                ui.add_enabled(false, egui::Checkbox::new(&mut always, ""))
-                    .on_disabled_hover_text("描画先レイヤーは常に表示");
-            }
-        }
-        clicked = ui
-            .selectable_label(selected, label)
-            .on_hover_text(hint)
-            .clicked();
+        vis_changed = visibility_check(ui, label, visible);
+        clicked = ui.selectable_label(selected, label).clicked();
     });
     (clicked, vis_changed)
 }
 
 impl PaintApp {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn layer_stack_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("レイヤー");
-        // パネル幅で読みやすいよう短い2行に手動で分け、.small() は小さすぎて読めないので使わない
-        ui.label(egui::RichText::new("上=手前。選んだレイヤーのツールが下に出ます").weak());
-        ui.label(egui::RichText::new("おすすめ: 下書き→彩色の順").weak());
         ui.separator();
 
         // 選択は行の描画後にまとめて反映する(乾燥レイヤーのループが renderer を借りるため)
@@ -66,7 +62,6 @@ impl PaintApp {
             ui,
             self.tools.active() == ActiveLayer::Highlight,
             "ハイライト(白)",
-            "不透明な白ブラシの最上段レイヤー(流体なし。M4.5c)",
             Some(&mut vis),
         );
         if changed {
@@ -81,7 +76,6 @@ impl PaintApp {
             ui,
             self.tools.active() == ActiveLayer::Pen,
             "清書(ペン)",
-            "清書ペンの線画。水の境界にもなる(M4.5a/b)",
             Some(&mut vis),
         );
         if changed {
@@ -96,7 +90,6 @@ impl PaintApp {
             ui,
             self.tools.active() == ActiveLayer::Pencil,
             "下書き(鉛筆)",
-            "下書き鉛筆の線画(M4.5a)",
             Some(&mut vis),
         );
         if changed {
@@ -110,7 +103,6 @@ impl PaintApp {
             ui,
             self.tools.active() == ActiveLayer::Wet,
             "水彩(乾く前)",
-            "水彩の描画先。「乾かす(固定)」で下の乾いた層へ固定される(M2 焼き込み)",
             None,
         );
         if clicked {
@@ -134,11 +126,9 @@ impl PaintApp {
                 sanitize_to_wet = true;
             }
             ui.label(
-                egui::RichText::new(format!(
-                    "乾いた層 {count}/{MAX_LAYERS} 枚(固定済み・編集不可)"
-                ))
-                .weak()
-                .small(),
+                egui::RichText::new(format!("乾いた層 {count}/{MAX_LAYERS} 枚"))
+                    .weak()
+                    .small(),
             );
             let active = self.tools.active();
             let mut visibility: Option<(usize, bool)> = None;
@@ -151,48 +141,60 @@ impl PaintApp {
                 let label = format!("乾いた層 {}", layer.slot + 1);
                 ui.horizontal(|ui| {
                     let mut visible = layer.visible;
-                    if ui.checkbox(&mut visible, "").on_hover_text("表示/非表示").changed() {
+                    if visibility_check(ui, &label, Some(&mut visible)) {
                         visibility = Some((k, visible));
                     }
                     if ui
-                        .selectable_label(active == ActiveLayer::Dried(k), label)
-                        .on_hover_text("乾いて固定済みのため編集不可。再編集は「全体を濡らす」で再湿潤してから")
+                        .selectable_label(active == ActiveLayer::Dried(k), label.as_str())
                         .clicked()
                     {
                         clicked_layer = Some(ActiveLayer::Dried(k));
                     }
-                    if ui.add_enabled(k + 1 < count, egui::Button::new("⬆")).clicked() {
+                    let arrow = |ui: &mut egui::Ui, enabled, mark, name: &str| {
+                        let button = egui::Button::new(mark).min_size(egui::vec2(24.0, 24.0));
+                        let resp = ui.add_enabled(enabled, button).on_hover_text(name);
+                        name_button(&resp, &format!("{name}: {label}"));
+                        resp.clicked()
+                    };
+                    if arrow(ui, k + 1 < count, "⬆", "手前へ") {
                         swap = Some((k, k + 1));
                     }
-                    if ui.add_enabled(k > 0, egui::Button::new("⬇")).clicked() {
+                    if arrow(ui, k > 0, "⬇", "奥へ") {
                         swap = Some((k, k - 1));
                     }
-                    if ui
-                        .button("⤓")
-                        .on_hover_text(
-                            "この層から下を下地に焼き固めて枠を空ける(見た目は変わらない)。\
-                             焼いた層は並べ替え・表示切替・色の取り込みができなくなり、非表示の層は消える。元に戻せない",
-                        )
-                        .clicked()
-                    {
-                        merge = Some(k + 1);
-                    }
+                    let hides = canvas.layers().layers()[..=k].iter().any(|l| !l.visible);
+                    let menu = ui.menu_button("統合…", |ui| {
+                        ui.label("元に戻せません");
+                        if hides {
+                            ui.label("非表示の層は消えます");
+                        }
+                        if ui
+                            .add(danger_button("ここから下を下地に統合する"))
+                            .clicked()
+                        {
+                            merge = Some(k + 1);
+                            ui.close();
+                        }
+                    });
+                    name_button(&menu.response, &format!("統合…: {label}"));
                 });
             }
             if let Some((a, b)) = swap {
-                canvas.swap_layers(&self.render_state.queue, a, b);
+                canvas.swap_layers(a, b);
                 self.tools.dried_swapped(a, b);
                 changed = true;
             }
             if let Some((k, visible)) = visibility {
-                canvas.set_layer_visible(&self.render_state.queue, k, visible);
+                canvas.set_layer_visible(k, visible);
                 changed = true;
             }
             if let Some(n) = merge {
-                match canvas.merge_into_base(&self.render_state.device, &self.render_state.queue, n)
-                {
+                let above = &canvas.layers().layers()[n..];
+                let kept: Vec<usize> = above.iter().map(|l| l.slot as usize).collect();
+                match canvas.merge_into_base(n) {
                     Ok(()) => {
                         sanitize_to_wet |= self.tools.dried_merged(n);
+                        self.cues.ink().keep(&kept);
                         changed = true;
                         self.status_msg = Some(format!("乾いた層 {n} 枚を下地に統合しました"));
                     }
@@ -213,13 +215,12 @@ impl PaintApp {
         }
 
         ui.horizontal(|ui| {
-            let mut always = true;
-            ui.add_enabled(false, egui::Checkbox::new(&mut always, ""));
             let label = if has_base {
                 "下地(統合した層+紙)"
             } else {
                 "紙(最下層)"
             };
+            visibility_check(ui, label, None);
             ui.label(egui::RichText::new(label).weak());
         });
 
@@ -227,9 +228,8 @@ impl PaintApp {
         // 1行に並べると左パネルが広がってキャンバスが狭まるので、パネル幅で折り返す
         ui.horizontal_wrapped(|ui| {
             ui.label("合成:");
-            for (value, label, hover) in COMPOSE_MODES {
-                ui.selectable_value(&mut self.params.compose_mode, value, label)
-                    .on_hover_text(hover);
+            for (value, label) in COMPOSE_MODES {
+                ui.selectable_value(&mut self.params.compose_mode, value, label);
             }
         });
     }

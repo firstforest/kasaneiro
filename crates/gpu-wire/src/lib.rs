@@ -8,14 +8,11 @@ use layers::{DriedLayer, MAX_LAYERS};
 use lineart::LineTransform;
 use params::SimParams;
 
-/// latents uniform が持つパレット枠数。dried スロット 0..MAX_LAYERS は乾かした瞬間のパレットを固定し、
+/// 混色の uniform が持つパレット枠数。dried スロット 0..MAX_LAYERS は乾かした瞬間のパレットを固定し、
 /// 末尾の `LIVE_PALETTE` は編集のたびに書き替える
 pub const PALETTE_SLOTS: usize = MAX_LAYERS + 1;
 
 pub const LIVE_PALETTE: usize = MAX_LAYERS;
-
-/// latents uniform の vec4 の個数(グローバル光学 + パレット枠)
-pub const LATENT_TOTAL: usize = pigment::GLOBAL_LATENTS + PALETTE_SLOTS * pigment::PIGMENT_LATENTS;
 
 /// 下地テクスチャのスライス数(0 = 乗算の透過率の積 / 1 = KM 反射率)
 pub const BASE_SLICES: usize = 2;
