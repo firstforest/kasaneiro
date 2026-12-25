@@ -4,6 +4,7 @@
 //! (次フレームの sim が 0 を読んで 1 へ書くので ping-pong の一貫性は保たれる)。
 
 use super::{BASE_SLICES, GpuCanvas, TEX_KINDS};
+use crate::readback::Readback;
 use layers::LayerStack;
 use work::WorkTextures;
 
@@ -12,8 +13,13 @@ const R32: u32 = 4;
 const RGBA16: u32 = 8;
 
 impl GpuCanvas {
-    /// 全コピーを1回 submit し、全 staging を map してから1回だけ GPU 完了を待つ
+    /// GPU 完了を同期で待つ
     pub fn export_state(&self) -> Result<WorkTextures, String> {
+        self.begin_export_state().wait()
+    }
+
+    /// 全コピーを1回の submit にまとめる(全テクスチャが同じ時点の中身になる)
+    pub fn begin_export_state(&self) -> Readback<WorkTextures> {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -40,39 +46,29 @@ impl GpuCanvas {
         };
         self.queue.submit([encoder.finish()]);
 
-        let all: Vec<&wgpu::Buffer> = wet
-            .iter()
-            .chain(&dried)
-            .chain(&lines)
-            .chain(&base)
-            .collect();
-        let mut blobs = map_read_all(&self.device, &all)?.into_iter();
-        let mut take = |n: usize| -> Vec<Vec<u8>> { blobs.by_ref().take(n).collect() };
-        let f32s = |v: Vec<u8>| -> Vec<f32> { bytemuck::pod_collect_to_vec(&v) };
-        let wet: [Vec<f32>; TEX_KINDS] = take(TEX_KINDS)
-            .into_iter()
-            .map(f32s)
-            .collect::<Vec<_>>()
-            .try_into()
-            .expect("湿レイヤー3枚");
-        let dried = take(dried.len()).into_iter().map(f32s).collect();
-        let lines: [Vec<f32>; 3] = take(3)
-            .into_iter()
-            .map(f32s)
-            .collect::<Vec<_>>()
-            .try_into()
-            .expect("線画3枚");
-        let base = (!base.is_empty()).then(|| {
-            take(BASE_SLICES)
-                .iter()
-                .flat_map(|v| bytemuck::pod_collect_to_vec::<u8, u16>(v))
-                .collect()
-        });
-        Ok(WorkTextures {
-            wet,
-            dried,
-            lines,
-            base,
+        let dried_count = dried.len();
+        let has_base = !base.is_empty();
+        let all = [wet, dried, lines, base].concat();
+        Readback::begin(&self.device, all, move |blobs| {
+            // 数百 MB になるので、f32 に直した分の元のバイト列は1つずつ手放す
+            let mut blobs = blobs.into_iter();
+            let mut f32s = |n: usize| -> Vec<Vec<f32>> {
+                blobs
+                    .by_ref()
+                    .take(n)
+                    .map(|v| bytemuck::pod_collect_to_vec(&v))
+                    .collect()
+            };
+            WorkTextures {
+                wet: f32s(TEX_KINDS).try_into().expect("湿レイヤー3枚"),
+                dried: f32s(dried_count),
+                lines: f32s(3).try_into().expect("線画3枚"),
+                base: has_base.then(|| {
+                    blobs
+                        .flat_map(|v| bytemuck::pod_collect_to_vec::<u8, u16>(&v))
+                        .collect()
+                }),
+            }
         })
     }
 
@@ -84,10 +80,10 @@ impl GpuCanvas {
             });
         let staging = self.copy_texture(&mut encoder, &self.line_textures[target.index()], 0, R32);
         self.queue.submit([encoder.finish()]);
-        let blob = map_read_all(&self.device, &[&staging])?
-            .pop()
-            .expect("線画1枚");
-        Ok(bytemuck::pod_collect_to_vec(&blob))
+        Readback::begin(&self.device, vec![staging], |blobs| {
+            bytemuck::pod_collect_to_vec(&blobs[0])
+        })
+        .wait()
     }
 
     /// 検査用。アクティブタイルが書き込みを省くタイルでは2枚が一致している前提なので、
@@ -105,8 +101,7 @@ impl GpuCanvas {
             })
             .collect();
         self.queue.submit([encoder.finish()]);
-        let all: Vec<&wgpu::Buffer> = stagings.iter().collect();
-        let blobs = map_read_all(&self.device, &all)?;
+        let blobs = Readback::begin(&self.device, stagings, |blobs| blobs).wait()?;
         Ok(std::array::from_fn(|kind| {
             blobs[kind * 2]
                 .chunks(RGBA32 as usize)
@@ -126,12 +121,14 @@ impl GpuCanvas {
             .map(|kind| self.copy_texture(&mut encoder, self.live_texture(kind), 0, RGBA32))
             .collect();
         self.queue.submit([encoder.finish()]);
-        let all: Vec<&wgpu::Buffer> = buffers.iter().collect();
-        let wet: Vec<Vec<f32>> = map_read_all(&self.device, &all)?
-            .into_iter()
-            .map(|v| bytemuck::pod_collect_to_vec(&v))
-            .collect();
-        Ok(wet.try_into().expect("湿レイヤー3枚"))
+        Readback::begin(&self.device, buffers, |blobs| {
+            let wet: Vec<Vec<f32>> = blobs
+                .into_iter()
+                .map(|v| bytemuck::pod_collect_to_vec(&v))
+                .collect();
+            wet.try_into().expect("湿レイヤー3枚")
+        })
+        .wait()
     }
 
     /// 書き始める前に3枚とも寸法を検査する
@@ -311,35 +308,4 @@ fn slice_extent(texture: &wgpu::Texture) -> wgpu::Extent3d {
         depth_or_array_layers: 1,
         ..texture.size()
     }
-}
-
-/// 戻り値は `stagings` と同順
-fn map_read_all(device: &wgpu::Device, stagings: &[&wgpu::Buffer]) -> Result<Vec<Vec<u8>>, String> {
-    let receivers: Vec<_> = stagings
-        .iter()
-        .map(|staging| {
-            let (tx, rx) = std::sync::mpsc::channel();
-            staging
-                .slice(..)
-                .map_async(wgpu::MapMode::Read, move |result| {
-                    let _ = tx.send(result);
-                });
-            rx
-        })
-        .collect();
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        })
-        .map_err(|e| format!("GPU の完了待ちに失敗: {e:?}"))?;
-    let mut out = Vec::with_capacity(stagings.len());
-    for (staging, rx) in stagings.iter().zip(receivers) {
-        crate::recv_mapped(&rx)?.map_err(|e| format!("読み戻しバッファの map に失敗: {e:?}"))?;
-        let data = staging.slice(..).get_mapped_range();
-        out.push(data.to_vec());
-        drop(data);
-        staging.unmap();
-    }
-    Ok(out)
 }

@@ -25,5 +25,10 @@ pub fn save(name: &str, work: &WorkFile) -> Result<PathBuf, String> {
 
 pub fn load(name: &str) -> Result<WorkFile, String> {
     let bytes = crate::assets::read_named(&works_dir(), name, EXT)?;
-    decode(&bytes).map_err(|e| format!("{name}.{EXT} の形式が不正です: {e}"))
+    parse(&format!("{name}.{EXT}"), &bytes)
+}
+
+/// `file_name` はエラーの表示に使う
+pub fn parse(file_name: &str, bytes: &[u8]) -> Result<WorkFile, String> {
+    decode(bytes).map_err(|e| format!("{file_name} の形式が不正です: {e}"))
 }

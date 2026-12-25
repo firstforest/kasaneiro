@@ -81,7 +81,18 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
         has_base: work.layers.has_base(),
     };
     let meta_json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
+    // 大きいキャンバスでは数百 MB になる。伸ばしながら書くと確保し直す分のメモリが余計に要る
+    // (Web 版は 4GB までしか使えない)
+    let textures = &work.textures;
+    let floats: usize = textures
+        .wet
+        .iter()
+        .chain(&textures.dried)
+        .chain(&textures.lines)
+        .map(Vec::len)
+        .sum();
+    let blob_len = floats * 4 + textures.base.as_ref().map_or(0, |b| b.len() * 2);
+    let mut out = Vec::with_capacity(MAGIC.len() + 4 + meta_json.len() + blob_len);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(meta_json.len() as u32).to_le_bytes());
     out.extend_from_slice(&meta_json);

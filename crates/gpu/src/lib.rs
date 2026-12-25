@@ -17,6 +17,7 @@ mod brush;
 mod frame;
 mod init;
 mod persist;
+mod readback;
 mod shader_error;
 mod snapshot;
 
@@ -25,6 +26,7 @@ use gpu_wire::LayerUniform;
 pub use gpu_wire::{BASE_SLICES, ViewUniform};
 use layers::{DriedLayer, LayerStack, MAX_LAYERS, SlotMoves};
 use prelude::MIX_DATA_VEC4S;
+pub use readback::Readback;
 pub use wgpu;
 pub use work::WorkTextures;
 

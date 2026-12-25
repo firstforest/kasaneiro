@@ -1,0 +1,198 @@
+//! Web 版のファイルの出し入れ: 作品と画像はダウンロードで渡し、作品はブラウザのファイル選択で受け取る。
+//! GPU の読み戻しは待てないので、要求しておいて [`PaintApp::poll_web_files`] が後のフレームで受け取る。
+
+use crate::{FileModal, PaintApp};
+use canvas::CanvasSpec;
+use eframe::wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use gpu::Readback;
+use std::cell::RefCell;
+use std::rc::Rc;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use work::WorkFile;
+
+/// ブラウザがダウンロードを読み終えるまで Blob を残しておく時間
+const REVOKE_AFTER_MS: i32 = 60_000;
+
+struct Opened {
+    file_name: String,
+    bytes: Vec<u8>,
+}
+
+type Picked = Rc<RefCell<Option<Result<Opened, String>>>>;
+
+#[derive(Default)]
+pub(crate) struct WebFiles {
+    /// 読み戻し中の作品と、その名前
+    work: Option<(String, Readback<WorkFile>)>,
+    /// 読み戻し中の画像と、そのファイル名・キャンバスの仕様
+    image: Option<(String, CanvasSpec, Readback<Vec<u8>>)>,
+    /// 最後に開いたファイル選択が、読み終えたファイルをここへ置く
+    picked: Picked,
+    /// 選んだ作品(開く確認を待っている)
+    opened: Option<Opened>,
+}
+
+impl WebFiles {
+    pub(crate) fn start_image(
+        &mut self,
+        file_name: String,
+        canvas: CanvasSpec,
+        image: Readback<Vec<u8>>,
+    ) {
+        self.image = Some((file_name, canvas, image));
+    }
+
+    /// ブラウザは、ユーザーがボタンを押した直後にしかファイル選択を開かせない
+    pub(crate) fn pick_work(&mut self) -> Result<(), String> {
+        // 前に開いた選択が遅れて届いても混ざらないように、受け取り口ごと替える
+        self.picked = Picked::default();
+        open_picker(self.picked.clone()).map_err(|e| format!("ファイルを選べません: {e:?}"))
+    }
+
+    pub(crate) fn take_opened(&mut self) -> Result<WorkFile, String> {
+        let opened = self.opened.take().ok_or("ファイルを選んでいません")?;
+        store::works::parse(&opened.file_name, &opened.bytes)
+    }
+
+    pub(crate) fn forget_opened(&mut self) {
+        self.opened = None;
+    }
+}
+
+impl PaintApp {
+    /// 保存した扱いは要求した時点で付ける(中身はこの時点のもので、届くまでに描き足した分は入らない)
+    pub(crate) fn save_work(&mut self, name: &str) -> Result<String, String> {
+        if self.web_files.work.is_some() {
+            return Err("前の保存がまだ終わっていません".to_owned());
+        }
+        let work = self.begin_export_work()?;
+        self.web_files.work = Some((name.to_owned(), work));
+        self.current_work = Some(name.to_owned());
+        self.mark_saved();
+        Ok(format!("保存中: {name}"))
+    }
+
+    pub(crate) fn poll_web_files(&mut self) {
+        if let Some((name, work)) = &mut self.web_files.work
+            && let Some(result) = work.poll()
+        {
+            let file_name = format!("{name}.{}", work::EXT);
+            self.web_files.work = None;
+            let result = result
+                .and_then(|w| work::encode(&w))
+                .and_then(|bytes| download(&file_name, "application/octet-stream", &bytes));
+            self.status_msg = Some(match result {
+                Ok(()) => format!("保存: {file_name}"),
+                Err(e) => {
+                    self.unsaved = true;
+                    format!("保存に失敗: {e}")
+                }
+            });
+        }
+        if let Some((file_name, canvas, image)) = &mut self.web_files.image
+            && let Some(result) = image.poll()
+        {
+            let result = result
+                .and_then(|rgba| {
+                    let mut png = Vec::new();
+                    store::export::write_png(
+                        &mut png,
+                        canvas.render_width,
+                        canvas.render_height,
+                        &rgba,
+                        canvas::print_pixels_per_meter(canvas),
+                    )?;
+                    download(file_name, "image/png", &png)
+                })
+                .map(|()| format!("保存: {file_name}"));
+            self.web_files.image = None;
+            self.status_msg = Some(result.unwrap_or_else(|e| format!("PNG の書き出しに失敗: {e}")));
+        }
+        let picked = self.web_files.picked.borrow_mut().take();
+        match picked {
+            Some(Ok(opened)) => {
+                let name = work_name(&opened.file_name).to_owned();
+                self.web_files.opened = Some(opened);
+                if self.canvas_has_content() {
+                    self.work_ui.pending = Some(name);
+                    self.file_modal = Some(FileModal::WorkLoad);
+                } else {
+                    self.load_work(&name);
+                    self.file_modal = None;
+                }
+            }
+            Some(Err(e)) => self.work_ui.store.error = Some(e),
+            None => {}
+        }
+    }
+}
+
+fn document() -> Result<web_sys::Document, JsValue> {
+    web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or_else(|| "document がありません".into())
+}
+
+fn download(file_name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
+    try_download(file_name, mime, bytes).map_err(|e| format!("{file_name} を渡せません: {e:?}"))
+}
+
+fn try_download(file_name: &str, mime: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(mime);
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    let link: web_sys::HtmlAnchorElement = document()?.create_element("a")?.dyn_into()?;
+    link.set_href(&url);
+    link.set_download(file_name);
+    link.click();
+    let revoke = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    web_sys::window()
+        .ok_or("window がありません")?
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            revoke.unchecked_ref(),
+            REVOKE_AFTER_MS,
+        )?;
+    Ok(())
+}
+
+/// 選ばずに閉じたら何も届かない。種類は絞らない(iPadOS は知らない拡張子を指定すると、その
+/// ファイルも選べなくなることがある)。違うファイルは作品として読むときに断る
+fn open_picker(picked: Picked) -> Result<(), JsValue> {
+    let input: web_sys::HtmlInputElement = document()?.create_element("input")?.dyn_into()?;
+    input.set_type("file");
+    let source = input.clone();
+    let on_change = Closure::<dyn FnMut()>::new(move || {
+        let Some(file) = source.files().and_then(|files| files.get(0)) else {
+            return;
+        };
+        let picked = picked.clone();
+        spawn_local(async move {
+            let file_name = file.name();
+            let result = match JsFuture::from(file.array_buffer()).await {
+                Ok(buffer) => Ok(Opened {
+                    bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
+                    file_name,
+                }),
+                Err(e) => Err(format!("{file_name} を読めません: {e:?}")),
+            };
+            *picked.borrow_mut() = Some(result);
+        });
+    });
+    input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
+    // 選択を閉じるまで input が片付けられないように、受け手ごと残す(ファイルの中身は持たない)
+    on_change.forget();
+    input.click();
+    Ok(())
+}
+
+/// 拡張子を外したファイル名
+fn work_name(file_name: &str) -> &str {
+    file_name
+        .strip_suffix(work::EXT)
+        .and_then(|s| s.strip_suffix('.'))
+        .unwrap_or(file_name)
+}

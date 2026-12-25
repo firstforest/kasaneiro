@@ -145,10 +145,13 @@ impl NamedStore {
                     Err(e) => self.error = Some(e),
                 }
             }
-            let reload = ui.button("↻").on_hover_text("一覧を再読込");
-            name_button(&reload, "一覧を再読込");
-            if reload.clicked() {
-                self.list = relist();
+            // Web 版の一覧は埋め込みなので変わらない
+            if cfg!(not(target_arch = "wasm32")) {
+                let reload = ui.button("↻").on_hover_text("一覧を再読込");
+                name_button(&reload, "一覧を再読込");
+                if reload.clicked() {
+                    self.list = relist();
+                }
             }
         });
         if let Some(error) = &self.error {
