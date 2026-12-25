@@ -13,8 +13,13 @@ import sys
 from pathlib import Path
 
 
+# 撮るたびに中身が変わる画像(バックアップを取った時刻が写る)
+VOLATILE = {"e2e/ui-restore.png"}
+
+
 def images(root: Path) -> dict[str, Path]:
-    return {str(p.relative_to(root)): p for p in sorted(root.rglob("*.png"))}
+    found = {p.relative_to(root).as_posix(): p for p in root.rglob("*.png")}
+    return {name: path for name, path in found.items() if name not in VOLATILE}
 
 
 def compare(base: Path, head: Path, out: Path) -> dict:

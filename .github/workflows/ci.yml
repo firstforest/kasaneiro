@@ -112,5 +112,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 51820069943 --name e2e-images --dir prev
-          python3 .github/scripts/compare_images.py prev images/e2e det
+          gh run download 51821565891 --name images --dir prev
+          python3 .github/scripts/compare_images.py prev images det
