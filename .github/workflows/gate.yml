@@ -3,7 +3,7 @@ name: gate
 # CI が終わった PR を「自動マージ可」「要確認」に振り分け、理由をコメントとラベルで付ける。マージはしない。
 # CI の後のほか、push した時点で古い「自動マージ可」を外し、本文を直したときに判定をやり直す。
 # どちらのイベントも main にある版で動くので、PR の側でこのファイルや判定のスクリプトを変えても効かない。
-# PR のコードは取り出さず、GitHub の API で差分と結果を読むだけにする(書き込みの権限を持つため)。
+# 書き込みの権限を持つので、PR のファイルは文字として読むだけにし、実行しない。
 on:
   workflow_run:
     workflows: [ci, pages]
@@ -40,29 +40,29 @@ jobs:
       - name: 差分・検査の結果・画像の比較を集める
         id: collect
         run: |
+          # 前の判定を先に外す(途中で失敗しても、古い「自動マージ可」が残らないようにする)
+          gh api -X DELETE "repos/$REPO/issues/$PR/labels/$(jq -rn '"自動マージ可" | @uri')" --silent || true
           gh api "repos/$REPO/pulls/$PR" > pr.json
           HEAD="$(jq -r .head.sha pr.json)"
           gh api "repos/$REPO/commits/$HEAD/check-runs?per_page=100" \
             --jq '[.check_runs[] | select(.app.slug == "github-actions" and (.name | IN("check", "e2e", "build")))]' > checks.json
-          # 検査が揃うまでは判定しない。前のコミットの「自動マージ可」だけ外す
-          if ! jq -e '(map(.name) | unique | length) == 3 and all(.[]; .status == "completed")' checks.json; then
-            gh api -X DELETE "repos/$REPO/issues/$PR/labels/$(jq -rn '"自動マージ可" | @uri')" --silent || true
-            exit 0
-          fi
+          # 検査が揃うまでは判定しない
+          jq -e '(map(.name) | unique | length) == 3 and all(.[]; .status == "completed")' checks.json || exit 0
 
           gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" | jq -s add > files.json
           base="$(gh api "repos/$REPO/compare/$(jq -r .base.sha pr.json)...$HEAD" --jq .merge_base_commit.sha)"
-          git fetch --quiet --depth 1 origin "$base"
+          git fetch --quiet --depth 1 origin "$base" "$HEAD"
           git worktree add --quiet --detach "$RUNNER_TEMP/base" "$base"
+          git worktree add --quiet --detach "$RUNNER_TEMP/head" "$HEAD"
 
           run="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$HEAD&event=pull_request" --jq '.workflow_runs[0].id')"
           gh run download "$run" --repo "$REPO" --name visual-diff --dir visual || echo "画像の比較が無い"
           [ -f visual/visual.json ] || { mkdir -p visual; echo null > visual/visual.json; }
 
           jq -n --slurpfile pr pr.json --slurpfile checks checks.json --slurpfile files files.json \
-            --slurpfile visual visual/visual.json --arg base "$RUNNER_TEMP/base" \
+            --slurpfile visual visual/visual.json --arg dir "$RUNNER_TEMP" \
             '{body: $pr[0].body, head: $pr[0].head.sha, fork: ($pr[0].head.repo.id != $pr[0].base.repo.id),
-              files: $files[0], visual: $visual[0], base_dir: $base,
+              files: $files[0], visual: $visual[0], base_dir: ($dir + "/base"), head_dir: ($dir + "/head"),
               checks: ($checks[0] | sort_by(.started_at) | map({(.name): .conclusion}) | add)}' > input.json
           echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "short=${HEAD:0:7}" >> "$GITHUB_OUTPUT"
@@ -84,6 +84,9 @@ jobs:
             gh api "repos/$REPO/issues/$PR/comments" -F body=@comment.md --silent
           fi
 
-          if [ "$verdict" = auto ]; then on=自動マージ可 off=要確認; else on=要確認 off=自動マージ可; fi
-          gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$on" --silent
-          gh api -X DELETE "repos/$REPO/issues/$PR/labels/$(jq -rn --arg l "$off" '$l | @uri')" --silent || true
+          if [ "$verdict" = auto ]; then
+            gh api -X DELETE "repos/$REPO/issues/$PR/labels/$(jq -rn '"要確認" | @uri')" --silent || true
+            gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=自動マージ可" --silent
+          else
+            gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=要確認" --silent
+          fi

@@ -6,12 +6,14 @@ PR の側でこのファイルを緩めても、その PR の判定には効か�
 
     python3 merge_gate.py <入力.json> <出力.md>
 
-入力: {"body": PR の本文, "head": 先頭のコミット, "files": GitHub の pulls/N/files の配列, "checks": {検査の名前: 結論},
-       "visual": compare_images.py の visual.json か null, "fork": フォークからの PR か,
-       "base_dir": 差分の元になったコミットのファイル一式の置き場所}
+入力: {"body": PR の本文, "head": 先頭のコミット, "fork": フォークからの PR か,
+       "files": GitHub の pulls/N/files の配列, "checks": {検査の名前: 結論},
+       "visual": compare_images.py の visual.json か null,
+       "base_dir" / "head_dir": 変更前 / 変更後のファイル一式の置き場所(読むだけで、実行しない)}
 標準出力に `auto` か `confirm` を書く。
 """
 
+import difflib
 import json
 import re
 import sys
@@ -22,7 +24,6 @@ REQUIRED_CHECKS = ("check", "e2e", "build")
 # 自動でよいのは、壊れれば検査が落ち、見た目が変われば画像の比較で分かる所だけ。ここに無いパスは「要確認」にする
 AUTOMATIC = (
     "README.md",
-    "Cargo.lock",
     "docs/",
     "assets/shaders/",
     "crates/geom/",
@@ -32,17 +33,12 @@ AUTOMATIC = (
     "crates/km/",
     "crates/mix/",
     "crates/paper/",
-    "crates/store/",
-    "crates/usage/",
     "crates/usage-report/",
-    "crates/video/",
-    "crates/app/src/capture.rs",
-    "crates/app/src/usage_log.rs",
-    "src/",
     "tests/",
 )
+DOCUMENTS = ("README.md", "docs/")
 
-# 「要確認」の理由の書き分け。どれにも当たらないパスは「自動でよい範囲の外」とだけ書く
+# 「要確認」の理由の書き分け。上から順に見る
 REASONS = (
     (
         "検査の基準が変わる",
@@ -50,10 +46,20 @@ REASONS = (
     ),
     (
         "ファイルの形式が変わりうる",
-        ("crates/work/", "crates/journal/", "crates/layers/", "crates/canvas/", "crates/replay/", "crates/pigment/"),
+        (
+            "crates/work/",
+            "crates/journal/",
+            "crates/layers/",
+            "crates/canvas/",
+            "crates/replay/",
+            "crates/pigment/",
+            "crates/store/",
+            "crates/usage/",
+            "crates/gpu/src/persist.rs",
+        ),
     ),
     ("音が変わりうる", ("crates/kasaneoto/", "crates/music/", "crates/synth/", "crates/cue", "crates/app/src/cues.rs", "assets/music/")),
-    ("画面の見た目や操作が変わりうる", ("crates/app/src/ui/", "crates/app/src/lineselect.rs", "crates/keymap/", "web/")),
+    ("画面の見た目や操作が変わりうる", ("crates/app/src/ui/", "crates/app/src/lineselect.rs", "crates/keymap/", "web/", "src/")),
     (
         "描き味が変わりうる",
         ("crates/app/", "crates/brush/", "crates/clock/", "crates/lineart/", "crates/params/", "crates/tool/", "assets/presets/"),
@@ -61,8 +67,13 @@ REASONS = (
 )
 
 SERIALIZED = re.compile(r"[Ss]erde|\bSerialize\b|\bDeserialize\b|\bMAGIC\b|_le_bytes")
-IGNORED = re.compile(r"#\[(cfg_attr\(.*)?ignore")
-HUNK = re.compile(r"^@@ -(\d+)")
+# テストを外せる条件つきコンパイル。複数行に分けた属性も `cfg` の語で拾う
+CONDITIONAL = re.compile(r"\bcfg(_attr)?\b|\bignore\b")
+TEST_START = re.compile(r"cfg\(test\)|#\[test\]")
+# 1つのテスト: 説明のコメント、`#[test]` だけの属性、同じ字下げの `}` まで
+TEST_FN = re.compile(r"^(?:[ \t]*///.*\n)*([ \t]*)#\[test\]\n\1fn (\w+)\(\) \{\n(?:.*\n)*?\1\}\n", re.M)
+
+COLUMNS = ["何をしたら", "どうなる", "確かめたテスト"]
 
 
 def path_reason(path: str) -> str | None:
@@ -82,53 +93,50 @@ def path_reasons(paths: list[str]) -> list[str]:
     return [f"{reason}: {summary(hit)}" for reason, hit in grouped.items()]
 
 
-def changed_lines(patch: str) -> tuple[list[tuple[int, str]], list[str]]:
-    """消した行(元のファイルでの行番号つき)と、足した行"""
-    removed, added, number = [], [], 0
-    for line in patch.splitlines():
-        if start := HUNK.match(line):
-            number = int(start[1])
-        elif line.startswith("-"):
-            removed.append((number, line[1:]))
-            number += 1
-        elif line.startswith("+"):
-            added.append(line[1:])
-        elif not line.startswith("\\"):  # 「\ No newline at end of file」は行に数えない
-            number += 1
-    return removed, added
-
-
-def tests_start(path: str, base_dir: Path) -> float:
-    """元のファイルで、テストが始まる行。`#[cfg(test)]` から後ろは全部テストとみなす"""
+def test_part(path: str, source: str) -> str:
+    """ファイルのうちテストの部分。crate の中のファイルは、最初の `cfg(test)` か `#[test]` から後ろ全部"""
     if path.startswith("tests/") or "/tests/" in path or path.endswith("tests.rs"):
-        return 0
-    source = base_dir / path
-    if not source.is_file():
-        return 0  # 元が読めないときは、消した行をテストとみなす側に倒す
-    for number, line in enumerate(source.read_text("utf-8").splitlines(), 1):
-        if "cfg(test)" in line or "#[test]" in line:
-            return number
-    return float("inf")
+        return source
+    lines = source.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if TEST_START.search(line)), len(lines))
+    return "".join(lines[start:])
 
 
-def content_reasons(files: list[dict], base_dir: Path) -> list[str]:
-    tests, formats, unread = [], [], []
+def existing_tests_changed(path: str, before: str, after: str) -> bool:
+    """新しい名前のテストを足した分を除いても、テストの部分が変わっているか"""
+    old, new = test_part(path, before), test_part(path, after)
+    known = {m[2] for m in TEST_FN.finditer(old)}
+    rest = TEST_FN.sub(lambda m: m[0] if m[2] in known else "", new)
+    if not old:  # テストの無かったファイルに初めて足したときの、入れ物の行だけは認める
+        return False
+    return squeeze(rest) != squeeze(old)
+
+
+def squeeze(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.strip()]
+
+
+def content_reasons(files: list[dict], base_dir: Path, head_dir: Path) -> list[str]:
+    tests, formats, conditional = [], [], []
     for f in files:
         name, old = f["filename"], f.get("previous_filename") or f["filename"]
         if not name.endswith(".rs"):
             continue
-        patch = f.get("patch")
-        if patch is None:  # 大きすぎる差分は GitHub が本文を返さない
-            if f.get("changes", 0) > 0:
-                unread.append(name)
-            continue
-        removed, added = changed_lines(patch)
-        start = tests_start(old, base_dir) if removed else 0
-        if any(number >= start for number, _ in removed) or any(IGNORED.search(line) for line in added):
+        before = "" if f["status"] == "added" else (base_dir / old).read_text("utf-8")
+        after = "" if f["status"] == "removed" else (head_dir / name).read_text("utf-8")
+        if existing_tests_changed(name, before, after):
             tests.append(name)
-        if any(SERIALIZED.search(line) for line in [text for _, text in removed] + added):
+        diff = [line for line in difflib.ndiff(before.splitlines(), after.splitlines()) if line[0] in "+-"]
+        if any(SERIALIZED.search(line) for line in diff):
             formats.append(name)
-    found = (("既存のテストが変わる", tests), ("保存の形式に関わる行が変わる", formats), ("差分が大きく読めない", unread))
+        code = [line for line in diff if "#[cfg(test)]" not in line]
+        if any(CONDITIONAL.search(line) for line in code):
+            conditional.append(name)
+    found = (
+        ("既存のテストが変わる", tests),
+        ("保存の形式に関わる行が変わる", formats),
+        ("条件つきコンパイルかテストの除外が変わる", conditional),
+    )
     return [f"{reason}: {summary(names)}" for reason, names in found if names]
 
 
@@ -141,19 +149,35 @@ def visual_reason(visual: dict | None) -> str | None:
     return None
 
 
-def conditions(body: str) -> list[list[str]]:
-    """PR 本文の「## 完了条件」の表の行(すべて空の行は除く)"""
-    section = re.search(r"^## 完了条件\s*$(.*?)(?=^## |\Z)", without_comments(body), flags=re.S | re.M)
-    if not section:
-        return []
-    lines = [line.strip() for line in section[1].splitlines() if line.strip().startswith("|")][2:]
+def condition_reasons(body: str, head_dir: Path) -> list[str]:
+    """PR 本文の「## 完了条件」の表を見る。読めない行があれば、書きかけとみなす"""
+    section = re.search(r"^## 完了条件\s*$(.*?)(?=^## |\Z)", body, flags=re.S | re.M)
+    lines = [line.strip() for line in section[1].splitlines() if line.strip()] if section else []
     rows = [[cell.strip() for cell in line.removeprefix("|").removesuffix("|").split("|")] for line in lines]
-    return [row for row in rows if any(row)]
+    if len(rows) < 3 or rows[0] != COLUMNS or any(len(row) != 3 or not all(row) for row in rows):
+        return ["完了条件の表が無いか、空きや読めない行がある"]
+    rows = rows[2:]
+    reasons = []
+    if by_hand := [row for row in rows if "実機" in "".join(row)]:
+        reasons.append(f"実機で確かめる完了条件が {len(by_hand)} 件ある")
+    names = test_names(head_dir)
+    untested = [row for row in rows if row not in by_hand and not names & set(re.findall(r"`(?:\w+::)*(\w+)`", row[2]))]
+    if untested:
+        reasons.append(f"テストの名前が書かれていないか、見つからない完了条件が {len(untested)} 件ある")
+    return reasons
+
+
+def test_names(root: Path) -> set[str]:
+    sources = [p for top in ("tests", "crates", "src") for p in (root / top).rglob("*.rs")]
+    return {m[2] for p in sources for m in TEST_FN.finditer(p.read_text("utf-8"))}
 
 
 def reviewed(body: str, head: str) -> bool:
-    """「判定: 条件どおり(<コミット>)」が、今の先頭のコミットを指しているか"""
-    found = re.search(r"^判定: 条件どおり[((]`?([0-9a-f]{7,40})`?[))]", without_comments(body), flags=re.M)
+    """「判定:」の行が1つだけあり、「条件どおり(<今の先頭のコミット>)」か"""
+    verdicts = re.findall(r"^[^\w\n]*判定[::].*$", body, flags=re.M)
+    if len(verdicts) != 1:
+        return False
+    found = re.fullmatch(r"判定: 条件どおり[((]`?([0-9a-f]{7,40})`?[))]", verdicts[0].strip())
     return bool(found) and head.startswith(found[1])
 
 
@@ -167,17 +191,15 @@ def decide(data: dict) -> list[str]:
         conclusion = data["checks"].get(name)
         if conclusion != "success":
             reasons.append(f"検査 `{name}` が通っていない({conclusion or '結果なし'})")
-    rows = conditions(data["body"])
-    if not rows or any(len(row) < 3 or not all(row) for row in rows):
-        reasons.append("完了条件か、それを確かめたテストに空きがある")
-    if by_hand := [row for row in rows if "実機" in row[-1]]:
-        reasons.append(f"実機で確かめる完了条件が {len(by_hand)} 件ある")
-    if not reviewed(data["body"], data["head"]):
-        reasons.append("今のコミットに対する「判定: 条件どおり」(実装していない Claude の照らし合わせ)が無い")
     paths = [f["filename"] for f in data["files"]]
     paths += [f["previous_filename"] for f in data["files"] if f.get("previous_filename")]
-    reasons += path_reasons(paths)
-    reasons += content_reasons(data["files"], Path(data["base_dir"]))
+    if not all(path.startswith(DOCUMENTS) for path in paths):
+        body, head_dir = without_comments(data["body"]), Path(data["head_dir"])
+        reasons += condition_reasons(body, head_dir)
+        if not reviewed(body, data["head"]):
+            reasons.append("今のコミットに対する「判定: 条件どおり」(実装していない Claude の照らし合わせ)が無い")
+        reasons += path_reasons(paths)
+        reasons += content_reasons(data["files"], Path(data["base_dir"]), head_dir)
     if visual := visual_reason(data["visual"]):
         reasons.append(visual)
     return reasons

@@ -95,8 +95,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           base="$(git rev-parse HEAD^1)"
-          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$base&event=push" --jq '.workflow_runs[0].id // empty')"
-          mkdir -p base-images
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$base&event=push&status=success" --jq '.workflow_runs[0].id // empty')"
+          mkdir -p base-images # 失敗した回の画像は一部しか無いことがあるので使わない
           [ -z "$run" ] || gh run download "$run" --name images --dir base-images || true
           python3 .github/scripts/compare_images.py base-images images visual-diff
 
