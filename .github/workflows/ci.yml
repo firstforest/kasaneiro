@@ -106,11 +106,3 @@ jobs:
           name: visual-diff
           path: visual-diff
           retention-days: 30
-
-      # 一時的: 別のランナーで描いた同じコードの画像と一致するかを見る
-      - name: 決定性の確認
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 51821565891 --name images --dir prev
-          python3 .github/scripts/compare_images.py prev images det
