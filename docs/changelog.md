@@ -36,6 +36,8 @@
 
 **macOS 版でペンの筆圧を使う(2026-12-23、要目視確認)**: iPad で使う方法を調べた([memo/2026-12-23-ipad-support.md](memo/2026-12-23-ipad-support.md))あと、ユーザーの「そもそもネイティブで動かせば?」から。Mac のネイティブ版を iPad に Sidecar で映して Apple Pencil で描く形なら、保存・スポイトも使え、足りないのは筆圧だけだった。winit の macOS 版はペンをマウスとして渡して筆圧を捨てるので、NSEvent のローカルモニターで筆圧だけを拾う `app::mac_pen` を足し、`MouseSource` が使うようにした(Web 版の `web_pen` と同じ形)。調整パネルの「筆圧」の表示にも出る。テスト: app の `only_pen_events_carry_pressure`。Sidecar の Pencil で筆圧が届くかは実機で未確認
 
+**Web 版を裏のタブで開くと起動しないのを直す(2026-12-23)**: 公開した Pages を Chrome で開き直したら、暗い画面のまま「Tried to update a texture that has not been allocated yet」で panic していた。eframe 0.35 の Web 版が、タブの隠れている間のフレームのテクスチャ更新を捨てるため(emilk/egui#8228。上流では修正済み)。eframe を上げると wgpu ごと変わるので、`raw_input_hook` で常に見えている扱いにして避けた。eframe を更新したらこの回避は外せる
+
 **Web 版を GitHub Pages で公開する(2026-12-23、要目視確認)**: ユーザーの依頼「github pages で web 版を動かせるように」から。main への push で `mise run web:build` の出力を Pages へ置く `.github/workflows/pages.yml` を足した。Pages はサブパス(`/kasaneiro/`)で配信するので、trunk の `public_url` を既定の `/` から相対の `./` にした。Windows の Chrome で、手元の `/kasaneiro/` 配信から起動・塗り・筆の中の混色(黄+青が緑になる)を確かめた。機能は試作のままで、保存・PNG 書き出し・スポイトは使えない。要目視確認: 公開された URL での起動
 
 **2つの main の統合: Ctrl+S・自動バックアップ・制作過程の記録を crate 構成へ移す(2026-12-23)**: 手元の main(Ctrl+S・自動バックアップ・制作過程の記録と動画)と origin の main(crate の分割・操作説明・Web 版の試作)が別々に進んでいたのを統合した。記録の形式は wgpu もファイルも知らない `journal` crate(形式層。圧縮に flate2 を使うので arch-check の許可に足した)、流し直しは `gpu::journal_replay`、自動バックアップと記録の置き場は `store::backup` / `store::journals` に分けた。記録の形式は変えていないので、統合前に保存した記録も読める。Ctrl+S は `keymap` の表に載せ、操作説明にも出る。乾いた層の並べ替え・表示・濃度の復元は `LayerStack::arrange` が不変条件を検査する。乾いた層の下地への統合でも、絵が変わった印(タイトルの `*` と自動バックアップの対象)が付くようにした。Web 版では、起動時に panic する `Instant::now` を避けて自動バックアップの間隔を egui の経過時間で数え、制作過程の記録は取らない
