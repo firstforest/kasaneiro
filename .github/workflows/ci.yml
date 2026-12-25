@@ -1,13 +1,21 @@
 name: ci
 
-# PR と main への push で、GPU の要らない検査だけを回す(e2e は GPU 必須なので手元で `mise run test`)。
-# eframe を wayland / x11 なしで使っていて Linux ではビルドできないので Windows で回す。
+# PR と main への push で回す検査。Web 版のビルドは pages.yml が受け持つ。
 on:
   pull_request:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+# 同じ PR に push し直したら、古いコミットの検査は止める(main は1コミットずつ最後まで回す)
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
+  # GPU の要らない検査。eframe を wayland / x11 なしで使っていて Linux ではビルドできないので Windows で回す
   check:
     runs-on: windows-latest
     steps:
@@ -21,4 +29,41 @@ jobs:
         run: mise run lint
 
       - name: GPU 不要のテスト
-        run: mise run test:quick
+        run: mise run test:unit
+
+  # 描画と UI の e2e。GitHub の macOS(arm64)ランナーは仮想の GPU を Metal から使える
+  e2e:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v5
+
+      - uses: Swatinem/rust-cache@v2
+
+      # 無いと動画の e2e が何もせずに通ってしまう
+      - name: ffmpeg を入れる
+        run: |
+          command -v ffmpeg || brew install --quiet ffmpeg
+          ffmpeg -version | head -1
+
+      - name: GPU の確認
+        run: system_profiler SPDisplaysDataType
+
+      - name: e2e のビルド
+        run: mise exec -- cargo test --no-run --test e2e_watercolor --test e2e_ui --test e2e_video --test e2e_journal
+
+      # shell を書くと pipefail が付き、テストの失敗が perl の成功で隠れない
+      - name: e2e
+        shell: bash
+        run: mise run test:e2e 2>&1 | perl -MPOSIX -ne '$|=1; print strftime("%H:%M:%S ", localtime), $_'
+
+      - name: 結果の画像を残す
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-images
+          path: target/tmp/e2e/*.png
+          if-no-files-found: ignore
+          retention-days: 14
