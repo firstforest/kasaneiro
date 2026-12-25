@@ -1,6 +1,8 @@
 //! ストローク → splat 列への変換と線画の手ぶれ補正。
 
+use crate::load::BrushFrame;
 use crate::splat::Splat;
+use params::SimParams;
 
 #[derive(Default)]
 pub struct StrokeState {
@@ -62,6 +64,56 @@ impl StrokeState {
                 self.last = Some((pos, pressure));
             }
         }
+    }
+}
+
+/// 水彩の筆の1ストローク。手描き・混色皿・記録の再生がすべてこれで splat を作るので、
+/// 同じ入力点から同じ splat になる
+#[derive(Default)]
+pub struct WetStroke {
+    state: StrokeState,
+    /// 最後の入力点(位置, 筆圧)
+    last: Option<([f32; 2], f32)>,
+}
+
+impl WetStroke {
+    pub fn begin(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn end(&mut self) {
+        *self = Self::default();
+    }
+
+    /// 入力点を1つ足し、前の点からの splat を `out` に積む。`brush` は塗る筆のときだけ渡す
+    /// (削り・消す・吸い取りは筆の中身を使わない)
+    pub fn push(
+        &mut self,
+        pos: [f32; 2],
+        pressure: f32,
+        params: &SimParams,
+        brush: Option<&mut BrushFrame>,
+        out: &mut Vec<Splat>,
+    ) {
+        let start = out.len();
+        // サンプル間隔は筆圧を反映した実効半径から(細い筆入れでも隙間を作らない)
+        let spacing = |p| params.splat_spacing(params.brush_radius, p);
+        self.state.add_motion(pos, pressure, spacing, out);
+        if let Some(brush) = brush {
+            brush.drag(&mut out[start..], params);
+        }
+        self.last = Some((pos, pressure));
+    }
+
+    /// 塗る筆を置いたまま動かさないフレームの splat を1つ積む(`Splat.feed` = 1。初速なし)。
+    /// 筆と紙の受け渡しは動いているときと同じ式なので、紙と釣り合うまで色水が出続ける
+    pub fn hold(&self, params: &SimParams, brush: &mut BrushFrame, out: &mut Vec<Splat>) {
+        let Some((pos, pressure)) = self.last else {
+            return;
+        };
+        let start = out.len();
+        out.push(Splat::feed_at(pos, pressure));
+        brush.drag(&mut out[start..], params);
     }
 }
 
@@ -273,6 +325,38 @@ fn emit_segment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wet_stroke_holds_at_last_point_until_lifted() {
+        let params = SimParams::default();
+        let mut brush = BrushFrame::default();
+        let mut out = Vec::new();
+        let mut stroke = WetStroke::default();
+        stroke.hold(&params, &mut brush, &mut out);
+        assert!(out.is_empty());
+        stroke.begin();
+        stroke.push([10.0, 10.0], 0.5, &params, Some(&mut brush), &mut out);
+        out.clear();
+        stroke.hold(&params, &mut brush, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].pos, out[0].feed), ([10.0, 10.0], 1.0));
+        stroke.end();
+        out.clear();
+        stroke.hold(&params, &mut brush, &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn wet_stroke_uses_brush_load_only_when_given() {
+        let params = SimParams::default();
+        let mut brush = BrushFrame::default();
+        let mut out = Vec::new();
+        let mut stroke = WetStroke::default();
+        stroke.push([10.0, 10.0], 1.0, &params, None, &mut out);
+        assert_eq!(brush, BrushFrame::default());
+        stroke.push([60.0, 10.0], 1.0, &params, Some(&mut brush), &mut out);
+        assert!(brush.scale < 1.0 || brush.chunks > 1);
+    }
 
     #[test]
     fn pressure_interpolates() {

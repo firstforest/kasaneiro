@@ -5,7 +5,7 @@ pub mod history;
 pub mod select;
 mod transform;
 
-pub use history::{LineHistory, LineOp, RasterStroke, line_smoother, stroke_splats};
+pub use history::{LineHistory, LineOp, LineStroke, RasterStroke, stroke_splats};
 pub use select::Selection;
 pub use transform::LineTransform;
 

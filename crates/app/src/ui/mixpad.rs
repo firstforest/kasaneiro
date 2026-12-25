@@ -73,7 +73,9 @@ impl PaintApp {
         };
         let hover = response.hover_pos().filter(|p| rect.contains(*p));
 
+        let paint = self.tools.tool() == Tool::Wet(WetTool::Paint);
         let mut splats: Vec<Splat> = Vec::new();
+        let mut brush = BrushFrame::default();
         if let Some(target) = self.palette_ui.eyedropper {
             self.end_mixpad_stroke();
             if ui.input(|i| i.pointer.primary_pressed())
@@ -85,22 +87,18 @@ impl PaintApp {
                 self.pick(target, Surface::MixPad, pos, rect, switch);
             }
         } else if self.tools.tool().wet().is_some() && !self.painting {
-            self.mixpad_pointer_events(&events, rect, &mut splats);
+            self.mixpad_pointer_events(&events, rect, &mut splats, &mut brush);
             // 本体の hold_still と同じ
-            if self.mixpad.painting
-                && self.tools.tool() == Tool::Wet(WetTool::Paint)
-                && splats.is_empty()
-                && let Some((pos, pressure)) = self.mixpad.feed_pos
-            {
-                splats.push(Splat::feed_at(pos, pressure));
+            if self.mixpad.painting && paint && splats.is_empty() {
+                self.mixpad
+                    .stroke
+                    .hold(&self.params, &mut brush, &mut splats);
             }
         } else {
             self.end_mixpad_stroke();
         }
 
-        let mut brush = BrushFrame::default();
-        if self.tools.tool() == Tool::Wet(WetTool::Paint) && !splats.is_empty() {
-            brush.drag(&mut splats, &self.params);
+        if paint && !splats.is_empty() {
             brush.dt = self.brush_clock.take();
             self.brush_external = true;
         }
@@ -119,6 +117,7 @@ impl PaintApp {
         events: &[PointerEvent],
         rect: egui::Rect,
         splats: &mut Vec<Splat>,
+        brush: &mut BrushFrame,
     ) {
         for ev in events {
             match ev.phase {
@@ -143,15 +142,14 @@ impl PaintApp {
                 continue;
             }
             let px = mixpad_texel(ev.pos, rect);
-            let base = self.params.brush_radius;
-            let params = &self.params;
-            self.mixpad.stroke.add_motion(
+            let paint = self.tools.tool() == Tool::Wet(WetTool::Paint);
+            self.mixpad.stroke.push(
                 [px.x, px.y],
                 ev.pressure,
-                |p| params.splat_spacing(base, p),
+                &self.params,
+                paint.then_some(&mut *brush),
                 splats,
             );
-            self.mixpad.feed_pos = Some(([px.x, px.y], ev.pressure));
         }
     }
 
@@ -161,6 +159,5 @@ impl PaintApp {
         }
         self.mixpad.painting = false;
         self.mixpad.stroke.end();
-        self.mixpad.feed_pos = None;
     }
 }

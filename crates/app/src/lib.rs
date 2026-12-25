@@ -22,8 +22,8 @@ use crate::capture::{Capture, Closing};
 use crate::input::{MouseSource, PenSource, PointerEvent, PointerPhase};
 use crate::mixpad_store::MixpadState;
 use ::brush::Splat;
+use ::brush::WetStroke;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
-use ::brush::{LineSmoother, StrokeState};
 use ::clock::{FAST_FORWARD_SPEED, SimClock};
 use ::replay::{Player, Recording};
 use ::tool::{ActiveLayer, Tool, ToolState, WetTool};
@@ -37,7 +37,7 @@ use gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, ViewUniform};
 use history::{History, UndoKind};
 use journal::Journal;
 use keymap::Action;
-use lineart::{LineLayer, LineOp, line_smoother, stroke_splats};
+use lineart::{LineLayer, LineOp, LineStroke, stroke_splats};
 
 use ::usage::{Refusal, Undone};
 use params::SimParams;
@@ -158,9 +158,9 @@ pub struct PaintApp {
     usage: Option<usage_log::UsageLog>,
     /// I キーを押している間 true(UI のトグルとは独立に動く)
     eyedropper_hold: bool,
-    stroke: StrokeState,
-    /// 清書ペンのときだけ Some
-    line_smoother: Option<LineSmoother>,
+    wet_stroke: WetStroke,
+    /// 線画のストロークを描いている間だけ Some
+    line_stroke: Option<LineStroke>,
     /// 正典は GPU の筆バッファで、ここはフレーム頭に読み戻した値(描いている間は数フレーム遅れる)。
     /// ツールバーの色・水・洗うは edit_brush で最新の値を待ってから変え、GPU へその場で書き戻す
     brush_load: BrushLoad,
@@ -177,8 +177,6 @@ pub struct PaintApp {
     swatch_held: Option<usize>,
     /// キーで取っている色・水・拭う(番号は同じ)
     swatch_key: Option<usize>,
-    /// テクセル座標と筆圧。置いたまま動かないフレームの splat をここに積む。Up でクリア
-    feed_pos: Option<([f32; 2], f32)>,
     /// 接地中はマウスより優先される
     pen: PenSource,
     mouse: MouseSource,
@@ -280,9 +278,8 @@ pub struct JournalDebug {
 /// 本体のキャンバスとは別に持つ(記録・Undo・線画は通さない)
 #[derive(Default)]
 struct MixPad {
-    stroke: StrokeState,
+    stroke: WetStroke,
     painting: bool,
-    feed_pos: Option<([f32; 2], f32)>,
     pen: PenSource,
     mouse: MouseSource,
 }
@@ -433,8 +430,8 @@ impl PaintApp {
             tools: ToolState::default(),
             usage: None,
             eyedropper_hold: false,
-            stroke: StrokeState::default(),
-            line_smoother: None,
+            wet_stroke: WetStroke::default(),
+            line_stroke: None,
             brush_load: brush_refill,
             brush_frame: BrushFrame::default(),
             replay_saved_brush: None,
@@ -443,7 +440,6 @@ impl PaintApp {
             auto_refill,
             swatch_held: None,
             swatch_key: None,
-            feed_pos: None,
             pen: PenSource::default(),
             mouse: MouseSource,
             painting: false,
@@ -579,13 +575,19 @@ impl PaintApp {
         self.pending_canvas = spec;
         self.history.clear();
         self.drop_line_select();
-        self.stroke.end();
-        self.painting = false;
+        self.abort_stroke();
         self.view = canvas::View::new(&spec);
         if self.tools.drawing_locked() {
             self.select_layer(ActiveLayer::Wet);
         }
         self.forget_work();
+    }
+
+    /// 絵や描画先を差し替えるとき、描いている途中のストロークを捨てる
+    fn abort_stroke(&mut self) {
+        self.painting = false;
+        self.wet_stroke.end();
+        self.line_stroke = None;
     }
 
     fn view_uniform(&self) -> ViewUniform {
@@ -1024,8 +1026,7 @@ impl PaintApp {
     /// 同一入力での A/B 比較のため、必ず白紙から再生する。パレットは記録時のものへ切り替える
     fn start_replay(&mut self, recording: Recording, palette: pigment::Palette) {
         self.clear_canvas();
-        self.stroke.end();
-        self.painting = false;
+        self.abort_stroke();
         self.cues.release();
         // 線画レイヤー選択中だと line_target が立ち、splat が線画へ流れる
         if self.tools.active() != ActiveLayer::Wet {
@@ -1068,8 +1069,7 @@ impl PaintApp {
         }
     }
 
-    /// マウスとペンの共通経路。座標はウィンドウ論理ピクセル → キャンバステクセルに変換。
-    /// 線画の点 → splat の変換は `lineart::stroke_splats`(Undo の引き直し)と揃える
+    /// マウスとペンの共通経路。座標はウィンドウ論理ピクセル → キャンバステクセルに変換
     #[expect(clippy::too_many_lines)]
     fn apply_pointer_events(
         &mut self,
@@ -1095,7 +1095,7 @@ impl PaintApp {
                         self.sync_brush();
                         self.set_brush(self.brush_load);
                     }
-                    self.stroke.begin();
+                    self.wet_stroke.begin();
                     if self.auto_refill {
                         self.set_brush(self.brush_refill);
                     }
@@ -1118,7 +1118,7 @@ impl PaintApp {
                             c.stroke_begin(&name, channel, Some(&load));
                         }
                     }
-                    self.line_smoother = line_target.and_then(|t| line_smoother(t, &self.params));
+                    self.line_stroke = line_target.map(|t| LineStroke::new(t, &self.params));
                     if let Some(target) = line_target {
                         self.show_line_layer(target);
                         self.history.line_stroke_started(target, self.params);
@@ -1138,23 +1138,10 @@ impl PaintApp {
                     if self.painting {
                         self.painting = false;
                         self.cues.release();
-                        // 手ぶれ補正で遅れているペン先を終点まで描き切る
-                        if let Some(mut smoother) = self.line_smoother.take() {
-                            let mut points = Vec::new();
-                            smoother.finish(&mut points);
-                            let base = self.active_base_radius();
-                            let params = &self.params;
-                            for (pos, pressure) in points {
-                                self.stroke.add_motion(
-                                    pos,
-                                    pressure,
-                                    |p| params.splat_spacing(base, p),
-                                    splats,
-                                );
-                            }
+                        if let Some(line) = self.line_stroke.take() {
+                            line.finish(&self.params, splats);
                         }
-                        self.stroke.end();
-                        self.feed_pos = None;
+                        self.wet_stroke.end();
                         if recordable {
                             for recorder in self.recorders() {
                                 recorder.end_stroke();
@@ -1177,25 +1164,15 @@ impl PaintApp {
             }
             let px = self.screen_to_texel(ev.pos, rect);
             self.cues.moved([px.x, px.y], ev.pressure);
-            // サンプル間隔は筆圧を反映した実効半径から(細い筆入れでも隙間を作らない)
-            let base = self.active_base_radius();
-            let params = &self.params;
-            let start = splats.len();
-            let spacing = |p| params.splat_spacing(base, p);
-            if let Some(smoother) = &mut self.line_smoother {
-                let mut points = Vec::new();
-                smoother.push([px.x, px.y], ev.pressure, &mut points);
-                for (pos, pressure) in points {
-                    self.stroke.add_motion(pos, pressure, spacing, splats);
-                }
+            let pos = [px.x, px.y];
+            if let Some(line) = &mut self.line_stroke {
+                line.push(pos, ev.pressure, &self.params, splats);
             } else {
-                self.stroke
-                    .add_motion([px.x, px.y], ev.pressure, spacing, splats);
+                let paint = self.tools.tool() == Tool::Wet(WetTool::Paint);
+                let brush = paint.then_some(&mut self.brush_frame);
+                self.wet_stroke
+                    .push(pos, ev.pressure, &self.params, brush, splats);
             }
-            if self.tools.tool() == Tool::Wet(WetTool::Paint) {
-                self.brush_frame.drag(&mut splats[start..], &self.params);
-            }
-            self.feed_pos = Some(([px.x, px.y], ev.pressure));
             // 補間前の生の点を記録する(再生時に補間し直すため、ブラシ半径や筆圧マッピングを
             // 変えても同じストロークを引ける)
             if recordable {
@@ -1209,18 +1186,13 @@ impl PaintApp {
         }
     }
 
-    /// 塗る筆を置いたまま動かさないフレームでも splat を1つ積む(`Splat.feed` = 1。初速なし)。
-    /// 筆と紙の受け渡しは動いているときと同じ式なので、紙と釣り合うまで色水が出続ける
+    /// 塗る筆を置いたまま動かさないフレームでも色水を出し続ける
     pub(crate) fn hold_still(&mut self, splats: &mut Vec<Splat>) {
         if !self.painting || self.tools.tool() != Tool::Wet(WetTool::Paint) || !splats.is_empty() {
             return;
         }
-        let Some((pos, pressure)) = self.feed_pos else {
-            return;
-        };
-        let start = splats.len();
-        splats.push(Splat::feed_at(pos, pressure));
-        self.brush_frame.drag(&mut splats[start..], &self.params);
+        self.wet_stroke
+            .hold(&self.params, &mut self.brush_frame, splats);
     }
 
     /// 筆圧前の基準値(テクセル)
@@ -1905,8 +1877,7 @@ impl PaintApp {
         // このあと引いた線を元に戻しても、読み込んだ線は残る
         self.history.reset_with_base(file.textures.lines);
         self.drop_line_select();
-        self.stroke.end();
-        self.painting = false;
+        self.abort_stroke();
         self.has_painted = true;
         self.mark_saved();
         true

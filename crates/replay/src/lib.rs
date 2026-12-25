@@ -2,7 +2,7 @@
 //! 再生時に補間を通し直すのでパラメータを変えて同じストロークを再描画できる。
 
 use brush::Splat;
-use brush::StrokeState;
+use brush::WetStroke;
 use brush::load::{BrushFrame, BrushLoad};
 use params::SimParams;
 use pigment::Palette;
@@ -120,7 +120,7 @@ pub struct Player {
     frame: u32,
     stroke_idx: usize,
     point_idx: usize,
-    stroke_state: StrokeState,
+    stroke: WetStroke,
     in_stroke: bool,
     touches: Vec<Touch>,
     /// 最後に筆を下ろしたストローク
@@ -134,7 +134,7 @@ impl Player {
             frame: 0,
             stroke_idx: 0,
             point_idx: 0,
-            stroke_state: StrokeState::default(),
+            stroke: WetStroke::default(),
             in_stroke: false,
             touches: Vec::new(),
             last_stroke: None,
@@ -172,7 +172,7 @@ impl Player {
             let stroke = &self.recording.strokes[self.stroke_idx];
             let Some(point) = stroke.points.get(self.point_idx) else {
                 if self.in_stroke {
-                    self.stroke_state.end();
+                    self.stroke.end();
                     self.in_stroke = false;
                     self.touches.push(Touch::Up);
                 }
@@ -184,7 +184,7 @@ impl Player {
                 break;
             }
             if !self.in_stroke {
-                self.stroke_state.begin();
+                self.stroke.begin();
                 self.in_stroke = true;
                 self.last_stroke = Some(self.stroke_idx);
                 self.touches.push(Touch::Down {
@@ -202,18 +202,14 @@ impl Player {
                 pos: point.pos,
                 pressure: point.pressure,
             });
-            // ライブ描画(crates/app/src/lib.rs)と同じ式
-            let base = params.brush_radius;
-            let start = out.len();
-            self.stroke_state.add_motion(
+            let paint = stroke.tool == WetTool::Paint.gpu_id();
+            self.stroke.push(
                 point.pos,
                 point.pressure,
-                |p| params.splat_spacing(base, p),
+                params,
+                paint.then_some(&mut *brush),
                 out,
             );
-            if stroke.tool == WetTool::Paint.gpu_id() {
-                brush.drag(&mut out[start..], params);
-            }
             self.point_idx += 1;
         }
         self.frame += 1;
