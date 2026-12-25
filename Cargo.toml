@@ -51,6 +51,7 @@ params = { path = "crates/params" }
 pigment = { path = "crates/pigment" }
 replay = { path = "crates/replay" }
 tool = { path = "crates/tool" }
+usage = { path = "crates/usage" }
 
 # 作品 PNG の pHYs の検査と、記録・パラメータ JSON の読み戻し
 png = "0.18"

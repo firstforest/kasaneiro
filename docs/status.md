@@ -46,6 +46,7 @@
 - **永続化**(eframe storage): 開発モードの on/off、現行パレット、使っているパレットの保存名、筆の中身(自動補充の戻り先。穂先ごと)と自動補充の on/off(既定 off)。初回起動の筆は空
 - **フォント**: M PLUS 1p を埋め込み、欠けるグリフは Windows のシステム日本語フォントへフォールバック
 
+- **使い方のログと印**([crates/usage/src/lib.rs](../crates/usage/src/lib.rs)・[crates/app/src/usage_log.rs](../crates/app/src/usage_log.rs)): 通常の起動では、UI の操作を手元のファイルに常に残す(ストローク・使った部品とキー・モーダルの開閉・元に戻す・断った操作・レイヤーとパネルの切り替え・窓が裏にいた時間)。F2 で、使いにくかった所に画面の画像つきの印を付ける。作品や色の名前・入力した文字・線の座標は残さない(印の画像には画面がそのまま写る)。配布ビルドは環境変数 `KASANEIRO_USAGE=1` のときだけ取り、`0` ならどのビルドでも取らない。Web 版は取らない。集計はまだなく、[2026-12-25 の設計案](memo/2026-12-25-ui-usage-log.md)の段階1まで
 - **かさねおとへ送る**([crates/app/src/cues.rs](../crates/app/src/cues.rs)): 左パネル下端のチェック(既定 off、eframe storage に永続化)。入れている間、ストローク(手描きと記録の再生)・筆の色と水・乾燥3操作・乾いた層の重なり(枚数・順・主な色・濃さ・表示・下地の有無)を、別に起動した「かさねおと」へ送る。受け手がいなくても描画には影響しない。Web 版には出さない
 
 ### 1.3 ファイル形式と保存先
@@ -66,6 +67,8 @@
 | リプレイ動画 | `videos/`(git 管理外) | 開発モードの保存済みストローク記録(H5)を裏で再生した MP4(H.264・60fps・キャンバス全体・無回転)。ファイル名はタイムスタンプ+ストローク名。外部の ffmpeg を使う([crates/video/src/lib.rs](../crates/video/src/lib.rs)) |
 | 解析用キャプチャ | `target/capture/<日時>/`(起動した checkout の target。git 管理外) | `--capture` 付きで起動したときだけ。`log.txt`(標準エラーと同じログ。キャプチャ中は自前クレートを debug まで。ストローク開始・終了と筆の中身、ツール・パラメータ(止まってから差分をまとめて)・乾燥操作・ステータス表示の変化を、記録の刻み番号付きで)・`strokes.json`(起動直後からの全ストローク。`StoredRecording`)・`params_start.json` / `params_end.json`・`session.json`(終了までの刻み数・キャンバスの寸法)・終了時の `ui.png`(画面全体)/ `canvas.png`(シミュ格子の解像度)/ `work.kasane`(作品ファイル)。閉じる要求を一度止めて書き出し、UI スクショが届いてから閉じる(60 フレーム待って届かなければそのまま閉じる)。[tests/capture_replay.rs](../tests/capture_replay.rs)(ignored、`mise run replay:capture`)がいちばん新しいキャプチャ(`KASANEIRO_CAPTURE` があればそれ)を headless 再生して `replay.png` を書く |
 | 混色皿 | eframe の保存先の `mixpad.bin`(Windows では `%APPDATA%\kasaneiro\data\`) | `MAGIC "KSM1"` + 1辺(u32)+ f32 の湿レイヤー3枚(水・浮遊・沈着)。終了時と eframe の自動保存のたびに書き、起動時に戻す。パレットは持たない(今のパレットで発色する)。1辺が今の皿と違えば白い皿で始める([crates/app/src/mixpad_store.rs](../crates/app/src/mixpad_store.rs))。保存先を持たない起動(e2e)では読み書きしない |
+| 使い方のログ | `usage/<起動した日時>.jsonl`(git 管理外) | 1行 = 1つの出来事の JSON。`t` = 起動からのミリ秒(続いた操作は始まった時なので、行の順とは前後する)、`e` = 種類。5秒ごとと終了時に書き足す。1年より古いものは起動時に消す |
+| 印の画像 | `usage/shots/<起動した日時>-<ミリ秒>.png`(git 管理外) | F2 を押したときの画面全体。ログの `mark` の行がファイル名を持つ。1年より古いものは起動時に消す |
 | UI スクショ | `screenshots/ui-latest.png`(git 管理外) | 画面全体。`screenshots/request-shot` を書くと実行中アプリが撮影する |
 
 - 保存名はすべて [crates/store/src/assets.rs](../crates/store/src/assets.rs) の `sanitize_name` を通し(パス区切り・Windows 禁止文字・制御文字を `_`、予約デバイス名は `_` 前置、空なら保存しない)、`{name}.{ext}.tmp` → rename のアトミック書き込みで保存する
@@ -113,6 +116,11 @@
 ### 1.6 要目視確認
 
 変更で目視確認が要るものが出たら、ここに日付つきのまとまりで足し、確かめたら消す。
+
+**使い方のログと印(2026-12-25)**
+
+- 実機で F2 を押すと、`usage/shots/` に押したときの画面が残り、描く手が止まらないか
+- 普段どおり描いたあとの `usage/*.jsonl` に、作品・パレット・色の名前が入っていないか
 
 **絵の具の時間と描画の切り離し(2026-12-25)**
 

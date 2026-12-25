@@ -9,6 +9,8 @@ mod panels;
 mod tools;
 mod tuning;
 
+pub(crate) use tools::{SWATCH_WATER, SWATCH_WIPE};
+
 use ::replay::{Player, Recorder, Recording};
 use eframe::egui;
 

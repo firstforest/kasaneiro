@@ -295,6 +295,7 @@ dependencies = [
  "serde_json",
  "store",
  "tool",
+ "usage",
  "video",
  "work",
 ]
@@ -2095,6 +2096,7 @@ dependencies = [
  "serde_json",
  "store",
  "tool",
+ "usage",
  "video",
  "wasm-bindgen-futures",
  "web-sys",
@@ -3658,6 +3660,7 @@ dependencies = [
  "replay",
  "serde",
  "serde_json",
+ "usage",
  "work",
 ]
 
@@ -3929,6 +3932,14 @@ dependencies = [
  "form_urlencoded",
  "idna",
  "percent-encoding",
+ "serde",
+]
+
+[[package]]
+name = "usage"
+version = "0.1.0"
+dependencies = [
+ "keymap",
  "serde",
 ]
 

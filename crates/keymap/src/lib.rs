@@ -6,6 +6,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     ToggleHelp,
+    /// 使い方のログ(crates/usage)に印を付ける
+    Mark,
     Cancel,
     Save,
     Undo,
@@ -32,8 +34,9 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 23] = [
+    pub const ALL: [Action; 24] = [
         Action::ToggleHelp,
+        Action::Mark,
         Action::Cancel,
         Action::Save,
         Action::Undo,
@@ -215,6 +218,11 @@ pub const SECTIONS: &[Section] = &[
                 Action::Cancel,
                 &[press(Mods::NONE, "Esc")],
                 "範囲選択の変形・スポイトの待機をやめる",
+            ),
+            b(
+                Action::Mark,
+                &[press(Mods::NONE, "F2")],
+                "使いにくかった所に印を付ける(手元のログに画面ごと残る)",
             ),
             b(Action::Undo, &[press(Mods::CTRL, "Z")], "元に戻す"),
             b(

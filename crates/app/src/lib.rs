@@ -13,6 +13,7 @@ mod keys;
 mod lineselect;
 mod mixpad_store;
 mod ui;
+mod usage_log;
 
 /// eframe のアプリ ID(保存先のフォルダ名にもなる)
 pub const APP_ID: &str = "kasaneiro";
@@ -38,6 +39,7 @@ use journal::Journal;
 use keymap::Action;
 use lineart::{LineLayer, LineOp, line_smoother, stroke_splats};
 
+use ::usage::{Refusal, Undone};
 use params::SimParams;
 use shot_request::{ScreenshotWatcher, screenshots_dir};
 use std::path::PathBuf;
@@ -117,7 +119,7 @@ fn keys_free(app: &PaintApp, ctx: &egui::Context) -> bool {
 }
 
 /// 破壊操作(新規キャンバス・全部消す)はモーダル内の明示ボタンで確認する
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileModal {
     Work,
     /// 対象名は WorkUi::pending
@@ -152,6 +154,8 @@ pub struct PaintApp {
     params: SimParams,
     /// 描画先のレイヤーとツール。splat の分岐に要る値は `sync_tool_params` で params へ写す
     tools: ToolState,
+    /// 使い方のログ。None = 取らない
+    usage: Option<usage_log::UsageLog>,
     /// I キーを押している間 true(UI のトグルとは独立に動く)
     eyedropper_hold: bool,
     stroke: StrokeState,
@@ -427,6 +431,7 @@ impl PaintApp {
             render_state,
             params: SimParams::default(),
             tools: ToolState::default(),
+            usage: None,
             eyedropper_hold: false,
             stroke: StrokeState::default(),
             line_smoother: None,
@@ -751,14 +756,19 @@ impl PaintApp {
             return;
         }
         if self.cancel_line_select() {
+            self.usage_undone(Undone::Selection);
             return;
         }
         match self.history.next_undo() {
-            Some(UndoKind::Wet) => self.wet_undo(),
+            Some(UndoKind::Wet) => {
+                self.wet_undo();
+                self.usage_undone(Undone::Wet);
+            }
             Some(UndoKind::Line) => {
                 self.line_undo();
+                self.usage_undone(Undone::Line);
             }
-            None => {}
+            None => self.usage_refused(Refusal::NothingToUndo),
         }
     }
 
@@ -1004,6 +1014,7 @@ impl PaintApp {
         match result {
             Ok(()) => true,
             Err(e) => {
+                self.usage_refused(Refusal::Failed);
                 self.status_msg = Some(e);
                 false
             }
@@ -1287,6 +1298,7 @@ impl PaintApp {
         let wetness = self.params.paper_wetness(sample.water);
         let total: f32 = amounts.iter().sum();
         if total < EYEDROPPER_MIN_PIGMENT {
+            self.usage_refused(Refusal::NothingToPick);
             self.status_msg = Some("スポイト: 濡れた絵の具がありません".to_owned());
             return;
         }
@@ -1425,16 +1437,7 @@ impl PaintApp {
                 }
             }
             Closing::WaitingShot(waited) => {
-                let image = ctx.input(|i| {
-                    i.raw.events.iter().rev().find_map(|e| {
-                        if let egui::Event::Screenshot { image, .. } = e {
-                            Some(image.clone())
-                        } else {
-                            None
-                        }
-                    })
-                });
-                match image {
+                match usage_log::arrived_screenshot(ctx, false) {
                     Some(image) => c.save_ui_shot(&image),
                     None if waited < capture::SHOT_TIMEOUT_FRAMES => {
                         c.closing = Closing::WaitingShot(waited + 1);
@@ -1491,17 +1494,7 @@ impl PaintApp {
         if !self.screenshot_pending {
             return;
         }
-        // 要求は自分だけが出すので、届いた Screenshot イベントは自分の要求への返答
-        let image = ctx.input(|i| {
-            i.raw.events.iter().rev().find_map(|e| {
-                if let egui::Event::Screenshot { image, .. } = e {
-                    Some(image.clone())
-                } else {
-                    None
-                }
-            })
-        });
-        let Some(image) = image else {
+        let Some(image) = usage_log::arrived_screenshot(ctx, false) else {
             return; // 撮影は数フレーム遅れる
         };
         self.screenshot_pending = false;
@@ -2020,6 +2013,7 @@ impl eframe::App for PaintApp {
     /// ウィンドウの閉じる以外の経路で終わったときも、解析用キャプチャの記録は残す
     fn on_exit(&mut self) {
         self.flush_capture();
+        self.usage_end();
         self.backup_on_exit();
     }
 
@@ -2031,6 +2025,7 @@ impl eframe::App for PaintApp {
         self.pull_brush();
         self.advance_clock(ui.ctx());
 
+        self.usage_keys(ui.ctx());
         self.handle_undo_shortcuts(ui.ctx());
         self.handle_help_shortcut(ui.ctx());
         self.handle_save_shortcut(ui.ctx());
@@ -2068,6 +2063,7 @@ impl eframe::App for PaintApp {
         self.color_edit_modal(&ctx);
 
         self.step_canvases();
+        self.usage_frame(&ctx);
 
         // 常時シミュレーションが走るため連続再描画
         ui.ctx().request_repaint();

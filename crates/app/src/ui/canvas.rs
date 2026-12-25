@@ -218,6 +218,7 @@ impl PaintApp {
         } else if self.drawing_locked() {
             let pressed = ui.input(|i| i.pointer.primary_pressed());
             if pressed && response.hover_pos().is_some_and(|p| rect.contains(p)) {
+                self.usage_refused(usage::Refusal::DriedLayer);
                 self.status_msg = Some("乾いた層には描けません".to_owned());
             }
         } else if !panning && !resizing {

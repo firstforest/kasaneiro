@@ -30,7 +30,11 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             #[cfg(target_os = "macos")]
             app::mac_pen::install();
-            Ok(Box::new(app::PaintApp::with_capture(cc, capture_dir)))
+            let app = app::PaintApp::with_capture(cc, capture_dir);
+            Ok(Box::new(match kasaneiro::usage::dir_if_enabled() {
+                Some(dir) => app.with_usage_log(dir, kasaneiro::usage::build_id()),
+                None => app,
+            }))
         }),
     )
 }

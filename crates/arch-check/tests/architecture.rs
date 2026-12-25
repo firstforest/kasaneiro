@@ -41,6 +41,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     ("paper", Domain, &[]),
     ("clock", Domain, &[]),
     ("keymap", Domain, &[]),
+    ("usage", Domain, &["keymap"]),
     ("canvas", Domain, &["geom"]),
     ("brush", Domain, &["params"]),
     ("layers", Domain, &["pigment"]),
@@ -76,7 +77,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     (
         "store",
         Infra,
-        &["work", "journal", "replay", "params", "pigment"],
+        &["work", "journal", "replay", "usage", "params", "pigment"],
     ),
     (
         "gpu",
@@ -182,6 +183,7 @@ const DATA_TYPES: &[(&str, &[&str])] = &[
     ("geom", &["Vec2", "Rect"]),
     ("params", &["SimParams"]),
     ("keymap", &["Mods", "Chord", "Binding", "Section"]),
+    ("usage", &["Entry"]),
     ("canvas", &["CanvasSpec", "CanvasPreset"]),
     ("brush", &["Splat", "Chamber", "BrushLoad", "BrushFrame"]),
     ("layers", &["DriedLayer", "SlotMoves"]),

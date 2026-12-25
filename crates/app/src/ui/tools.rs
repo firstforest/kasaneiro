@@ -10,8 +10,8 @@ use gpu::GpuCanvas;
 use layers::DriedLayer;
 use lineart::LineLayer;
 
-const SWATCH_WATER: usize = 4;
-const SWATCH_WIPE: usize = 5;
+pub(crate) const SWATCH_WATER: usize = 4;
+pub(crate) const SWATCH_WIPE: usize = 5;
 
 impl PaintApp {
     pub(crate) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
@@ -115,6 +115,7 @@ impl PaintApp {
     /// 水彩が空なら何もしない(空の層が枠を使わないように)
     pub(crate) fn bake_dry(&mut self) {
         if !self.history.wet_filled() {
+            self.usage_refused(usage::Refusal::EmptyWet);
             return;
         }
         // 焼き込み時点のパレットを CPU 側にも記録する(抽出の正典)

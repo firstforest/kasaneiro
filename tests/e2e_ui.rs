@@ -1192,6 +1192,139 @@ fn replay_stops_when_canvas_or_layer_changes() {
     }
 }
 
+fn app_with_usage_log(dir: &std::path::Path) -> Harness<'static, PaintApp> {
+    let _ = std::fs::remove_dir_all(dir);
+    let dir = dir.to_owned();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1100.0, 780.0))
+        .with_step_dt(1.0 / 60.0)
+        .renderer(WgpuTestRenderer::from_render_state(render_state()))
+        .build_eframe(move |cc| PaintApp::new(cc).with_usage_log(dir.clone(), "test".to_owned()));
+    frames(&mut harness, 3);
+    harness
+}
+
+fn usage_lines(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    let file = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .expect("ログのファイル");
+    let text = std::fs::read_to_string(file).unwrap();
+    text.lines()
+        .map(|l| serde_json::from_str(l).expect("1行 = 1つの JSON"))
+        .collect()
+}
+
+/// 使い方のログ: 描く・部品を押す・キーを押す・断られる・モーダルを閉じる・印を付けるが、1回ずつ残る。
+/// UI を組み直すフレームがあっても二重に数えず、ユーザーの付けた名前は残らない
+#[test]
+fn usage_log_keeps_operations_once() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("e2e-usage");
+    let mut harness = app_with_usage_log(&dir);
+    harness.ctx.on_end_pass(
+        "discard",
+        std::sync::Arc::new(|ui: &mut egui::Ui| {
+            if ui.ctx().current_pass_index() == 0 {
+                ui.ctx().request_discard("テスト");
+            }
+        }),
+    );
+    harness.key_press(egui::Key::W);
+    // 空の水彩は乾かせない
+    harness.key_down_modifiers(egui::Modifiers::SHIFT, egui::Key::D);
+    harness.key_up(egui::Key::D);
+    frames(&mut harness, 3);
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 3);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 2);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 3);
+    harness
+        .get_by_label("ライブラリの色: カドミウムレッド")
+        .click();
+    frames(&mut harness, 3);
+    harness.key_press(egui::Key::F1);
+    frames(&mut harness, 3);
+    harness.get_by_label("閉じる").click();
+    frames(&mut harness, 3);
+    harness.key_press(egui::Key::F2);
+    frames(&mut harness, 10);
+    assert!(harness.query_by_label("印を付けました").is_some());
+
+    let lines = usage_lines(&dir);
+    let count = |pairs: &[(&str, &str)]| {
+        lines
+            .iter()
+            .filter(|l| pairs.iter().all(|(k, v)| l[*k] == *v))
+            .count()
+    };
+    let text = format!("{lines:#?}");
+    assert_eq!(lines[0]["e"], "start", "{text}");
+    for once in [
+        &[("e", "use"), ("op", "TakeWater"), ("by", "key")][..],
+        &[("e", "use"), ("op", "TakeColor"), ("by", "pointer")],
+        &[("e", "use"), ("op", "Dry"), ("by", "key")],
+        &[("e", "use"), ("op", "Dry"), ("by", "pointer")],
+        &[("e", "use"), ("op", "ライブラリの色")],
+        &[("e", "refused"), ("why", "empty_wet")],
+        &[("e", "stroke"), ("tool", "Wet(Paint)")],
+        &[("e", "modal"), ("id", "Shortcuts"), ("by", "閉じる")],
+    ] {
+        assert_eq!(count(once), 1, "{once:?} が1回でない: {text}");
+    }
+    assert!(
+        lines
+            .iter()
+            .any(|l| l["e"] == "stroke" && l["pen"] == false),
+        "マウスで描いたと残っていない: {text}"
+    );
+    assert!(!text.contains("カドミウムレッド"), "名前が残った: {text}");
+    let marks: Vec<_> = lines.iter().filter(|l| l["e"] == "mark").collect();
+    assert_eq!(marks.len(), 1, "{text}");
+    let shot = dir.join("shots").join(marks[0]["shot"].as_str().unwrap());
+    let written = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        shot.is_file()
+    });
+    assert!(written, "印の画像がない: {}", shot.display());
+}
+
+/// ログでキーとボタンを同じ名前にそろえる表が、画面のボタンの名前とずれていない
+#[test]
+fn usage_log_button_names_match_screen() {
+    let mut harness = app();
+    let mut unseen: Vec<&str> = usage::BUTTONS.iter().map(|(name, _)| *name).collect();
+    let mut look = |h: &Harness<'_, PaintApp>| {
+        unseen.retain(|name| h.query_all_by_label_contains(name).next().is_none());
+    };
+    look(&harness);
+    for menu in ["ファイル", "表示", "ヘルプ"] {
+        harness.get_by_label(menu).click();
+        frames(&mut harness, 3);
+        look(&harness);
+        harness.key_press(egui::Key::Escape);
+        frames(&mut harness, 3);
+    }
+    harness.key_press(egui::Key::P);
+    frames(&mut harness, 3);
+    harness.get_by_label("表示").click();
+    frames(&mut harness, 3);
+    look(&harness);
+    harness.key_press(egui::Key::Escape);
+    harness.key_press(egui::Key::P);
+    frames(&mut harness, 3);
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 3);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 3);
+    pen_path(&mut harness, &[(0.2, 0.2), (0.6, 0.4)], 1.0);
+    frames(&mut harness, 3);
+    look(&harness);
+    assert!(unseen.is_empty(), "画面にない名前: {unseen:?}");
+}
+
 /// 解析用キャプチャ: 描いてウィンドウを閉じようとすると、閉じる前に記録一式を書き出してから閉じる
 /// (テストの描画では UI スクショが届かないので、待ちきれずに閉じる経路を通る。log.txt は main のログ初期化が作るので見ない)
 #[test]

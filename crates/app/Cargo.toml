@@ -32,6 +32,7 @@ pigment = { path = "../pigment" }
 replay = { path = "../replay" }
 store = { path = "../store" }
 tool = { path = "../tool" }
+usage = { path = "../usage" }
 video = { path = "../video" }
 work = { path = "../work" }
 
