@@ -94,7 +94,7 @@
 - **時間**: シミュは 1/60 秒の固定刻みで進む(`clock::SimClock` がフレームの経過時間を刻み数に変え、1フレーム最大4刻み)。シミュが重くて実時間に追いつけない間(1刻みが 1/60 秒より重い。全面を濡らした A4 縦・2048² など)は、刻みを増やさず毎フレーム1刻みに絞って時間の進みを遅らせ、描画の滑らかさを保つ(軽くなれば上限を上げて試し、実時間の速さに戻る)。1刻みのステップ数が速度倍率。早送り(F キー)は時計に積む経過時間を4倍にする(`FAST_FORWARD_SPEED`)ので、60Hz では毎フレーム上限の4刻みになり、重いときはふだんと同じく刻みが絞られて実際の倍率が下がる。早送りした分も刻みとして記録されるので、再生すると等速で同じ結果になる。ストローク記録の時刻も刻み単位なので、乾く速さ・再生のテンポはモニタのリフレッシュレートに依らない。headless は1フレーム=1刻み
 - **乾き方**: `evap_rate` 既定 0.0003 = 水量 0.5 の塗りが約1分濡れたまま
 - **パラメータ**: `SimParams` の一覧とサイズは [parameters.md](parameters.md)
-- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_video / e2e_journal)+ `#[ignore]` の3件(perf_bench・perf_lines・capture_replay)。e2e は GPU 必須
+- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_video / e2e_journal)+ `#[ignore]` の4件(perf_bench・perf_lines・capture_replay・ui_gallery)。e2e は GPU 必須
 
 ### 1.5 既知の課題・制約
 
@@ -396,6 +396,7 @@
 - WGSL 共通定義の連結ロード: SimParams / Splat の struct を [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) に1箇所化し、各シェーダーの先頭に連結してコンパイルする。さらに前に Rust と共有する定数のプレリュード([crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs))を足す
 - WGSL コンパイル可能性テスト: naga でパース+検証する [tests/shader_compile.rs](../tests/shader_compile.rs)(assets/shaders を走査し、キャンバスの全選択肢とレンダ格子が比 1 でない仕様のプレリュードで検証)
 - SimParams のレイアウト検査: [tests/sim_params_layout.rs](../tests/sim_params_layout.rs)(Rust 定義と common.wgsl の struct の名前・順序・型の一致)
+- UI のレビュー: [.claude/agents/ui-reviewer.md](../.claude/agents/ui-reviewer.md)(Claude Code のエージェント。`mise run ui:gallery` で撮った画面と部品表・コードを、[note/06-ui-review.md](note/06-ui-review.md) の観点で見て指摘だけを返す)
 - 性能の計測: [tests/perf_bench.rs](../tests/perf_bench.rs)(`#[ignore]`。`cargo test --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢のフレーム時間と表示時間、線画のライブ描画と Undo の引き直しの時間を表で出す)
 - e2e テスト(体験の回帰検知): [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) = ウィンドウなしの `HeadlessCanvas`([crates/gpu/src/headless.rs](../crates/gpu/src/headless.rs)。H5 の再生と同じ `Player` → `GpuCanvas::encode_frame` 経路)でストロークを再生し、wet-on-wet・グレージング・消去・削り・ステイニング差・同梱ストローク・縦長キャンバス(アクティブタイルの一致・指した位置への描画)を色相/明度の帯で判定し、線画をレンダ格子 1.5 倍で持ったときのインク量・透水率と、dispatch を足跡の範囲に絞っても全面と同じ線になることを確かめる / [tests/e2e_ui.rs](../tests/e2e_ui.rs) = egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧)・ボタン・「色をつくる」の入口(ボタン・右クリック。スウォッチの連打では開かない)・乾かす・新規キャンバス(A4 縦)と表示回転を実入力で判定。清書ペンの3本(重ね・弱い筆圧・Undo/Redo)は正方形 512 と A6 縦の両方で回す。要素はキャンバスと色スウォッチに付けた AccessKit 名(「キャンバス」「塗る色 N: 顔料名」)とボタン文字で引く。結果画像は `target/tmp/e2e/*.png`
 - 通常/開発モードの二層化: 通常は描くための UI だけを出し、味付け・診断・記録再生・シェーダー状態は開発モードのトグルの裏に置く

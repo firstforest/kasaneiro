@@ -40,3 +40,4 @@
 | [03-layering-glazing-lifting.md](03-layering-glazing-lifting.md) | 重ね塗り(KM層合成・グレージング)と削り(リフティング・粒状感・ステイニング) |
 | [04-platform-and-references.md](04-platform-and-references.md) | 実装基盤(wgpu / egui / ペン入力 / mixbox クレート)の知見、参考実装・論文、性能の目安 |
 | [05-wet-spreading.md](05-wet-spreading.md) | 本実装で置いた色が広がって馴染む仕組み(水の毛細管拡散・水依存の混ざり・しきい値型の吸着・置いたままの流れ出し・溶かし戻し)と調整ガイド |
+| [06-ui-review.md](06-ui-review.md) | UI レビューの観点(7分類)・深刻度・出典 |
