@@ -1,0 +1,70 @@
+name: gate
+
+# CI が終わった PR を「自動マージ可」「要確認」に振り分け、理由をコメントとラベルで付ける。マージはしない。
+# workflow_run は main にある版で動くので、PR の側でこのファイルや判定のスクリプトを変えても効かない。
+# PR のコードは取り出さず、GitHub の API で差分と結果を読むだけにする(書き込みの権限を持つため)。
+on:
+  workflow_run:
+    workflows: [ci, pages]
+    types: [completed]
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  triage:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gate-${{ github.event.workflow_run.pull_requests[0].number }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+      HEAD: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 差分・検査の結果・画像の比較を集める
+        id: collect
+        run: |
+          gh api "repos/$REPO/pulls/$PR" > pr.json
+          # 古いコミットの検査が後から終わったときと、検査がまだ残っているときは、何もしない
+          [ "$(jq -r .head.sha pr.json)" = "$HEAD" ] || exit 0
+          gh api "repos/$REPO/commits/$HEAD/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions")]' > checks.json
+          jq -e 'all(.[] | select(.name | IN("check", "e2e", "build")); .status == "completed")' checks.json || exit 0
+
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" | jq -s add > files.json
+          run="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$HEAD&event=pull_request" --jq '.workflow_runs[0].id')"
+          gh run download "$run" --repo "$REPO" --name visual-diff --dir visual || echo "画像の比較が無い"
+          [ -f visual/visual.json ] || { mkdir -p visual; echo null > visual/visual.json; }
+
+          jq -n --slurpfile pr pr.json --slurpfile checks checks.json --slurpfile files files.json \
+            --slurpfile visual visual/visual.json --arg head "$HEAD" \
+            '{body: $pr[0].body, head: $head, files: $files[0], visual: $visual[0],
+              checks: ($checks[0] | sort_by(.started_at) | map({(.name): .conclusion}) | add)}' > input.json
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: 振り分けて PR に書く
+        if: steps.collect.outputs.ready
+        run: |
+          verdict="$(python3 .github/scripts/merge_gate.py input.json reasons.md)"
+          mark="<!-- merge-gate -->"
+          { echo "$mark"; cat reasons.md; echo; echo "コミット ${HEAD:0:7} の判定です。試用中なので、マージは手で行います。"; } > comment.md
+          cat reasons.md >> "$GITHUB_STEP_SUMMARY"
+
+          id="$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$mark\"))) | .id" | head -1)"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@comment.md --silent
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@comment.md --silent
+          fi
+
+          if [ "$verdict" = auto ]; then on=自動マージ可 off=要確認; else on=要確認 off=自動マージ可; fi
+          gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$on" --silent
+          gh api -X DELETE "repos/$REPO/issues/$PR/labels/$(jq -rn --arg l "$off" '$l | @uri')" --silent || true

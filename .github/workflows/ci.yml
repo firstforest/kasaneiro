@@ -7,6 +7,7 @@ on:
     branches: [main]
 
 permissions:
+  actions: read
   contents: read
 
 # 同じ PR に push し直したら、古いコミットの検査は止める(main は1コミットずつ最後まで回す)
@@ -15,6 +16,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 自動マージの振り分け(gate.yml)が使うスクリプトのテスト
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
   # GPU の要らない検査。eframe を wayland / x11 なしで使っていて Linux ではビルドできないので Windows で回す
   check:
     runs-on: windows-latest
@@ -34,9 +42,12 @@ jobs:
   # 描画と UI の e2e。GitHub の macOS(arm64)ランナーは仮想の GPU を Metal から使える
   e2e:
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
+      # PR では main と合わせた結果のコミットが来る。その親(main 側)の画像と比べるので2つ分取る
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - uses: jdx/mise-action@v5
 
@@ -59,11 +70,47 @@ jobs:
         shell: bash
         run: mise run test:e2e 2>&1 | perl -MPOSIX -ne '$|=1; print strftime("%H:%M:%S ", localtime), $_'
 
-      - name: 結果の画像を残す
+      - name: 画面の一覧を撮る
+        run: mise run ui:gallery
+
+      - name: 結果の画像を集める
         if: always()
-        uses: actions/upload-artifact@v4
+        run: |
+          mkdir -p images
+          for dir in e2e ui-gallery; do
+            [ -d "target/tmp/$dir" ] && rsync -a --include='*/' --include='*.png' --exclude='*' "target/tmp/$dir" images/
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: e2e-images
-          path: target/tmp/e2e/*.png
-          if-no-files-found: ignore
-          retention-days: 14
+          name: images
+          path: images
+          retention-days: 90
+
+      # 見た目が変わる PR かどうかを、main の同じ画像と比べて見分ける(合否には使わず、gate.yml の振り分けに渡す)
+      - name: main の画像と比べる
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="$(git rev-parse HEAD^1)"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$base&event=push" --jq '.workflow_runs[0].id // empty')"
+          mkdir -p base-images
+          [ -z "$run" ] || gh run download "$run" --name images --dir base-images || true
+          python3 .github/scripts/compare_images.py base-images images visual-diff
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: visual-diff
+          path: visual-diff
+          retention-days: 30
+
+      # 一時的: 別のランナーで描いた同じコードの画像と一致するかを見る
+      - name: 決定性の確認
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51820069943 --name e2e-images --dir prev
+          python3 .github/scripts/compare_images.py prev images/e2e det
