@@ -1,7 +1,7 @@
 """PR を「自動マージ可」と「要確認」に振り分ける。
 
 人が見ないと決められないものが1つでもあれば「要確認」にし、理由を挙げる。分からないときも「要確認」に倒す。
-判断の根拠は docs/design.md §3.9、呼び出しは .github/workflows/gate.yml(main にある版が動くので、
+判断の根拠は docs/design.md §3.12、呼び出しは .github/workflows/gate.yml(main にある版が動くので、
 PR の側でこのファイルを緩めても、その PR の判定には効かない)。
 
     python3 merge_gate.py <入力.json> <出力.md>
