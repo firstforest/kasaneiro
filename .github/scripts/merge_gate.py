@@ -28,7 +28,6 @@ AUTOMATIC = (
     "assets/shaders/",
     "crates/geom/",
     "crates/gpu/",
-    "crates/gpu-wire/",
     "crates/history/",
     "crates/km/",
     "crates/mix/",
@@ -37,6 +36,9 @@ AUTOMATIC = (
     "tests/",
 )
 DOCUMENTS = ("README.md", "docs/")
+
+# CI が回すルートのテスト(mise.toml の test:unit と test:e2e)。crates/ の中のテストはすべて回る
+CI_TESTS = ("e2e_journal", "e2e_ui", "e2e_video", "e2e_watercolor", "shader_compile", "sim_params_layout")
 
 # 「要確認」の理由の書き分け。上から順に見る
 REASONS = (
@@ -55,6 +57,7 @@ REASONS = (
             "crates/pigment/",
             "crates/store/",
             "crates/usage/",
+            "crates/gpu-wire/",
             "crates/gpu/src/persist.rs",
         ),
     ),
@@ -151,8 +154,8 @@ def visual_reason(visual: dict | None) -> str | None:
 
 def condition_reasons(body: str, head_dir: Path) -> list[str]:
     """PR 本文の「## 完了条件」の表を見る。読めない行があれば、書きかけとみなす"""
-    section = re.search(r"^## 完了条件\s*$(.*?)(?=^## |\Z)", body, flags=re.S | re.M)
-    lines = [line.strip() for line in section[1].splitlines() if line.strip()] if section else []
+    sections = re.findall(r"^#+ *完了条件\s*$(.*?)(?=^#+ |\Z)", body, flags=re.S | re.M)
+    lines = [line.strip() for line in sections[0].splitlines() if line.strip()] if len(sections) == 1 else []
     rows = [[cell.strip() for cell in line.removeprefix("|").removesuffix("|").split("|")] for line in lines]
     if len(rows) < 3 or rows[0] != COLUMNS or any(len(row) != 3 or not all(row) for row in rows):
         return ["完了条件の表が無いか、空きや読めない行がある"]
@@ -168,14 +171,17 @@ def condition_reasons(body: str, head_dir: Path) -> list[str]:
 
 
 def test_names(root: Path) -> set[str]:
-    sources = [p for top in ("tests", "crates", "src") for p in (root / top).rglob("*.rs")]
+    """CI で回るテストの名前"""
+    sources = [p for name in CI_TESTS if (p := root / "tests" / f"{name}.rs").is_file()]
+    sources += (root / "crates").rglob("*.rs")
     return {m[2] for p in sources for m in TEST_FN.finditer(p.read_text("utf-8"))}
 
 
 def reviewed(body: str, head: str) -> bool:
-    """「判定:」の行が1つだけあり、「条件どおり(<今の先頭のコミット>)」か"""
+    """「判定:」の行が1つだけあり、「条件どおり(<今の先頭のコミット>)」か。
+    古い報告を消さずに足していることがあるので、「直しが必要」がどこかに残っていれば認めない"""
     verdicts = re.findall(r"^[^\w\n]*判定[::].*$", body, flags=re.M)
-    if len(verdicts) != 1:
+    if len(verdicts) != 1 or "直しが必要" in body:
         return False
     found = re.fullmatch(r"判定: 条件どおり[((]`?([0-9a-f]{7,40})`?[))]", verdicts[0].strip())
     return bool(found) and head.startswith(found[1])

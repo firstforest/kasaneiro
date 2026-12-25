@@ -1,11 +1,12 @@
 """振り分けと画像の比較の規則のテスト: python3 -m unittest discover -s .github/scripts -p 'test_*.py'"""
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
 from compare_images import compare
-from merge_gate import decide
+from merge_gate import CI_TESTS, decide
 
 HEAD = "abc1234def5678"
 BODY = """## 完了条件
@@ -139,6 +140,21 @@ class Gate(Case):
                 self.flagged(word, self.reasons(body=BODY.replace(row, new)))
         with_result = BODY.replace("テスト |\n|---|", "テスト | 結果 |\n|---|---|").replace("`opens_hidden` |", "実機 | 済み |")
         self.flagged("読めない行", self.reasons(body=with_result))
+        twice = BODY + "\n" + BODY.split("## 照らし")[0].replace("`opens_hidden`", "実機")
+        self.flagged("完了条件", self.reasons(body=twice))
+
+    def test_named_test_must_run_in_ci(self):
+        body = BODY.replace("opens_hidden", "only_here")
+        for path in ("tests/perf_bench.rs", "tests/new_file.rs"):
+            with self.subTest(path):
+                added = self.file(path, None, NEW_TEST.replace("opens_hidden", "only_here"))
+                self.flagged("見つからない", self.reasons(added, body=body))
+
+    def test_ci_tests_match_mise(self):
+        mise = (Path(__file__).parents[2] / "mise.toml").read_text("utf-8")
+        tasks = re.findall(r'^\[tasks\."test:(?:unit|e2e)"\]$(.*?)(?=^\[|\Z)', mise, flags=re.S | re.M)
+        self.assertEqual(len(tasks), 2)
+        self.assertEqual(sorted(re.findall(r"--test (\w+)", "".join(tasks))), sorted(CI_TESTS))
 
     def test_review(self):
         for body in (
@@ -146,6 +162,7 @@ class Gate(Case):
             BODY.replace("条件どおり(abc1234)", "直しが必要(abc1234)"),
             BODY + "\n判定: 直しが必要(abc1234)\n",
             BODY + "\n**判定: 直しが必要**\n",
+            BODY + "\n1. 再判定 : 直しが必要(abc1234)\n",
         ):
             with self.subTest(body[-40:]):
                 self.flagged("照らし合わせ", self.reasons(body=body))
@@ -159,6 +176,7 @@ class Gate(Case):
             ("見た目や操作", "crates/app/src/ui/tools.rs"),
             ("見た目や操作", "src/main.rs"),
             ("形式", "crates/work/src/lib.rs"),
+            ("形式", "crates/gpu-wire/src/lib.rs"),
             ("形式", "crates/layers/src/lib.rs"),
             ("形式", "crates/store/src/journals.rs"),
             ("形式", "crates/usage/src/lib.rs"),

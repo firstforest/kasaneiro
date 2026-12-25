@@ -50,6 +50,7 @@ jobs:
           jq -e '(map(.name) | unique | length) == 3 and all(.[]; .status == "completed")' checks.json || exit 0
 
           gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" | jq -s add > files.json
+          [ "$(jq length files.json)" = "$(jq .changed_files pr.json)" ] # 一覧に上限があるので、欠けていたら判定しない
           base="$(gh api "repos/$REPO/compare/$(jq -r .base.sha pr.json)...$HEAD" --jq .merge_base_commit.sha)"
           git fetch --quiet --depth 1 origin "$base" "$HEAD"
           git worktree add --quiet --detach "$RUNNER_TEMP/base" "$base"
