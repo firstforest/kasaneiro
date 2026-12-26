@@ -1,5 +1,3 @@
-//! 中央のキャンバス描画とシェーダーエラーのオーバーレイ。
-
 use crate::PaintApp;
 use crate::callback::DrawCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
@@ -28,7 +26,6 @@ impl PaintApp {
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "キャンバス"));
 
-        // ポインタ状態はグローバル(ウィジェットの Sense に依らない)なので input から直接読む。
         // 回転は離散させたいので MouseWheel イベント(未平滑)で拾う
         let typing = ui.ctx().egui_wants_keyboard_input();
         let (
@@ -70,7 +67,6 @@ impl PaintApp {
         // モーダルの一覧を送るホイールで、裏のキャンバスを拡大しない
         let over_canvas = !self.modal_open() && hover.is_some_and(|p| rect.contains(p));
         if over_canvas && rotate_mods && wheel_notch != 0.0 {
-            // 上=時計回り / 下=反時計回り
             self.view
                 .rotate_by(-wheel_notch.signum() * canvas::ROTATE_STEP);
         } else if over_canvas
@@ -81,7 +77,6 @@ impl PaintApp {
             self.view
                 .zoom_at(geom::vec2(at.x, at.y), (scroll_y * 0.0015).exp());
         }
-        // 実際の移動は zoom>1 か回転ありのときだけ(全体表示・無回転では窓を動かす余地がない)
         let space_hold = space && !typing;
         let panning = (middle_down || (space_hold && primary_down)) && over_canvas;
         if panning {
@@ -90,8 +85,7 @@ impl PaintApp {
         }
         let panning = panning || (space_hold && over_canvas);
 
-        // 横ドラッグ量(画面px)を px/scale でテクセル半径へ加算すると、リングの縁がカーソルに
-        // ぴたり追従し、拡大率やキャンバスの寸法に依らず一定の手応えになる
+        // px/scale で加算すると、リングの縁がカーソルに追従し、拡大率に依らず一定の手応えになる
         let resizing = resize_mods && primary_down && over_canvas && select_target.is_none();
         if resizing && ptr_delta.x != 0.0 {
             let scale = rect.width() / self.studio.canvas_spec().width as f32 * self.view.zoom();
@@ -122,7 +116,6 @@ impl PaintApp {
             ui.ctx().set_cursor_icon(self.line_select_cursor(pos, rect));
         }
 
-        // 半径はテクセル単位なので画面 px へ = ×(枠の幅/キャンバス幅)×zoom。
         // 明暗どちらの下地でも見えるよう黒→白の二重リングにする
         let show_cursor = over_canvas
             && select_target.is_none()
@@ -137,7 +130,6 @@ impl PaintApp {
             let painter = ui.painter();
             painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));
             painter.circle_stroke(pos, r, (1.0, egui::Color32::from_white_alpha(210)));
-            // 黒縁つき白文字で下地に依らず読める
             if resizing {
                 let text = format!("{base:.0} px");
                 let anchor = pos + egui::vec2(r + 8.0, 0.0);
@@ -175,7 +167,6 @@ impl PaintApp {
         }
     }
 
-    /// ポインタ・記録・再生から、このフレームで流す splat を組み立てる
     fn canvas_input(
         &mut self,
         ui: &egui::Ui,
@@ -187,8 +178,7 @@ impl PaintApp {
         let rect = response.rect;
         let hover = ui.input(|i| i.pointer.hover_pos());
         let select_target = self.select_target();
-        // ペンの接地中はマウスを無視する(egui-winit は Touch からポインタもエミュレートするため、
-        // 両方を処理すると二重ストロークになる)
+        // egui-winit は Touch からポインタもエミュレートするため、両方を処理すると二重ストロークになる
         let pen_events = self.pen.poll(response);
         let events = if self.pen.is_active() || !pen_events.is_empty() {
             pen_events
@@ -197,9 +187,7 @@ impl PaintApp {
         };
 
         let mut splats: Vec<Splat> = Vec::new();
-        // ストローク中にスポイト待機・乾燥レイヤー・パン・半径調整へ入ったらその場で Up 扱いにして
-        // 確定する(Up を取りこぼすと painting が立ちっぱなしになり、置いたままの色水が出続け、
-        // 線画は履歴に載らない)
+        // Up を取りこぼすと painting が立ちっぱなしになり、置いたままの色水が出続け、線画は履歴に載らない
         let drawing = self.palette_ui.eyedropper.is_none()
             && !self.studio.tools().drawing_locked()
             && !panning
@@ -240,7 +228,6 @@ impl PaintApp {
 
         let ticks = self.frame_ticks;
 
-        // 記録は刻み基準(ストローク間の待ちも再現される)
         if let Some(recorder) = &mut self.replay_ui.recorder {
             for _ in 0..ticks {
                 recorder.tick();
@@ -252,7 +239,6 @@ impl PaintApp {
             }
         }
 
-        // 手描きと合流できる
         if let Some(player) = &mut self.replay_ui.player {
             let mut more = true;
             let before = splats.len();
@@ -271,7 +257,7 @@ impl PaintApp {
             }
         }
 
-        // 腹から穂先へ補充する時間は、brush パスが走るフレームで前回からの経過をまとめて渡す
+        // 補充の時間は、brush パスが走るフレームで前回からの経過をまとめて渡す
         if self.studio.params().tool == WetTool::Paint.gpu_id()
             && self.line_target().is_none()
             && !splats.is_empty()

@@ -1,5 +1,3 @@
-//! keymap の割り当てを egui の入力と照らす。テキスト入力中かどうかは呼び出し側が見る。
-
 use eframe::egui;
 use keymap::{Action, Input, Mods};
 
@@ -38,7 +36,6 @@ pub(crate) fn held(i: &egui::InputState, action: Action) -> bool {
         })
 }
 
-/// `pressed` と同じ判定で、押しっぱなしのキーリピートは数えない(続けて起きると困る操作用)
 pub(crate) fn pressed_once(i: &egui::InputState, action: Action) -> bool {
     pressed(i, action)
         && i.events.iter().any(|e| {
@@ -48,7 +45,6 @@ pub(crate) fn pressed_once(i: &egui::InputState, action: Action) -> bool {
         })
 }
 
-/// 押し続けている割り当ての、`Binding::chords` での番号
 pub(crate) fn held_chord(i: &egui::InputState, action: Action) -> Option<usize> {
     let m = mods(i.modifiers);
     keymap::binding(action)
@@ -57,7 +53,6 @@ pub(crate) fn held_chord(i: &egui::InputState, action: Action) -> Option<usize> 
         .position(|c| matches!(c.input, Input::Hold(k) if i.key_down(key(k)) && c.accepts(m)))
 }
 
-/// マウス操作に割り当てた修飾キーが押されているか(ホイール・ドラッグ・押下そのものは呼び出し側が判定する)
 pub(crate) fn mouse_mods(m: egui::Modifiers, action: Action) -> bool {
     keymap::binding(action)
         .chords

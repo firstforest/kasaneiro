@@ -1,5 +1,3 @@
-//! かさねおと: かさねいろから届く合図で音を鳴らす常駐ツール。
-
 mod args;
 mod engine;
 mod output;
@@ -14,7 +12,6 @@ use std::path::Path;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
-/// 記録が終わってから、余韻と和音の変わり目を聴く時間(秒)
 const TAIL_SECS: f32 = 6.0;
 
 fn main() {
@@ -99,7 +96,6 @@ fn listen(port: u16, tx: &Sender<Message>) -> Result<(), String> {
     }
 }
 
-/// 記録を実時間で繰り返し流す。1回ごとに乾いた層が1枚増える
 fn repeat(strokes: &str, args: &args::Args, tx: &Sender<Message>) -> Result<(), String> {
     log::info!("記録「{strokes}」を繰り返します。終わるには Ctrl+C");
     let mut performance = Performance::load(strokes, args.canvas, args.layers)?;

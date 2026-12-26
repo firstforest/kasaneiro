@@ -1,23 +1,10 @@
-// display.wgsl — シミュレーションテクスチャを egui のキャンバス領域に表示する。
-// params.display_mode:
-//   0 = 通常 / 1 = 水量 / 2 = 速度場(色相=方向、明度=大きさ)/ 3 = 湿りオーバーレイ /
-//   4 = 浮遊顔料 / 5 = 沈着顔料 / 6 = 紙ハイト / 7 = アクティブタイル
-//
-// 層「内」の混色は前に連結した mix_*.wgsl の mix_color(conc, ground, pal)(crates/mix が選ぶ)。
-// 層「間」の合成は params.compose_mode:
-//   0 = multiply: 湿レイヤーの紙上発色 × Π(可視な乾燥レイヤーを白地に置いた透過率)
-//   1 = KM: 各層を白地/黒地に置いた発色 R_w,R_b から R=R_b・T²=(R_w−R_b)(1−R_b) を導き
-//       (crates/km/src/lib.rs の簡約)、紙を最下層に光学合成する。リニア色空間で計算する
-//
-// 乾燥レイヤーの合成は湿レイヤーと無関係なので、compute の入口 dried_cache_main がレンダ格子の合成結果を
-// dried_cache へ焼き、fs_main はそれを読むだけにする(作り直す時機は gpu/frame.rs の encode_frame)
+// 乗算は R/T を使わず透過率の積、KM は白地/黒地に置いた発色から R・T² を導く(crates/km の簡約)。リニア色空間で計算する
 
 struct VsOut {
     @builtin(position) pos: vec4f,
     @location(0) uv: vec2f,
 };
 
-// 画面いっぱいの三角形(頂点バッファ不要)
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
     var out: VsOut;
@@ -32,12 +19,9 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
 @group(0) @binding(2) var dep_tex: texture_2d<f32>;
 @group(0) @binding(3) var<uniform> params: SimParams;
 @group(0) @binding(5) var paper_tex: texture_2d<f32>;
-// スライス = レイヤースロット(dried_cache_main だけが読む)
 @group(0) @binding(6) var dried_tex: texture_2d_array<f32>;
-// crates/gpu/src/lib.rs の LayerUniform と同レイアウト。添字 k は下から k 番目のレイヤー
-// (order = スロット番号、visible_mask の bit k = 可視性、density = 濃度倍率)。
-// has_base = 1 なら合成を紙ではなく下地(base_tex)から始める。
-// force_mode = 0 は params.compose_mode に従い、1 / 2 は乗算 / KM で焼く(下地の統合が両方式を焼くため)
+// crates/gpu-wire/src/lib.rs の LayerUniform と同レイアウト。添字は下から k 番目のレイヤー。
+// force_mode = 0 は params.compose_mode に従い、1 / 2 は乗算 / KM で焼く
 struct LayerUniform {
     count: u32,
     visible_mask: u32,
@@ -47,33 +31,27 @@ struct LayerUniform {
     density: array<vec4f, LAYER_ORDER_VEC4S>,
 };
 @group(0) @binding(7) var<uniform> layers: LayerUniform;
-// 下の乾燥レイヤーを焼き固めた合成結果(レンダ格子)。スライス 0 = 乗算の透過率の積 / 1 = KM 反射率(リニア)
+// スライス 0 = 乗算の透過率の積 / 1 = KM 反射率(リニア)
 @group(0) @binding(15) var base_tex: texture_2d_array<f32>;
-// 乾燥レイヤーの合成キャッシュ(レンダ格子、rgb)。fs_main は 13 で読み、dried_cache_main は 14 へ書く(別の bind group)
 @group(0) @binding(13) var dried_cache: texture_2d<f32>;
 @group(0) @binding(14) var dried_cache_out: texture_storage_2d<rgba16float, write>;
-// 線画: r = インク濃度 0..1
 @group(0) @binding(8) var pencil_tex: texture_2d<f32>;
 @group(0) @binding(9) var pen_tex: texture_2d<f32>;
 @group(0) @binding(10) var highlight_tex: texture_2d<f32>;
-// 画面 uv → キャンバス uv: canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span、S = diag(aspect, 1)。
-// 縦横同じ尺度の空間へ写してから回すので、長方形のキャンバスで回転がせん断にならない
+// canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span、S = diag(aspect, 1)。crates/canvas の View と同じ式
 struct ViewUniform {
     center: vec2f,
     span: f32,
     cos_t: f32,
     sin_t: f32,
     aspect: f32,
-    // Rust 側の _pad: [f32; 2] と同じ 32B
     _pad0: f32,
     _pad1: f32,
 };
-// キャンバス外(回転・パンではみ出した領域)の背景色
 const BG_COLOR: vec3f = vec3f(0.16, 0.16, 0.17);
 @group(0) @binding(11) var<uniform> view: ViewUniform;
 @group(0) @binding(12) var<storage, read> tile_active: array<u32>;
 
-// 黒 → 青 → シアン → 白
 fn heatmap(x: f32) -> vec3f {
     let t = clamp(x, 0.0, 1.0);
     let c0 = vec3f(0.0, 0.0, 0.0);
@@ -96,7 +74,6 @@ fn hsv2rgb(h: f32, s: f32, v: f32) -> vec3f {
 
 fn render_paper(water: f32, conc: vec4f) -> vec3f {
     var color = mix_color(conc, GROUND_PAPER, LIVE_PALETTE);
-    // 濡れている場所をわずかに暗く(水だけのストロークも見えるように)
     color *= 1.0 - 0.12 * clamp(water, 0.0, 1.0);
     return color;
 }
@@ -105,7 +82,6 @@ fn sim_to_render(sim_pos: vec2f) -> vec2f {
     return sim_pos * render_scale(textureDimensions(dried_cache), textureDimensions(water_tex));
 }
 
-// p はシミュ座標。キャッシュはレンダ格子
 fn dried_factor(p: vec2f) -> vec3f {
     return load_bilinear(dried_cache, sim_to_render(p)).rgb;
 }
@@ -123,8 +99,7 @@ fn linear_to_srgb(c: vec3f) -> vec3f {
     return select(lo, hi, x > vec3f(0.0031308));
 }
 
-// 濃度 conc の1層を、リニア反射率 r_below の下地の上に KM で重ねた反射率(リニア)。
-// 合成式 R = R_top + T²·R_below/(1−R_top·R_below)
+// R = R_top + T²·R_below/(1−R_top·R_below)
 fn km_over_conc(conc: vec4f, r_below: vec3f, pal: u32) -> vec3f {
     let rw = srgb_to_linear(mix_color(conc, GROUND_WHITE, pal));
     let rb = srgb_to_linear(mix_color(conc, GROUND_BLACK, pal));
@@ -134,7 +109,6 @@ fn km_over_conc(conc: vec4f, r_below: vec3f, pal: u32) -> vec3f {
     return r_top + t2 * r_below / denom;
 }
 
-// 紙+乾燥レイヤーまでの反射率はキャッシュから読み、湿レイヤーを最上に重ねる
 fn km_composite(water: f32, conc: vec4f, p: vec2f) -> vec3f {
     var r = load_bilinear(dried_cache, sim_to_render(p)).rgb;
     r = km_over_conc(conc, r, LIVE_PALETTE);
@@ -150,8 +124,7 @@ fn compose(water: f32, conc: vec4f, p: vec2f) -> vec3f {
     return render_paper(water, conc) * dried_factor(p);
 }
 
-// 4×4 ブロック blk(左上 = 補間する左上テクセルの左上隣)の中央4テクセルそれぞれに edge_aa_conc を掛け、
-// 端数 f でバイリニア補間する。ブロック全体で「色がある」が揃っていれば edge_aa_conc はどの角でも中心を返すので、判定だけで済ませる
+// ブロック全体で「色がある」が揃っていれば edge_aa_conc はどの角でも中心を返すので、判定だけで済ませる
 fn aa_bilinear(blk: array<vec4f, 16>, f: vec2f) -> vec4f {
     let first = params.pigment_density * dot(max(blk[0], vec4f(0.0)), vec4f(1.0)) > EDGE_AA_PRESENCE;
     var uniform = true;
@@ -179,7 +152,6 @@ fn aa_bilinear(blk: array<vec4f, 16>, f: vec2f) -> vec4f {
     return mix(mix(corner[0], corner[1], f.x), mix(corner[2], corner[3], f.x), f.y);
 }
 
-// p = シミュ座標
 fn wet_conc_aa(p: vec2f) -> vec4f {
     if (params.edge_aa <= 0.0) {
         return load_bilinear(susp_tex, p) + load_bilinear(dep_tex, p);
@@ -197,7 +169,6 @@ fn wet_conc_aa(p: vec2f) -> vec4f {
     return aa_bilinear(blk, q - base);
 }
 
-// 合成順は 紙→乾燥→湿→鉛筆→ペン→ハイライト。インク濃度 r がアルファ
 fn apply_lines(color_in: vec3f, p: vec2f) -> vec3f {
     var color = color_in;
     let q = sim_to_render(p);
@@ -210,11 +181,7 @@ fn apply_lines(color_in: vec3f, p: vec2f) -> vec3f {
     return color;
 }
 
-// 乾燥レイヤー slot の濃度を、縁のアンチエイリアスを掛けてからバイリニア補間する。
-// cell = 補間の左上テクセル、f = 端数(cell + f = p − 0.5)。
-// 「色がある」の判定は濃度倍率を掛ける前の濃度で行う(判定を固定すれば edge_aa_conc は濃度に線形なので、
-// 倍率は後から掛けても同じ。倍率で縁の位置が動かない)。
-// f = 0(比 1 ではレンダ画素中心がシミュのテクセル中心に重なる)は cell の 3×3 だけ読む
+// 「色がある」の判定は濃度倍率を掛ける前の濃度で行う(倍率で縁の位置が動かないように)
 fn dried_conc_aa(cell: vec2i, f: vec2f, slot: u32) -> vec4f {
     let hi = vec2i(textureDimensions(dried_tex)) - 1;
     if (params.edge_aa <= 0.0) {
@@ -244,10 +211,7 @@ fn dried_conc_aa(cell: vec2i, f: vec2f, slot: u32) -> vec4f {
     return aa_bilinear(blk, f);
 }
 
-// 乾燥レイヤーの合成キャッシュを焼く(1 invocation = レンダ格子の 1 画素)。
-// 乾燥スライスはシミュ格子なので、画素中心のシミュ座標で評価する。
-// 乾いた層は縁を階段のまま持つので、各層に縁のアンチエイリアスを掛けてから重ねる。
-// 下地(base_tex)はこのキャッシュを焼き固めたものなので、AA 済みとしてそのまま使う
+// 下地(base_tex)はこのキャッシュを焼き固めたものなので、縁のアンチエイリアスを掛け直さない
 @compute @workgroup_size(8, 8)
 fn dried_cache_main(@builtin(global_invocation_id) gid: vec3u) {
     let dims = textureDimensions(dried_cache_out);
@@ -259,7 +223,6 @@ fn dried_cache_main(@builtin(global_invocation_id) gid: vec3u) {
     let cell = vec2i(floor(q));
     let f = q - floor(q);
     let km = select(params.compose_mode == 1u, layers.force_mode == 2u, layers.force_mode != 0u);
-    // 出発点: 下地があればそれ、なければ紙(KM は紙の反射率。濃度 0 なので pal は不問 / 乗算は白=1)
     var acc = vec3f(1.0);
     if (layers.has_base != 0u) {
         acc = textureLoad(base_tex, ip, select(0, 1, km), 0).rgb;
@@ -323,7 +286,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
             color = vec3f(clamp(h * params.display_gain, 0.0, 1.0));
         }
         case 7u: {
-            // 計算中のタイル=緑 / コピーだけのタイル=青 / 何もしないタイル=暗く + タイル格子
             color = apply_lines(compose(water, wet_conc_aa(p), p), p);
             let tp = vec2u(clamp(p, vec2f(0.0), dims - 1.0));
             let tile = tile_active[tile_index_of(tp, textureDimensions(water_tex))];

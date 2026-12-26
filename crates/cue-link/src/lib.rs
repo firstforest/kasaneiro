@@ -1,7 +1,3 @@
-//! 合図の送受信。同じ PC の中の UDP に、1通 = 1合図の JSON を流す。
-//!
-//! `{"v":1,"type":"stroke_move","x":0.5,"y":0.2,"pressure":0.6,"speed":0.1}`
-
 use cue::Cue;
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, UdpSocket};
@@ -61,7 +57,6 @@ impl Sender {
             .map_err(|e: std::io::Error| format!("合図の送信を始められません: {e}"))
     }
 
-    /// 受け手がいなくても失敗にしない
     pub fn send(&self, cue: &Cue) {
         let bytes = encode(cue);
         // 受け手がいなかった前の1通の失敗が次の send に返ることがあるので、1回だけ送り直す
@@ -93,7 +88,6 @@ impl Receiver {
         self.socket.local_addr().ok().map(|a| a.port())
     }
 
-    /// `timeout` まで待って届かなければ None
     pub fn recv(&self) -> Option<Result<Cue, String>> {
         let mut buf = [0u8; 1024];
         let n = self.socket.recv(&mut buf).ok()?;

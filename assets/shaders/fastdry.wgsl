@@ -1,7 +1,3 @@
-// fastdry.wgsl — Fast Dry。手動ボタンで 1 回だけ走る。
-// 水・速度・濡れマスクをゼロにし、浮遊顔料はその場で沈着させる。レイヤーへの焼き込みはしない
-// (湿レイヤー上に残るので、再湿潤やリフトで編集し続けられる)
-
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(2) var src_susp: texture_2d<f32>;

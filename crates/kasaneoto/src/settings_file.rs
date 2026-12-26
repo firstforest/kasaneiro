@@ -9,7 +9,7 @@ const SETTLE: Duration = Duration::from_millis(80);
 
 pub(crate) struct SettingsFile {
     path: PathBuf,
-    /// 監視を生かし続けるため保持する
+    /// drop すると監視が止まる
     _watcher: Option<RecommendedWatcher>,
     rx: Receiver<notify::Result<notify::Event>>,
     changed: Option<Instant>,
@@ -17,7 +17,6 @@ pub(crate) struct SettingsFile {
 }
 
 impl SettingsFile {
-    /// `name` は assets/music/ の名前
     pub(crate) fn open(name: &str) -> Result<Self, String> {
         let dir = store::assets::asset_dir("music");
         let file = format!("{}.json", store::assets::sanitize_name(name)?);
@@ -57,7 +56,6 @@ impl SettingsFile {
         parsed
     }
 
-    /// 中身が変わっていれば読み直した結果
     pub(crate) fn poll(&mut self) -> Option<Result<MusicSettings, String>> {
         let name = self.path.file_name();
         for event in self.rx.try_iter().flatten() {

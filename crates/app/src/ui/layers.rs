@@ -1,5 +1,3 @@
-//! 左パネル上部(スクロール外)のレイヤースタックと合成方式。上から合成順(手前 → 奥)に並べる。
-
 use crate::PaintApp;
 use crate::ui::{danger_button, name_button};
 use ::tool::ActiveLayer;
@@ -9,7 +7,6 @@ use layers::MAX_LAYERS;
 /// 値は SimParams::compose_mode / display.wgsl の分岐と対応
 const COMPOSE_MODES: [(u32, &str); 2] = [(0, "乗算(重ねて暗く)"), (1, "グレーズ(内側から光る)")];
 
-/// 表示の切り替え。変わったら true。`visible = None` は常時表示で、チェックを無効表示にする
 fn visibility_check(ui: &mut egui::Ui, label: &str, visible: Option<&mut bool>) -> bool {
     let enabled = visible.is_some();
     let mut always = true;
@@ -30,8 +27,6 @@ fn visibility_check(ui: &mut egui::Ui, label: &str, visible: Option<&mut bool>) 
     resp.changed()
 }
 
-/// `visible = None` は常時表示のレイヤーで、チェックを無効表示にする。
-/// 戻り値 = (ラベルがクリックされた, 表示が変わった)
 fn layer_row(
     ui: &mut egui::Ui,
     selected: bool,
@@ -53,7 +48,6 @@ impl PaintApp {
         ui.heading("レイヤー");
         ui.separator();
 
-        // 選択は行の描画後にまとめて反映する
         let mut clicked_layer: Option<ActiveLayer> = None;
 
         let mut vis = self.studio.params().show_highlight != 0;
@@ -121,7 +115,6 @@ impl PaintApp {
         let mut visibility: Option<(usize, bool)> = None;
         let mut swap: Option<(usize, usize)> = None;
         let mut merge: Option<usize> = None;
-        // Vec の末尾=最後に乾かしたもの=最上層
         for k in (0..count).rev() {
             let layer = layers[k];
             let label = format!("乾いた層 {}", layer.slot + 1);

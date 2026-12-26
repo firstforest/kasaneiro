@@ -1,5 +1,3 @@
-//! [`PaintApp`] の状態・ライフサイクルと eframe::App の描画エントリ。パネルの描画は [`ui`] 配下。
-
 mod callback;
 pub mod capture;
 mod input;
@@ -16,7 +14,7 @@ mod usage_log;
 #[cfg(target_arch = "wasm32")]
 mod web_files;
 
-/// eframe のアプリ ID(保存先のフォルダ名にもなる)
+/// 保存先のフォルダ名にもなる
 pub const APP_ID: &str = "kasaneiro";
 
 use crate::capture::{Capture, Closing};
@@ -44,7 +42,6 @@ use store::backup::{self, BackupInfo};
 use studio::{Event, GpuHandles, JOURNALING, Settings, Studio, Surface};
 use ui::{Eyedropper, NamedStore, PaletteUi, PresetUi, ReplayUi, WorkUi};
 
-/// uv は 0..1 で、縦横それぞれ枠の幅・高さで割る
 fn screen_uv(pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
     (pos - rect.min) / rect.size().max(egui::vec2(1.0, 1.0))
 }
@@ -53,8 +50,7 @@ fn geom_vec(v: egui::Vec2) -> geom::Vec2 {
     geom::vec2(v.x, v.y)
 }
 
-/// egui のデフォルトフォントは日本語グリフを含まないため、埋め込んだ M PLUS 1p を最優先に据え、
-/// それが持たないグリフ用に Windows のシステム日本語フォントがあれば後ろに足す
+/// egui のデフォルトフォントは日本語グリフを含まないため、埋め込んだ M PLUS 1p を最優先に据える
 fn install_japanese_font(ctx: &egui::Context) {
     const CANDIDATES: &[&str] = &[
         r"C:\Windows\Fonts\YuGothM.ttc",
@@ -87,15 +83,14 @@ fn install_japanese_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// 文字色を、どちらのテーマでも背景(パネル・キー表記の地)との比が 4.5:1 以上になるように決める。
-/// 弱い文字は egui の既定だと 3:1 を切る
+/// egui の既定だと弱い文字の比が 3:1 を切るので、背景との比が 4.5:1 以上になるようにする
 fn install_colors(ctx: &egui::Context) {
     use egui::Color32;
     ctx.style_mut_of(egui::Theme::Dark, |style| {
         let v = &mut style.visuals;
         v.widgets.noninteractive.fg_stroke.color = Color32::from_gray(190);
         v.weak_text_color = Some(Color32::from_gray(145));
-        // チェックボックスの箱・スライダーの溝の塗り。背景との比が 3:1 以上
+        // 背景との比が 3:1 以上
         v.widgets.inactive.bg_fill = Color32::from_gray(104);
         v.widgets.inactive.fg_stroke.color = Color32::from_gray(235);
         v.error_fg_color = Color32::from_rgb(255, 110, 110);
@@ -111,35 +106,25 @@ fn install_colors(ctx: &egui::Context) {
     });
 }
 
-/// 押すだけのキー割り当てを受け付けてよいか。文字の入力中・モーダルを開いている間は受けない
 fn keys_free(app: &PaintApp, ctx: &egui::Context) -> bool {
     !ctx.egui_wants_keyboard_input() && !app.modal_open()
 }
 
-/// 破壊操作(新規キャンバス・全部消す)はモーダル内の明示ボタンで確認する
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileModal {
     Work,
-    /// 対象名は WorkUi::pending
     WorkOverwrite,
-    /// 対象名は WorkUi::pending
     WorkLoad,
     Preset,
-    /// 対象は PaletteUi::overwrite
     PaletteOverwrite,
-    /// 絵を消して記録を再生する確認。対象は ReplayUi::pending_replay
     Replay,
-    /// 対象名は PresetUi::pending
     PresetOverwrite,
-    /// 対象名は ReplayUi::pending_name
     StrokeOverwrite,
     NewCanvas,
     Clear,
     Shortcuts,
     About,
-    /// 対象は PaintApp::backup_found
     BackupRestore,
-    /// 長さを選んで制作過程の動画の書き出しを始める
     Timelapse,
 }
 
@@ -147,32 +132,23 @@ pub(crate) enum FileModal {
 pub struct PaintApp {
     render_state: egui_wgpu::RenderState,
     studio: Studio,
-    /// 使い方のログ。None = 取らない
     usage: Option<usage_log::UsageLog>,
-    /// I キーを押している間 true(UI のトグルとは独立に動く)
     eyedropper_hold: bool,
     wet_stroke: WetStroke,
     line_stroke: Option<LineStroke>,
-    /// キャンバスのコールバックを組むときに取り出す
     brush_frame: BrushFrame,
-    /// 再生は記録した中身で塗るので、止めたらこれへ戻す
     replay_saved_brush: Option<BrushLoad>,
     brush_clock: BrushClock,
-    /// 押している色・水・拭う(番号は ui/tools.rs の swatch_press)
+    /// 番号は ui/tools.rs の take_from_swatch
     swatch_held: Option<usize>,
-    /// キーで取っている色・水・拭う(番号は同じ)
     swatch_key: Option<usize>,
-    /// 接地中はマウスより優先される
     pen: PenSource,
     mouse: MouseSource,
-    /// 一時停止中もシミュレーションステップを回さないだけで、splat は反映される
     paused: bool,
     step_once: bool,
-    /// 1刻み(1/60 秒)あたりのシミュレーションステップ数
     steps_per_tick: u32,
     sim_clock: SimClock,
     fast_forward: bool,
-    /// 右パネルの早送りボタンを押している
     fast_forward_button: bool,
     preset_ui: PresetUi,
     work_ui: WorkUi,
@@ -182,55 +158,38 @@ pub struct PaintApp {
     palette_ui: PaletteUi,
     view: canvas::View,
     pending_canvas: CanvasSpec,
-    /// Screenshot コマンドを送った後、次フレーム以降に届く `Event::Screenshot` を待っている間 true
+    /// 次フレーム以降に届く `Event::Screenshot` を待っている
     screenshot_pending: bool,
-    /// screenshots/request-shot の作成/変更を監視し、外部からの撮影指示を拾う
     shot_watcher: ScreenshotWatcher,
-    /// `--capture` で起動したときだけ Some
     capture: Option<Capture>,
-    /// 開発機能は削除でなくこのトグルの裏へ退避する。eframe storage に永続化
     dev_mode: bool,
-    /// 左右のパネルを隠してキャンバスを広げている
     panels_hidden: bool,
     mixpad: MixPad,
-    /// eframe の保存先があるときだけ true(e2e では false)
     mixpad_persist: bool,
-    /// フレーム頭に一度だけ時計を進める。本体と混色皿で共有
+    /// フレーム頭に一度だけ時計を進め、本体と混色皿で共有する
     frame_ticks: u32,
-    /// 一時停止・1ステップ込み。本体と混色皿で共有
     frame_sim_steps: u32,
-    /// ウィジェットが組み立てた1フレーム分の入力。step_canvases が GPU へ流す
     main_frame: Option<gpu::Frame>,
-    /// 皿を折りたたんでいる間は None
     mixpad_frame: Option<gpu::Frame>,
-    /// 自動バックアップを取るか(eframe の保存先があるときだけ。e2e では false)
     auto_backup: bool,
-    /// 裏スレッドで書いている最中のバックアップ
     backup_job: Option<std::thread::JoinHandle<Result<PathBuf, String>>>,
-    /// 復元の確認モーダルに出しているバックアップ
     backup_found: Option<BackupInfo>,
-    /// 最後にウィンドウへ送ったタイトル
     window_title: String,
-    /// 制作過程の記録の起点の作品ファイル(記録が白紙から始まっていれば None)
+    /// 記録が白紙から始まっていれば None
     journal_base: Option<PathBuf>,
-    /// 制作過程の動画の長さ(秒)。書き出しのモーダルで選ぶ
     timelapse_secs: u32,
     #[cfg(target_arch = "wasm32")]
     web_files: web_files::WebFiles,
 }
 
-/// テスト用: [`PaintApp::debug_journal`] の返す、キャンバスの状態と制作過程の記録
 #[doc(hidden)]
 pub struct JournalDebug {
-    /// いまのキャンバスの全テクスチャ
     pub textures: gpu::WorkTextures,
-    /// ここまでの制作過程の記録
     pub journal: Vec<u8>,
-    /// 記録の起点の作品ファイル(白紙から始まっていれば None)
+    /// 白紙から始まっていれば None
     pub base: Option<Vec<u8>>,
 }
 
-/// 本体のキャンバスとは別に持つ(記録・Undo・線画は通さない)
 #[derive(Default)]
 struct MixPad {
     stroke: WetStroke,
@@ -239,8 +198,7 @@ struct MixPad {
     mouse: MouseSource,
 }
 
-/// egui は1フレームの中で UI を組み直すことがある。入力と時間は1回目だけで受け取る
-/// (組み直しの回にはイベントが届かず、捨てられた回の描画も実行されない)
+/// egui は1フレームの中で UI を組み直すことがあり、組み直しの回にはイベントが届かず、捨てられた回の描画も実行されない
 fn takes_input(ctx: &egui::Context) -> bool {
     ctx.current_pass_index() == 0
 }
@@ -261,7 +219,6 @@ fn restore_mixpad(studio: &mut Studio) {
     }
 }
 
-/// 皿は回転・拡大しない
 pub(crate) fn mixpad_texel(pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
     (pos - rect.min) / rect.width().max(1.0) * MIX_CANVAS_SIZE as f32
 }
@@ -326,8 +283,7 @@ impl PaintApp {
                 send_cues: cue_send,
             },
         );
-        // 保存先を持たない起動(e2e の egui_kittest)では読まず、書きもしない。Web 版は GPU の
-        // 読み戻しを同期で待てない(待つとタブが固まる)ので保存しない
+        // Web 版は GPU の読み戻しを同期で待てない(待つとタブが固まる)ので保存しない
         let mixpad_persist = cc.storage.is_some() && cfg!(not(target_arch = "wasm32"));
         if mixpad_persist {
             restore_mixpad(&mut studio);
@@ -412,7 +368,6 @@ impl PaintApp {
             #[cfg(target_arch = "wasm32")]
             web_files: web_files::WebFiles::default(),
         };
-        // 保存していない描き足しを含むバックアップが残っていれば、起動時に知らせる
         if app.auto_backup
             && let Some(info) = backup::latest().filter(BackupInfo::newer_than_saved)
         {
@@ -429,7 +384,6 @@ impl PaintApp {
         app
     }
 
-    /// 現在の絵・履歴・ビューは破棄する
     fn recreate_canvas(&mut self, spec: CanvasSpec) {
         self.stop_replay();
         self.studio.recreate_canvas(spec);
@@ -459,7 +413,6 @@ impl PaintApp {
         egui::vec2(t.x, t.y)
     }
 
-    /// screen_to_texel の逆
     fn texel_to_screen(&self, texel: egui::Pos2, rect: egui::Rect) -> egui::Pos2 {
         let uv = self.view.texel_to_screen(geom::vec2(texel.x, texel.y));
         rect.min + egui::vec2(uv.x, uv.y) * rect.size()
@@ -525,7 +478,6 @@ impl PaintApp {
         }
     }
 
-    /// 他のモーダルを開いている間は奪わない
     fn handle_help_shortcut(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input()
             || self.palette_ui.color_modal
@@ -570,16 +522,12 @@ impl PaintApp {
             self.end_mixpad_stroke();
             self.swatch_held = None;
             self.fast_forward_button = false;
-            // 待機の表示も一緒に隠れる
             self.palette_ui.eyedropper = None;
-            // 隠している間は新しい知らせだけをキャンバスに重ねて出す
             self.status_msg = None;
         }
     }
 
-    /// ペンタブレットのキー割当を想定した spring-loaded ショートカット。押している間だけ切り替え、
-    /// 離すと元へ戻す(I = 筆へのスポイト、水彩レイヤーだけ / E = いまのレイヤーの消しゴム)。
-    /// `ui()` 冒頭(パネル描画前)で呼ぶので、設定した self.tool / 待機フラグは同フレームで反映される
+    /// `ui()` のパネル描画前に呼ぶ(切り替えが同じフレームで反映されるように)
     fn handle_tool_shortcuts(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
         let (i_down, e_down) = ctx.input(|i| {
@@ -589,8 +537,7 @@ impl PaintApp {
             )
         });
 
-        // 待機中にキャンバスをクリックすると canvas.rs が拾って一旦待機を落とすが、
-        // 押しっぱなしなら次フレームでここが再び立てるので連続で拾える
+        // キャンバスのクリックで canvas.rs が待機を落とすが、押しっぱなしなら次フレームでここが立て直すので連続で拾える
         if i_down && self.studio.tools().active() == ActiveLayer::Wet {
             self.palette_ui.eyedropper = Some(Eyedropper::Brush);
             self.eyedropper_hold = true;
@@ -602,7 +549,7 @@ impl PaintApp {
         self.studio.edit_tools(|t| t.hold_erase(e_down));
     }
 
-    /// 同一入力での A/B 比較のため、必ず白紙から再生する。パレットは記録時のものへ切り替える
+    /// 同一入力での A/B 比較のため、必ず白紙から再生する
     fn start_replay(&mut self, recording: Recording, palette: pigment::Palette) {
         self.clear_canvas();
         self.abort_stroke();
@@ -611,7 +558,7 @@ impl PaintApp {
         if self.studio.tools().active() != ActiveLayer::Wet {
             self.select_layer(ActiveLayer::Wet);
         }
-        // 同じ4色の再生(試し再生など)で、残してある前の4色を潰さない
+        // 同じ4色の再生で、残してある前の4色を潰さない
         if *self.studio.palette() != palette {
             self.keep_previous_palette();
             self.palette_ui.store.name.clear();
@@ -628,11 +575,8 @@ impl PaintApp {
         self.replay_ui.player = Some(Player::new(recording));
     }
 
-    /// Player::advance が params.brush_channel を記録値で上書きするため、戻さないと
-    /// 再生後に選択顔料が最後のストロークの色へ飛ぶ(params.tool は毎フレーム
-    /// self.tool から再同期されるので復元不要)
-    ///
-    /// 絵や描画先を替えるときも呼ぶ。続けると、記録の続きが新しい絵や線画へ描かれる
+    /// Player::advance が params.brush_channel を記録値で上書きするため、戻さないと選択顔料が最後のストロークの色へ飛ぶ。
+    /// 絵や描画先を替えるときも呼ばないと、記録の続きが新しい絵や線画へ描かれる
     fn stop_replay(&mut self) {
         if self.replay_ui.player.take().is_none() {
             return;
@@ -719,8 +663,7 @@ impl PaintApp {
                 self.wet_stroke
                     .push(pos, ev.pressure, self.studio.params(), brush, splats);
             }
-            // 補間前の生の点を記録する(再生時に補間し直すため、ブラシ半径や筆圧マッピングを
-            // 変えても同じストロークを引ける)
+            // ブラシ半径や筆圧マッピングを変えても同じストロークを引けるよう、補間前の生の点を記録する
             if recordable {
                 for recorder in self.recorders() {
                     recorder.add_point([px.x, px.y], ev.pressure);
@@ -740,7 +683,6 @@ impl PaintApp {
             .hold_still(self.studio.params(), &mut self.brush_frame, splats);
     }
 
-    /// 筆圧前の基準値(テクセル)
     fn active_base_radius(&self) -> f32 {
         match self.studio.tools().tool() {
             Tool::Raster { kind, eraser } => {
@@ -750,7 +692,6 @@ impl PaintApp {
         }
     }
 
-    /// 上限は各スライダーと揃える。書き込み先は active_base_radius と同じ対応で選ぶ
     fn adjust_active_radius(&mut self, delta: f32) {
         let (r, max) = match self.studio.tools().tool() {
             Tool::Raster { kind, eraser } => (
@@ -767,12 +708,10 @@ impl PaintApp {
         *r = (*r + delta).clamp(1.0, max);
     }
 
-    /// Some なら splat を linesplat.wgsl へ流す
     fn line_target(&self) -> Option<LineLayer> {
         self.studio.tools().line_target()
     }
 
-    /// `switch` は筆へ取るときだけ効く(Shift+クリック = 持ち替え、スウォッチと同じ割り当て)
     fn pick(
         &mut self,
         target: Eyedropper,
@@ -805,13 +744,11 @@ impl PaintApp {
         }
     }
 
-    /// ビュー変換なし・レンダ格子の解像度で書く
     fn save_snapshot(&mut self) {
         let result = self.write_snapshot(self.snapshot_name());
         self.status_msg = Some(result.unwrap_or_else(|e| e));
     }
 
-    /// プリセット名は「どの設定の絵か」を残すため
     fn snapshot_name(&self) -> String {
         let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
         let preset = self.preset_ui.store.name.trim();
@@ -822,7 +759,6 @@ impl PaintApp {
         }
     }
 
-    /// 戻り値はステータスに出す文
     #[cfg(not(target_arch = "wasm32"))]
     fn write_snapshot(&mut self, file_name: String) -> Result<String, String> {
         let data = self.studio.begin_export_image()?.wait()?;
@@ -853,7 +789,6 @@ impl PaintApp {
         Ok(status)
     }
 
-    /// 閉じる要求が来たら一度止めて書き出し、UI スクショが届いてから(待ちきれなければそのまま)閉じる
     fn capture_frame(&mut self, ctx: &egui::Context) {
         let Some(c) = &mut self.capture else {
             return;
@@ -915,21 +850,20 @@ impl PaintApp {
             .chain(self.capture.as_mut().map(|c| &mut c.recorder))
     }
 
-    /// egui は次フレーム以降に `Event::Screenshot` で結果を返すので、ここでは要求だけ立て、
-    /// 保存は `poll_ui_screenshot` が受け取ってから行う
+    /// egui は次フレーム以降に `Event::Screenshot` で結果を返すので、保存は `poll_ui_screenshot` が受け取ってから行う
     fn request_ui_screenshot(&mut self, ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         self.screenshot_pending = true;
         self.status_msg = Some("UI スクショを撮影中…".to_owned());
     }
 
-    /// 外部から「最新の UI」を常に同じパスで読めるよう、タイムスタンプでなく上書き保存にする
+    /// 外部から「最新の UI」を常に同じパスで読めるよう、上書き保存にする
     fn poll_ui_screenshot(&mut self, ctx: &egui::Context) {
         if !self.screenshot_pending {
             return;
         }
         let Some(image) = usage_log::arrived_screenshot(ctx, false) else {
-            return; // 撮影は数フレーム遅れる
+            return;
         };
         self.screenshot_pending = false;
         let result = (|| -> Result<PathBuf, String> {
@@ -954,12 +888,11 @@ impl PaintApp {
         });
     }
 
-    /// 戻り値はステータスに出す文
     #[cfg(not(target_arch = "wasm32"))]
     fn save_work(&mut self, name: &str) -> Result<String, String> {
         let work = self.export_work()?;
         let journal = self.studio.journal_bytes();
-        // 記録の起点は、作品ファイルを上書きする前に取っておく(起点が上書き前の作品そのもののことがある)
+        // 起点が上書き前の作品そのもののことがあるので、作品ファイルを上書きする前に取っておく
         let base_kept = match self.journal_base.clone() {
             // keep_base が未保存の起点を作品の名前の起点へ置き換える(前の起点はそこで片付く)
             Some(base) => store::journals::keep_base(name, &base)
@@ -978,8 +911,6 @@ impl PaintApp {
         Ok(format!("保存: {}", path.display()))
     }
 
-    /// いまのキャンバスの状態を起点に、制作過程の記録を始める。`base` は起点の作品ファイル
-    /// (白紙から始めるなら None)
     fn begin_journal(&mut self, base: Option<PathBuf>) {
         if !JOURNALING {
             return;
@@ -988,7 +919,6 @@ impl PaintApp {
         self.set_journal_base(base);
     }
 
-    /// 記録の起点を差し替える。前の起点が未保存のものなら消す
     fn set_journal_base(&mut self, base: Option<PathBuf>) {
         if let Some(old) = self
             .journal_base
@@ -1000,7 +930,6 @@ impl PaintApp {
         self.journal_base = base;
     }
 
-    /// 開いた作品ファイル `work_file` の状態を起点に記録を始める。起点を取っておけなければ記録しない
     fn begin_journal_from(&mut self, work_file: &std::path::Path) {
         match store::journals::keep_session_base(work_file) {
             Ok(base) => self.begin_journal(Some(base)),
@@ -1016,8 +945,6 @@ impl PaintApp {
         self.set_journal_base(None);
     }
 
-    /// 作品 `name` を開いた直後: 一緒に保存した記録があればその続きへ追記し、無ければ
-    /// 開いた作品を起点に新しく記録を始める
     fn resume_journal(&mut self, name: &str) {
         if !JOURNALING {
             return;
@@ -1040,7 +967,6 @@ impl PaintApp {
         }
     }
 
-    /// 制作過程の動画の書き出しを始める。記録を別のキャンバスへ流し直すので、いまの絵は変えない
     pub(crate) fn start_timelapse_export(&mut self) {
         let Some(journal) = self.studio.journal_bytes() else {
             self.status_msg = Some("制作過程の記録がありません".to_owned());
@@ -1061,7 +987,6 @@ impl PaintApp {
         ));
     }
 
-    /// テスト用: いまのキャンバスの全テクスチャと、制作過程の記録(とその起点の作品ファイル)
     #[doc(hidden)]
     pub fn debug_journal(&self) -> Result<JournalDebug, String> {
         let textures = self.export_work()?.textures;
@@ -1093,8 +1018,6 @@ impl PaintApp {
         })
     }
 
-    /// 上書き保存(Ctrl+S・メニュー): 開いている作品があれば確認なしで上書きし、
-    /// まだ名前がなければ作品モーダルを開いて名前を付けてもらう
     pub(crate) fn save_current(&mut self) {
         match self.studio.document().work_name().map(str::to_owned) {
             Some(name) => {
@@ -1104,7 +1027,6 @@ impl PaintApp {
         }
     }
 
-    /// モーダルを開いている間・ストローク中は受け付けない
     fn handle_save_shortcut(&mut self, ctx: &egui::Context) {
         if !ctx.input(|i| keys::pressed(i, Action::Save)) {
             return;
@@ -1140,7 +1062,6 @@ impl PaintApp {
         }));
     }
 
-    /// バックアップに付ける名前(開いている作品の名前。まだなければ「無題」)
     fn backup_name(&self) -> String {
         self.studio
             .document()
@@ -1149,7 +1070,6 @@ impl PaintApp {
             .to_owned()
     }
 
-    /// 裏で書いていたバックアップの終わりを待って結果を残す。失敗だけステータスに出す
     fn finish_backup(&mut self) {
         let Some(job) = self.backup_job.take() else {
             return;
@@ -1167,8 +1087,6 @@ impl PaintApp {
         }
     }
 
-    /// 終了時: 書いている途中のバックアップを待ち、保存もバックアップもしていない描き足しがあれば
-    /// 最後にもう一度取る(保存し忘れて閉じても次の起動で戻せる)
     fn backup_on_exit(&mut self) {
         self.finish_backup();
         if !self.auto_backup || !self.studio.document().needs_backup() || !self.studio.has_picture()
@@ -1182,8 +1100,7 @@ impl PaintApp {
         }
     }
 
-    /// 自動バックアップをキャンバスへ読み込む。作品名欄はバックアップ元の名前にするが、
-    /// 開いている作品にはしない(Ctrl+S は名前の確認から。保存済みの作品を黙って上書きしない)
+    /// 保存済みの作品を黙って上書きしないよう、開いている作品にはせず名前の欄だけ埋める
     pub(crate) fn restore_backup(&mut self, info: &BackupInfo) {
         let file = match backup::read(info) {
             Ok(f) => f,
@@ -1210,7 +1127,6 @@ impl PaintApp {
         ));
     }
 
-    /// ウィンドウのタイトルに開いている作品名と未保存の印(*)を出す
     fn update_window_title(&mut self, ctx: &egui::Context) {
         let mark = if self.studio.document().is_unsaved() {
             " *"
@@ -1227,7 +1143,6 @@ impl PaintApp {
         }
     }
 
-    /// GPU 完了を同期で待つ
     fn export_work(&self) -> Result<work::WorkFile, String> {
         self.studio.begin_export_work().wait()
     }
@@ -1275,7 +1190,6 @@ impl PaintApp {
         true
     }
 
-    /// 本体のキャンバスと混色皿は同じ時間を進む
     fn advance_clock(&mut self, ctx: &egui::Context) {
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         if minimized || !takes_input(ctx) {
@@ -1283,11 +1197,8 @@ impl PaintApp {
             self.frame_sim_steps = 0;
             return;
         }
-        // 時間は固定刻み(1/60 秒)で数える。リフレッシュレートに依らず同じ実時間で同じだけ乾き、
-        // 記録再生も刻み単位なので別のモニタで再生しても同じテンポになる
         let dt = ctx.input(|i| i.stable_dt);
-        // 早送りは時計そのものを速めるので、乾燥・にじみ・筆の補充がそろって速まり、
-        // 記録も刻み単位のまま残る(再生すると等速で同じ結果になる)
+        // 時計そのものを速めるので、記録も刻み単位のまま残る(再生すると等速で同じ結果になる)
         let fast_forward = self.fast_forward_button
             || !ctx.egui_wants_keyboard_input()
                 && ctx.input(|i| keys::held(i, Action::FastForward));
@@ -1326,16 +1237,14 @@ impl PaintApp {
 }
 
 impl Drop for PaintApp {
-    /// 保存しなかった記録の起点(未保存の間だけ置くファイル)を片付ける
     fn drop(&mut self) {
         self.set_journal_base(None);
     }
 }
 
 impl eframe::App for PaintApp {
-    /// eframe 0.35 の Web 版は、タブが隠れている間のフレームのテクスチャ更新を捨てる。裏のタブで開くと
-    /// フォントのテクスチャが確保されないまま部分更新が来て panic するので、常に見えている扱いにする
-    /// (emilk/egui#8228)
+    /// eframe 0.35 の Web 版は、タブが隠れている間のテクスチャ更新を捨てる。裏のタブで開くとフォントのテクスチャが
+    /// 確保されないまま部分更新が来て panic するので、常に見えている扱いにする(emilk/egui#8228)
     #[cfg(target_arch = "wasm32")]
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if let Some(viewport) = raw_input.viewports.get_mut(&egui::ViewportId::ROOT) {
@@ -1359,7 +1268,6 @@ impl eframe::App for PaintApp {
         }
     }
 
-    /// ウィンドウの閉じる以外の経路で終わったときも、解析用キャプチャの記録は残す
     fn on_exit(&mut self) {
         self.flush_capture();
         self.usage_end();
@@ -1404,7 +1312,7 @@ impl eframe::App for PaintApp {
 
         egui::CentralPanel::default().show(ui, |ui| self.canvas_ui(ui));
 
-        // ctx を先に clone して、&mut self を捕捉する closure と ui.ctx() の同時借用を回避する
+        // &mut self を捕捉する closure と ui.ctx() の同時借用を避ける
         let ctx = ui.ctx().clone();
         self.show_studio_events();
         if self.panels_hidden {
@@ -1417,7 +1325,6 @@ impl eframe::App for PaintApp {
         self.show_studio_events();
         self.usage_frame(&ctx);
 
-        // 常時シミュレーションが走るため連続再描画
         ui.ctx().request_repaint();
     }
 }
@@ -1425,11 +1332,10 @@ impl eframe::App for PaintApp {
 impl PaintApp {
     fn side_panels(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("tools")
-            // どのレイヤーのツール欄も収まる幅。足りないとレイヤーを替えたときにパネルが広がり、キャンバスがずれる
+            // 足りないとレイヤーを替えたときにパネルが広がり、キャンバスがずれる
             .min_size(300.0)
             .show(ui, |ui| {
-                // 下端の帯はスクロール域より先に確保しないと、スクロール域が残りの高さを
-                // 取り切って下端の帯に重なる
+                // スクロール域より先に確保しないと、スクロール域が残りの高さを取り切って下端の帯に重なる
                 egui::Panel::bottom("dev_toggle").show(ui, |ui| self.dev_mode_toggle(ui));
                 if self.status_msg.is_some() || self.replay_ui.video.is_some() {
                     egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));

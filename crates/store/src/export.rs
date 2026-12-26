@@ -1,9 +1,6 @@
-//! 書き出し画像(PNG)のファイル化。
-
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-/// [`write_png`] でファイルへ書く
 pub fn save_png(
     path: &Path,
     width: u32,
@@ -16,7 +13,7 @@ pub fn save_png(
     write_png(BufWriter::new(file), width, height, rgba, pixels_per_meter).map_err(|e| fail(&e))
 }
 
-/// RGBA8(行連続)を PNG として書く。`pixels_per_meter` は pHYs に両軸共通で書く(dpi = これ × 0.0254)
+/// RGBA8(行連続)。`pixels_per_meter` は pHYs に両軸共通で書く
 pub fn write_png(
     out: impl Write,
     width: u32,

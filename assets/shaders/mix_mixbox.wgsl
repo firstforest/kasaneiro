@@ -1,13 +1,10 @@
-// mix_mixbox.wgsl — 層「内」の混色(mixbox)。common.wgsl の後、display.wgsl の前に連結する。
-// 満たす約束は crates/mix/src/lib.rs。params は display.wgsl の宣言を使う。
+// common.wgsl の後、display.wgsl の前に連結する。満たす約束は crates/mix/src/lib.rs
 
 const GROUND_PAPER: u32 = 0u;
 const GROUND_WHITE: u32 = 1u;
 const GROUND_BLACK: u32 = 2u;
 
-// 並びは crates/mix の global_data / palette_data:
-//   先頭は地の色ごとに latent の対、続けてパレット枠ごとに顔料 i の [2i]=(c0..c3), [2i+1]=RGB 残差
-//   pal = 0..MAX_LAYERS-1 は乾燥レイヤーのスロット別(乾かした瞬間に記録)、LIVE_PALETTE は湿レイヤー
+// 並びは crates/mix の global_data / palette_data
 @group(0) @binding(4) var<uniform> mix_data: array<vec4f, MIX_DATA_VEC4S>;
 
 // mixbox の latent → RGB 多項式(eval_polynomial)の WGSL 移植。
@@ -49,12 +46,9 @@ fn mixbox_eval(z: vec4f) -> vec3f {
     return rgb;
 }
 
-// 4顔料の濃度を被覆率に変換し、地の色(ground)と latent 空間で混合してから RGB へ戻す。
-// pal = 使う顔料パレット枠
 fn mix_color(conc_in: vec4f, ground: u32, pal: u32) -> vec3f {
     let conc = max(conc_in, vec4f(0.0));
     let total = conc.x + conc.y + conc.z + conc.w;
-    // Beer-Lambert 風の飽和
     let cover = 1.0 - exp(-params.pigment_density * total);
 
     var z_mix = (1.0 - cover) * mix_data[2u * ground];

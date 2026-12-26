@@ -1,5 +1,3 @@
-//! 制作過程の記録(`journal` crate)を headless のキャンバスへ流し直す。
-
 use crate::headless::HeadlessCanvas;
 use crate::{Frame, ViewUniform, wgpu};
 use ::brush::Splat;
@@ -9,19 +7,15 @@ use lineart::LineLayer;
 use params::SimParams;
 use std::path::PathBuf;
 
-/// 記録を headless のキャンバスへ流し直す
 pub struct Replay<'a> {
     events: Events<'a>,
     params: SimParams,
     blobs: Vec<Vec<f32>>,
-    /// 読みかけの「入力のないフレーム」の連なり(ステップ数, 残り回数)
     idle: (u32, u32),
 }
 
 impl<'a> Replay<'a> {
-    /// 記録の起点の状態のキャンバスを作る。起点が作品の状態(`header.base`)なら、その作品ファイルの
-    /// バイト列を `base` に渡す。`format` は表示先フォーマット(スナップショットの見た目を決める)、
-    /// `shader_dir` は WGSL の置き場
+    /// 起点が作品の状態(`header.base`)なら、その作品ファイルのバイト列を `base` に渡す
     pub fn start(
         bytes: &'a [u8],
         device: wgpu::Device,
@@ -53,8 +47,6 @@ impl<'a> Replay<'a> {
         ))
     }
 
-    /// 次の1フレームを流す(その手前の操作も流す)。進めたシミュレーションのステップ数を返す。
-    /// 記録の終わりなら None
     pub fn step(&mut self, canvas: &mut HeadlessCanvas) -> Result<Option<u32>, String> {
         loop {
             if self.idle.1 > 0 {
@@ -113,7 +105,6 @@ impl<'a> Replay<'a> {
         }
     }
 
-    /// 記録を最後まで流す。進めたステップ数の合計を返す
     pub fn run(&mut self, canvas: &mut HeadlessCanvas) -> Result<u64, String> {
         let mut steps = 0u64;
         while let Some(n) = self.step(canvas)? {

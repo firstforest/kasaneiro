@@ -1,5 +1,4 @@
-// transfer.wgsl — 浮遊顔料 ⇄ 沈着顔料の交換(Curtis 1997 の TransferPigment 簡略版)と水の蒸発。
-// 吸着/脱着率を紙ハイトと顔料個性(binding 9)で変調する
+// Curtis 1997 の TransferPigment の簡略版
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
@@ -14,12 +13,9 @@
 @group(0) @binding(9) var<uniform> pigment: array<vec4f, 4>;
 @group(0) @binding(11) var<storage, read> tile_active: array<u32>;
 
-// 吸着の水依存カーブ: 水膜が保たれている間(w ≥ DEPOSIT_DRY_POINT)は DEPOSIT_WET_FLOOR に張り付き、
-// 膜が切れると 2.0 へ立ち上がる(沈着はウォッシュの流れが止まってから始まる)。
-// 水量に比例して滑らかに減るカーブだと、毛細管拡散が水を薄く延ばす途中で吸着が効き、色が移動の途中で固まる。
-// 濡れている間の沈着は毎秒約14%(ρ=1)まで抑える
-const DEPOSIT_WET_FLOOR: f32 = 0.1; // 水膜がある間の吸着倍率(0 にすると濡れている間は全く沈まない)
-const DEPOSIT_DRY_POINT: f32 = 0.35; // 吸着が立ち上がる水量しきい値(上げるほど早く沈み始める)
+// 水量に比例して滑らかに減るカーブだと、毛細管拡散が水を薄く延ばす途中で吸着が効き、色が移動の途中で固まる
+const DEPOSIT_WET_FLOOR: f32 = 0.1;
+const DEPOSIT_DRY_POINT: f32 = 0.35;
 
 fn deposit_weight(w: f32) -> f32 {
     return mix(2.0, DEPOSIT_WET_FLOOR, smoothstep(0.0, DEPOSIT_DRY_POINT, w));
@@ -31,7 +27,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
     let tile = tile_active[tile_index_of(gid.xy, dims)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
@@ -63,10 +58,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         let rho = pigment[c].x;
         let omega = pigment[c].y;
         let gamma = pigment[c].z;
-        // 凹部(h=0)で強め・凸部(h=1)で弱め、効き幅は γ に比例
         let gran = max(1.0 + params.paper_gran * gamma * (1.0 - 2.0 * h), 0.0);
         let down_rate = clamp(params.deposit_rate * rho * params.dt * deposit_weight(w) * gran, 0.0, 1.0);
-        // ステイニング顔料は (1−ω) で残る
         let up_rate = clamp(params.lift_rate * params.dt * w * (1.0 - omega), 0.0, 1.0);
         down[c] = susp[c] * down_rate;
         up[c] = dep[c] * up_rate;

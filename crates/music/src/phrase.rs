@@ -1,5 +1,5 @@
-//! 楽譜の書き方。旋律・分散和音・低音は空白区切りの列(数 = 鳴らす、`-` = 伸ばす、`.` = 休む)、
-//! 打楽器は1文字が16分音符1つの列(1〜9 = 強さ、`.` = 休む)。
+//! 旋律・分散和音・低音は空白区切りの列(数 = 鳴らす、`-` = 伸ばす、`.` = 休む)、
+//! 打楽器は1文字が16分音符1つの列(1〜9 = 強さ、`.` = 休む)
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Mark {
@@ -20,7 +20,6 @@ fn mark(token: &str) -> Option<Mark> {
     }
 }
 
-/// `lines` の `line` 行目(足りなければ頭へ戻る)の `at` 番目から始まる音と、その長さ
 pub(crate) fn note_at(lines: &[String], line: usize, at: usize) -> Option<(f32, usize)> {
     if lines.is_empty() {
         return None;
@@ -41,7 +40,6 @@ pub(crate) fn note_at(lines: &[String], line: usize, at: usize) -> Option<(f32, 
     Some((value, held + 1))
 }
 
-/// 打楽器の列の `step` 番目の強さ。0..1
 pub(crate) fn hit_at(lines: &[String], line: usize, step: usize) -> f32 {
     if lines.is_empty() {
         return 0.0;

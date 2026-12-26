@@ -1,13 +1,10 @@
-//! 毎フレームの様子から出来事を拾い、続きものを1件にまとめる。
-
 use crate::name::action_name;
 use crate::{By, Entry, Event, Refusal, Undone, VERSION, op_name};
 use keymap::Action;
 
-/// 同じ部品の値の変化がこれだけ途切れたら、別の操作とみなす(スライダーのドラッグは毎フレーム変わる)
+/// スライダーのドラッグは毎フレーム変わる
 const CHANGE_GAP_MS: u64 = 700;
 
-/// 始まって、まだ終わっていないもの
 #[derive(Clone, Debug, PartialEq)]
 struct Open {
     name: String,
@@ -19,13 +16,10 @@ pub struct Recorder {
     now: u64,
     started: bool,
     entries: Vec<Entry>,
-    /// 道具と、ペンか
     stroke: Option<(Open, bool)>,
     held: Vec<(Action, By, u64)>,
-    /// 値を動かしている部品と、最後に変わった時刻
     changing: Option<(Open, u64)>,
     modal: Option<Open>,
-    /// このフレームで押した部品。モーダルを閉じた部品として使う
     clicked: Option<String>,
     layer: Option<String>,
     panels: Option<bool>,
@@ -34,7 +28,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// フレームの頭に呼ぶ。`now` は起動からのミリ秒
+    /// フレームの頭に呼ぶ
     pub fn tick(&mut self, now: u64) {
         self.now = now;
         self.clicked = None;
@@ -47,7 +41,6 @@ impl Recorder {
         }
     }
 
-    /// 最初の1回だけ残す
     pub fn start(&mut self, build: &str, os: &str, window: [u32; 2]) {
         if !std::mem::replace(&mut self.started, true) {
             let (build, os) = (build.to_owned(), os.to_owned());
@@ -66,7 +59,6 @@ impl Recorder {
         }
     }
 
-    /// キーを押した瞬間
     pub fn key(&mut self, action: Action) {
         self.finish_change();
         self.push(Event::Use {
@@ -76,7 +68,6 @@ impl Recorder {
         });
     }
 
-    /// 押し続けている操作の全部。離したものから、押していた時間と一緒に残す
     pub fn holding(&mut self, held: &[(Action, By)]) {
         let now = self.now;
         let (still, released): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
@@ -100,7 +91,7 @@ impl Recorder {
         }
     }
 
-    /// 部品を押した。押し続ける部品は [`Self::holding`] で残すので、ここでは数えない
+    /// 押し続ける部品は [`Self::holding`] で残すので、ここでは数えない
     pub fn clicked(&mut self, label: &str) {
         self.finish_change();
         let op = op_name(label);
@@ -120,7 +111,6 @@ impl Recorder {
         self.clicked = Some(op);
     }
 
-    /// 部品の値が変わった(スライダー・文字の入力)。続く変化は1件にまとめる
     pub fn changed(&mut self, label: &str) {
         let op = op_name(label);
         match &mut self.changing {
@@ -136,7 +126,6 @@ impl Recorder {
         }
     }
 
-    /// 描いている間の道具と、ペンか。描いていなければ None
     pub fn stroke(&mut self, drawing: Option<(&str, bool)>) {
         match (&self.stroke, drawing) {
             (None, Some((tool, pen))) => {
@@ -148,7 +137,7 @@ impl Recorder {
         }
     }
 
-    /// 開いているモーダル。[`Self::clicked`] の後に呼ぶ
+    /// [`Self::clicked`] の後に呼ぶ
     pub fn modal(&mut self, id: Option<&str>) {
         if self.modal.as_ref().map(|m| m.name.as_str()) == id {
             return;
@@ -157,7 +146,6 @@ impl Recorder {
         self.modal = id.map(|id| self.open(id));
     }
 
-    /// 起動したときの値は残さず、変わったときだけ残す
     pub fn layer(&mut self, layer: &str) {
         if self
             .layer
@@ -198,7 +186,6 @@ impl Recorder {
         self.push_at(at, Event::Mark { shot });
     }
 
-    /// 途中のものを締めて終わる
     pub fn end(&mut self) {
         self.holding(&[]);
         self.finish_change();
@@ -208,7 +195,6 @@ impl Recorder {
         self.push(Event::End);
     }
 
-    /// 溜まった分を取り出す
     pub fn take(&mut self) -> Vec<Entry> {
         std::mem::take(&mut self.entries)
     }

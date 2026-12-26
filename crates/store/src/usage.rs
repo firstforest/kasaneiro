@@ -1,5 +1,4 @@
-//! 使い方のログ(`usage/*.jsonl`、1行 = 1つの出来事)と、印の画像(`usage/shots/`)の置き場所。
-//! 手元にだけ置き、どこへも送らない。
+//! 手元にだけ置き、どこへも送らない
 
 use crate::assets::base_dir;
 use std::io::Write;
@@ -7,10 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use usage::{Entry, Session};
 
-/// これより古いログと画像は起動時に消す
 const KEEP: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
-/// 記録するなら置き場所。`KASANEIRO_USAGE` = 0 / 1 で切り替え、なければ配布ビルドでだけ取らない
 pub fn dir_if_enabled() -> Option<PathBuf> {
     let on = match std::env::var("KASANEIRO_USAGE") {
         Ok(v) => v != "0",
@@ -19,10 +16,8 @@ pub fn dir_if_enabled() -> Option<PathBuf> {
     on.then(|| base_dir().join("usage"))
 }
 
-/// 起動1回分のログ
 pub struct UsageFile {
     dir: PathBuf,
-    /// ファイル名の頭。起動した日時
     stamp: String,
 }
 
@@ -64,14 +59,13 @@ impl UsageFile {
     }
 }
 
-/// 読み込んだログ
 pub struct Loaded {
     pub sessions: Vec<Session>,
-    /// JSON として読めなかった行の数(落ちて途中で切れた行など)
+    /// 落ちて途中で切れた行など
     pub unread: usize,
 }
 
-/// `since`〜`until`(`YYYYMMDD`、両端を含む)に起動した分を、古い順に読む。フォルダがなければ空
+/// `YYYYMMDD`、両端を含む
 pub fn load(dir: &Path, since: Option<&str>, until: Option<&str>) -> Result<Loaded, String> {
     let mut paths: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(files) => files.flatten().map(|f| f.path()).collect(),
@@ -125,7 +119,6 @@ fn remove_older_than(dir: &Path, ext: &str, keep: Duration) {
     }
 }
 
-/// いま動いているコード。リポジトリならコミット(変更があれば末尾に +)、なければ版
 pub fn build_id() -> String {
     let git = |args: &[&str]| -> Option<String> {
         let mut command = std::process::Command::new("git");

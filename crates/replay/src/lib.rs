@@ -1,6 +1,3 @@
-//! ストローク記録・再生モデル。記録するのは splat 列ではなく生のポインタ入力で、
-//! 再生時に補間を通し直すのでパラメータを変えて同じストロークを再描画できる。
-
 use brush::Splat;
 use brush::WetStroke;
 use brush::load::{BrushFrame, BrushLoad};
@@ -9,7 +6,6 @@ use pigment::Palette;
 use serde::{Deserialize, Serialize};
 use tool::WetTool;
 
-/// テクセル座標。`frame` は記録開始からの刻み番号([`crate::clock::SimClock`])
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TimedPoint {
     pub frame: u32,
@@ -17,7 +13,6 @@ pub struct TimedPoint {
     pub pressure: f32,
 }
 
-/// tool は [`WetTool::gpu_id`]、load は筆を下ろした時点の筆の中身。
 /// load の無い記録は channel の色を標準の1回分含んだ筆で再生する
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecordedStroke {
@@ -62,7 +57,6 @@ impl Recorder {
         }
     }
 
-    /// ストローク間の「待ち」も再現するため無入力でも毎刻み呼ぶ
     pub fn tick(&mut self) {
         self.frame += 1;
     }
@@ -100,7 +94,6 @@ impl Recorder {
     }
 }
 
-/// 再生が1刻みの間に行った操作。`tool` は [`WetTool::gpu_id`]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Touch {
     Down {
@@ -123,7 +116,6 @@ pub struct Player {
     stroke: WetStroke,
     in_stroke: bool,
     touches: Vec<Touch>,
-    /// 最後に筆を下ろしたストローク
     last_stroke: Option<usize>,
 }
 
@@ -141,20 +133,16 @@ impl Player {
         }
     }
 
-    /// 直前の [`Self::advance`] で行った操作
     pub fn touches(&self) -> &[Touch] {
         &self.touches
     }
 
-    /// 最後に筆を下ろしたストロークの、下ろした時点の筆の中身
     pub fn brush_load(&self) -> Option<BrushLoad> {
         self.last_stroke
             .map(|i| self.recording.strokes[i].brush_load())
     }
 
-    /// 1刻み分を再生して splat を out に積む。再生し終えたら false。
-    /// 顔料スロットとツールは記録値で params を上書きする。UI 側が毎フレーム params.tool を
-    /// 選択中ツールで書き直すため、ストローク中は毎刻み書き直す。
+    /// UI 側が毎フレーム params.tool を選択中ツールで書き直すため、ストローク中は毎刻み書き直す
     pub fn advance(
         &mut self,
         params: &mut SimParams,
@@ -217,9 +205,6 @@ impl Player {
     }
 }
 
-/// ファイルに保存するストローク記録。再生は常に記録時のパレットへ切り替える
-/// (スロット番号だけだと、後から顔料を編集したとき色が変わる)。
-/// `#[serde(flatten)]` により JSON は `{"strokes":[...],"palette":{...}}`。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StoredRecording {
     #[serde(flatten)]
@@ -308,7 +293,6 @@ mod tests {
 
         player.advance(&mut params, &mut out, &mut BrushFrame::default());
         for _ in 0..2 {
-            // UI が advance より先に上書きする
             params.tool = 0;
             params.brush_channel = 0;
             out.clear();

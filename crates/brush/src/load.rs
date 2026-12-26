@@ -1,39 +1,26 @@
-//! 筆の中身(含んでいる水と顔料)。
-//!
-//! 単位は「標準の1回分」: 水 1 = 満タン、顔料 1 = 満タンの水に色1回分を溶かした量。濃さ = 顔料の合計 ÷ 水。
-//!
-//! 中身の正典は GPU の筆バッファ(`gpu_wire::BrushState`)。splat.wgsl が紙との受け渡し量を集計し、
-//! brush.wgsl がフレームの最後に中身へ反映する。CPU は [`BrushFrame`] で置き換えと予測を渡し、
-//! 読み戻した中身を表示と次の操作の起点に使う。
+//! 水 1 = 満タン、顔料 1 = 満タンの水に標準の1回分を溶かした量。濃さ = 顔料の合計 ÷ 水。
+//! 中身の正典は GPU の筆バッファ(`gpu_wire::BrushState`)で、CPU は [`BrushFrame`] で置き換えと予測を渡す
 
 use crate::splat::Splat;
 use params::SimParams;
 use serde::{Deserialize, Serialize};
 
-/// 色スウォッチを押した瞬間に足す顔料(標準の1回分)
 pub const TAKE_DOSE: f32 = 1.0;
-/// 色スウォッチを押し続けている間に足す顔料(1秒あたり)
-pub const TAKE_RATE: f32 = 1.0;
-/// 色を取ったときに入れる水の下限。水 0 の筆は乾いた紙に色を出せないため
+pub const TAKE_DOSE_PER_SEC: f32 = 1.0;
+/// 水 0 の筆は乾いた紙に色を出せない
 pub const TAKE_MIN_WATER: f32 = WIPE_MIN_WATER;
-/// 筆が含める顔料の上限(標準の4回分)
 pub const PIGMENT_MAX: f32 = 4.0;
-/// 水スウォッチを押した瞬間に残る顔料の割合
-pub const DIP_KEEP: f32 = 0.5;
-/// 水に浸している間に顔料が抜ける時定数(秒)
-pub const DIP_TAU: f32 = 0.25;
-/// 拭うボタンを押した瞬間に残る水の割合
-pub const WIPE_KEEP: f32 = 0.5;
-/// 拭っている間に水が抜ける時定数(秒)
-pub const WIPE_TAU: f32 = 0.5;
-/// 拭って残る水の下限。これより乾かすと紙へほとんど出なくなり、濃さだけが際限なく上がるので止める
+pub const DIP_PIGMENT_KEEP: f32 = 0.5;
+pub const DIP_TAU_SECS: f32 = 0.25;
+pub const WIPE_WATER_KEEP: f32 = 0.5;
+pub const WIPE_TAU_SECS: f32 = 0.5;
+/// これより乾かすと紙へほとんど出なくなり、濃さだけが際限なく上がる
 pub const WIPE_MIN_WATER: f32 = 0.1;
-/// 顔料の合計がこれを下回ったら 0 に切る(水に浸し続ければ必ず透明になる)
+/// 水に浸し続ければ必ず透明になるよう、これを下回ったら 0 に切る
 pub const CLEAN_EPS: f32 = 0.02;
-/// 水がこれ以下の室は、濃さ(顔料 ÷ 水)を 0 として表示する(ほぼ空の室で濃さが跳ねないように)
+/// ほぼ空の室で濃さ(顔料 ÷ 水)が跳ねないよう、これ以下は濃さ 0 として表示する
 pub const FEED_MIN_WATER: f32 = 0.02;
 
-/// 筆の1室(穂先または腹)の中身。水 1 = その室が満タン、顔料 1 = 満タンの水に標準の1回分
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Chamber {
     pub water: f32,
@@ -50,7 +37,6 @@ impl Chamber {
         self.pigment.iter().sum()
     }
 
-    /// 水がほぼ無いときは 0
     pub fn concentration(&self) -> f32 {
         if self.water <= FEED_MIN_WATER {
             0.0
@@ -65,7 +51,6 @@ impl Chamber {
         self.add_pigment(add);
     }
 
-    /// 合計は PIGMENT_MAX で頭打ち(比率を保って縮める)
     fn add_pigment(&mut self, add: [f32; 4]) {
         for (p, a) in self.pigment.iter_mut().zip(add) {
             *p += a;
@@ -98,8 +83,6 @@ impl Chamber {
     }
 }
 
-/// 腹(`water` / `pigment`。穂先へ水を送る)と穂先(`tip`。紙と受け渡す)の2室。
-/// 色を取る・水に浸す・洗うは両方の室に同じ操作をし、描いている間に穂先だけが腹と違ってくる
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BrushLoad {
     pub water: f32,
@@ -131,7 +114,6 @@ impl BrushLoad {
         Self::from_chambers(chamber, chamber)
     }
 
-    /// 同じなら穂先は None にまとめる
     pub fn from_chambers(tip: Chamber, belly: Chamber) -> Self {
         Self {
             water: belly.water,
@@ -161,7 +143,6 @@ impl BrushLoad {
         self.belly().pigment_total()
     }
 
-    /// 次に置く色の濃さ(穂先)
     pub fn concentration(&self) -> f32 {
         self.tip().concentration()
     }
@@ -173,12 +154,10 @@ impl BrushLoad {
         *self = Self::from_chambers(tip, belly);
     }
 
-    /// 水は変えない(TAKE_MIN_WATER より少なければそこまで入れる)
     pub fn take_pigment(&mut self, channel: u32, amount: f32) {
         self.each(|c| c.take_pigment(channel, amount));
     }
 
-    /// `ratio` の合計は問わない(負は 0 扱い)。比がすべて 0 なら何もしない
     pub fn take_mix(&mut self, ratio: [f32; 4], amount: f32) {
         let sum: f32 = ratio.iter().map(|r| r.max(0.0)).sum();
         if sum <= 0.0 {
@@ -189,7 +168,6 @@ impl BrushLoad {
         self.each(|c| c.add_pigment(add));
     }
 
-    /// 減らしはしない
     pub fn fill_water_to(&mut self, level: f32) {
         let level = level.clamp(0.0, 1.0);
         self.each(|c| c.water = c.water.max(level));
@@ -199,22 +177,20 @@ impl BrushLoad {
         self.each(|c| c.pigment = [0.0; 4]);
     }
 
-    /// 水を満たし、顔料を keep の割合だけ残す。CLEAN_EPS 以下は 0 に切る
     pub fn dip_water(&mut self, keep: f32) {
         self.each(|c| c.dip_water(keep));
     }
 
     pub fn dip_keep(dt: f32) -> f32 {
-        (-dt.max(0.0) / DIP_TAU).exp()
+        (-dt.max(0.0) / DIP_TAU_SECS).exp()
     }
 
-    /// 水を keep の割合だけ残す。WIPE_MIN_WATER より下げない
     pub fn wipe(&mut self, keep: f32) {
         self.each(|c| c.wipe(keep));
     }
 
     pub fn wipe_keep(dt: f32) -> f32 {
-        (-dt.max(0.0) / WIPE_TAU).exp()
+        (-dt.max(0.0) / WIPE_TAU_SECS).exp()
     }
 
     pub fn wash(&mut self) {
@@ -222,22 +198,16 @@ impl BrushLoad {
     }
 }
 
-/// 受け渡しの塊を切る、穂先の残りの予測の下限。予測がこれを下回る splat から新しい塊にする
 pub const CHUNK_MIN_SCALE: f32 = 0.9;
 
-/// 1フレームの受け渡しの塊の数の上限。使い切ったら残りの splat は最後の塊に入れる(予測はそのまま減っていく)
+/// 使い切ったら残りの splat は最後の塊に入れる(予測はそのまま減っていく)
 pub const MAX_BRUSH_CHUNKS: u32 = 16;
 
-/// 1フレーム分の、GPU の筆の中身への指示。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BrushFrame {
-    /// フレーム頭で中身をこれに置き換える(再生のストローク開始)
     pub set: Option<BrushLoad>,
-    /// いまの受け渡しの塊でここまでに置いた splat で、穂先が最も減った場合に残る割合
     pub scale: f32,
-    /// このフレームの受け渡しの塊の数(splat を1つも置いていなければ 0)
     pub chunks: u32,
-    /// 腹から穂先へ補充する時間(秒。[`BrushClock`])
     pub dt: f32,
 }
 
@@ -253,7 +223,6 @@ impl Default for BrushFrame {
 }
 
 impl BrushFrame {
-    /// それより前の予測は捨てる(補充の時間は残す)
     pub fn set_load(&mut self, load: BrushLoad) {
         *self = Self {
             set: Some(load),
@@ -262,9 +231,8 @@ impl BrushFrame {
         };
     }
 
-    /// 塗る筆の splat 列に「置く時点で穂先に残っている割合」の予測を載せ、受け渡しの塊に切る。
     /// 予測は乾いた紙・補充なし(穂先が最も減る場合)なので、塊の中で穂先に残っている以上を出すことはない。
-    /// GPU は塊ごとに穂先を確定させてから次の塊を置くので、1フレームの splat が多くても後ろだけ水が細ることはない
+    /// GPU は塊ごとに穂先を確定させてから次の塊を置く
     pub fn drag(&mut self, splats: &mut [Splat], params: &SimParams) {
         for s in splats {
             if self.chunks == 0 {
@@ -280,23 +248,20 @@ impl BrushFrame {
     }
 }
 
-/// 腹から穂先へ補充する時間を数える。brush パスは塗るツールで splat があるフレームにしか走らないので、
-/// それ以外のフレーム(筆を上げている間など)の刻みも溜めておき、次に塗るフレームでまとめて渡す
+/// brush パスは塗るツールで splat があるフレームにしか走らないので、それ以外のフレームの刻みも溜めて次にまとめて渡す
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BrushClock {
     ticks: u32,
 }
 
 impl BrushClock {
-    /// まとめて補充する時間の上限(刻み)。それ以上待っても穂先はほぼ揃っている
+    /// それ以上待っても穂先はほぼ揃っている
     pub const MAX_TICKS: u32 = 120;
 
-    /// 1刻み = 1/60 秒
     pub fn tick(&mut self, ticks: u32) {
         self.ticks = self.ticks.saturating_add(ticks);
     }
 
-    /// brush パスが走るフレームで呼ぶ。溜めた時間(秒)を返して 0 に戻す
     pub fn take(&mut self) -> f32 {
         let dt = self.ticks.min(Self::MAX_TICKS) as f32 / 60.0;
         self.ticks = 0;
@@ -321,7 +286,7 @@ mod tests {
         let mut load = BrushLoad::standard(1);
         load.take_pigment(1, 1.0);
         assert_eq!(load.concentration(), 2.0);
-        load.dip_water(DIP_KEEP);
+        load.dip_water(DIP_PIGMENT_KEEP);
         assert_eq!(load.concentration(), 1.0);
     }
 
@@ -350,7 +315,7 @@ mod tests {
     #[test]
     fn take_keeps_water() {
         let mut load = BrushLoad::standard(1);
-        load.wipe(WIPE_KEEP);
+        load.wipe(WIPE_WATER_KEEP);
         load.clear_pigment();
         load.take_pigment(2, TAKE_DOSE);
         assert_eq!(load.water, 0.5);
@@ -370,7 +335,7 @@ mod tests {
     #[test]
     fn fill_water_only_raises() {
         let mut load = BrushLoad::standard(0);
-        load.wipe(WIPE_KEEP);
+        load.wipe(WIPE_WATER_KEEP);
         load.fill_water_to(0.8);
         assert_eq!(load.water, 0.8);
         assert_eq!(load.tip().water, 0.8);
@@ -389,12 +354,11 @@ mod tests {
         assert!(load.pigment[1] > load.pigment[0]);
     }
 
-    /// いちばん濃い筆でも水を 1.2 秒ほど押し続ければ顔料はちょうど 0 になる
     #[test]
     fn long_dip_cleans_completely() {
         let mut load = BrushLoad::standard(0);
         load.take_pigment(0, 3.0);
-        load.dip_water(DIP_KEEP);
+        load.dip_water(DIP_PIGMENT_KEEP);
         for _ in 0..72 {
             load.dip_water(BrushLoad::dip_keep(1.0 / 60.0));
         }
@@ -405,7 +369,7 @@ mod tests {
     #[test]
     fn wipe_removes_water_and_keeps_pigment() {
         let mut load = BrushLoad::standard(1);
-        load.wipe(WIPE_KEEP);
+        load.wipe(WIPE_WATER_KEEP);
         assert_eq!(load.water, 0.5);
         assert_eq!(load.pigment, [0.0, 1.0, 0.0, 0.0]);
         assert_eq!(load.concentration(), 2.0);
@@ -416,7 +380,7 @@ mod tests {
         assert_eq!(load.pigment, [0.0, 1.0, 0.0, 0.0]);
 
         let mut empty = BrushLoad::empty();
-        empty.wipe(WIPE_KEEP);
+        empty.wipe(WIPE_WATER_KEEP);
         assert_eq!(empty, BrushLoad::empty());
     }
 
@@ -426,7 +390,7 @@ mod tests {
         load.wash();
         assert_eq!(load, BrushLoad::empty());
         assert_eq!(load.concentration(), 0.0);
-        load.dip_water(DIP_KEEP);
+        load.dip_water(DIP_PIGMENT_KEEP);
         assert_eq!(load, BrushLoad::water_only());
     }
 

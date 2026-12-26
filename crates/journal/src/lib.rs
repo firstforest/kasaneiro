@@ -1,15 +1,6 @@
-//! 制作過程の記録(ジャーナル): キャンバスに届いた命令の列をそのまま残し、同じ列を流し直して
-//! 絵を再現する。
-//!
-//! 記録するのは `GpuCanvas` の境界を越える命令 = フレームごとの「パラメータ・splat・ステップ数・
-//! 筆への指示」と、フレームの外の操作(乾かす・線画の引き直し・レイヤー操作・パレットなど)。
-//! 流体の計算は同じ命令列に対して決定的なので、同じ GPU・同じシェーダーで流し直せば同じ絵になる。
-//! ポインタ入力から splat への変換(手ぶれ補正・筆の残りの予測)は記録の手前で済んでいるので、
-//! 再生はそれらを通らない。ここは記録の形式だけを扱い、流し直しは gpu crate の `journal_replay` が受け持つ。
-//!
 //! 形式: `MAGIC "KSJ1"` + ヘッダ長(u32 LE)+ ヘッダ JSON([`JournalHeader`])+ レコード列。
-//! レコード = 種別(u8)+ 長さ(u32 LE)+ 本体。末尾に足していくだけなので、作品を開き直した
-//! 続きも同じ記録へ追記できる。
+//! レコード = 種別(u8)+ 長さ(u32 LE)+ 本体。末尾に足していくだけなので、開き直した続きも追記できる。
+//! 流体の計算は同じ命令列に対して決定的なので、同じ GPU・同じシェーダーなら同じ絵になる
 
 use brush::Splat;
 use brush::load::{BrushFrame, BrushLoad};
@@ -35,22 +26,19 @@ const TAG_CONTINUE_LINE: u8 = 7;
 const FLAG_PARAMS: u8 = 1;
 const FLAG_BRUSH_SET: u8 = 2;
 
-/// 記録の起点の状態。再生はこの状態のキャンバスを作ってからレコードを流す
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JournalHeader {
-    /// 記録したアプリのバージョン(シェーダーや既定値が違うビルドでは再生結果が変わる)
+    /// シェーダーや既定値が違うビルドでは再生結果が変わる
     pub version: String,
     pub canvas: CanvasSpec,
-    /// 起点で GPU に入っていたパレット・筆の中身・パラメータ
     pub palette: Palette,
     pub brush: BrushLoad,
     pub params: SimParams,
-    /// 起点が白紙でなく作品ファイルの状態か(true なら再生に起点の作品ファイルが要る)
+    /// true なら再生に起点の作品ファイルが要る
     pub base: bool,
 }
 
-/// フレームの外の操作。`GpuCanvas` の同名のメソッドに対応する(線画の描画先は
-/// [`LineLayer::index`] の番号)
+/// `GpuCanvas` への操作。線画の描画先は [`LineLayer::index`] の番号
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Op {
     Clear,
@@ -72,9 +60,7 @@ pub enum Op {
     Rewet,
 }
 
-/// 記録から読み出した1レコード
 pub enum Event {
-    /// 1フレーム分の入力。`params` はパラメータが前のフレームから変わったときだけ
     Frame {
         params: Option<SimParams>,
         splats: Vec<Splat>,
@@ -83,7 +69,6 @@ pub enum Event {
         brush_set: Option<BrushLoad>,
         brush_dt: f32,
     },
-    /// 入力のないフレームが `count` 回続いた(どれも `sim_steps` ステップ)
     Idle {
         sim_steps: u32,
         count: u32,
@@ -96,32 +81,24 @@ pub enum Event {
         /// 直前の引き直しと同じストロークの続き(ペンの下地を取り直さない)
         continued: bool,
     },
-    /// 線画1枚分の絵(レンダ格子)。出てきた順に 0, 1, 2… の番号が付く
+    /// 出てきた順に 0, 1, 2… の番号が付く
     Blob(Vec<f32>),
-    /// 線画1枚を番号 `blob` の絵で置き換える
     WriteLine {
         target: LineLayer,
         blob: u32,
     },
 }
 
-/// 操作に残した線画の番号を層へ戻す
 pub fn target_from(index: u8) -> Result<LineLayer, String> {
     LineLayer::from_index(index as usize).ok_or_else(|| format!("線画の描画先が不正です({index})"))
 }
 
-/// 記録の書き手。`GpuCanvas` が持ち、命令を受けるたびに足す
 pub struct Journal {
     bytes: Vec<u8>,
-    /// まだ書いていない「入力のないフレーム」の連なり(ステップ数, 回数)
     idle: Option<(u32, u32)>,
-    /// 最後に記録したフレームのパラメータ(変わったときだけ書くため)
     last_params: Option<SimParams>,
-    /// 書いた絵(Blob)の数 = 次の番号
     blobs: u32,
-    /// 線画ごとの、最後に書いた絵の (番号, ハッシュ)。同じ絵を続けて書くときは番号だけ残す
     last_line: [Option<(u32, u64)>; 3],
-    /// ここまでのシミュレーションのステップ数の合計(記録の長さ)
     steps: u64,
 }
 
@@ -142,7 +119,6 @@ impl Journal {
         }
     }
 
-    /// 保存してあった記録の続きを書く書き手にする
     pub fn resume(bytes: Vec<u8>) -> Result<Self, String> {
         let (_, events) = read(&bytes)?;
         let (mut last_params, mut blobs, mut steps) = (None, 0, 0u64);
@@ -171,7 +147,6 @@ impl Journal {
         })
     }
 
-    /// ここまでの記録(ファイルへ書く形)
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = self.bytes.clone();
         if let Some((sim_steps, count)) = self.idle {
@@ -180,7 +155,6 @@ impl Journal {
         out
     }
 
-    /// 記録したシミュレーションのステップ数の合計(1 ステップ = 1/60 秒)
     pub fn steps(&self) -> u64 {
         self.steps
     }
@@ -196,7 +170,6 @@ impl Journal {
         push_record(&mut self.bytes, tag, body);
     }
 
-    /// 1フレーム分の入力(GPU へ渡したそのまま)
     pub fn frame(
         &mut self,
         params: &SimParams,
@@ -267,8 +240,7 @@ impl Journal {
         self.record(tag, &body);
     }
 
-    /// 線画1枚を `data` で置き換えた。絵は圧縮して1回だけ残し、同じ絵を続けて書くときは番号で指す
-    /// (線画の元に戻すは、同じ起点の絵を何度も書き戻す)
+    /// 線画の元に戻すは同じ起点の絵を何度も書き戻すので、同じ絵は番号で指す
     pub fn write_line(&mut self, target: LineLayer, data: &[f32]) {
         let raw: &[u8] = bytemuck::cast_slice(data);
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -310,7 +282,6 @@ fn push_idle(out: &mut Vec<u8>, sim_steps: u32, count: u32) {
     push_record(out, TAG_IDLE, &body);
 }
 
-/// 記録のバイト列をヘッダとレコードの列に分ける
 pub fn read(bytes: &[u8]) -> Result<(JournalHeader, Events<'_>), String> {
     if bytes.len() < 8 || &bytes[..4] != MAGIC {
         return Err("制作過程の記録ではありません(識別子が一致しません)".to_owned());
@@ -331,7 +302,6 @@ pub fn read(bytes: &[u8]) -> Result<(JournalHeader, Events<'_>), String> {
     ))
 }
 
-/// レコードを先頭から順に読む
 pub struct Events<'a> {
     rest: &'a [u8],
 }
@@ -465,7 +435,6 @@ fn decode(tag: u8, body: &[u8]) -> Result<Event, String> {
     }
 }
 
-/// 記録の長さ(シミュレーションのステップ数の合計)
 pub fn total_steps(bytes: &[u8]) -> Result<u64, String> {
     let (_, events) = read(bytes)?;
     let mut steps = 0u64;
@@ -497,8 +466,6 @@ mod tests {
         }
     }
 
-    /// 書いたレコードが同じ順・同じ中身で読める。入力のないフレームは1レコードにまとまり、
-    /// パラメータは変わったフレームにだけ付き、同じ線画の絵は1回だけ残る
     #[test]
     #[expect(clippy::wildcard_enum_match_arm)]
     fn roundtrip() {
@@ -591,7 +558,6 @@ mod tests {
         ));
         assert_eq!(total_steps(&bytes).unwrap(), 8);
 
-        // 続きを書く書き手は、長さと絵の番号を引き継ぐ
         let mut resumed = Journal::resume(bytes).unwrap();
         assert_eq!(resumed.steps(), 8);
         resumed.write_line(LineLayer::Pen, &lines);

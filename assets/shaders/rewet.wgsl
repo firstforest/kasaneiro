@@ -1,6 +1,4 @@
-// rewet.wgsl — Wet the Layer。手動ボタンで 1 回だけ走る。
-// 全面を濡らし(マスク=1)、水を rewet_water だけ足す。沈着顔料は transfer.wgsl の脱着で
-// 自然に再浮遊するので、ここでは顔料に触らない
+// 沈着顔料は transfer.wgsl の脱着で自然に再浮遊するので、ここでは触らない
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;

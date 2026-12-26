@@ -1,12 +1,6 @@
-//! キー・マウスの割り当ての正典。app はキーの判定をこの表から引き(`binding`)、操作説明もこの表を描く。
-//! マウス操作はホイール・ドラッグ・押下の判定がキャンバスやボタンの処理と絡むので、表から引くのは修飾キーだけで、
-//! 入力そのものの判定は app の各所が持つ。
-
-/// 割り当てられる操作。1つの操作は表にちょうど1回出る
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     ToggleHelp,
-    /// 使い方のログ(crates/usage)に印を付ける
     Mark,
     Cancel,
     Save,
@@ -103,11 +97,8 @@ impl Mods {
 /// キー名は egui の `Key::from_name` が受け付ける名前で、操作説明にもそのまま出す
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
-    /// 押した瞬間に1回
     Press(&'static str),
-    /// 押している間ずっと
     Hold(&'static str),
-    /// マウス操作の説明。判定は app 側で、表からは修飾キーだけ引く
     Mouse(&'static str),
 }
 
@@ -115,14 +106,12 @@ pub enum Input {
 pub struct Chord {
     pub mods: Mods,
     pub input: Input,
-    /// キーを押しながらするマウス操作(Space+ドラッグの「ドラッグ」)。なければ空
     pub then: &'static str,
 }
 
 impl Chord {
-    /// 押した瞬間の割り当ては修飾キーが一致するときだけ(Ctrl+Z と Ctrl+Shift+Z を分ける)。
-    /// 押している間の割り当てとマウス操作は、割り当ての修飾キーが押されていれば他が加わってもよい
-    /// (Shift で色を持ち替えながら E で消す、などを妨げない)
+    /// Press は Ctrl+Z と Ctrl+Shift+Z を分けるため完全一致。Hold と Mouse は、Shift で色を持ち替えながら
+    /// E で消すような組み合わせを妨げないよう、他の修飾キーが加わってもよい
     pub fn accepts(&self, pressed: Mods) -> bool {
         match self.input {
             Input::Press(_) => pressed == self.mods,
@@ -154,7 +143,6 @@ impl Chord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Binding {
     pub action: Action,
-    /// 同じ操作になる別の押し方を並べる(「Ctrl+Shift+Z」と「Ctrl+Y」など)
     pub chords: &'static [Chord],
     pub description: &'static str,
 }
@@ -162,7 +150,6 @@ pub struct Binding {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Section {
     pub title: &'static str,
-    /// 節の全体にかかる条件(「押している間だけ」など)。なければ空
     pub note: &'static str,
     pub bindings: &'static [Binding],
 }
@@ -385,7 +372,6 @@ mod tests {
         }
     }
 
-    /// キーの割り当て(押した瞬間・押している間)は、同じキーと修飾キーで2つの操作を起こさない
     #[test]
     fn no_key_chord_is_bound_twice() {
         let mut seen = HashSet::new();

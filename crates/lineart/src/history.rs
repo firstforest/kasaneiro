@@ -1,9 +1,4 @@
-//! 線画(鉛筆・ペン・ハイライト)の多段 Undo/Redo 履歴。
-//!
-//! ラスタ線画は流体シミュを通らないので、ストロークを決定論的に再ラスタライズできる。そのため記録するのは
-//! splat 列でなく**補間前の生ポインタ点+描画時の実効 SimParams**(後でスライダーを変えても過去の線の形は変わらない)。
-//! 履歴は3種の線画で1本の時系列。Undo は対象テクスチャを履歴の起点の絵(作品を読み込んだ直後の線画。無ければゼロ)へ
-//! 戻し、その target の最後のクリアより後の操作だけを順に引き直す(他の線種は無傷)。
+//! 後でスライダーを変えても過去の線の形が変わらないよう、splat 列でなく補間前の生ポインタ点と描画時の実効 SimParams を記録する
 
 use crate::LineLayer;
 use crate::LineTransform;
@@ -14,15 +9,12 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct RasterStroke {
-    /// 消しゴムも同じ target(減算として引き直す)
     pub target: LineLayer,
-    /// 描き始めの実効 SimParams。再ラスタライズはこの値で linesplat を回す
     pub params: SimParams,
-    /// 途中で変わった SimParams と、それが効き始める点の番号(`points.len()` なら離したときの抜きだけに効く)
+    /// 値が効き始める点の番号。`points.len()` なら離したときの抜きだけに効く
     pub params_changes: Vec<(usize, SimParams)>,
-    /// 生ポインタ点(テクセル座標, 筆圧)。再生時に StrokeState で補間し直す
     pub points: Vec<([f32; 2], f32)>,
-    /// 操作の種類。線以外(クリア・範囲の変形)は points が空
+    /// 線以外は points が空
     pub op: LineOp,
 }
 
@@ -37,29 +29,21 @@ impl RasterStroke {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum LineOp {
-    /// 消しゴムを含む
     Stroke,
-    /// レイヤーのクリア。適用 = その target をゼロにする
     Clear,
-    /// 範囲の拡大縮小・移動。適用 = その時点の target を変形する
     Transform(LineTransform),
 }
 
 #[derive(Default)]
 pub struct LineHistory {
-    /// 古い順
     done: Vec<RasterStroke>,
-    /// Undo で取り消した分(新しい Redo が先頭に来るよう push/pop で末尾を使う)
     redo: Vec<RasterStroke>,
-    /// 描画中のストローク(Down〜Up の間、生ポインタ点を溜める)
     building: Option<RasterStroke>,
-    /// 履歴の起点の絵([鉛筆, ペン, ハイライト]、レンダ格子)。作品を読み込んだ直後の線画で、
-    /// 引き直しはここから始める。空のレイヤーは None(ゼロから引き直す)
+    /// 作品を読み込んだ直後の線画([`LineLayer::index`] の順)。引き直しはここから始める
     base: [Option<Arc<Vec<f32>>>; 3],
 }
 
 impl LineHistory {
-    /// ストローク開始(Down)。描画時の実効パラメータをスナップショットする
     pub fn begin(&mut self, target: LineLayer, params: SimParams) {
         self.building = Some(RasterStroke {
             target,
@@ -70,12 +54,12 @@ impl LineHistory {
         });
     }
 
-    /// レイヤーのクリアを1件として積む(Redo 履歴は破棄する)。テクスチャは呼び出し側がゼロにする
+    /// テクスチャは呼び出し側がゼロにする
     pub fn push_clear(&mut self, target: LineLayer) {
         self.push_op(target, LineOp::Clear);
     }
 
-    /// 範囲の変形を1件として積む(Redo 履歴は破棄する)。テクスチャは呼び出し側が変形済み
+    /// テクスチャは呼び出し側が変形済み
     pub fn push_transform(&mut self, target: LineLayer, transform: LineTransform) {
         self.push_op(target, LineOp::Transform(transform));
     }
@@ -91,7 +75,6 @@ impl LineHistory {
         self.redo.clear();
     }
 
-    /// 最後のクリアの次の位置(クリアが無ければ None)
     fn after_last_clear(&self, target: LineLayer) -> Option<usize> {
         self.done
             .iter()
@@ -99,7 +82,6 @@ impl LineHistory {
             .map(|i| i + 1)
     }
 
-    /// target のテクスチャを引き直すのに使う操作(最後のクリアより後、古い順)
     pub fn live_strokes(&self, target: LineLayer) -> impl Iterator<Item = &RasterStroke> {
         let start = self.after_last_clear(target).unwrap_or(0);
         self.done[start..]
@@ -107,7 +89,6 @@ impl LineHistory {
             .filter(move |s| s.target == target)
     }
 
-    /// target の引き直しを始める絵。None ならゼロから(起点の絵が無いか、クリアを挟んでいる)
     pub fn redraw_base(&self, target: LineLayer) -> Option<Arc<Vec<f32>>> {
         match self.after_last_clear(target) {
             Some(_) => None,
@@ -115,13 +96,11 @@ impl LineHistory {
         }
     }
 
-    /// 履歴を捨て、いまの線画([鉛筆, ペン, ハイライト])を起点の絵にする(作品の読込)
     pub fn reset_with_base(&mut self, lines: [Vec<f32>; 3]) {
         self.clear();
         self.base = lines.map(|l| l.iter().any(|&v| v != 0.0).then(|| Arc::new(l)));
     }
 
-    /// 描画中の生ポインタ点を1つ足す(補間前。テクセル座標+筆圧)
     pub fn push_point(&mut self, pos: [f32; 2], pressure: f32, params: &SimParams) {
         if let Some(b) = &mut self.building {
             b.params_now(params);
@@ -129,8 +108,7 @@ impl LineHistory {
         }
     }
 
-    /// 点があれば履歴へ積み、Redo 履歴を破棄する。確定したストロークはすでにテクスチャへライブ描画済み。
-    /// 実際に1本積んだら true(統一 undo スタックへ Line マーカーを積むかの判断に使う)
+    /// 確定したストロークはすでにテクスチャへライブ描画済み
     pub fn finish(&mut self, params: &SimParams) -> bool {
         if let Some(mut b) = self.building.take()
             && !b.points.is_empty()
@@ -143,7 +121,6 @@ impl LineHistory {
         false
     }
 
-    /// 最後の操作を Redo へ移す。引き直す線画レイヤーを返す
     pub fn undo(&mut self) -> Option<LineLayer> {
         let stroke = self.done.pop()?;
         let target = stroke.target;
@@ -151,7 +128,6 @@ impl LineHistory {
         Some(target)
     }
 
-    /// Redo の先頭を履歴へ戻す。適用し直す操作を返す
     pub fn redo(&mut self) -> Option<&RasterStroke> {
         let stroke = self.redo.pop()?;
         self.done.push(stroke);
@@ -170,7 +146,6 @@ impl LineHistory {
         self.redo.len()
     }
 
-    /// キャンバスリセット時に履歴も全消去する
     pub fn clear(&mut self) {
         self.done.clear();
         self.redo.clear();
@@ -222,7 +197,6 @@ impl LineStroke {
     }
 }
 
-/// 1ストロークのうち、同じ SimParams で引く区間
 pub type LineSegment = (SimParams, Vec<Splat>);
 
 /// 最初の区間は空でも残す
@@ -317,7 +291,6 @@ mod tests {
         assert_eq!(xs(&h, LineLayer::Pencil), [2.0]);
         assert!(xs(&h, LineLayer::Highlight).is_empty());
 
-        // クリアを取り消せば、その前の線がまた引き直しの対象に戻る
         h.done
             .retain(|s| !(s.op == LineOp::Clear && s.target == LineLayer::Pen));
         assert_eq!(xs(&h, LineLayer::Pen), [1.0, 3.0, 4.0]);
@@ -344,7 +317,6 @@ mod tests {
         h.push_clear(LineLayer::Pencil);
         assert!(h.redraw_base(LineLayer::Pencil).is_none());
         assert!(h.redraw_base(LineLayer::Highlight).is_some());
-        // クリアを元に戻せば、また読み込んだ線画から引き直す
         assert_eq!(h.undo(), Some(LineLayer::Pencil));
         assert!(h.redraw_base(LineLayer::Pencil).is_some());
 

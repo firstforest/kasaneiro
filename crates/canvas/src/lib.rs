@@ -1,12 +1,9 @@
-//! キャンバスの寸法(シミュ格子とレンダ格子)と、選べる判の一覧。
-
 use serde::{Deserialize, Serialize};
 
 mod view;
 pub use view::{MAX_ZOOM, ROTATE_STEP, View};
 
-/// シミュ格子(水・顔料・紙・乾燥レイヤー。アプリ側の座標・Splat の位置と半径はすべてこの単位)と、
-/// レンダ格子(線画・書き出しの解像度。シミュ格子を両軸同じ比で拡大したもの)の寸法
+/// アプリ側の座標・Splat の位置と半径はすべてシミュ格子の単位
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CanvasSpec {
     pub width: u32,
@@ -15,7 +12,6 @@ pub struct CanvasSpec {
     pub render_height: u32,
 }
 
-/// キャンバス寸法(シミュ格子・レンダ格子とも)の上限
 pub const CANVAS_MAX_SIDE: u32 = 8192;
 
 impl CanvasSpec {
@@ -32,11 +28,7 @@ impl CanvasSpec {
         Self::same_grid(size, size)
     }
 
-    /// - シミュ幅は 64 の倍数(シミュ解像度の rgba8 スナップショット・r32float 線画の読み戻し行
-    ///   = 幅×4 バイトが copy の 256B 整列を満たす)、シミュ高さは 16 の倍数(アクティブタイルの格子)
-    /// - レンダ幅は 64 の倍数(レンダ解像度の読み戻し行の整列)
-    /// - レンダ格子はシミュ格子を両軸同じ比(1 以上)で拡大したもの
-    /// - どの辺も [`CANVAS_MAX_SIDE`] 以下
+    /// 読み戻し行の 256B 整列とアクティブタイルの格子が、シミュ幅・レンダ幅に 64、シミュ高さに 16 の倍数を求める
     pub fn validate(&self) -> Result<(), String> {
         let Self {
             width,
@@ -87,7 +79,6 @@ impl CanvasSpec {
         self.render_width as usize * self.render_height as usize
     }
 
-    /// レンダ格子 ÷ シミュ格子(両軸で等しい)
     pub fn render_scale(&self) -> f32 {
         self.render_width as f32 / self.width as f32
     }
@@ -108,12 +99,9 @@ impl CanvasSpec {
 pub struct CanvasPreset {
     pub name: &'static str,
     pub spec: CanvasSpec,
-    /// 紙の判の横幅(mm)。書き出しの解像度(PNG の pHYs)をレンダ格子の幅 ÷ これで決める。
-    /// 判に対応しない試行錯誤用の正方形は None
     pub paper_width_mm: Option<f32>,
 }
 
-/// A6 縦・A4 縦はレンダ格子が比 1.5 で、縦横比を 1:√2 に寄せている
 pub const CANVAS_PRESETS: [CanvasPreset; 5] = [
     CanvasPreset {
         name: "正方形 512",
@@ -152,7 +140,6 @@ pub const CANVAS_PRESETS: [CanvasPreset; 5] = [
     },
 ];
 
-/// 書き出し画像の 1 メートルあたりの画素数。判のある選択肢と一致しなければ None(解像度を書かない)
 pub fn print_pixels_per_meter(spec: &CanvasSpec) -> Option<u32> {
     let preset = CANVAS_PRESETS.iter().find(|p| p.spec == *spec)?;
     let width_mm = preset.paper_width_mm?;
@@ -182,7 +169,6 @@ mod tests {
         let dpi = ppm as f32 * 0.0254;
         assert!((301.0..303.0).contains(&dpi), "{dpi}");
         assert_eq!(print_pixels_per_meter(&CanvasSpec::square(512)), None);
-        // 選択肢にない仕様(作品から読んだ寸法など)も書かない
         assert_eq!(
             print_pixels_per_meter(&CanvasSpec::same_grid(1664, 2352)),
             None
@@ -204,18 +190,15 @@ mod tests {
             CanvasSpec::same_grid(520, 512),
             CanvasSpec::same_grid(512, 520),
             CanvasSpec::same_grid(8256, 512),
-            // レンダ幅が 64 の倍数でない
             CanvasSpec {
                 render_width: 1184,
                 render_height: 1184 * 1088 / 768,
                 ..ok
             },
-            // 縦横比が違う
             CanvasSpec {
                 render_height: 1600,
                 ..ok
             },
-            // レンダ格子がシミュ格子より小さい
             CanvasSpec {
                 render_width: 384,
                 render_height: 544,

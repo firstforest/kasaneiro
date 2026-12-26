@@ -1,7 +1,4 @@
-//! 作品保存のための GPU ⇄ f32 配列の読み戻し / 書き戻し(ファイル形式は `work` crate)。
-//!
 //! ping-pong の parity は保存しない。復元時は常に parity 0 側へ書き込み `current = 0` に正規化する
-//! (次フレームの sim が 0 を読んで 1 へ書くので ping-pong の一貫性は保たれる)。
 
 use super::{BASE_SLICES, GpuCanvas, TEX_KINDS};
 use crate::readback::Readback;
@@ -13,12 +10,11 @@ const R32: u32 = 4;
 const RGBA16: u32 = 8;
 
 impl GpuCanvas {
-    /// GPU 完了を同期で待つ
     pub fn export_state(&self) -> Result<WorkTextures, String> {
         self.begin_export_state().wait()
     }
 
-    /// 全コピーを1回の submit にまとめる(全テクスチャが同じ時点の中身になる)
+    /// 全テクスチャが同じ時点の中身になるよう、全コピーを1回の submit にまとめる
     pub fn begin_export_state(&self) -> Readback<WorkTextures> {
         let mut encoder = self
             .device
@@ -28,7 +24,7 @@ impl GpuCanvas {
         let wet: Vec<wgpu::Buffer> = (0..TEX_KINDS)
             .map(|kind| self.copy_texture(&mut encoder, self.live_texture(kind), 0, RGBA32))
             .collect();
-        // bake は slot = layers.len() で採番し解放しないので使用スロットは常に連続 0..len
+        // 統合・削除で空いたスロットは LayerStack::compact が詰めるので、使用スロットは常に連続 0..len
         let dried: Vec<wgpu::Buffer> = (0..self.layers.len() as u32)
             .map(|slot| self.copy_texture(&mut encoder, &self.dried_texture, slot, RGBA32))
             .collect();
@@ -86,8 +82,7 @@ impl GpuCanvas {
         .wait()
     }
 
-    /// 検査用。アクティブタイルが書き込みを省くタイルでは2枚が一致している前提なので、
-    /// シミュが止まった(全部乾いた)状態では全種類 0 になるはず
+    /// アクティブタイルが書き込みを省くタイルでは2枚が一致している前提なので、全部乾いた状態では 0 になるはず
     pub fn pingpong_mismatch(&self) -> Result<[usize; TEX_KINDS], String> {
         let mut encoder = self
             .device
@@ -131,7 +126,6 @@ impl GpuCanvas {
         .wait()
     }
 
-    /// 書き始める前に3枚とも寸法を検査する
     pub fn import_wet(&mut self, wet: &[Vec<f32>; TEX_KINDS]) -> Result<(), String> {
         let expected = self.spec.texels() * 4;
         if let Some(bad) = wet.iter().find(|v| v.len() != expected) {
@@ -167,8 +161,7 @@ impl GpuCanvas {
         Ok(())
     }
 
-    /// テクスチャを書き戻し、乾いた層の重なりを `layers` に置き換える(層の色は記録パレットから作り直す)。
-    /// 現行パレット(顔料個性と live 枠)は呼び出し側が [`GpuCanvas::set_palette`] で整える
+    /// 現行パレットは呼び出し側が [`GpuCanvas::set_palette`] で整える
     pub fn import_state(&mut self, work: &WorkTextures, layers: LayerStack) -> Result<(), String> {
         // スライス数を超える書き込みは検証エラーになるので、書き始める前に弾く
         if work.dried.len() != layers.len() {
@@ -208,7 +201,6 @@ impl GpuCanvas {
             );
         }
 
-        // なければ合成は紙から始まる
         if let Some(base) = &work.base {
             let slice_len = self.spec.render_texels() * 4;
             if base.len() != BASE_SLICES * slice_len {
@@ -231,8 +223,7 @@ impl GpuCanvas {
         Ok(())
     }
 
-    /// 寸法はテクスチャの1スライス分。シミュ幅・レンダ幅とも 64 の倍数(CanvasSpec::validate)
-    /// なので行バイト数が 256 の倍数になり、パディングは生じない
+    /// シミュ幅・レンダ幅とも 64 の倍数(CanvasSpec::validate)なので、行のパディングは生じない
     fn copy_texture(
         &self,
         encoder: &mut wgpu::CommandEncoder,

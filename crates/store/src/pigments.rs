@@ -1,6 +1,4 @@
-//! 色単体ライブラリ(`assets/pigments/*.json`、git にコミットする)の保存/読込。
-//! 保存名 = 顔料名: [`save`] は書き込む前に `pigment.name` を保存名で上書きする。
-//! 欠落フィールドのある JSON は読込エラーにする。
+//! 保存名 = 顔料名。欠落フィールドのある JSON は読込エラーにする
 
 use crate::assets::{asset_dir, json_delete, json_list, json_load, json_save, sanitize_name};
 use pigment::Pigment;
@@ -35,7 +33,7 @@ pub fn load(name: &str) -> Result<Pigment, String> {
     json_load(&pigments_dir(), name)
 }
 
-/// 読めないファイルはスキップする。ファイル監視はせず、モーダルを開くとき・保存後・↻ でのみ呼ぶ
+/// 読めないファイルはスキップする
 pub fn load_all() -> Vec<(String, Pigment)> {
     list()
         .into_iter()

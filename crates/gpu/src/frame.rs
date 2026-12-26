@@ -1,4 +1,4 @@
-//! キャンバスの1フレーム。パス実行順は [`GpuCanvas::encode_frame`] が正典(アプリも headless も同じ経路を通る)。
+//! パス実行順は [`GpuCanvas::encode_frame`] が正典(アプリも headless も同じ経路を通る)
 
 use super::{GpuCanvas, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, ViewUniform, wet_writes};
 use ::brush::Splat;
@@ -10,21 +10,16 @@ use lineart::LineLayer;
 use params::SimParams;
 use std::sync::atomic::Ordering;
 
-/// 1フレーム分の入力
 pub struct Frame {
     pub params: SimParams,
     pub splats: Vec<Splat>,
-    /// 0 = 一時停止中
     pub sim_steps: u32,
-    /// Some のときは splat を流体でなく対応する線画テクスチャへ直描きする(水は注入しない)
     pub line_target: Option<LineLayer>,
-    /// display の画面 uv → キャンバス uv 変換
     pub view: ViewUniform,
     pub brush: BrushFrame,
 }
 
 impl GpuCanvas {
-    /// 1フレーム進める。筆の中身を書き換えうるパス(brush.wgsl)を積んだら true
     pub fn step(&mut self, frame: &Frame) -> bool {
         // 前のフレームの読み戻しのコピーは submit 済み
         self.poll_brush();
@@ -38,7 +33,6 @@ impl GpuCanvas {
         brush_ran
     }
 
-    /// `pass` のビューポートいっぱいにキャンバスを描く。シェーダーが一度も通っていなければ何もしない
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some(pipelines) = &self.pipelines else {
             return;
@@ -48,7 +42,6 @@ impl GpuCanvas {
         pass.draw(0..3, 0..1);
     }
 
-    /// 積んだ処理が GPU で終わるまで待つ
     pub(crate) fn wait_idle(&self) {
         let _ = self.device.poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -87,13 +80,11 @@ impl GpuCanvas {
         }
         let splat_count = frame.splats.len().min(MAX_SPLATS);
         let splats = &frame.splats[..splat_count];
-        // 線画ツールのフレームは splat の足跡を覆うレンダ格子の範囲だけ回す
         let line_range = frame
             .line_target
             .filter(|_| splat_count > 0)
             .and_then(|_| canvas.line_dispatch(&frame.params, splats));
-        // ヘッダは splat 0 個のフレームでも毎回書く(tilescan が前フレームの count・位置で
-        // タイルを立て続けないように)。線画ツールのフレームは流体側に splat を見せない
+        // tilescan が前フレームの fluid_count・位置でタイルを立て続けないよう、splat 0 個のフレームでも毎回書く
         let header = SplatHeader {
             count: splat_count as u32,
             fluid_count: if frame.line_target.is_none() {
@@ -112,17 +103,13 @@ impl GpuCanvas {
         canvas.queue.write_buffer(&canvas.splat_buffer, 0, &bytes);
         let run_splat = splat_count > 0 && frame.line_target.is_none();
         let paint = frame.params.tool == WetTool::Paint.gpu_id();
-        // 塗る筆の受け渡しの塊(splat の chunk 印で切る)。2つ以上なら、塊ごとのヘッダ + splat 列を
-        // splat_chunks に並べ、塊ごとに splat_buffer の先頭へコピーして splat → brush パスを回す。
-        // 補充の時間は塊に等分する。tilescan は上で書いたフレーム全体のヘッダを読む
+        // 塊が2つ以上なら、塊ごとに splat_buffer の先頭へコピーして splat → brush パスを回す。補充の時間は塊に等分する
         let chunk_copies = if run_splat && paint {
             canvas.write_brush_chunks(splats, frame.brush.dt)
         } else {
             Vec::new()
         };
 
-        // 乾燥レイヤーの合成キャッシュ: レイヤー側が変わったか、キャッシュに効く SimParams が
-        // 変わったフレームだけ焼き直す(display はこのフレームの paint でキャッシュを読む)
         let cache_key = (
             frame.params.pigment_density.to_bits(),
             frame.params.compose_mode,
@@ -142,9 +129,7 @@ impl GpuCanvas {
         if let Some(pipelines) = &canvas.pipelines {
             let [wx, wy] = canvas.sim_workgroups();
 
-            // ラスタ線画: 流体パスが清書ペンの線を sampled で読む(透水率)ため、同一 compute パスに
-            // 混ぜると同じテクスチャが read_write と sampled を兼ねて使用範囲が衝突する。別パスに分ける。
-            // ブラシ入力は一時停止中でも反映する(湿レイヤーを書かないので current は反転しない)。
+            // 流体パスが清書ペンの線を sampled で読むので、同一 compute パスに混ぜると read_write と使用範囲が衝突する
             if let Some(target) = frame.line_target
                 && let Some(range) = line_range
             {
@@ -158,10 +143,7 @@ impl GpuCanvas {
             }
 
             let bind_groups = &canvas.compute_bind_groups;
-            // ping-pong するパスが1つもないフレーム(一時停止中で筆も流体へ流さない)は
-            // タイル判定ごと積まない。tiledilate の dirty 更新は「このフレームに湿レイヤーを3枚とも書く
-            // パス(splat か transfer)が進む」ことを前提にしているため(tiledilate.wgsl)。
-            // active は前フレームの値が残る
+            // tiledilate の dirty 更新は、このフレームに湿レイヤーを3枚とも書くパス(splat か transfer)が進むことを前提にしている
             if !run_splat && frame.sim_steps == 0 {
                 canvas.brush.encode_readback(encoder);
                 return false;
@@ -171,10 +153,7 @@ impl GpuCanvas {
                 timestamp_writes: None,
             });
 
-            // アクティブタイル: シミュ本体より前にタイルの状態を作る。
-            // tilescan(濡れ+ブラシ→raw_active)→ tiledilate(1タイル膨張+dirty→active)。
-            // active_tiles=0 のときは tilescan が全タイルを有効化するので全面計算に戻る。
-            // 同一パス内の storage RAW ハザードは wgpu が自動バリアで解決する(テクスチャ ping-pong と同様)
+            // 同一パス内の storage RAW ハザードは wgpu が自動バリアで解決する
             let [tx, ty] = canvas.tiles.map(|n| n.div_ceil(8));
             pass.set_pipeline(pipelines.compute("tilescan.wgsl"));
             pass.set_bind_group(0, &canvas.tilescan_bind_groups[current], &[]);
@@ -183,8 +162,6 @@ impl GpuCanvas {
             pass.set_bind_group(0, &canvas.tiledilate_bind_group, &[]);
             pass.dispatch_workgroups(tx, ty, 1);
 
-            // 1 dispatch = 3枚の最新の面を読み、そのパスが書くテクスチャだけもう片方の面へ書いて
-            // 反転する(ping-pong はテクスチャごと)
             let mut run = |pass: &mut wgpu::ComputePass, shader: &str| {
                 pass.set_pipeline(pipelines.compute(shader));
                 pass.set_bind_group(0, &bind_groups[current], &[]);
@@ -195,7 +172,7 @@ impl GpuCanvas {
             if run_splat {
                 let rounds = chunk_copies.len().max(1);
                 for i in 0..rounds {
-                    // 塊ごとの splat 列は splat_buffer の先頭へコピーしてから置く(コピーはパスの外で積む)
+                    // パスの中ではコピーできないので、パスの外で積む
                     if let Some(&(offset, size)) = chunk_copies.get(i) {
                         drop(pass);
                         encoder.copy_buffer_to_buffer(
@@ -211,8 +188,7 @@ impl GpuCanvas {
                         });
                     }
                     run(&mut pass, "splat.wgsl");
-                    // 塗る筆: 受け渡しの集計を穂先へ反映し、腹から補充する。テクスチャは読み書き
-                    // しない(ping-pong しない)ので、筆のバッファが同じならどの bind group でもよい
+                    // テクスチャは読み書きしないので、筆のバッファが同じならどの bind group でもよい
                     if paint {
                         pass.set_pipeline(pipelines.compute("brush.wgsl"));
                         pass.set_bind_group(0, &bind_groups[0], &[]);
@@ -228,7 +204,6 @@ impl GpuCanvas {
                 for _ in 0..relax_iters {
                     run(&mut pass, "relax.wgsl");
                 }
-                // η=0 ならぼかしの読み出しごと省略
                 if frame.params.edge_eta > 0.0 {
                     run(&mut pass, "flowout.wgsl");
                 }
@@ -249,10 +224,8 @@ impl GpuCanvas {
 }
 
 impl GpuCanvas {
-    /// 塗る筆の splat 列を受け渡しの塊(先頭と `Splat::chunk` = 1 の splat から始まる区間)に切り、
-    /// 塊ごとの「ヘッダ + splat 列」を splat_chunks に書く。返すのは塊ごとの (オフセット, バイト数)。
-    /// 塊が1つなら何も書かず空を返す(フレーム全体のヘッダのまま1回で置く)。塊の数は
-    /// MAX_BRUSH_CHUNKS までで、それを超える印は前の塊に含める
+    /// 塊が1つなら何も書かず空を返す(フレーム全体のヘッダのまま1回で置く)。
+    /// MAX_BRUSH_CHUNKS を超える印は前の塊に含める
     fn write_brush_chunks(&self, splats: &[Splat], brush_dt: f32) -> Vec<(u64, u64)> {
         let mut starts: Vec<usize> = std::iter::once(0)
             .chain((1..splats.len()).filter(|&i| splats[i].chunk > 0.5))

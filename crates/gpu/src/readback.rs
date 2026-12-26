@@ -1,6 +1,3 @@
-//! GPU → CPU の読み戻しを、要求(コピーを submit した後の [`Readback::begin`])と受け取りに分ける。
-//! デスクトップ版はその場で待ち([`Readback::wait`])、待てない Web 版は後のフレームで受け取る([`Readback::poll`])。
-
 use std::sync::mpsc::{Receiver, channel};
 
 type MapResult = Result<(), wgpu::BufferAsyncError>;
@@ -12,12 +9,11 @@ pub struct Readback<T> {
     buffers: Vec<wgpu::Buffer>,
     results: Receiver<MapResult>,
     arrived: usize,
-    /// 受け取ったら None
     build: Option<Build<T>>,
 }
 
 impl<T: 'static> Readback<T> {
-    /// `buffers` へのコピーは submit 済みであること。`build` には `buffers` と同順の中身を渡す
+    /// `buffers` へのコピーは submit 済みであること
     pub(crate) fn begin(
         device: &wgpu::Device,
         buffers: Vec<wgpu::Buffer>,
@@ -41,7 +37,6 @@ impl<T: 'static> Readback<T> {
         }
     }
 
-    /// 受け取った中身をさらに `f` で組み立てる
     #[must_use]
     pub fn map<U: 'static>(mut self, f: impl FnOnce(T) -> U + 'static) -> Readback<U> {
         let build = self.build.take();
@@ -54,7 +49,7 @@ impl<T: 'static> Readback<T> {
         }
     }
 
-    /// まだ届いていなければ None。フレームごとに呼ぶ。Some を返した後は呼ばない
+    /// フレームごとに呼ぶ。Some を返した後は呼ばない
     pub fn poll(&mut self) -> Option<Result<T, String>> {
         if let Err(e) = self.device.poll(wgpu::PollType::Poll) {
             return Some(Err(wait_failed(&e)));
@@ -68,7 +63,7 @@ impl<T: 'static> Readback<T> {
         (self.arrived == self.buffers.len()).then(|| self.finish())
     }
 
-    /// GPU の完了を同期で待つ。Web 版では待てないので Err になる
+    /// Web 版では待てないので Err になる
     pub fn wait(mut self) -> Result<T, String> {
         self.device
             .poll(wgpu::PollType::Wait {

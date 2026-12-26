@@ -1,25 +1,18 @@
-//! 描く操作の列から合図の列を作る。開始・終了・乾燥はその場で、動きと筆の色は間引いて出す。
-
 use crate::{LayerInk, wet_tool};
-use cue::{BrushTone, Cue, CueTool, DryAction, FULL_SPEED};
+use cue::{BrushTone, Cue, CueTool, DryAction, FULL_SPEED_CANVAS_WIDTHS_PER_SEC};
 use layers::{LayerStack, MAX_LAYERS};
 use replay::Touch;
 use tool::WetTool;
 
-/// 動きを出す間隔(秒)。60Hz の刻みで2刻みに1回になるよう、1/30 より少し短くする
-const MOVE_INTERVAL: f32 = 0.032;
-/// 筆の様子を出す最短の間隔(秒)
-const BRUSH_INTERVAL: f32 = 0.1;
-/// 変わらなくても筆の様子を出し直す間隔(秒)。後から起動した受け手にも届くように
-const BRUSH_REPEAT: f32 = 1.0;
-/// 点を1つ打ったときの、塗った量(キャンバスの幅 = 1 の線の長さに換算)
-const TAP_INK: f32 = 0.02;
-/// これ以下の変化は同じとみなす
+/// 60Hz の刻みで2刻みに1回になるよう、1/30 より少し短くする
+const MOVE_INTERVAL_SECS: f32 = 0.032;
+const BRUSH_MIN_INTERVAL_SECS: f32 = 0.1;
+/// 後から起動した受け手にも届くように出し直す
+const BRUSH_REPEAT_SECS: f32 = 1.0;
+const TAP_INK_CANVAS_WIDTHS: f32 = 0.02;
 const BRUSH_EPS: f32 = 0.01;
-/// 速さの平滑化の時定数(秒)
-const SPEED_TAU: f32 = 0.06;
+const SPEED_SMOOTHING_SECS: f32 = 0.06;
 
-/// 筆が触れている所。位置はテクセル座標
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Contact {
     pub pos: [f32; 2],
@@ -31,21 +24,18 @@ struct Stroke {
     at: Contact,
     secs: f32,
     distance: f32,
-    /// 前の刻みから動いた距離
     moved: f32,
     speed: f32,
     since_move: f32,
 }
 
 pub struct CueTracker {
-    /// キャンバスの幅と高さ(テクセル)
     canvas: [f32; 2],
     stroke: Option<Stroke>,
     tone: BrushTone,
     sent_tone: Option<BrushTone>,
     since_tone: f32,
     ink: LayerInk,
-    /// 先頭が Stack、続けて下から Layer
     stack: Vec<Cue>,
     sent_stack: Vec<Cue>,
     since_stack: f32,
@@ -83,7 +73,7 @@ impl CueTracker {
             y,
             pressure: at.pressure.clamp(0.0, 1.0),
         });
-        self.stain(tool, TAP_INK);
+        self.stain(tool, TAP_INK_CANVAS_WIDTHS);
         self.stroke = Some(Stroke {
             tool,
             at,
@@ -115,14 +105,12 @@ impl CueTracker {
         }
     }
 
-    /// 乾いた層の主な色の記録
     pub fn ink(&mut self) -> &mut LayerInk {
         &mut self.ink
     }
 
-    /// 毎刻み、今の重なりを渡す
     pub fn set_stack(&mut self, stack: &LayerStack) {
-        self.ink.fit(stack);
+        self.ink.sync_to_stack(stack);
         self.stack.clear();
         self.stack.push(Cue::Stack {
             count: stack.len() as u8,
@@ -137,14 +125,12 @@ impl CueTracker {
         }
     }
 
-    /// 新しい受け手のために、筆と層の様子を次の刻みで出し直す
     pub fn resend(&mut self) {
         self.sent_tone = None;
-        self.since_tone = BRUSH_REPEAT;
-        self.since_stack = BRUSH_REPEAT;
+        self.since_tone = BRUSH_REPEAT_SECS;
+        self.since_stack = BRUSH_REPEAT_SECS;
     }
 
-    /// 触れていなければ何もしない
     pub fn release(&mut self) {
         if let Some(s) = self.stroke.take() {
             self.out.push(Cue::StrokeEnd {
@@ -158,7 +144,7 @@ impl CueTracker {
         if action == DryAction::Bake {
             self.ink.bake();
             // 増えた層は間引かずに知らせる
-            self.since_stack = BRUSH_REPEAT;
+            self.since_stack = BRUSH_REPEAT_SECS;
         }
         self.out.push(Cue::Dry { action });
     }
@@ -167,7 +153,6 @@ impl CueTracker {
         self.tone = tone;
     }
 
-    /// 記録の再生の1操作。`tone` は筆を下ろしたときの筆の様子
     pub fn follow(&mut self, touch: &Touch, tone: impl FnOnce() -> BrushTone) {
         match *touch {
             Touch::Down {
@@ -187,14 +172,13 @@ impl CueTracker {
         }
     }
 
-    /// `dt` 秒進め、たまった合図を取り出す
     pub fn tick(&mut self, dt: f32) -> Vec<Cue> {
         let dt = dt.max(0.0);
         self.since_tone += dt;
-        self.flush_tone(BRUSH_INTERVAL);
+        self.flush_tone(BRUSH_MIN_INTERVAL_SECS);
         self.since_stack += dt;
-        let changed = self.stack != self.sent_stack && self.since_stack >= BRUSH_INTERVAL;
-        if changed || self.since_stack >= BRUSH_REPEAT {
+        let changed = self.stack != self.sent_stack && self.since_stack >= BRUSH_MIN_INTERVAL_SECS;
+        if changed || self.since_stack >= BRUSH_REPEAT_SECS {
             self.out.extend_from_slice(&self.stack);
             self.sent_stack.clone_from(&self.stack);
             self.since_stack = 0.0;
@@ -203,12 +187,12 @@ impl CueTracker {
         if let Some(s) = &mut self.stroke
             && dt > 0.0
         {
-            let speed = (s.moved / dt / FULL_SPEED).min(1.0);
-            s.speed += (speed - s.speed) * (1.0 - (-dt / SPEED_TAU).exp());
+            let speed = (s.moved / dt / FULL_SPEED_CANVAS_WIDTHS_PER_SEC).min(1.0);
+            s.speed += (speed - s.speed) * (1.0 - (-dt / SPEED_SMOOTHING_SECS).exp());
             s.moved = 0.0;
             s.secs += dt;
             s.since_move += dt;
-            if s.since_move >= MOVE_INTERVAL {
+            if s.since_move >= MOVE_INTERVAL_SECS {
                 s.since_move = 0.0;
                 due = Some((s.at, s.speed));
             }
@@ -227,7 +211,7 @@ impl CueTracker {
 
     fn flush_tone(&mut self, interval: f32) {
         let changed = self.sent_tone.is_none_or(|t| differs(&t, &self.tone));
-        if changed && self.since_tone >= interval || self.since_tone >= BRUSH_REPEAT {
+        if changed && self.since_tone >= interval || self.since_tone >= BRUSH_REPEAT_SECS {
             self.out.push(Cue::Brush(self.tone));
             self.sent_tone = Some(self.tone);
             self.since_tone = 0.0;
@@ -316,7 +300,7 @@ mod tests {
             last
         };
         assert!((speed(512) - speed(2048)).abs() < 1e-3);
-        assert!((speed(512) - 1.0 / FULL_SPEED).abs() < 0.02);
+        assert!((speed(512) - 1.0 / FULL_SPEED_CANVAS_WIDTHS_PER_SEC).abs() < 0.02);
     }
 
     #[test]

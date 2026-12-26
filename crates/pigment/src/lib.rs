@@ -1,25 +1,15 @@
-//! 顔料とパレットのデータ、物性の uniform。色の計算は `mix` が持つ。
-
 /// 浮遊/沈着テクスチャの rgba チャンネル数と一致
 pub const PIGMENT_COUNT: usize = 4;
 
-/// sRGB 0..1
 pub const PAPER_RGB: [f32; 3] = [0.96, 0.95, 0.91];
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Pigment {
     pub name: String,
-    /// sRGB 0..255
     pub rgb: [u8; 3],
-    /// 密度 ρ: 沈着(吸着)の速さ。transfer.wgsl の deposit の倍率。
-    /// SimParams の `pigment_density`(表示の被覆率カーブ)とは別概念
     pub density: f32,
-    /// ステイニング力 ω ∈ [0,1]: 剥がれにくさ。脱着・リフトが (1−ω) で抑えられる
     pub staining: f32,
-    /// 粒状感 γ ∈ [0,1]: 紙ハイトへの反応。高いほど凹部に沈着し凸部で剥がれる
     pub granulation: f32,
-    /// 粒の細かさ μ: 顔料拡散の倍率(>1 で遠くまで運ばれ、<1 でその場に残る)。μ の差が分離色を生む。
-    /// diffuse.wgsl が per-channel で流束に掛け、安定上限 0.2 はチャンネルごとにクランプ。
     pub mobility: f32,
 }
 
@@ -43,15 +33,13 @@ impl Pigment {
     }
 }
 
-/// スロットは浮遊/沈着テクスチャの rgba チャンネルと 1:1。
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Palette {
     pub pigments: [Pigment; PIGMENT_COUNT],
 }
 
 impl Palette {
-    /// 黄+青=緑の確認はスロット 0 と 1 で行う(テストが依存)。
-    /// ρ/ω/γ は Curtis 論文の顔料表と実際の水彩の性質(handprint 等)を参照した代表値
+    /// ρ/ω/γ は Curtis 論文の顔料表と handprint を参照した代表値。黄+青=緑の確認はスロット 0 と 1 で行う(テストが依存)
     pub fn default_palette() -> Self {
         Self {
             pigments: [
@@ -64,8 +52,7 @@ impl Palette {
         }
     }
 
-    /// common.wgsl の binding 9(`array<vec4f, 4>`)用。[i] = 顔料 i の (ρ, ω, γ, μ)。
-    /// 手書き JSON に備えて ρ・μ ≥ 0(負だと吸着・拡散が逆向き)、ω・γ ∈ [0,1]、NaN → 0 に収める
+    /// 各シェーダーの binding 9(`pigment`)と同じ並び(ρ, ω, γ, μ)。ρ・μ は負だと吸着・拡散が逆向きになるので 0 以上に収める
     pub fn physics_uniform(&self) -> [[f32; 4]; PIGMENT_COUNT] {
         let non_neg = |v: f32| if v.is_nan() { 0.0 } else { v.max(0.0) };
         let unit = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
