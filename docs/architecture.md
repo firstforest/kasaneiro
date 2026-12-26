@@ -371,7 +371,7 @@ paint:
 - **dirty**: tiledilate が `dirty = 今フレーム有効か` を残し(3枚共通の1ビット)、次にシミュが進むフレームで有効でなければ COPY として2枚を揃える。COPY のタイルは3枚とも書くパス(splat / transfer)を通った時点で全部が揃う。この更新は「そのフレームに splat か transfer が進む」前提なので、ping-pong するパスが1つもないフレームは tilescan / tiledilate ごと積まない。`current` 側だけを書き替えるフレーム外の操作の後は `mark_tiles_dirty` で全タイルを dirty にする
 - **ハザード**: tiledilate が書いた `active` を後続パスが読む storage RAW は wgpu の自動バリアで解決する
 - **退避と可視化**: `active_tiles=0` で全タイル有効(全面計算)。デバッグ表示モード7が状態を可視化(計算中 = 緑 / コピーだけ = 青 / 何もしない = 暗く + タイル格子)
-- **検査**: e2e の `active_tiles_match_full_compute`(全面計算と同じ絵)、`active_tiles_match_full_compute_after_evaporation`(水が尽きた跡の隣に水を置いても同じ絵)と `inactive_tiles_keep_pingpong_in_sync`(2枚を読み戻して比較)
+- **検査**: e2e の `active_tiles_match_full_compute_on_portrait`(全面計算と同じ絵)、`active_tiles_follow_water_spreading_on_bare_paper`(白い紙へ広がる水がタイルの境目で止まらない。膨張の検査)、`active_tiles_match_full_compute_after_evaporation`(水が尽きた跡の隣に水を置いても同じ絵)と `inactive_tiles_keep_pingpong_in_sync_on_portrait`(2枚を読み戻して比較)
 
 ## 9. 入力の経路
 
@@ -468,7 +468,7 @@ paint:
 | [crates/arch-check](../crates/arch-check/tests/architecture.rs) | crate 構成: workspace 内の依存が表どおり・層ごとに許した外部 crate だけ・eframe は app とルートだけ・studio は推移的にも egui / eframe / winit をリンクしない・wgpu は gpu だけ・mixbox は mix だけ(WGSL を含めて名前が混色エンジンとクレジット表示の外に出ない)・Domain / Format 層のソースがファイル・環境・時刻・プロセスを参照しない。コードの規則: Domain 層で公開フィールドを持つ構造体は `DATA_TYPES` 表のデータだけ・キー判定は `app::keys` だけ・`COMPUTE_SHADERS` 表と `assets/shaders/` と使う側の一致・全 crate が `[workspace.lints]` を引き継ぐ |
 | [tests/shader_compile.rs](../tests/shader_compile.rs) | 全シェーダーをプレリュード付きで naga 検証 |
 | [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) | SimParams の Rust 定義と common.wgsl の struct のフィールド名・順序・型の一致 |
-| [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / 同梱ストロークの再生 / アクティブタイルの不変条件を判定。線画は `line_stroke`(ライブ描画と同じ経路)/ `redraw_lines`(Undo と同じ経路)で引き、足跡の範囲と全面の dispatch の一致・レンダ格子 1.5 倍でのインク量と透水率を確かめる。レンダ格子の書き出しは、寸法・比 1 でスナップショットと一致・乾かす前後と下地への統合で見た目が変わらない(比 1.5 でも)・比 1.5 をリニア光で面積平均してシミュ格子へ縮小すると比 1 と一致(色の有無が一様な領域はテクセルごと、縁をまたぐ 8×8 窓は平均色)・作品の往復(比 1.5、下地あり)・A4 縦の寸法と pHYs を見る(A4 の絵を `target/tmp/e2e/a4_export.png` に残す) |
+| [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / アクティブタイルの不変条件を判定。線画は `line_stroke`(ライブ描画と同じ経路)/ `redraw_lines`(Undo と同じ経路)で引き、足跡の範囲と全面の dispatch の一致・レンダ格子 1.5 倍でのインク量と透水率・弱い筆圧の細い線が欠けないこと・範囲の変形を確かめる。レンダ格子の書き出しは、寸法・比 1 でスナップショットと一致・乾かす前後と下地への統合で見た目が変わらない(比 1.5 でも)・比 1.5 をリニア光で面積平均してシミュ格子へ縮小すると比 1 と一致(色の有無が一様な領域はテクセルごと、縁をまたぐ 8×8 窓は平均色)・作品の往復(比 1.5、下地あり)・A4 縦の寸法と pHYs を見る(A4 の絵を `target/tmp/e2e/a4_export.png` に残す) |
 | [tests/e2e_video.rs](../tests/e2e_video.rs) | 記録を MP4 に書き出し、フレーム数と最後のフレームに絵があることを確かめる / 取り消しで書きかけが残らない。ffmpeg が起動できなければ何もせず通す |
 | [tests/e2e_journal.rs](../tests/e2e_journal.rs) | 同じストロークを流した2枚の `HeadlessCanvas` が、湿レイヤー・乾いた層・筆の中身までビット単位で一致することを確かめる(制作過程の記録の流し直しの前提。アプリの記録を流し直して実際のキャンバスと比べる検査は e2e_ui にある) |
 | [tests/e2e_studio.rs](../tests/e2e_studio.rs) | `Studio` をウィンドウも egui のコンテキストもなしで操作し、描く・乾かす・層の並べ替えと統合・元に戻す・作品の往復と、描いている途中の操作が効かないこと、失敗が結果に残ることを確かめる |

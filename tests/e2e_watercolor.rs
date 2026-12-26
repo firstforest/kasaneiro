@@ -98,20 +98,10 @@ fn wet_on_wet_blends_into_green_gradient() {
 }
 
 /// 下地への統合: 下の乾燥レイヤーを焼き固めても見た目(乗算・KM の両方式)は変わらず、
-/// 空いた枠にまた乾かせる
-#[test]
-fn merge_into_base_keeps_look() {
-    check_merge_into_base_keeps_look(CanvasSpec::square(512), "merge_into_base");
-}
-
-/// 合成キャッシュと下地をレンダ格子 1.5 倍で持つ A6 縦でも、統合で書き出しの見た目が変わらない
+/// 空いた枠にまた乾かせる。合成キャッシュと下地をレンダ格子 1.5 倍で持つ A6 縦で見る
 #[test]
 fn merge_into_base_keeps_look_at_render_scale() {
-    check_merge_into_base_keeps_look(A6, "merge_into_base_x1.5");
-}
-
-fn check_merge_into_base_keeps_look(spec: CanvasSpec, name: &str) {
-    let mut c = canvas_with(spec);
+    let mut c = canvas_with(A6);
     // 横・縦・斜めに交差させて、重ね順が効く KM 合成の交差部も比べる
     let strokes = [
         (YELLOW, [100.0, 250.0], [400.0, 250.0]),
@@ -134,7 +124,7 @@ fn check_merge_into_base_keeps_look(spec: CanvasSpec, name: &str) {
     c.merge_into_base(2).unwrap();
     assert_eq!(c.layer_count(), 1);
     let after = look(&mut c);
-    let png = save(&after[1], name);
+    let png = save(&after[1], "merge_into_base_x1.5");
 
     for mode in 0..2 {
         let worst = before[mode]
@@ -437,111 +427,24 @@ fn lift_ratio(channel: u32, name: &str) -> (f32, String) {
     ((a - b) / (paper - b), ctx)
 }
 
-/// 削り: 乾いた色を水で浮かせて吸い取ると薄くなる
-#[test]
-fn lift_lightens_dried_paint() {
-    let (ratio, ctx) = lift_ratio(SIENNA, "lift_sienna");
-    assert!(
-        ratio > 0.3,
-        "削っても薄くならない(回復率 {ratio:.2})\n{ctx}"
-    );
-}
-
-/// 顔料個性: 染みつき(ω)の強いフタロブルーは、弱いバーントシェンナより削れ残る
+/// 削り: 乾いた色を水で浮かせて吸い取ると薄くなる。顔料個性: 染みつき(ω)の強いフタロブルーは、弱いバーントシェンナより削れ残る
 #[test]
 fn staining_pigment_resists_lift() {
     let (sienna, ctx_s) = lift_ratio(SIENNA, "lift_sienna_cmp");
     let (blue, ctx_b) = lift_ratio(BLUE, "lift_blue");
+    assert!(
+        sienna > 0.3,
+        "削っても薄くならない(回復率 {sienna:.2})\n{ctx_s}"
+    );
     assert!(
         blue < sienna - 0.1,
         "染みつきの差が削れ方に出ていない(青 {blue:.2} / シェンナ {sienna:.2})\n{ctx_b}\n{ctx_s}"
     );
 }
 
-/// 同梱の記録ストローク(assets/strokes/*.json)がすべて再生でき、何かが描かれる
-#[test]
-fn recorded_strokes_replay() {
-    for name in store::strokes::list() {
-        let mut c = canvas();
-        let paper = paper(&c);
-        let stored = store::strokes::load(&name).unwrap();
-        c.set_palette(stored.palette);
-        c.play(stored.recording);
-        c.idle(60);
-        let img = c.snapshot().unwrap();
-        let png = save(&img, &format!("stroke-{name}"));
-        let total = (img.width * img.height) as usize;
-        let painted = (0..img.height)
-            .flat_map(|y| (0..img.width).map(move |x| (x, y)))
-            .filter(|&(x, y)| dist(img.rgb(x, y), paper) > 0.05)
-            .count();
-        assert!(
-            painted > total / 200 && painted < total,
-            "{name}: 描かれた画素が {painted}/{total}({})",
-            png.display()
-        );
-    }
-}
-
 /// アクティブタイル: 計算しないタイルの書き込みを省いても、全面計算(active_tiles=0)と同じ絵になる。
 /// 乾かす(bake)・Fast Dry で全面が書き替わった後に ping-pong の2枚がずれていれば、
-/// 古い側が表に出て差が出る
-#[test]
-fn active_tiles_match_full_compute() {
-    let run = |active_tiles: u32| {
-        let mut c = canvas();
-        c.params.active_tiles = active_tiles;
-        c.play(recording(vec![hstroke(
-            WetTool::Paint,
-            YELLOW,
-            80.0,
-            220.0,
-            120.0,
-            0,
-        )]));
-        c.idle(30);
-        c.fast_dry().unwrap();
-        c.play(recording(vec![hstroke(
-            WetTool::Paint,
-            BLUE,
-            260.0,
-            420.0,
-            260.0,
-            0,
-        )]));
-        c.idle(30);
-        c.bake_dry().unwrap();
-        c.idle(3);
-        c.play(recording(vec![hstroke(
-            WetTool::Paint,
-            SIENNA,
-            80.0,
-            420.0,
-            400.0,
-            0,
-        )]));
-        c.idle(30);
-        c.snapshot().unwrap()
-    };
-    let tiled = run(1);
-    let full = run(0);
-    let png = save(&tiled, "active_tiles_tiled");
-    save(&full, "active_tiles_full");
-    let max_diff = tiled
-        .rgba
-        .iter()
-        .zip(&full.rgba)
-        .map(|(a, b)| a.abs_diff(*b))
-        .max()
-        .unwrap();
-    assert!(
-        max_diff <= 2,
-        "アクティブタイルの有無で絵が変わる(最大差 {max_diff}/255)\n{}",
-        png.display()
-    );
-}
-
-/// アクティブタイル: 縦長のキャンバス(横と縦でタイル数が違う)でも、全面計算と同じ絵になる。
+/// 古い側が表に出て差が出る。縦長のキャンバス(横と縦でタイル数が違う)で、
 /// 横幅を超える高さ(y ≥ 256)にも描いて、タイルの添字が横・縦で取り違えられていないかを見る
 #[test]
 fn active_tiles_match_full_compute_on_portrait() {
@@ -597,6 +500,50 @@ fn active_tiles_match_full_compute_on_portrait() {
     );
 }
 
+#[test]
+fn active_tiles_follow_water_spreading_on_bare_paper() {
+    let run = |active_tiles: u32| {
+        let mut c = canvas_with(PORTRAIT);
+        c.params.active_tiles = active_tiles;
+        c.params.wick_bare = 1.0;
+        c.params.wet_expand = 1.0;
+        c.params.brush_water = 1.0;
+        c.params.brush_radius = 12.0;
+        c.play(recording(vec![stroke(
+            WetTool::Paint,
+            BLUE,
+            [126.0, 60.0],
+            [126.0, 320.0],
+            0,
+        )]));
+        let before = c.snapshot().unwrap();
+        c.idle(400);
+        (before, c.snapshot().unwrap())
+    };
+    let (before, tiled) = run(1);
+    let (_, full) = run(0);
+    let png = save(&tiled, "active_tiles_spreading_tiled");
+    save(&full, "active_tiles_spreading_full");
+    let beyond_brush = |img: &Image| img.mean_rgb(150, 100, 160, 280);
+    assert!(
+        dist(beyond_brush(&before), beyond_brush(&full)) > 0.05,
+        "水が筆の外へ広がっていない\n{}",
+        png.display()
+    );
+    let max_diff = tiled
+        .rgba
+        .iter()
+        .zip(&full.rgba)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    assert!(
+        max_diff <= 2,
+        "広がる水がタイルの境目で止まる(最大差 {max_diff}/255)\n{}",
+        png.display()
+    );
+}
+
 /// アクティブタイル: 蒸発で水が尽きた領域(濡れマスクは残る)は計算から外れるが、その隣に
 /// 新しく水を置いて湿った紙を伝って広がる場合も、全面計算と同じ絵になる
 #[test]
@@ -646,51 +593,7 @@ fn active_tiles_match_full_compute_after_evaporation() {
 
 /// アクティブタイル: 計算から外れたタイル(書き込みを省くタイル)では ping-pong の2枚が一致している。
 /// Fast Dry・乾かす(bake)は current 側だけを書き替えるので、片方が古いまま残ると
-/// 後でそのタイルを読むパスに混ざる
-#[test]
-fn inactive_tiles_keep_pingpong_in_sync() {
-    let mut c = canvas();
-    c.play(recording(vec![hstroke(
-        WetTool::Paint,
-        YELLOW,
-        80.0,
-        220.0,
-        120.0,
-        0,
-    )]));
-    c.idle(10);
-    assert_ne!(
-        c.pingpong_mismatch().unwrap(),
-        [0; 3],
-        "濡れている間は2枚が食い違うはず"
-    );
-    c.fast_dry().unwrap();
-    c.idle(2);
-    assert_eq!(
-        c.pingpong_mismatch().unwrap(),
-        [0; 3],
-        "Fast Dry の後に2枚がずれている"
-    );
-
-    c.play(recording(vec![hstroke(
-        WetTool::Paint,
-        BLUE,
-        260.0,
-        420.0,
-        260.0,
-        0,
-    )]));
-    c.idle(10);
-    c.bake_dry().unwrap();
-    c.idle(2);
-    assert_eq!(
-        c.pingpong_mismatch().unwrap(),
-        [0; 3],
-        "乾かした後に2枚がずれている"
-    );
-}
-
-/// 縦長のキャンバスでも、計算から外れたタイルの ping-pong の2枚は Fast Dry・乾かすの後に揃う
+/// 後でそのタイルを読むパスに混ざる。縦長のキャンバスで見る
 #[test]
 fn inactive_tiles_keep_pingpong_in_sync_on_portrait() {
     let mut c = canvas_with(PORTRAIT);
@@ -966,6 +869,20 @@ fn washed_brush_lifts_wet_paint() {
     );
 }
 
+fn assert_painted(img: &Image, png: &std::path::Path) {
+    let paper = img.mean_rgb(0, 0, 20, 20);
+    let painted = (0..img.height)
+        .flat_map(|y| (0..img.width).map(move |x| (x, y)))
+        .filter(|&(x, y)| dist(img.rgb(x, y), paper) > 0.05)
+        .count();
+    let total = (img.width * img.height) as usize;
+    assert!(
+        painted > total / 200 && painted < total,
+        "描かれた画素が {painted}/{total}\n{}",
+        png.display()
+    );
+}
+
 /// 濃い色の溜まりに乾いた紙の切れ込みが残っても、切れ込みの先端が光る点(周りより明るい円)にならない。
 /// 記録 assets/strokes/dark-pool-notches.json = ユーザーが3色を何本も重ねて塗った溜まり(--capture の記録)。
 /// 流れを遡った先の乾いたセルから水も色もない値を取り込むと、色が消えて光る点になる(advect.wgsl)。
@@ -981,6 +898,7 @@ fn dark_pool_notches_do_not_glow() {
     c.idle(11537u32.saturating_sub(played));
     let img = c.snapshot().unwrap();
     let png = save(&img, "dark_pool_notches");
+    assert_painted(&img, &png);
 
     let n = img.width as i32;
     let paper = lightness(img.mean_rgb(0, 0, 20, 20));
@@ -1038,6 +956,7 @@ fn washed_brush_trail_has_no_beads() {
     c.play(stored.recording.clone());
     let img = c.snapshot().unwrap();
     let png = save(&img, "washed_brush_trail");
+    assert_painted(&img, &png);
 
     // 記録した軌跡そのものに沿って弧長 t の位置を取る(軌跡は曲がっているので、始点と終点を
     // 結ぶ直線で取ると細い筋の縁を拾い、縁の段差を揺れとして数えてしまう)
@@ -1793,6 +1712,34 @@ fn line_transform_rotates_selection() {
     }
 }
 
+#[test]
+fn line_transform_rotates_clockwise_without_mirroring() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        let pencil = line_params(&c.params, LineLayer::Pencil);
+        let target = LineLayer::Pencil;
+        c.line_stroke(
+            target,
+            &pencil,
+            &line_splats(&pencil, &[[60.0, 80.0], [80.0, 80.0]], 1.0),
+        );
+        let upper_left = ink_in(&c.read_line(target).unwrap(), spec, [50, 70, 90, 90]);
+        assert!(upper_left > 10.0, "{spec:?} 線が描けていない: {upper_left}");
+        let src = [40.0, 60.0, 200.0, 140.0];
+        let quarter_turn = LineTransform {
+            src,
+            dst: src,
+            angle: std::f32::consts::FRAC_PI_2,
+        };
+        c.transform_line(target, &quarter_turn).unwrap();
+        let upper_right = ink_in(&c.read_line(target).unwrap(), spec, [130, 30, 150, 70]);
+        assert!(
+            (upper_right / upper_left - 1.0).abs() < 0.02,
+            "{spec:?} 左上の線が右上へ回っていない: {upper_left} → {upper_right}"
+        );
+    }
+}
+
 /// 範囲選択のプレビュー: ドラッグの途中経過を何度掛け直しても、最後の行き先を1回掛けたのと同じ絵になり、
 /// 取り消すと元の絵へ戻る。Undo の引き直し(ゼロから線 → 変形 → 線)も描いたときと同じ絵になる
 #[test]
@@ -1984,6 +1931,35 @@ fn pen_line_downscales_to_same_coverage() {
         assert!(
             (la - lb).abs() < 0.01,
             "{name}: 表示の線の濃さが比 1 と違う: {la} vs {lb}"
+        );
+    }
+}
+
+#[test]
+fn light_pressure_pen_line_has_no_gaps() {
+    for spec in [PORTRAIT, PORTRAIT_X15] {
+        let mut c = canvas_with(spec);
+        let pen = line_params(&c.params, LineLayer::Pen);
+        c.line_stroke(
+            LineLayer::Pen,
+            &pen,
+            &line_splats(&pen, &[[20.0, 100.0], [236.0, 118.0]], 0.05),
+        );
+        let line = c.read_line(LineLayer::Pen).unwrap();
+        let width = spec.render_width as usize;
+        let darkest_in_column = |x: usize| {
+            line.iter()
+                .skip(x)
+                .step_by(width)
+                .copied()
+                .fold(0.0, f32::max)
+        };
+        let along: Vec<f32> = (width / 4..width * 3 / 4).map(darkest_in_column).collect();
+        let faintest = along.iter().copied().fold(f32::MAX, f32::min);
+        let darkest = along.iter().copied().fold(0.0, f32::max);
+        assert!(
+            darkest > 0.05 && faintest > darkest * 0.6,
+            "{spec:?} 細い線が点線に欠けている: 薄い所 {faintest} / 濃い所 {darkest}"
         );
     }
 }
