@@ -591,7 +591,11 @@ impl PaintApp {
         rect.min + egui::vec2(uv.x, uv.y) * rect.size()
     }
 
+    /// ストローク中は、描き始めたレイヤーと続きの描画先・履歴が食い違うので何もしない
     fn select_layer(&mut self, layer: ActiveLayer) {
+        if self.painting {
+            return;
+        }
         // 待機の表示とスポイトのボタンは水彩レイヤーにしか出ないので、離れたら待機を解く
         if layer != ActiveLayer::Wet {
             self.stop_replay();
