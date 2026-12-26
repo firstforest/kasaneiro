@@ -1,13 +1,29 @@
 name: ci
 
-# PR と main への push で、GPU の要らない検査だけを回す(e2e は GPU 必須なので手元で `mise run test`)。
-# eframe を wayland / x11 なしで使っていて Linux ではビルドできないので Windows で回す。
+# PR と main への push で回す検査。Web 版のビルドは pages.yml が受け持つ。
 on:
   pull_request:
   push:
     branches: [main]
 
+permissions:
+  actions: read
+  contents: read
+
+# 同じ PR に push し直したら、古いコミットの検査は止める(main は1コミットずつ最後まで回す)
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
+  # 自動マージの振り分け(gate.yml)が使うスクリプトのテスト
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
+  # GPU の要らない検査。eframe を wayland / x11 なしで使っていて Linux ではビルドできないので Windows で回す
   check:
     runs-on: windows-latest
     steps:
@@ -21,4 +37,72 @@ jobs:
         run: mise run lint
 
       - name: GPU 不要のテスト
-        run: mise run test:quick
+        run: mise run test:unit
+
+  # 描画と UI の e2e。GitHub の macOS(arm64)ランナーは仮想の GPU を Metal から使える
+  e2e:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      # PR では main と合わせた結果のコミットが来る。その親(main 側)の画像と比べるので2つ分取る
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: jdx/mise-action@v5
+
+      - uses: Swatinem/rust-cache@v2
+
+      # 無いと動画の e2e が何もせずに通ってしまう
+      - name: ffmpeg を入れる
+        run: |
+          command -v ffmpeg || brew install --quiet ffmpeg
+          ffmpeg -version | head -1
+
+      - name: GPU の確認
+        run: system_profiler SPDisplaysDataType
+
+      - name: e2e のビルド
+        run: mise exec -- cargo test --no-run --test e2e_watercolor --test e2e_ui --test e2e_video --test e2e_journal
+
+      # shell を書くと pipefail が付き、テストの失敗が perl の成功で隠れない
+      - name: e2e
+        shell: bash
+        run: mise run test:e2e 2>&1 | perl -MPOSIX -ne '$|=1; print strftime("%H:%M:%S ", localtime), $_'
+
+      - name: 画面の一覧を撮る
+        run: mise run ui:gallery
+
+      - name: 結果の画像を集める
+        if: always()
+        run: |
+          mkdir -p images
+          for dir in e2e ui-gallery; do
+            [ -d "target/tmp/$dir" ] && rsync -a --include='*/' --include='*.png' --exclude='*' "target/tmp/$dir" images/
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: images
+          path: images
+          retention-days: 90
+
+      # 見た目が変わる PR かどうかを、main の同じ画像と比べて見分ける(合否には使わず、gate.yml の振り分けに渡す)
+      - name: main の画像と比べる
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="$(git rev-parse HEAD^1)"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$base&event=push&status=success" --jq '.workflow_runs[0].id // empty')"
+          mkdir -p base-images # 失敗した回の画像は一部しか無いことがあるので使わない
+          [ -z "$run" ] || gh run download "$run" --name images --dir base-images || true
+          python3 .github/scripts/compare_images.py base-images images visual-diff
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: visual-diff
+          path: visual-diff
+          retention-days: 30
