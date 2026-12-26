@@ -1,5 +1,4 @@
-//! UI レビュー用の撮影: 主な画面を PNG と部品表(TSV)に書き出す。合否は判定しない。
-//! 出力は target/tmp/ui-gallery/。読み手は .claude/agents/ui-reviewer.md。
+//! 合否は判定しない。読み手は .claude/agents/ui-reviewer.md
 
 mod common;
 
@@ -16,12 +15,11 @@ use std::path::PathBuf;
 type App = Harness<'static, PaintApp>;
 
 const SCALE: f32 = 2.0;
-/// WCAG 2.2 SC 2.5.8 の最小寸法(論理ピクセル)
+/// WCAG 2.2 SC 2.5.8
 const MIN_TARGET: f32 = 24.0;
 
 const NORMAL: egui::Vec2 = egui::vec2(1100.0, 780.0);
 const SMALL: egui::Vec2 = egui::vec2(900.0, 600.0);
-/// スクロール域の中身がすべて出る高さ
 const TALL: egui::Vec2 = egui::vec2(1100.0, 2600.0);
 
 #[test]
@@ -147,7 +145,7 @@ fn frames(harness: &mut App, n: usize) {
     }
 }
 
-/// 部品の矩形は物理ピクセルで返るので、入力と同じ論理ピクセルに直す
+/// 部品の矩形は物理ピクセルで返る
 fn logical(rect: egui::Rect) -> egui::Rect {
     rect / SCALE
 }
@@ -183,7 +181,6 @@ fn click(harness: &mut App, name: &str) {
     frames(harness, 30);
 }
 
-/// キャンバス上の相対位置で引く
 fn drag(harness: &mut App, from: (f32, f32), to: (f32, f32)) {
     let rect = logical(harness.get_by_label("キャンバス").rect());
     let at = |t: f32| {
@@ -214,7 +211,6 @@ struct Part {
     layer: egui::LayerId,
 }
 
-/// 部品ごとの、描いた層と実際に見えている矩形。モーダルの背後とスクロールで隠れた部品は除く
 fn visible_parts(ctx: &egui::Context) -> HashMap<u64, (egui::LayerId, egui::Rect)> {
     let modal = ctx.memory(|m| m.top_modal_layer());
     ctx.viewport(|v| {
@@ -338,7 +334,7 @@ fn target_size(parts: &[Part], index: usize) -> &'static str {
     if crowded { "不足" } else { "余白で可" }
 }
 
-/// 矩形でいちばん多い色を地とみなし、地との比が最大の色までのコントラスト比(概算)
+/// いちばん多い色を地とみなす概算
 fn contrast(image: &Image, rect: egui::Rect) -> Option<f32> {
     let px = |v: f32, max: u32| ((v * SCALE).max(0.0) as u32).min(max);
     let (x0, x1) = (px(rect.min.x, image.width), px(rect.max.x, image.width));

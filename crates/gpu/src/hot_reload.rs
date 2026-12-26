@@ -1,6 +1,3 @@
-//! WGSL ホットリロードのファイル監視。
-
-/// WGSL をバイナリに埋め込んだ配布ビルドか(このときディスクの .wgsl は読まず、ホットリロードもしない)
 pub const EMBEDDED_SHADERS: bool = cfg!(any(feature = "embed-assets", target_arch = "wasm32"));
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -16,16 +13,15 @@ mod native {
     use std::sync::mpsc::{Receiver, channel};
 
     pub struct ShaderWatcher {
-        // 監視を生かし続けるため保持する(drop すると監視が止まる)
+        // drop すると監視が止まる
         _watcher: Option<RecommendedWatcher>,
         rx: Option<Receiver<notify::Result<notify::Event>>>,
     }
 
     impl ShaderWatcher {
-        /// 監視の初期化に失敗してもアプリは起動させる(ホットリロードが効かないだけ)。
+        /// 監視の初期化に失敗してもアプリは起動させる(ホットリロードが効かないだけ)
         pub fn new(dir: &Path) -> Self {
-            // embed-assets ではディスク上の .wgsl を使わないので監視しない
-            // (編集が反映されないのに再ビルドだけ走る、という誤解を防ぐ)
+            // 編集が反映されないのに再ビルドだけ走らないよう、embed-assets では監視しない
             if EMBEDDED_SHADERS {
                 return Self {
                     _watcher: None,
@@ -52,7 +48,7 @@ mod native {
             }
         }
 
-        /// 再ビルド自体が .wgsl を読むので、アクセス系イベントは拾わない(拾うと再ビルドが連鎖する)
+        /// 再ビルド自体が .wgsl を読むので、アクセス系イベントを拾うと再ビルドが連鎖する
         pub fn take_dirty(&mut self) -> bool {
             let Some(rx) = &self.rx else {
                 return false;
@@ -77,7 +73,6 @@ mod native {
     }
 }
 
-/// ブラウザにはファイル監視が無いので、何も拾わない
 #[cfg(target_arch = "wasm32")]
 mod web {
     use std::path::Path;

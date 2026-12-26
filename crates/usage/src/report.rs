@@ -1,6 +1,3 @@
-//! ログの集計。描く手が止まった所を中心に数え、Markdown で返す。
-//! 直すかどうかは決めない(読む側が、印の画像やコードと合わせて判断する)。
-
 #![expect(
     clippy::wildcard_enum_match_arm,
     reason = "表ごとに要る出来事だけを拾う。出来事を足したことには describe の網羅で気づく"
@@ -12,25 +9,19 @@ use keymap::{Action, Input};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-/// 印の前をさかのぼる長さ
 const BEFORE_MARK_MS: u64 = 60_000;
-/// 筆と筆の間がこれ以上なら「止まった」
 const LONG_GAP_MS: u64 = 10_000;
-/// 筆と筆の間は、描いていた時間にこれまでしか入れない(席を外した時間を数えない)
+/// 席を外した時間を描いていた時間に数えない
 const IDLE_MS: u64 = 5 * 60_000;
-/// 操作の直後とみなす長さ
 const SOON_MS: u64 = 3000;
-/// 別の日にこれだけ起きていたら ★ を付ける
 const REPEATED_DAYS: usize = 3;
 const ROWS: usize = 20;
-/// 混色皿のストロークの道具名(app が付ける)
+/// app が付ける道具名
 const MIX_PAD: &str = "MixPad";
 
-/// 起動1回分のログ
 pub struct Session {
     /// `YYYYMMDD-HHMMSS`
     name: String,
-    /// 始まった時刻の順
     entries: Vec<Entry>,
 }
 
@@ -44,7 +35,6 @@ impl Session {
         self.name.split('-').next().unwrap_or_default()
     }
 
-    /// キャンバスのストロークの始めと終わり
     fn strokes(&self) -> Vec<(u64, u64)> {
         self.entries
             .iter()
@@ -55,7 +45,6 @@ impl Session {
             .collect()
     }
 
-    /// 窓が裏にいた時間のうち、`from`〜`to` に入る分
     fn away(&self, from: u64, to: u64) -> u64 {
         self.entries
             .iter()
@@ -89,7 +78,6 @@ impl Session {
             .collect()
     }
 
-    /// 描いていた時間
     fn active_ms(&self) -> u64 {
         let strokes: u64 = self.strokes().iter().map(|(from, to)| to - from).sum();
         let gaps: u64 = self.gaps().iter().map(|g| g.ms.min(IDLE_MS)).sum();
@@ -97,7 +85,6 @@ impl Session {
     }
 }
 
-/// 筆を離してから次に下ろすまで
 struct Gap {
     from: u64,
     ms: u64,
@@ -113,13 +100,11 @@ fn gap_op(event: &Event) -> Option<String> {
     }
 }
 
-/// 起きた回数と日
 #[derive(Default)]
 struct Seen<'a> {
     count: usize,
     ms: u64,
     days: BTreeSet<&'a str>,
-    /// 最初に起きた所
     at: String,
 }
 
@@ -181,7 +166,6 @@ fn describe(event: &Event) -> String {
     }
 }
 
-/// 行の数が多い順(同じなら名前順)に、[`ROWS`] 行まで
 fn table(out: &mut String, head: &str, mut rows: Vec<(u64, String)>, empty: &str) {
     if rows.is_empty() {
         let _ = writeln!(out, "{empty}");
@@ -308,7 +292,7 @@ fn long_gaps(out: &mut String, sessions: &[Session]) {
     );
 }
 
-/// キーを押す・押し続けることでできる操作(マウスの操作はログに出ない)
+/// マウスの操作はログに出ない
 fn key_actions() -> impl Iterator<Item = Action> {
     Action::ALL.into_iter().filter(|a| {
         let chords = keymap::binding(*a).chords;
@@ -322,7 +306,6 @@ fn ops_between_strokes(out: &mut String, sessions: &[Session], hours: f64) {
     struct Op<'a> {
         seen: Seen<'a>,
         keys: usize,
-        /// 挟まっていた長い間の数と合計
         long: (usize, u64),
     }
     let mut ops: BTreeMap<&str, Op> = BTreeMap::new();
@@ -378,7 +361,6 @@ fn ops_between_strokes(out: &mut String, sessions: &[Session], hours: f64) {
     );
 }
 
-/// 操作のすぐ後に、描かずに戻した・同じ部品をまた押した・レイヤーを選び直した
 fn taken_back(out: &mut String, sessions: &[Session]) {
     let _ = writeln!(
         out,
@@ -388,7 +370,6 @@ fn taken_back(out: &mut String, sessions: &[Session]) {
     let mut seen: BTreeMap<(String, &str), Seen> = BTreeMap::new();
     let undo_redo = [Action::Undo, Action::Redo].map(action_name);
     for s in sessions {
-        // 元に戻す操作そのものと、押し続ける操作・スライダーは相手にしない
         let steps: Vec<&Entry> = s
             .entries
             .iter()
@@ -525,7 +506,6 @@ fn unused(out: &mut String, sessions: &[Session]) {
         })
         .collect();
     let mut any = false;
-    // 印は使った操作でなく「印」として残る
     for action in key_actions().filter(|a| *a != Action::Mark) {
         let name = action_name(action);
         if !used.contains(name.as_str()) {

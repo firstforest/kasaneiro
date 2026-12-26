@@ -1,10 +1,5 @@
-//! SimParams の Rust 定義(crates/params/src/lib.rs)と WGSL 定義(assets/shaders/common.wgsl の
-//! `struct SimParams`)が、フィールド名・順序・型(f32 / u32)で一致することの検査。
-//! uniform buffer は bytemuck で生バイトのまま渡すので、片方だけ足す・順序を入れ替えると
-//! 以降のフィールドが全部ずれる(コンパイルも naga 検証も通ってしまう)。
-//!
-//! Rust 側のフィールド並びは serde の直列化順(= 宣言順)から取る。SimParams は全フィールドが
-//! f32 / u32 のフラットな構造体なので、整数表記なら u32、小数点か指数を含めば f32 と判定できる。
+//! uniform buffer は bytemuck で生バイトのまま渡すので、ずれてもコンパイルも naga 検証も通ってしまう。
+//! 整数表記なら u32、小数点か指数を含めば f32 と判定できる
 
 use params::SimParams;
 use std::path::Path;
@@ -33,7 +28,6 @@ fn rust_fields() -> Vec<(String, &'static str)> {
         .collect()
 }
 
-/// WGSL 側: common.wgsl の `struct SimParams { ... };` の (フィールド名, 型) を宣言順に
 fn wgsl_fields() -> Vec<(String, String)> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/shaders/common.wgsl");
     let src = std::fs::read_to_string(&path).expect("common.wgsl");
@@ -74,7 +68,6 @@ fn sim_params_matches_wgsl() {
         rust.len(),
         wgsl.len()
     );
-    // 全フィールド 4 バイト。直列化されないのは末尾の 16B 整列用パディング(serde skip)だけ
     let size = std::mem::size_of::<SimParams>();
     assert!(
         rust.len() * 4 <= size && size - rust.len() * 4 < 16,

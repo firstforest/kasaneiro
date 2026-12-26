@@ -1,23 +1,19 @@
 use canvas::CanvasSpec;
 use serde::{Deserialize, Serialize};
 
-/// 線画の範囲の変形(拡大縮小・移動・回転): 矩形 `src` の中身を切り取り、矩形 `dst` へ引き伸ばして、
-/// `dst` の中心まわりに `angle` だけ回して置く。矩形は [min_x, min_y, max_x, max_y](シミュのテクセル座標)
+/// 矩形は [min_x, min_y, max_x, max_y](シミュのテクセル座標)
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LineTransform {
     pub src: [f32; 4],
     pub dst: [f32; 4],
-    /// 回転角(ラジアン)。点 (x, y) を (x·cos − y·sin, x·sin + y·cos) へ写す向き
-    /// (y が下向きの座標なので、画面では正が時計回り)
+    /// ラジアン。y が下向きの座標なので、画面では正が時計回り
     pub angle: f32,
 }
 
 impl LineTransform {
-    /// 移動だけ(大きさを変えない)とみなす大きさの差(レンダ格子の画素)
-    const MOVE_EPS: f32 = 1e-3;
+    const SAME_SIZE_TOLERANCE_PIXELS: f32 = 1e-3;
 
-    /// レンダ格子の画素の座標に直した (src, dst)。src は画素の境界に丸め(切り口が画素に揃い、
-    /// 動かさない変形が元の絵と一致する)、dst は丸めた src を同じ写像で写す。
+    /// src は画素の境界に丸める(動かさない変形が元の絵と一致するように)。
     /// 大きさを変えない移動は移動量も画素の整数にして、線を補間でぼかさない
     pub fn pixel_rects(&self, spec: &CanvasSpec) -> ([f32; 4], [f32; 4]) {
         let scale = spec.render_scale();
@@ -27,7 +23,7 @@ impl LineTransform {
         let mut dst = [0.0; 4];
         for a in 0..2 {
             let (s0, s1, d0, d1) = (raw_src[a], raw_src[a + 2], raw_dst[a], raw_dst[a + 2]);
-            if ((d1 - d0) - (s1 - s0)).abs() < Self::MOVE_EPS {
+            if ((d1 - d0) - (s1 - s0)).abs() < Self::SAME_SIZE_TOLERANCE_PIXELS {
                 let shift = (d0 - s0).round();
                 dst[a] = src[a] + shift;
                 dst[a + 2] = src[a + 2] + shift;

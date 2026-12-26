@@ -1,15 +1,7 @@
-// linesplat.wgsl — ラスタ線画(鉛筆/ペン/ハイライト)の直描き。流体を通らず線画テクスチャへインク濃度を蓄積する。
-// 対象テクスチャは Rust 側の bind group で選ぶ。line_mode 0 = 鉛筆 / 1 = ペン / 2 = ハイライト、line_eraser=1 で減算。
-//
-// 蓄積は「目標濃度への max」なので、splat が密でも一定の線濃度に収束する。ペンは描き始めに複製した下地
-// (pen_base)に1本ぶんの濃さを重ねた値を目標にするので、別のストロークと重なった所だけ濃くなる。
-//
-// 線画テクスチャと pen_base はレンダ格子(シミュ格子 × render_scale)、splat の位置と半径はシミュのテクセル単位。
-// dispatch は splat の足跡を覆う範囲だけ(SplatBuffer.line_origin がその左上の workgroup)。
-// 足跡の外の画素は値が変わらないので、全面を回しても同じ線になる
+// 蓄積は「目標濃度への max」なので、splat が密でも一定の線濃度に収束する。線画テクスチャと pen_base はレンダ格子、
+// splat の位置と半径はシミュのテクセル単位
 
-// ペンの線を全量の濃さで描く最小の半径(線画の画素)。これより細い線は半径をここで止め、細さの分だけ
-// 薄くする(1画素を下回る線が画素中心を外れて点線に欠けないように)
+// 1画素を下回る線が画素中心を外れて点線に欠けないよう、半径をここで止めて細さの分だけ薄くする
 const PEN_MIN_RADIUS: f32 = 0.7;
 
 @group(0) @binding(0) var line_tex: texture_storage_2d<r32float, read_write>;
@@ -52,18 +44,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
         var deposit = 0.0;
         if (params.line_mode == 1u) {
-            // ペン: 縁に 1 画素の遷移帯。細すぎる線は太さの代わりに濃さを落とす(線画の画素の単位で比べる)
             let r_raw = base_radius * mix(1.0, press, params.pressure_radius) * scale;
             let r = max(r_raw, PEN_MIN_RADIUS);
             let cover = clamp(r + 0.5 - dist * scale, 0.0, 1.0);
             deposit = cover * params.pen_strength * clamp(r_raw / PEN_MIN_RADIUS, 0.0, 1.0);
         } else if (params.line_mode == 2u) {
-            // ハイライト: 縁は線画の 1 画素、筆圧→不透明度
             let band = 1.0 / scale;
             let cover = 1.0 - smoothstep(radius - band, radius, dist);
             deposit = cover * params.highlight_strength * mix(1.0, press, params.pressure_pigment);
         } else {
-            // 鉛筆: 柔らかいエッジ、筆圧→濃さ、紙ハイトで粒状変調(山=濃く / 谷=薄く)
             let cover = 1.0 - smoothstep(radius * 0.4, radius, dist);
             let gran = mix(1.0, h, params.pencil_gran);
             deposit = cover * params.pencil_strength * mix(1.0, press, params.pressure_pigment) * gran;

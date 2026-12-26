@@ -1,5 +1,3 @@
-//! GPU へ送るデータのレイアウト(WGSL の struct と同じ並び)と、仕様のモデルからの組み立て。
-
 use brush::Splat;
 use brush::load::{BrushLoad, Chamber};
 use bytemuck::{Pod, Zeroable};
@@ -8,36 +6,29 @@ use layers::{DriedLayer, MAX_LAYERS};
 use lineart::LineTransform;
 use params::SimParams;
 
-/// 混色の uniform が持つパレット枠数。dried スロット 0..MAX_LAYERS は乾かした瞬間のパレットを固定し、
-/// 末尾の `LIVE_PALETTE` は編集のたびに書き替える
+/// スロット 0..MAX_LAYERS は乾かした瞬間のパレットを固定し、末尾の `LIVE_PALETTE` は編集のたびに書き替える
 pub const PALETTE_SLOTS: usize = MAX_LAYERS + 1;
 
 pub const LIVE_PALETTE: usize = MAX_LAYERS;
 
-/// 下地テクスチャのスライス数(0 = 乗算の透過率の積 / 1 = KM 反射率)
+/// 0 = 乗算の透過率の積 / 1 = KM 反射率
 pub const BASE_SLICES: usize = 2;
 
-/// 1フレームで GPU に送る splat の上限(storage buffer の固定長)。
-/// 1回のポインタ移動の補間数はキャンバス対角 / 最小間隔 0.5(2048² で約 5800)以下なので通常は届かない
+/// 超えた分は crates/gpu/src/frame.rs が捨てる
 pub const MAX_SPLATS: usize = 8192;
 
-/// splat storage buffer の先頭 16 バイト
+/// common.wgsl の SplatBuffer の先頭 16 バイト
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct SplatHeader {
-    /// splat 数(splat.wgsl / linesplat.wgsl が読む)
     pub count: u32,
-    /// 流体へ流す splat 数(tilescan.wgsl のブラシ近傍判定が読む)。線画ツールのフレームは 0
-    /// (splat は線画テクスチャにだけ描かれ、流体のタイルを立てる必要がない)
+    /// 線画ツールのフレームは 0(splat は線画テクスチャにだけ描かれ、流体のタイルを立てる必要がない)
     pub fluid_count: u32,
-    /// brush.wgsl が腹から穂先へ補充する時間(秒。前回の brush パスからの経過)
     pub brush_dt: f32,
-    /// 線画パスの dispatch 原点(レンダ格子の 8×8 workgroup 単位。下位 16bit = x / 上位 16bit = y)。
-    /// linesplat.wgsl が global_invocation_id に足す。[`LineDispatch::packed_origin`]
+    /// 下位 16bit = x / 上位 16bit = y(レンダ格子の 8×8 workgroup 単位)
     pub line_origin: u32,
 }
 
-/// 線画パス(linesplat.wgsl)の dispatch 範囲。レンダ格子を 8×8 の workgroup で数える
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineDispatch {
     pub origin: [u32; 2],
@@ -58,9 +49,7 @@ impl LineDispatch {
         }
     }
 
-    /// `splats` の足跡(位置 ± [`SimParams::line_reach`])を覆うレンダ格子の範囲。
-    /// 足跡の外の画素は linesplat.wgsl で値が変わらないので、この範囲だけ回せば全面と同じ線になる。
-    /// splat が無いか足跡がキャンバスの外なら None
+    /// 足跡の外の画素は linesplat.wgsl で値が変わらないので、この範囲だけ回せば全面と同じ線になる
     pub fn covering(spec: &CanvasSpec, params: &SimParams, splats: &[Splat]) -> Option<Self> {
         let reach = params.line_reach();
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
@@ -92,12 +81,10 @@ impl LineDispatch {
         Some(Self { origin, groups })
     }
 
-    /// [`SplatHeader::line_origin`] に書く値
     pub fn packed_origin(&self) -> u32 {
         self.origin[0] | (self.origin[1] << 16)
     }
 
-    /// キャンバスの外なら None
     fn covering_pixels(spec: &CanvasSpec, lo: [f32; 2], hi: [f32; 2]) -> Option<Self> {
         let size = [spec.render_width, spec.render_height];
         let mut origin = [0; 2];
@@ -123,7 +110,6 @@ impl LineDispatch {
 pub struct LineTransformHeader {
     pub src: [f32; 4],
     pub dst: [f32; 4],
-    /// dispatch の左上の画素。linexform.wgsl が global_invocation_id に足す
     pub origin: [u32; 2],
     /// 回転角の (cos, sin)
     pub rot: [f32; 2],
@@ -141,8 +127,6 @@ fn rotated_corners(dst: &[f32; 4], rot: [f32; 2]) -> [[f32; 2]; 4] {
     })
 }
 
-/// linexform.wgsl に渡すヘッダと dispatch 範囲(src と、回した dst を覆う範囲)。
-/// どちらかの矩形が潰れているか、範囲がキャンバスの外なら None(絵は変わらない)
 pub fn transform_dispatch(
     t: &LineTransform,
     spec: &CanvasSpec,
@@ -178,7 +162,7 @@ pub fn transform_dispatch(
     Some((header, range))
 }
 
-/// brush.wgsl / splat.wgsl の `Brush` と同レイアウト(64 バイト)
+/// common.wgsl の `Brush` と同レイアウト(64 バイト)
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct BrushState {
@@ -219,25 +203,20 @@ impl From<BrushState> for BrushLoad {
     }
 }
 
-/// display.wgsl の LayerUniform と同レイアウト(16 + MAX_LAYERS×8 バイト)
+/// display.wgsl の LayerUniform と同レイアウト(16 + MAX_LAYERS×8 バイト)。添字は下から k 番目のレイヤー
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct LayerUniform {
     pub count: u32,
-    /// bit k = 下から k 番目のレイヤーの可視性
     pub visible_mask: u32,
-    /// 1 = 合成を紙ではなく下地テクスチャから始める
     pub has_base: u32,
     /// 0 = params.compose_mode に従う / 1 = 乗算 / 2 = KM(下地の統合で両方式を焼き分ける)
     pub force_mode: u32,
-    /// order[k] = 下から k 番目のレイヤーのスロット番号
     pub order: [u32; MAX_LAYERS],
-    /// density[k] = 下から k 番目のレイヤーの濃度倍率
     pub density: [f32; MAX_LAYERS],
 }
 
 impl LayerUniform {
-    /// `layers` を下から順に合成する。`force_mode` は同名欄
     pub fn new(layers: &[DriedLayer], has_base: bool, force_mode: u32) -> Self {
         let mut uniform = Self {
             count: layers.len().min(MAX_LAYERS) as u32,
@@ -258,22 +237,14 @@ impl LayerUniform {
     }
 }
 
-/// display.wgsl の ViewUniform と同レイアウト(32 バイト)。
-/// 画面 uv → キャンバス uv の写像 canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span を display へ渡す。
-/// S = diag(aspect, 1)(uv を縦横同じ尺度の空間へ写す。長方形のキャンバス枠は縦横比が
-/// キャンバスと同じなので、この空間で回すと回転がせん断にならない)。
-/// SimParams とは分けて display 専用 uniform にしている(プリセット・記録を汚さない)。
+/// display.wgsl の ViewUniform と同レイアウト(32 バイト)。プリセット・記録を汚さないよう SimParams とは分ける
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct ViewUniform {
-    /// 画面中心(uv=0.5,0.5)に来るキャンバス uv(0..1)
     pub center: [f32; 2],
-    /// 1/zoom(キャンバス uv 単位)。1.0 で全体、小さいほど拡大
     pub span: f32,
-    /// 画面中心まわりの回転 θ の cos/sin
     pub cos_t: f32,
     pub sin_t: f32,
-    /// 横 ÷ 縦(シミュ格子)
     pub aspect: f32,
     pub _pad: [f32; 2],
 }

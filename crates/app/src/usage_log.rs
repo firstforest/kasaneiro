@@ -1,6 +1,3 @@
-//! 使い方のログの画面側: egui の出来事と状態の変化を [`usage::Recorder`] へ渡し、ファイルへ書く。
-//! 部品ごとの記録は書かない。押した部品は、egui が読み上げ用に積む `OutputEvent` から名前で拾う。
-
 use crate::input::PointerSource;
 use crate::ui::{SWATCH_WATER, SWATCH_WIPE};
 use crate::{PaintApp, keys, keys_free};
@@ -21,18 +18,16 @@ pub(crate) struct UsageLog {
     build: String,
     now: u64,
     written: u64,
-    /// 画像の到着を待っている印の時刻
     marking: Option<u64>,
 }
 
-/// スクショの要求に付ける札。ほかの要求への返答と区別する
+/// ほかのスクショの要求への返答と区別する
 struct MarkShot;
 
 fn now_ms(ctx: &egui::Context) -> u64 {
     (ctx.input(|i| i.time) * 1000.0) as u64
 }
 
-/// 届いたスクショ。`mark` = 印のために撮ったものか
 pub(crate) fn arrived_screenshot(ctx: &egui::Context, mark: bool) -> Option<Arc<egui::ColorImage>> {
     ctx.input(|i| {
         i.raw.events.iter().rev().find_map(|e| {
@@ -48,8 +43,7 @@ pub(crate) fn arrived_screenshot(ctx: &egui::Context, mark: bool) -> Option<Arc<
     })
 }
 
-/// このフレームで使った部品の名前。1フレームで使う部品は1つなので、最後に積まれた名前を採る
-/// (`name_button` で付け直した名前は、元の名前の後に積まれる)
+/// `name_button` で付け直した名前は元の名前の後に積まれるので、最後の名前を採る
 fn used_widget(ctx: &egui::Context) -> Option<(bool, String)> {
     use egui::output::OutputEvent;
     ctx.output(|o| {
@@ -68,7 +62,6 @@ fn used_widget(ctx: &egui::Context) -> Option<(bool, String)> {
 }
 
 impl PaintApp {
-    /// 使い方のログを `dir` に取り始める。呼ばなければ取らない(Web 版・e2e)
     pub fn with_usage_log(mut self, dir: PathBuf, build: String) -> Self {
         self.usage = Some(UsageLog {
             recorder: Recorder::default(),
@@ -81,7 +74,7 @@ impl PaintApp {
         self
     }
 
-    /// フレームの頭で、操作の処理がモーダルや筆の状態を変える前に呼ぶ
+    /// 操作の処理がモーダルや筆の状態を変える前に呼ぶ
     pub(crate) fn usage_keys(&mut self, ctx: &egui::Context) {
         let mark = ctx.input(|i| keys::pressed_once(i, Action::Mark));
         if mark && self.usage.is_none() {
@@ -96,7 +89,6 @@ impl PaintApp {
         log.recorder.tick(log.now);
         let mut held = Vec::new();
         for action in Action::ALL {
-            // 印は usage_mark が残す
             if accepts_press
                 && action != Action::Mark
                 && ctx.input(|i| keys::pressed_once(i, action))
@@ -125,7 +117,7 @@ impl PaintApp {
         }
     }
 
-    /// フレームの最後で、操作の結果が出そろってから呼ぶ
+    /// 操作の結果が出そろってから呼ぶ
     pub(crate) fn usage_frame(&mut self, ctx: &egui::Context) {
         self.usage_mark(ctx);
         let modal = match self.file_modal {
@@ -200,7 +192,6 @@ impl PaintApp {
         self.write_usage();
     }
 
-    /// 書けなければ一度だけ知らせて、取るのをやめる
     fn write_usage(&mut self) {
         let Some(log) = &mut self.usage else {
             return;

@@ -1,5 +1,3 @@
-//! 元に戻す・やり直し。水彩は1段だけ、線画は操作の履歴から引き直す。
-
 use crate::{Event, Studio};
 use gpu::GpuCanvas;
 use history::UndoKind;

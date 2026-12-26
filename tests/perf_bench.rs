@@ -1,4 +1,4 @@
-//! GPU の所要時間の計測(回帰テストではない)。`#[ignore]` なので明示して回す:
+//! 回帰テストではないので `#[ignore]` を付け、明示して回す:
 //!
 //! ```sh
 //! mise exec -- cargo test --release --test perf_bench -- --ignored --nocapture
@@ -22,7 +22,6 @@ const SIM_FRAMES: u32 = 120;
 const DISPLAY_FRAMES: u32 = 120;
 const LINE_FRAMES: u32 = 200;
 
-/// 矩形 [x0,x1)×[y0,y1) を半径 r の筆で横縞に塗りつぶす記録(1フレームに r ずつ進む)
 fn fill_rect(x0: f32, x1: f32, y0: f32, y1: f32, r: f32, channel: u32) -> Recording {
     let mut strokes = Vec::new();
     let mut frame = 0;
@@ -57,7 +56,6 @@ fn new_canvas(spec: CanvasSpec) -> HeadlessCanvas {
         .expect("シェーダーのビルドに失敗")
 }
 
-/// 入力なしで frames フレーム進めたときの 1 フレームあたり ms
 fn time_idle(c: &mut HeadlessCanvas, frames: u32) -> f64 {
     c.idle(WARMUP);
     c.wait_idle();
@@ -67,7 +65,6 @@ fn time_idle(c: &mut HeadlessCanvas, frames: u32) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0 / frames as f64
 }
 
-/// 乾燥レイヤーの合成キャッシュを1回焼き直す時間(ms)
 fn time_dried_cache(c: &HeadlessCanvas, frames: u32) -> f64 {
     for _ in 0..WARMUP {
         c.render_dried_cache().unwrap();
@@ -81,7 +78,6 @@ fn time_dried_cache(c: &HeadlessCanvas, frames: u32) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0 / frames as f64
 }
 
-/// PNG 書き出しの画像づくり(レンダ格子のターゲットへ描いて読み戻すまで。ファイル化は含まない)
 fn time_export(c: &HeadlessCanvas, repeat: u32) -> f64 {
     c.export_image().unwrap();
     let t = Instant::now();
@@ -104,7 +100,6 @@ fn time_display(c: &HeadlessCanvas, frames: u32) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0 / frames as f64
 }
 
-/// 清書ペンの直線の splat 列(アプリと同じ間隔 = 実効半径 × 0.25)
 fn pen_splats(params: &SimParams, a: [f32; 2], b: [f32; 2]) -> Vec<Splat> {
     let step = params.splat_spacing(params.line_base_radius(), 1.0);
     let d = [b[0] - a[0], b[1] - a[1]];
@@ -119,7 +114,6 @@ fn pen_splats(params: &SimParams, a: [f32; 2], b: [f32; 2]) -> Vec<Splat> {
         .collect()
 }
 
-/// 線画1フレーム(ペンを1フレームに [`LINE_FRAME_SPLATS`] 個の splat 分動かす)の ms
 fn time_line_frame(c: &mut HeadlessCanvas, params: &SimParams, frames: u32) -> f64 {
     let spec = c.spec();
     let (w, h) = (spec.width as f32, spec.height as f32);
@@ -142,7 +136,6 @@ fn time_line_frame(c: &mut HeadlessCanvas, params: &SimParams, frames: u32) -> f
     t.elapsed().as_secs_f64() * 1000.0 / frames as f64
 }
 
-/// 線画の Undo(ペン層を消して `strokes` 本を引き直す)の ms
 fn time_line_redraw(c: &mut HeadlessCanvas, strokes: &[(SimParams, Vec<Splat>)]) -> f64 {
     c.redraw_lines(LineLayer::Pen, strokes).unwrap();
     c.wait_idle();
@@ -155,7 +148,6 @@ fn time_line_redraw(c: &mut HeadlessCanvas, strokes: &[(SimParams, Vec<Splat>)])
     t.elapsed().as_secs_f64() * 1000.0 / REPEAT as f64
 }
 
-/// 清書ペンの線画のコスト: ライブ描画の1フレームと、Undo の引き直し(40 本。1本はキャンバス幅の 4 割)。
 /// 「全面」は線画パスをレンダ格子の全面で回したとき(splat の足跡の範囲に絞る前と同じ仕事量)
 #[test]
 #[ignore = "計測用。--ignored --nocapture で回す"]
@@ -214,7 +206,7 @@ fn perf_bench() {
         let mut c = new_canvas(spec);
         let dry = time_idle(&mut c, SIM_FRAMES);
 
-        // 寸法によらず同じ 320×320 を濡らす(コストが濡れ面積比例なら寸法によらず揃う)
+        // コストが濡れ面積比例なら寸法によらず揃う
         c.params.brush_radius = 24.0;
         c.play(fill_rect(96.0, 416.0, 96.0, 416.0, 24.0, 1));
         let wet = time_idle(&mut c, SIM_FRAMES);
@@ -225,7 +217,6 @@ fn perf_bench() {
 
         let display0 = time_display(&c, DISPLAY_FRAMES);
 
-        // 全面を濡らした状態(蒸発を止めて、全タイルが計算中のまま測る)
         let r = w.min(h) / 8.0;
         c.params.brush_radius = r;
         c.play(fill_rect(0.0, w, 0.0, h, r, 2));
@@ -233,20 +224,18 @@ fn perf_bench() {
         c.params.evap_rate = 0.0;
         let soaked = time_idle(&mut c, SIM_FRAMES / 2);
 
-        // 蒸発し切らせた後(濡れマスクは残る)。乾いた紙と同じ速さに戻るかを見る。
-        // 水が尽きてから浮遊顔料が沈み切る(1ステップ約5%ずつ)まで数百ステップ待つ
+        // 水が尽きてから浮遊顔料が沈み切るまで数百ステップ待つ
         c.params.evap_rate = 0.05;
         c.idle(600);
         c.params.evap_rate = evap;
         let evaporated = time_idle(&mut c, SIM_FRAMES);
 
-        // 全面を塗っては乾かすのを 8 回(表示のコストは顔料が載ったテクセルで決まる)
         for layer in 0..8 {
             c.play(fill_rect(0.0, w, 0.0, h, r, layer % 4));
             c.bake_dry().unwrap();
         }
         c.params.brush_radius = 16.0;
-        // 乾燥レイヤーの合成キャッシュを焼かせる(表示の計測に焼き直しを混ぜない)
+        // 表示の計測に焼き直しを混ぜない
         c.idle(1);
         let display8 = time_display(&c, DISPLAY_FRAMES);
         let cache8 = time_dried_cache(&c, DISPLAY_FRAMES);

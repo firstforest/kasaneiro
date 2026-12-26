@@ -1,5 +1,4 @@
-// velocity.wgsl — 速度更新(浅水方程式の簡略版)と濡れ前線の拡張。書くのは水だけ。
-// 水面(= 水深 + paper_amp × 紙ハイト)の勾配で加速し、減衰をかけ、vel_max で上限クランプする
+// 浅水方程式の簡略版。水面 = 水深 + paper_amp × 紙ハイト
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
@@ -10,9 +9,8 @@
 @group(0) @binding(10) var pen_line_tex: texture_2d<f32>;
 @group(0) @binding(11) var<storage, read> tile_active: array<u32>;
 
-// 薄い水膜は流れない(潤滑近似。薄膜の流量は厚さの3乗に比例して消える)。この水量以下で流れが止まりはじめる。
-// 吸着の立ち上がり(transfer.wgsl の DEPOSIT_DRY_POINT=0.35)よりわずかに下にして「流れが止まる→定着」の順にする。
-// 乾きかけの紙目駆動の流れが浮遊顔料を谷へ寄せ集めてざらつくのを防ぐ
+// 薄膜の流量は厚さの3乗に比例して消える(潤滑近似)。transfer.wgsl の DEPOSIT_DRY_POINT よりわずかに下にして、
+// 「流れが止まる→定着」の順にする
 const FLOW_MIN: f32 = 0.3;
 
 @compute @workgroup_size(8, 8)
@@ -21,7 +19,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
     let tile = tile_active[tile_index_of(gid.xy, dims)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
@@ -32,15 +29,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     let ip = vec2i(gid.xy);
     let cell = textureLoad(src_water, ip, 0);
-    // 透水率 perm = 1 − line_block×ペン濃度。ペン線は水の境界になる
     var perm = 1.0;
     if (params.line_block > 0.0) {
         perm = clamp(1.0 - params.line_block * line_coverage(pen_line_tex, ip, dims), 0.0, 1.0);
     }
 
-    // にじみ拡張: 乾いたセルは濡れた隣の水量に比例してマスク値を蓄積し、0.5 を超えたら濡れに昇格する。
-    // 白い紙はサイジングで水をはじき、乾いた絵具の層(アラビアガム)は水を吸うので、
-    // 拡張の速さを沈着顔料の量で変える(白い紙は wick_bare 倍)
+    // 乾いたセルは 0.5 を超えたら濡れに昇格する。白い紙はサイジングで水をはじき、乾いた絵具の層は水を吸う
     if (!is_wet(cell)) {
         var seep = 0.0;
         let n_l = load_clamped(src_water, ip + vec2i(-1, 0));
@@ -51,7 +45,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         seep += select(0.0, n_r.r, is_wet(n_r));
         seep += select(0.0, n_u.r, is_wet(n_u));
         seep += select(0.0, n_d.r, is_wet(n_d));
-        // 谷(h=0)は最大2倍、山(h=1)はほぼ 0 倍で前線が進む
         let h = textureLoad(paper_tex, ip, 0).r;
         let seep_scale = mix(1.0, 2.0 * (1.0 - h), params.paper_wet);
         let dep_sum = dot(textureLoad(src_dep, ip, 0), vec4f(1.0));
@@ -61,7 +54,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
 
-    // 乾いた隣接セルの水面は自セル値で代用(Neumann 境界)し、マスク境界へ向かう加速を消す
+    // 乾いた隣は自セルの水面で代用(Neumann 境界)し、マスク境界へ向かう加速を消す
     let s_c = cell.r + params.paper_amp * textureLoad(paper_tex, ip, 0).r;
     let l = load_clamped(src_water, ip + vec2i(-1, 0));
     let r = load_clamped(src_water, ip + vec2i(1, 0));
@@ -82,13 +75,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     vel *= smoothstep(0.0, FLOW_MIN, cell.r);
     vel *= perm;
 
-    // CFL 的制約: 1 ステップで vel_max セル以上動かさない
+    // CFL 的制約: 1ステップで vel_max セル以上動かさない
     let speed = length(vel);
     if (speed > params.vel_max) {
         vel *= params.vel_max / speed;
     }
 
-    // 境界セルは速度ゼロ(水がキャンバス外へ逃げない)
+    // 水がキャンバス外へ逃げないように止める
     if (gid.x == 0u || gid.y == 0u || gid.x == dims.x - 1u || gid.y == dims.y - 1u) {
         vel = vec2f(0.0);
     }

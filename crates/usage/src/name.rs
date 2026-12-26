@@ -1,8 +1,6 @@
-//! 画面の部品の名前 → ログに残す操作の名前。
-
 use keymap::Action;
 
-/// キーでもできる操作のボタンの名前。ログではキーと同じ名前([`Action`])にそろえて、回数を比べられるようにする
+/// 回数を比べられるよう、ログではキーと同じ名前([`Action`])にそろえる
 pub const BUTTONS: &[(&str, Action)] = &[
     ("元に戻す", Action::Undo),
     ("やり直し", Action::Redo),
@@ -22,8 +20,8 @@ pub const BUTTONS: &[(&str, Action)] = &[
     ("操作説明…", Action::ToggleHelp),
 ];
 
-/// ユーザーが付けた名前を落とす。部品の名前は「読込: パレット名」「「色名」を削除する」の形で名前を含むので、
-/// 「: 」より後と「」の中を捨てる。番号は、同じ操作を1つに数えるために n にする
+/// 部品の名前は「読込: パレット名」「「色名」を削除する」の形でユーザーが付けた名前を含むので、
+/// 「: 」より後と「」の中を捨てる
 pub fn op_name(label: &str) -> String {
     let label = label.split(": ").next().unwrap_or_default();
     if let Some((_, action)) = BUTTONS

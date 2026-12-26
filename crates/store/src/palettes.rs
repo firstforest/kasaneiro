@@ -1,5 +1,4 @@
-//! パレット・ライブラリ(`assets/palettes/*.json`、git にコミットする)の保存/読込。
-//! 顔料は4スロットまとめてが最小単位なので、欠落フィールドのある JSON は既定値で埋めず読込エラーにする。
+//! 顔料は4スロットまとめてが最小単位なので、欠落フィールドのある JSON は既定値で埋めず読込エラーにする
 
 use crate::assets::{asset_dir, json_delete, json_list, json_load, json_save};
 use pigment::Palette;
@@ -29,7 +28,7 @@ pub fn load(name: &str) -> Result<Palette, String> {
     json_load(&palettes_dir(), name)
 }
 
-/// 読めないファイルはスキップする。ファイル監視はせず、モーダルを開くとき・保存後・↻ でのみ呼ぶ
+/// 読めないファイルはスキップする
 pub fn load_all() -> Vec<(String, Palette)> {
     list()
         .into_iter()
@@ -52,7 +51,6 @@ mod tests {
         assert_eq!(loaded, palette);
     }
 
-    /// default.json と `Palette::default_palette()` の二重管理の検査(serde default を持つフィールドの書き漏れも検出する)
     #[test]
     fn bundled_default_matches_code() {
         assert_eq!(load("default").unwrap(), Palette::default_palette());

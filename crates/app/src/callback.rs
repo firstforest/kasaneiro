@@ -1,5 +1,3 @@
-//! egui の描画に、描画エンジン(`gpu`)のキャンバスを差し込む。絵を出すだけで、時間は進めない。
-
 use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, wgpu};
 use studio::SharedCanvas;

@@ -39,7 +39,6 @@ fn main() -> eframe::Result {
     )
 }
 
-/// Web 版の入口(trunk が index.html の `<canvas id="kasaneiro">` へ起動する)。
 /// 水彩計算は compute シェーダーなので WebGPU だけを使い、WebGL には落とさない
 #[cfg(target_arch = "wasm32")]
 fn main() {
@@ -80,8 +79,7 @@ fn main() {
     });
 }
 
-/// アダプタが対応していれば `CLEAR_TEXTURE` を要求する。非対応なら要求せず、
-/// zero_textures はゼロ埋めの write_texture で代替する(起動は妨げない)
+/// 非対応なら要求せず、zero_textures がゼロ埋めの write_texture で代替する
 fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, wgpu};
     let mut config = WgpuConfiguration::default();

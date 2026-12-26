@@ -1,9 +1,5 @@
-//! 筆の中身(GPU の筆バッファ)と、CPU から見るための読み戻し。
-//!
-//! 中身の正典は GPU の `state` バッファ(splat.wgsl が読み、brush.wgsl が毎フレーム反映する)。
-//! CPU は `set` で置き換え、表示用には非同期の読み戻し `mirror` を持つ(数フレーム遅れる)。
-//! CPU で編集する前や記録に描き始めの中身を残すときは [`GpuBrush::sync`] で最新を待つ。
-//! 混色皿は本体と同じ `state` を共有し、読み戻しと置き換えは本体の `GpuBrush` が受け持つ。
+//! 中身の正典は GPU の `state` バッファ。CPU の `mirror` は数フレーム遅れるので、
+//! 編集する前や記録に残すときは [`GpuBrush::sync`] で最新を待つ
 
 use ::brush::load::BrushLoad;
 use gpu_wire::BrushState;
@@ -14,23 +10,20 @@ const MAP_PENDING: u8 = 0;
 const MAP_OK: u8 = 1;
 const MAP_FAILED: u8 = 2;
 
-/// splat.wgsl / brush.wgsl の BrushFlow(atomic<i32> × 5)のバイト数
+/// BrushFlow(atomic<i32> × 5)のバイト数
 const FLOW_SIZE: u64 = 5 * 4;
 
 pub(crate) struct GpuBrush {
-    /// binding 12
     pub(super) state: wgpu::Buffer,
-    /// binding 13。brush.wgsl が毎回 0 に戻す
     pub(super) flow: wgpu::Buffer,
     staging: wgpu::Buffer,
-    /// GPU の中身の版。中身を書き換えうる操作(set・brush.wgsl)を積むたびに 1 進める
+    /// 中身を書き換えうる操作(set・brush.wgsl)を積むたびに 1 進める
     version: u64,
-    /// 最後に分かっている中身と、その版
     mirror: BrushLoad,
     mirror_version: u64,
     copied: Option<u64>,
     mapping: Option<(u64, Arc<AtomicU8>)>,
-    /// 中身を読み戻すか。別のキャンバスと `state` を共有している側(混色皿)は false
+    /// 別のキャンバスと `state` を共有している側(混色皿)は false
     readback: bool,
 }
 
@@ -167,8 +160,7 @@ impl GpuBrush {
         Ok(self.mirror)
     }
 
-    /// ブラウザでは読み戻しの完了を同期的に待てない(map_async はイベントループに戻るまで
-    /// 解決しない)ので、届いている最新の中身を返す(数フレーム遅れうる)
+    /// ブラウザでは map_async がイベントループに戻るまで解決しないので、届いている最新の中身を返す
     #[cfg(target_arch = "wasm32")]
     pub(super) fn sync(
         &mut self,

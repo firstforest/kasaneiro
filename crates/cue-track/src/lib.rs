@@ -1,7 +1,3 @@
-//! 描く操作を追って、いつどの合図(`cue`)を送るかを決める。
-//!
-//! 時刻は持たず、経過時間は [`CueTracker::tick`] の引数で受ける。
-
 mod ink;
 mod tracker;
 
@@ -14,7 +10,6 @@ use lineart::LineLayer;
 use pigment::Palette;
 use tool::{Tool, WetTool};
 
-/// 描かないツール(範囲選択)は None
 pub fn cue_tool(tool: Tool) -> Option<CueTool> {
     Some(match tool {
         Tool::Wet(wet) => wet_tool(wet),
@@ -37,7 +32,6 @@ fn wet_tool(tool: WetTool) -> CueTool {
     }
 }
 
-/// 穂先の様子
 pub fn brush_tone(load: &BrushLoad, palette: &Palette) -> BrushTone {
     let tip = load.tip();
     BrushTone {

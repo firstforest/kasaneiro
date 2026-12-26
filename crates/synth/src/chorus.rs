@@ -3,11 +3,9 @@ use std::f32::consts::TAU;
 const TREMOLO_HZ: f32 = 3.6;
 const TREMOLO: f32 = 0.16;
 const SWEEP_HZ: f32 = 0.55;
-/// 重ねる音の遅れと、その揺れ(秒)
 const DELAY_SECS: f32 = 0.0146;
 const SWEEP_SECS: f32 = 0.004;
 
-/// 電子ピアノの広がり: 左右へ揺れる音量と、遅れを揺らして重ねた音
 pub(crate) struct Chorus {
     sample_rate: f32,
     buffer: Vec<[f32; 2]>,

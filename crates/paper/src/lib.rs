@@ -1,6 +1,5 @@
-//! 紙ハイトフィールド(Curtis 1997 の紙モデル、h ∈ [0,1])と混ざりムラの場の生成。
+//! 紙ハイトは Curtis 1997 の紙モデル
 
-/// [0,1)
 fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x as u32)
         .wrapping_mul(0x8da6_b343)
@@ -29,13 +28,11 @@ fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
     a + (b - a) * sy
 }
 
-/// 行優先、[0,1]
 pub fn generate(width: u32, height: u32, seed: u32) -> Vec<f32> {
     let mut heights = Vec::with_capacity(width as usize * height as usize);
     for y in 0..height {
         for x in 0..width {
             let (fx, fy) = (x as f32, y as f32);
-            // 低周波 = 沈殿ムラ / 中周波 = 紙目 / 微細 = 細かなざらつき / 異方性 = 横方向の繊維ストリーク
             let low = value_noise(fx / 48.0, fy / 48.0, seed);
             let grain = value_noise(fx / 6.0, fy / 6.0, seed.wrapping_add(1));
             let micro = value_noise(fx / 2.2, fy / 2.2, seed.wrapping_add(3));
@@ -47,7 +44,7 @@ pub fn generate(width: u32, height: u32, seed: u32) -> Vec<f32> {
     heights
 }
 
-/// Perlin 型、おおよそ [-0.5, 0.5]。値ノイズより格子の四角い形が出にくいので、強めて使う混ざりムラに使う
+/// 値ノイズより格子の四角い形が出にくいので、強めて使う混ざりムラに使う
 struct GradientNoiseTable {
     top_left_cell: [i32; 2],
     columns: usize,
@@ -95,9 +92,7 @@ impl GradientNoiseTable {
     }
 }
 
-/// diffuse.wgsl の `mix_mottle` 用の場2枚(行優先、各 [0,1])。紙ハイトとは独立な seed から作る
 pub fn generate_mottle(width: u32, height: u32, seed: u32) -> Vec<[f32; 2]> {
-    // (周期 px, 重み, 回転角)
     const OCTAVES: [(f32, f32, f32); 3] = [(48.0, 0.55, 0.0), (21.0, 0.3, 0.9), (9.0, 0.15, 2.1)];
     let (w, h) = (width as f32, height as f32);
     let octaves: [_; 3] = std::array::from_fn(|k| {
@@ -188,7 +183,6 @@ mod tests {
         }
     }
 
-    /// ノイズはテクセル座標基準なので、正方形と共通する左上の範囲は同じ紙になる
     #[test]
     fn rectangular_matches_square_prefix() {
         let (w, h) = (48u32, 80u32);

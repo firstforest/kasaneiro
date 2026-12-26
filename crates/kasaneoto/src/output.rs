@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const RETRY: Duration = Duration::from_secs(2);
 
-/// 既定の出力先。イヤホンの抜き差しなどで切れたら開き直す
+/// イヤホンの抜き差しなどで切れたら開き直す
 pub(crate) struct Speaker {
     /// ロックを取るのは音声のスレッドだけ(開き直すときを除く)
     engine: Arc<Mutex<Engine>>,
@@ -118,7 +118,6 @@ impl Speaker {
     }
 }
 
-/// 1ch なら左右を混ぜ、3ch 目からは無音にする
 fn spread<T: SizedSample + FromSample<f32>>(stereo: &[f32], out: &mut [T], channels: usize) {
     for (lr, frame) in stereo.chunks_exact(2).zip(out.chunks_exact_mut(channels)) {
         if channels == 1 {

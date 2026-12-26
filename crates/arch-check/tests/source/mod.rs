@@ -1,4 +1,4 @@
-//! Rust ソースの構文解析。マクロの引数は構文木にならないので、パスとメソッド名はトークン列から拾う。
+//! マクロの引数は構文木にならないので、パスとメソッド名はトークン列から拾う
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::BTreeMap;
@@ -7,7 +7,6 @@ use syn::visit::{self, Visit};
 pub(crate) struct Source {
     file: syn::File,
     tokens: TokenStream,
-    /// `use` で取り込んだパス(行, フルパス)。グロブは `std::*` の形
     imports: Vec<(usize, String)>,
     aliases: BTreeMap<String, String>,
 }
@@ -32,7 +31,6 @@ impl Source {
         })
     }
 
-    /// `targets` のどれか、またはその配下を指す参照(行, 解決したパス)
     pub(crate) fn references(&self, targets: &[&str]) -> Vec<(usize, String)> {
         let mut found: Vec<_> = self
             .imports
@@ -53,7 +51,6 @@ impl Source {
         found
     }
 
-    /// `.name(` の呼び出し
     pub(crate) fn method_calls(&self, names: &[&str]) -> Vec<(usize, String)> {
         let mut found = Vec::new();
         walk(self.tokens.clone(), &mut |w| {
@@ -73,7 +70,6 @@ impl Source {
         found
     }
 
-    /// `owner.member` の形の参照
     pub(crate) fn member_accesses(&self, owner: &str) -> Vec<(usize, String)> {
         let mut found = Vec::new();
         walk(self.tokens.clone(), &mut |w| {
@@ -114,7 +110,6 @@ impl Source {
         v.0
     }
 
-    /// 文字列リテラルを (定数 `konst` の中, それ以外) に分けて返す
     pub(crate) fn string_literals(&self, konst: &str) -> (Vec<String>, Vec<String>) {
         struct Literals<'a> {
             konst: &'a str,
@@ -229,7 +224,6 @@ impl Visit<'_> for Uses {
     }
 }
 
-/// 各トークンから始まる残りの列を、括弧の中も含めて順に渡す
 fn walk(tokens: TokenStream, f: &mut impl FnMut(&[TokenTree])) {
     let tokens: Vec<TokenTree> = tokens.into_iter().collect();
     for i in 0..tokens.len() {

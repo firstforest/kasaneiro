@@ -1,13 +1,10 @@
-//! 画面のスクショを外部から頼むトリガーファイルの監視。
-
 use std::path::PathBuf;
 
 pub(crate) fn screenshots_dir() -> PathBuf {
     store::assets::base_dir().join("screenshots")
 }
 
-/// 外部(AI の Bash)から撮影を指示するトリガーファイル名(screenshots/ 直下)。
-/// アプリ自身が書く `ui-latest.png` は名前が違うので、保存が再撮影を呼ぶループにはならない。
+/// アプリ自身が書く `ui-latest.png` と違う名前にする(保存が再撮影を呼ぶループにならないように)
 #[cfg(not(target_arch = "wasm32"))]
 const SHOT_REQUEST_FILE: &str = "request-shot";
 
@@ -24,13 +21,12 @@ mod native {
     use std::sync::mpsc::{Receiver, channel};
 
     pub(crate) struct ScreenshotWatcher {
-        // 監視を生かし続けるため保持する(drop すると監視が止まる)
+        // drop すると監視が止まる
         _watcher: Option<RecommendedWatcher>,
         rx: Option<Receiver<notify::Result<notify::Event>>>,
     }
 
     impl ScreenshotWatcher {
-        /// 失敗してもアプリは起動させる(ボタンからの撮影は別経路で常に効く)
         pub(crate) fn new(dir: &Path) -> Self {
             // 監視対象ディレクトリが無いと watch が失敗するので先に作る
             if let Err(e) = std::fs::create_dir_all(dir) {
@@ -59,7 +55,7 @@ mod native {
             }
         }
 
-        /// 削除イベントは無視する(応答としてトリガーを消しても再発火しないよう)
+        /// 応答としてトリガーを消しても再発火しないよう、削除イベントは無視する
         pub(crate) fn take_request(&mut self) -> bool {
             let Some(rx) = &self.rx else {
                 return false;
@@ -84,7 +80,6 @@ mod native {
     }
 }
 
-/// ブラウザにはファイル監視が無いので、何も拾わない
 #[cfg(target_arch = "wasm32")]
 mod web {
     use std::path::Path;

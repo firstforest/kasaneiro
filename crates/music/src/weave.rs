@@ -1,13 +1,9 @@
-//! 乾いた層の声。1枚が1つの声を持ち、下の層ほど低くまばらに、上の層ほど高く細かく歌う。
-
 use crate::settings::Chord;
 use crate::{BAR, Rng};
 use cue::Hsv;
 
 pub(crate) const MAX_VOICES: usize = 8;
-/// 声の交代の単位(小節)
 pub(crate) const PHRASE_BARS: usize = 4;
-/// 1つの句の8分音符の数
 const EIGHTHS: usize = PHRASE_BARS * BAR / 2;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -21,13 +17,9 @@ pub(crate) struct Layer {
 pub(crate) struct Weave {
     layers: [Layer; MAX_VOICES],
     count: usize,
-    /// 下に焼き固めた層がある
     base: bool,
-    /// 重なりの枚数が届いたことがある
     known: bool,
-    /// 乾かしたばかりで、まだ名乗っていない層
     newcomer: Option<usize>,
-    /// 声ごとに最後に歌った高さ
     last: [Option<f32>; MAX_VOICES],
 }
 
@@ -71,13 +63,11 @@ impl Weave {
         self.layers[index].strength > 0.0
     }
 
-    /// 同時に歌う声の数
     pub(crate) fn singing(&self, together: usize) -> usize {
         let shown = (0..self.count).filter(|i| self.sounds(*i)).count();
         shown.min(together)
     }
 
-    /// 見えている層が `together` より多ければ、句ごとに1つずつずらして交代する
     pub(crate) fn sings(&self, index: usize, phrase: u64, together: usize) -> bool {
         if index >= self.count || !self.sounds(index) {
             return false;
@@ -87,7 +77,6 @@ impl Weave {
         (rank + phrase as usize) % shown < together
     }
 
-    /// 句の `eighth` 番目の8分音符で歌う高さ。歌の形は色と重なりの位置で決まる
     pub(crate) fn sing(&mut self, index: usize, eighth: usize, chord: &Chord) -> Option<f32> {
         let color = self.layers[index].color;
         let shape = color.map_or(0, |c| 1 + (c.h * 24.0) as u32 % 24);
@@ -96,7 +85,6 @@ impl Weave {
         let count = 1 + index / 2;
         let span = EIGHTHS / count;
         for turn in 0..count {
-            // 低い声は拍の頭にだけ置く
             let grid = if index < 4 { 2 } else { 1 };
             let mut place = (rng.unit() * (span / grid) as f32) as usize * grid;
             // 句の終わりでは旋律が休むので、そこで応える
@@ -116,7 +104,7 @@ impl Weave {
         self.lead(index, 0, chord)
     }
 
-    /// 前の音から近い和音の音へ動く。上下の声が鳴らした音は、オクターブ違いも含めて避ける
+    /// 上下の声が鳴らした音は、オクターブ違いも含めて避ける
     fn lead(&mut self, index: usize, step: i32, chord: &Chord) -> f32 {
         let home = index as i32;
         let from = self.last[index].map_or(home, |last| (chord.nearest(last, None) + home) / 2);
