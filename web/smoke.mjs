@@ -1,5 +1,5 @@
 // Web 版の起動確認: ビルドした静的ファイルを Chromium(ソフトウェア描画の WebGPU)で開き、
-// エラーなく起動して、1本描くと絵が変わることを見る。公開の前に回し、失敗したら公開しない。
+// エラーなく起動して、1本描くと絵が変わること、保存したファイルを開き直すと絵が戻ることを見る。公開の前に回し、失敗したら公開しない。
 //   node web/smoke.mjs <配信するディレクトリ> [スクショの置き場所]
 import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
@@ -17,13 +17,23 @@ const BLUE = { x: 632, y: 155 };
 const STROKE = { x0: 330, x1: 510, y: 165 };
 const CANVAS = { x: 290, y: 33, width: 268, height: 268 };
 const MIN_BLUE = 500;
+// 作品モーダル(窓の中央に出る)とファイルメニューの部品
+const WORK = { name: { x: 420, y: 281 }, save: { x: 543, y: 281 }, open: { x: 395, y: 315 } };
+const FILE_MENU = { x: 35, y: 12 };
+const EXPORT_PNG = { x: 75, y: 200 };
 
 /** アプリは常に描き直すので、遅いソフトウェア描画では撮影の番が回ってこない。requestAnimationFrame を止められるようにする */
 function holdableFrames() {
   const request = window.requestAnimationFrame.bind(window);
   const waiting = [];
   window.holdFrames = false;
-  window.requestAnimationFrame = (f) => request((t) => (window.holdFrames ? waiting.push(f) : f(t)));
+  window.frameCount = 0;
+  window.requestAnimationFrame = (f) =>
+    request((t) => {
+      if (window.holdFrames) return waiting.push(f);
+      window.frameCount++;
+      f(t);
+    });
   window.resumeFrames = () => {
     window.holdFrames = false;
     waiting.splice(0).forEach((f) => window.requestAnimationFrame(f));
@@ -50,6 +60,44 @@ async function shoot(page, name) {
   return count;
 }
 
+/** 1フレームが長いソフトウェア描画でも次の画面を待てるように、時間でなくフレームの数で待つ */
+async function frames(page, n) {
+  const until = (await page.evaluate(() => window.frameCount)) + n;
+  await page.waitForFunction((m) => window.frameCount >= m, until, { timeout: 60_000 });
+}
+
+async function click(page, { x, y }) {
+  await page.mouse.move(x, y);
+  await frames(page, 2);
+  // 押したまま 0.8 秒たつと egui はクリックと見なさないので、間のフレームを待たずに離す
+  await page.mouse.down();
+  await page.mouse.up();
+  await frames(page, 2);
+}
+
+/** まだ名前のない絵では、Ctrl+S で作品モーダルが開く */
+async function openWorkModal(page) {
+  await page.keyboard.down("Control");
+  await page.keyboard.down("s");
+  await frames(page, 2);
+  await page.keyboard.up("s");
+  await page.keyboard.up("Control");
+  await frames(page, 2);
+}
+
+async function open(page) {
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForFunction(() => document.getElementById("status").textContent === "", null, { timeout: 60_000 });
+  await page.waitForTimeout(3000);
+}
+
+async function download(page, action, name) {
+  const [file] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), action()]);
+  const path = join(out, name);
+  await file.saveAs(path);
+  return { path, bytes: await readFile(path) };
+}
+
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   const file = join(root, path === "/" ? "index.html" : path);
@@ -74,15 +122,14 @@ const browser = await chromium.launch({
     "--use-angle=swiftshader",
   ],
 });
+let page;
 try {
   await mkdir(out, { recursive: true });
-  const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+  page = await browser.newPage({ viewport: { width: 900, height: 600 } });
   page.on("pageerror", (e) => errors.push(`例外: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && !m.location().url.endsWith("/favicon.ico") && errors.push(m.text()));
   await page.addInitScript(holdableFrames);
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  await page.waitForFunction(() => document.getElementById("status").textContent === "", null, { timeout: 60_000 });
-  await page.waitForTimeout(3000);
+  await open(page);
   const blank = await shoot(page, "before.png");
 
   // 青を筆に取って(押している間増える)横に1本引き、カーソルの輪をキャンバスの外へどける
@@ -100,8 +147,35 @@ try {
   const drawn = await shoot(page, "after.png");
   console.log(`青い画素: 描く前 ${blank} → 描いた後 ${drawn}`);
   if (blank !== 0 || drawn < MIN_BLUE) errors.push("1本描いても、キャンバスに青い線が出ない");
+
+  await click(page, FILE_MENU);
+  const png = await download(page, () => click(page, EXPORT_PNG), "export.png");
+  if (png.bytes.toString("latin1", 1, 4) !== "PNG") errors.push("書き出した画像が PNG でない");
+
+  await openWorkModal(page);
+  await click(page, WORK.name);
+  await page.keyboard.insertText("smoke");
+  await frames(page, 2);
+  const work = await download(page, () => click(page, WORK.save), "smoke.kasane");
+  console.log(`保存した作品: ${work.bytes.length} バイト`);
+
+  // 開き直した白紙で、保存したファイルを開く
+  await open(page);
+  const reopened = await shoot(page, "reopened.png");
+  await click(page, { x: 420, y: 450 }); // キーを受け取れるように、何もない所を押す
+  await openWorkModal(page);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 60_000 }), click(page, WORK.open)]);
+  await chooser.setFiles(work.path);
+  await page.waitForTimeout(1000);
+  await frames(page, 4);
+  await page.mouse.move(420, 450);
+  await frames(page, 2);
+  const loaded = await shoot(page, "loaded.png");
+  console.log(`青い画素: 開き直した白紙 ${reopened} → 作品 ${loaded}`);
+  if (reopened !== 0 || loaded < MIN_BLUE) errors.push("保存した作品を開いても、描いた線が戻らない");
 } catch (e) {
   errors.push(String(e));
+  if (page) await shoot(page, "failed.png").catch(() => {});
 } finally {
   await browser.close();
   server.close();
@@ -110,4 +184,4 @@ if (errors.length) {
   console.error(`Web 版の起動確認に失敗:\n${[...new Set(errors)].join("\n")}`);
   process.exit(1);
 }
-console.log("Web 版は起動し、描けた");
+console.log("Web 版は起動し、描いて、保存して開き直せた");
