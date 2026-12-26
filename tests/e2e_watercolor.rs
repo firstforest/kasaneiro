@@ -2026,7 +2026,7 @@ fn diff_255(a: [f32; 3], b: [f32; 3]) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// display.wgsl の edge_aa_conc と同じ判定。[層][テクセル]
+/// 0.002 は common.wgsl の EDGE_AA_PRESENCE と同じ値。[層][テクセル]
 fn presence(state: &kasaneiro::gpu::WorkTextures, density: f32) -> Vec<Vec<bool>> {
     let mark = |conc: &dyn Fn(usize) -> f32, n: usize| -> Vec<bool> {
         (0..n).map(|i| density * conc(i) > 0.002).collect()

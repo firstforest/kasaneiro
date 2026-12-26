@@ -51,7 +51,6 @@ mod tests {
         assert_eq!(loaded, palette);
     }
 
-    /// serde default を持つフィールドの書き漏れも検出する
     #[test]
     fn bundled_default_matches_code() {
         assert_eq!(load("default").unwrap(), Palette::default_palette());

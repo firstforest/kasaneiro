@@ -8,7 +8,7 @@
 @group(0) @binding(8) var paper_tex: texture_2d<f32>;
 @group(0) @binding(9) var dst_layer: texture_storage_2d<rgba32float, write>;
 
-// display.wgsl の cover と同式。生の濃度だと薄い水彩で縁が立たないので、知覚的な 0..1 の場で縁を検出する
+// mix_mixbox.wgsl の mix_color の cover と同式。生の濃度だと薄い水彩で縁が立たないので、知覚的な 0..1 の場で縁を検出する
 fn cover_at(ip: vec2i) -> f32 {
     let s = load_clamped(src_susp, ip);
     let d = load_clamped(src_dep, ip);
