@@ -120,7 +120,7 @@
 
 **新規キャンバスの待ち時間(2026-12-25)**
 
-- Mac の実機で、起動してからまだ使っていない寸法(1024・2048・A4 縦)の新規キャンバスを作ったとき、画面が目立って止まらないか。数字は `cargo test --test perf_bench perf_new_canvas -- --ignored --nocapture`
+- Mac の実機で、起動してからまだ使っていない寸法(1024・2048・A4 縦)の新規キャンバスを作ったとき、画面が目立って止まらないか。数字は `cargo test --workspace --test perf_bench perf_new_canvas -- --ignored --nocapture`
 - 描いている間の速さが前と変わらないか(寸法を定数からテクスチャの寸法に変えたので、`perf_bench` の表を前後で比べる)
 
 **使い方のログと印(2026-12-25)**
