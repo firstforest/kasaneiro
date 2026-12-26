@@ -24,10 +24,9 @@ fn app() -> Harness<'static, PaintApp> {
     harness
 }
 
-/// 1フレーム進めて描画する
 fn frame(harness: &mut Harness<'_, PaintApp>) {
     harness.step();
-    harness.render().expect("描画");
+    wait_for_gpu();
 }
 
 /// `n` フレーム進める。常時再描画するアプリなので run()(収束待ち)は使わない
@@ -35,6 +34,7 @@ fn frames(harness: &mut Harness<'_, PaintApp>, n: usize) {
     for _ in 0..n {
         frame(harness);
     }
+    harness.render().expect("描画");
 }
 
 fn canvas_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {

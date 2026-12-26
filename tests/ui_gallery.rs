@@ -143,7 +143,7 @@ fn dark() -> App {
 fn frames(harness: &mut App, n: usize) {
     for _ in 0..n {
         harness.step();
-        harness.render().expect("描画");
+        wait_for_gpu();
     }
 }
 
