@@ -703,7 +703,7 @@ impl GpuCanvas {
         self.sync_layers_quiet();
     }
 
-    /// 記録には足さない(記録済みの操作の内側から呼ぶ)
+    /// 記録には足さない(記録は呼ぶ側で済ませる)
     fn sync_layers_quiet(&self) {
         let uniform = LayerUniform::new(self.layers.layers(), self.layers.has_base(), 0);
         self.queue

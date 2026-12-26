@@ -14,7 +14,7 @@ pub const LIVE_PALETTE: usize = MAX_LAYERS;
 /// 0 = 乗算の透過率の積 / 1 = KM 反射率
 pub const BASE_SLICES: usize = 2;
 
-/// 超えた分は crates/gpu/src/frame.rs が捨てる。1回のポインタ移動は対角 / 最小間隔 0.5(2048² で約 5800)以下なので、通常は届かない
+/// 超えた分は crates/gpu/src/frame.rs が捨てる。紙の中の1回のポインタ移動は、対角 / 最小間隔 0.5(2048² で約 5800)以下
 pub const MAX_SPLATS: usize = 8192;
 
 /// common.wgsl の SplatBuffer の先頭 16 バイト
