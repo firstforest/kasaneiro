@@ -103,6 +103,48 @@ fn pen_line_reaches_the_corner() {
 }
 
 #[test]
+fn fast_thin_brush_leaves_no_gaps() {
+    let line = r#"{"palette": ["ハンザイエロー", "キナクリドンマゼンタ", "ウルトラマリンブルー", "インディゴ"]},
+        {"paint": {"radius": 8, "speed": 12000, "colors": {"ウルトラマリンブルー": 3},
+            "path": [[56, 256], [456, 256]]}}"#;
+    let (mut performer, performed) = draw_half_size(line);
+    performed.unwrap();
+    let picture = performer.picture().unwrap();
+    let paper = color(&picture, UNTOUCHED);
+    let depths: Vec<i32> = (30..226)
+        .map(|x| difference(color(&picture, [x, 128]), paper))
+        .collect();
+    let mut faintest = i32::MAX;
+    for &depth in &depths {
+        faintest = faintest.min(depth);
+        assert!(depth < faintest + 60, "薄れたあとで濃く戻る: {depths:?}");
+    }
+    assert!(faintest > 20, "線が途切れる: {depths:?}");
+}
+
+#[test]
+fn fast_brush_follows_the_circle() {
+    let on_circle = |i: usize| {
+        let (y, x) = (i as f32 * std::f32::consts::TAU / 32.0).sin_cos();
+        [256.0 + 160.0 * x, 256.0 + 160.0 * y]
+    };
+    let path: Vec<[f32; 2]> = (0..=32).map(on_circle).collect();
+    let steps = format!(
+        r#"{{"palette": ["ハンザイエロー", "キナクリドンマゼンタ", "ウルトラマリンブルー", "インディゴ"]}},
+        {{"paint": {{"radius": 12, "speed": 12000, "colors": {{"ウルトラマリンブルー": 4}}, "path": {path:?}}}}}"#
+    );
+    let (mut performer, performed) = draw_half_size(&steps);
+    performed.unwrap();
+    let picture = performer.picture().unwrap();
+    let paper = color(&picture, UNTOUCHED);
+    let depths: Vec<i32> = (0..32)
+        .map(|i| on_circle(i).map(|v| (v / 2.0) as u32))
+        .map(|at| difference(color(&picture, at), paper))
+        .collect();
+    assert!(depths.iter().all(|d| *d > 20), "円から外れる: {depths:?}");
+}
+
+#[test]
 fn next_stroke_continues_with_used_brush() {
     let path = |y: u32| format!(r#""radius": 20, "path": [[60, {y}], [450, {y}]]"#);
     let steps = format!(

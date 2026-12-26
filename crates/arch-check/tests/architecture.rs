@@ -129,7 +129,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
         Infra,
         &[
             "studio", "gpu", "store", "script", "cue", "tool", "lineart", "brush", "canvas",
-            "pigment", "work",
+            "params", "pigment", "work",
         ],
     ),
     ("usage-report", Entry, &["store", "usage"]),

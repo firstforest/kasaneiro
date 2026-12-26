@@ -1,11 +1,12 @@
 use crate::{Picture, load_palette};
-use brush::load::{BrushClock, BrushFrame, BrushLoad};
+use brush::load::{BrushClock, BrushFrame, BrushLoad, CHUNK_MIN_SCALE, MAX_BRUSH_CHUNKS};
 use brush::{Splat, WetStroke};
 use canvas::CanvasSpec;
 use cue::DryAction;
 use gpu::{Frame, ViewUniform, wgpu};
 use lineart::{LineLayer, LineStroke};
-use script::{Dip, Drying, Line, LineKind, Paint, Step, Stroke, wait_ticks};
+use params::SimParams;
+use script::{Dip, Drying, Line, LineKind, Paint, Step, Stroke, TICKS_PER_SEC, wait_ticks};
 use studio::{Event, GpuHandles, Settings, Studio};
 use tool::{ActiveLayer, WetTool};
 use work::WorkFile;
@@ -90,25 +91,41 @@ impl Performer {
         self.studio.params_mut().brush_radius = stroke.radius();
         let mut wet = WetStroke::default();
         for (i, points) in stroke.turns_per_tick().into_iter().enumerate() {
-            let (mut splats, mut brush) = (Vec::new(), BrushFrame::default());
+            let mut splats = Vec::new();
             for point in points {
                 let (pos, pressure) = (point.pos(), point.pressure());
                 if i == 0 {
                     self.studio.begin_stroke(pos, pressure);
                 }
                 self.studio.move_stroke(pos, pressure);
-                let paint_brush = (tool == WetTool::Paint).then_some(&mut brush);
-                wet.push(
-                    pos,
-                    pressure,
-                    self.studio.params(),
-                    paint_brush,
-                    &mut splats,
-                );
+                wet.push(pos, pressure, self.studio.params(), None, &mut splats);
             }
-            self.tick(splats, brush);
+            if tool == WetTool::Paint {
+                self.paint_tick(splats);
+            } else {
+                self.tick(splats, BrushFrame::default());
+            }
         }
         self.studio.end_stroke();
+    }
+
+    /// 1フレームで筆から出せる量には上限があり、超えた分は薄れるので、時間を進めないフレームに分けて塗る。
+    /// 穂先への補充も分けて渡さないと、刻みごとに薄れてから濃く戻る
+    fn paint_tick(&mut self, splats: Vec<Splat>) {
+        if splats.is_empty() {
+            return self.tick(splats, BrushFrame::default());
+        }
+        let mut frames = brush_frames(splats, self.studio.params());
+        let refill = 1.0 / TICKS_PER_SEC / frames.len() as f32;
+        for (_, brush) in &mut frames {
+            brush.dt = refill;
+        }
+        frames[0].1.dt += self.brush_clock.take();
+        let (splats, brush) = frames.pop().unwrap_or_default();
+        for (splats, brush) in frames {
+            self.step(splats, brush, 0);
+        }
+        self.step_time(splats, brush);
     }
 
     fn line(&mut self, line: &Line) {
@@ -148,6 +165,10 @@ impl Performer {
 
     fn tick(&mut self, splats: Vec<Splat>, brush: BrushFrame) {
         self.brush_clock.tick(1);
+        self.step_time(splats, brush);
+    }
+
+    fn step_time(&mut self, splats: Vec<Splat>, brush: BrushFrame) {
         self.step(splats, brush, 1);
         self.ticks += 1;
         if self.ticks.is_multiple_of(TICKS_BETWEEN_GPU_WAITS) {
@@ -160,12 +181,8 @@ impl Performer {
         self.step(Vec::new(), BrushFrame::default(), 0);
     }
 
-    fn step(&mut self, splats: Vec<Splat>, mut brush: BrushFrame, sim_steps: u32) {
+    fn step(&mut self, splats: Vec<Splat>, brush: BrushFrame, sim_steps: u32) {
         let line_target = self.studio.tools().line_target();
-        let paints = self.studio.tools().tool().wet() == Some(WetTool::Paint);
-        if paints && !splats.is_empty() {
-            brush.dt = self.brush_clock.take();
-        }
         let frame = Frame {
             params: *self.studio.params(),
             splats,
@@ -191,6 +208,23 @@ impl Performer {
     }
 }
 
+fn brush_frames(splats: Vec<Splat>, params: &SimParams) -> Vec<(Vec<Splat>, BrushFrame)> {
+    let mut frames = vec![(Vec::new(), BrushFrame::default())];
+    for mut splat in splats {
+        if let Some((_, brush)) = frames.last()
+            && brush.chunks == MAX_BRUSH_CHUNKS
+            && brush.scale < CHUNK_MIN_SCALE
+        {
+            frames.push(Default::default());
+        }
+        if let Some((splats, brush)) = frames.last_mut() {
+            brush.drag(std::slice::from_mut(&mut splat), params);
+            splats.push(splat);
+        }
+    }
+    frames
+}
+
 fn dipped_brush(dip: Dip) -> BrushLoad {
     let mut load = BrushLoad::empty();
     load.fill_water_to(dip.water);
@@ -202,7 +236,6 @@ fn dipped_brush(dip: Dip) -> BrushLoad {
 mod tests {
     use super::*;
     use brush::load::TAKE_MIN_WATER;
-    use params::SimParams;
 
     #[test]
     fn dry_brush_with_color_can_still_paint() {

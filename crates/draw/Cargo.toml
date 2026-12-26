@@ -12,15 +12,13 @@ canvas = { path = "../canvas" }
 cue = { path = "../cue" }
 gpu = { path = "../gpu" }
 lineart = { path = "../lineart" }
+params = { path = "../params" }
 pigment = { path = "../pigment" }
 script = { path = "../script" }
 store = { path = "../store" }
 studio = { path = "../studio" }
 tool = { path = "../tool" }
 work = { path = "../work" }
-
-[dev-dependencies]
-params = { path = "../params" }
 
 [lints]
 workspace = true
