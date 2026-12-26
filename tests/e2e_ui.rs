@@ -841,6 +841,38 @@ fn layer_click_during_stroke_is_ignored() {
 }
 
 #[test]
+fn releasing_erase_key_during_stroke_does_not_block_layers() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 2);
+    harness.key_down(egui::Key::E);
+    frames(&mut harness, 2);
+    harness.get_by_label("描く").click();
+    frames(&mut harness, 2);
+    let rect = canvas_rect(&harness);
+    let touch = |u: f32, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
+        force: Some(1.0),
+    };
+    harness.event(touch(0.2, egui::TouchPhase::Start));
+    frames(&mut harness, 2);
+    harness.key_up(egui::Key::E);
+    frames(&mut harness, 2);
+    harness.event(touch(0.6, egui::TouchPhase::Move));
+    frame(&mut harness);
+    harness.event(touch(0.8, egui::TouchPhase::End));
+    frames(&mut harness, 3);
+    click_in_panel(&mut harness, "水彩(乾く前)");
+    frames(&mut harness, 2);
+    assert!(harness.query_by_label("範囲選択").is_none());
+}
+
+#[test]
 fn select_click_during_stroke_is_ignored() {
     let mut harness = app();
     click_in_panel(&mut harness, "清書(ペン)");

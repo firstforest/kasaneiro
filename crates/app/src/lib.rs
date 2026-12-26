@@ -601,7 +601,9 @@ impl PaintApp {
 
     /// ツールを変えたら、splat の分岐に要る値を同じフレームのうちに params へ写す
     fn edit_tools(&mut self, edit: impl FnOnce(&mut ToolState)) {
-        edit(&mut self.tools);
+        if !self.painting {
+            edit(&mut self.tools);
+        }
         self.sync_tool_params();
     }
 
@@ -1685,7 +1687,6 @@ impl PaintApp {
         self.save_current();
     }
 
-    /// 自動バックアップ(毎フレーム呼ぶ): 書き終えたバックアップの結果を拾い、前回から
     fn poll_backup(&mut self, ctx: &egui::Context) {
         if self.backup_job.as_ref().is_some_and(|j| j.is_finished()) {
             self.finish_backup();

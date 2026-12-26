@@ -259,6 +259,40 @@ mod tests {
     }
 
     #[test]
+    fn replay_makes_same_splats_as_live_stroke() {
+        let points = [
+            ([10.0, 10.0], 0.2),
+            ([42.0, 15.0], 0.9),
+            ([43.0, 15.0], 0.9),
+            ([90.0, 70.0], 0.4),
+        ];
+        let params = SimParams::default();
+        let load = BrushLoad::standard(1);
+        for tool in [WetTool::Paint, WetTool::Lift] {
+            let mut recorder = Recorder::new();
+            recorder.begin_stroke(1, tool.gpu_id(), Some(load));
+            let mut live = WetStroke::default();
+            let mut live_brush = BrushFrame::default();
+            live_brush.set_load(load);
+            let mut drawn = Vec::new();
+            for (pos, pressure) in points {
+                recorder.add_point(pos, pressure);
+                recorder.tick();
+                let brush = (tool == WetTool::Paint).then_some(&mut live_brush);
+                live.push(pos, pressure, &params, brush, &mut drawn);
+            }
+            recorder.end_stroke();
+
+            let mut player = Player::new(recorder.finish());
+            let mut replayed = Vec::new();
+            let mut replay_brush = BrushFrame::default();
+            while player.advance(&mut params.clone(), &mut replayed, &mut replay_brush) {}
+            assert!(drawn.len() > points.len());
+            assert_eq!(format!("{replayed:?}"), format!("{drawn:?}"));
+        }
+    }
+
+    #[test]
     fn replay_keeps_recorded_tool_every_frame() {
         let mut recorder = Recorder::new();
         recorder.begin_stroke(2, 1, None);
