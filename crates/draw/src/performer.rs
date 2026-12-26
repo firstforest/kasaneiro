@@ -1,11 +1,11 @@
 use crate::{Picture, load_palette};
-use brush::load::{BrushClock, BrushFrame, BrushLoad, Chamber};
+use brush::load::{BrushClock, BrushFrame, BrushLoad};
 use brush::{Splat, WetStroke};
 use canvas::CanvasSpec;
 use cue::DryAction;
 use gpu::{Frame, ViewUniform, wgpu};
 use lineart::{LineLayer, LineStroke};
-use script::{Drying, Line, LineKind, Paint, Point, Step, Stroke, wait_ticks};
+use script::{Dip, Drying, Line, LineKind, Paint, Point, Step, Stroke, wait_ticks};
 use studio::{Event, GpuHandles, Settings, Studio};
 use tool::{ActiveLayer, WetTool};
 use work::WorkFile;
@@ -82,10 +82,7 @@ impl Performer {
     fn paint(&mut self, paint: &Paint) {
         let names = self.studio.palette().pigments.clone().map(|p| p.name);
         if let Some(dip) = paint.dip(&names) {
-            self.studio.set_brush(BrushLoad::uniform(Chamber {
-                water: dip.water,
-                pigment: dip.pigment,
-            }));
+            self.studio.set_brush(dipped_brush(dip));
         }
         self.wet_stroke(WetTool::Paint, &paint.stroke());
     }
@@ -195,6 +192,13 @@ impl Performer {
     }
 }
 
+fn dipped_brush(dip: Dip) -> BrushLoad {
+    let mut load = BrushLoad::empty();
+    load.fill_water_to(dip.water);
+    load.take_mix(dip.pigment, dip.pigment.iter().sum());
+    load
+}
+
 fn line_points_per_tick(stroke: &Stroke) -> Vec<Vec<Point>> {
     let points = stroke.point_per_tick();
     let first = points.iter().take(1).map(|&p| vec![p]);
@@ -207,7 +211,18 @@ fn line_points_per_tick(stroke: &Stroke) -> Vec<Vec<Point>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use brush::load::TAKE_MIN_WATER;
     use params::SimParams;
+
+    #[test]
+    fn dry_brush_with_color_can_still_paint() {
+        let load = |water, pigment| dipped_brush(Dip { water, pigment });
+        let dry = load(0.0, [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!((dry.water, dry.pigment[1]), (TAKE_MIN_WATER, 1.0));
+        let half = load(0.5, [1.0, 0.5, 0.0, 0.0]);
+        assert_eq!((half.water, half.pigment), (0.5, [1.0, 0.5, 0.0, 0.0]));
+        assert_eq!(load(1.0, [0.0; 4]), BrushLoad::water_only());
+    }
 
     #[test]
     fn fast_pen_keeps_the_corner() {

@@ -49,20 +49,22 @@ fn check_picture_files(steps: &[Step]) -> Result<(), String> {
 }
 
 pub(crate) fn load_palette(names: &[String; 4]) -> Result<Palette, String> {
+    load_palette_from(&store::pigments::pigments_dir(), names)
+}
+
+/// 複製した色のファイルは中の名前が元のままで、台本の `colors` から引けないので、台本に書いた名前にする
+fn load_palette_from(dir: &Path, names: &[String; 4]) -> Result<Palette, String> {
+    let load = |name: &String| {
+        let pigment: Pigment = store::assets::json_load(dir, name)?;
+        Ok::<_, String>(Pigment {
+            name: name.clone(),
+            ..pigment
+        })
+    };
     let [a, b, c, d] = names;
-    let load =
-        |name: &String| Ok::<_, String>(named_as_in_script(name, store::pigments::load(name)?));
     Ok(Palette {
         pigments: [load(a)?, load(b)?, load(c)?, load(d)?],
     })
-}
-
-/// 複製した色のファイルは中の名前が元のままで、台本の `colors` から引けない
-fn named_as_in_script(name: &str, pigment: Pigment) -> Pigment {
-    Pigment {
-        name: name.to_owned(),
-        ..pigment
-    }
 }
 
 pub fn perform(
@@ -110,12 +112,22 @@ mod tests {
 
     #[test]
     fn copied_color_is_found_by_its_file_name() {
-        let [original, ..] = Palette::default_palette().pigments;
-        let copied = named_as_in_script("わたしの青", original.clone());
-        assert_eq!(
-            (copied.name.as_str(), copied.rgb),
-            ("わたしの青", original.rgb)
-        );
+        let dir = std::env::temp_dir().join(format!("draw-pigments-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let originals = Palette::default_palette().pigments;
+        let copies = ["写し1", "写し2", "写し3", "写し4"].map(str::to_owned);
+        for (copy, original) in copies.iter().zip(&originals) {
+            store::assets::json_save(&dir, copy, original, true).unwrap();
+        }
+        let loaded = load_palette_from(&dir, &copies);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let loaded = loaded.unwrap().pigments;
+        assert_eq!(loaded.each_ref().map(|p| p.rgb), originals.map(|p| p.rgb));
+
+        let steps = r#"{"radius": 4, "colors": {"写し3": 2}, "path": [[0, 0]]}"#;
+        let paint: script::Paint = serde_json::from_str(steps).unwrap();
+        let dip = paint.dip(&loaded.map(|p| p.name)).unwrap();
+        assert_eq!(dip.pigment, [0.0, 0.0, 2.0, 0.0]);
     }
 
     #[test]
