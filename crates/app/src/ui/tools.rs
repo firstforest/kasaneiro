@@ -369,7 +369,6 @@ impl PaintApp {
                 if !hover.is_empty() {
                     resp = resp.on_hover_text(hover);
                 }
-                // ストローク中に範囲選択へ替えると、ペンを離した事が描画に届かない
                 if resp.clicked() && !self.painting {
                     (eraser, selecting) = mode;
                     self.edit_tools(|t| t.select_line_mode(kind, eraser, selecting));
@@ -508,7 +507,7 @@ impl PaintApp {
         });
         if changed {
             canvas.set_layer_density(index, density);
-            self.document.changed();
+            self.document.picture_changed();
         }
     }
 

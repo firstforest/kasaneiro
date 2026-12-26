@@ -92,7 +92,7 @@ impl PaintApp {
             if self.mixpad.painting && paint && splats.is_empty() {
                 self.mixpad
                     .stroke
-                    .hold(&self.params, &mut brush, &mut splats);
+                    .hold_still(&self.params, &mut brush, &mut splats);
             }
         } else {
             self.end_mixpad_stroke();

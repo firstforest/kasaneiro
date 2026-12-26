@@ -787,8 +787,6 @@ fn wet_layer_clear_and_undo() {
     );
 }
 
-/// ペンで引いている途中にマウスで別のレイヤーを押しても、線は描き始めたレイヤーに最後まで続き、
-/// 1回の「元に戻す」で全部消える。ペンを離した後は切り替えられる
 #[test]
 fn layer_click_during_stroke_is_ignored() {
     let mut harness = app();
@@ -842,8 +840,6 @@ fn layer_click_during_stroke_is_ignored() {
     );
 }
 
-/// ペンで線を引いている途中にマウスで「範囲選択」を押しても、線は最後まで続いて1回の「元に戻す」で消え、
-/// 離した後はレイヤーを切り替えられる
 #[test]
 fn select_click_during_stroke_is_ignored() {
     let mut harness = app();

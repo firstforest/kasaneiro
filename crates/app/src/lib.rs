@@ -162,7 +162,6 @@ pub struct PaintApp {
     /// I キーを押している間 true(UI のトグルとは独立に動く)
     eyedropper_hold: bool,
     wet_stroke: WetStroke,
-    /// 線画のストロークを描いている間だけ Some
     line_stroke: Option<LineStroke>,
     /// 正典は GPU の筆バッファで、ここはフレーム頭に読み戻した値(描いている間は数フレーム遅れる)。
     /// ツールバーの色・水・洗うは edit_brush で最新の値を待ってから変え、GPU へその場で書き戻す
@@ -236,7 +235,6 @@ pub struct PaintApp {
     main_frame: Option<gpu::Frame>,
     /// 皿を折りたたんでいる間は None
     mixpad_frame: Option<gpu::Frame>,
-    /// いまの絵とファイルの関係(開いている作品・未保存の印・自動バックアップの要否)
     document: Document,
     /// 自動バックアップを取るか(eframe の保存先があるときだけ。e2e では false)
     auto_backup: bool,
@@ -575,7 +573,6 @@ impl PaintApp {
         self.reset_document();
     }
 
-    /// 絵や描画先を差し替えるとき、描いている途中のストロークを捨てる
     fn abort_stroke(&mut self) {
         self.painting = false;
         self.wet_stroke.end();
@@ -597,7 +594,6 @@ impl PaintApp {
         rect.min + egui::vec2(uv.x, uv.y) * rect.size()
     }
 
-    /// ストローク中は、描き始めたレイヤーと続きの描画先・履歴が食い違うので何もしない
     fn select_layer(&mut self, layer: ActiveLayer) {
         if self.painting {
             return;
@@ -994,7 +990,7 @@ impl PaintApp {
     ) -> bool {
         let ok = self.with_canvas(action);
         if ok {
-            self.document.changed();
+            self.document.picture_changed();
         }
         ok
     }
@@ -1064,7 +1060,6 @@ impl PaintApp {
         }
     }
 
-    /// マウスとペンの共通経路。座標はウィンドウ論理ピクセル → キャンバステクセルに変換
     fn apply_pointer_events(
         &mut self,
         events: &[PointerEvent],
@@ -1179,13 +1174,12 @@ impl PaintApp {
         }
     }
 
-    /// 塗る筆を置いたまま動かさないフレームでも色水を出し続ける
     pub(crate) fn hold_still(&mut self, splats: &mut Vec<Splat>) {
         if !self.painting || self.tools.tool() != Tool::Wet(WetTool::Paint) || !splats.is_empty() {
             return;
         }
         self.wet_stroke
-            .hold(&self.params, &mut self.brush_frame, splats);
+            .hold_still(&self.params, &mut self.brush_frame, splats);
     }
 
     /// 筆圧前の基準値(テクセル)
@@ -1661,7 +1655,6 @@ impl PaintApp {
         })
     }
 
-    /// 白紙に戻し、制作過程の記録も始め直す(キャンバスを作り直した・全部消した)
     fn reset_document(&mut self) {
         self.document.reset();
         self.begin_journal(None);
@@ -1670,7 +1663,7 @@ impl PaintApp {
     /// 上書き保存(Ctrl+S・メニュー): 開いている作品があれば確認なしで上書きし、
     /// まだ名前がなければ作品モーダルを開いて名前を付けてもらう
     pub(crate) fn save_current(&mut self) {
-        match self.document.name().map(str::to_owned) {
+        match self.document.work_name().map(str::to_owned) {
             Some(name) => {
                 self.save_work_with_status(&name);
             }
@@ -1690,7 +1683,6 @@ impl PaintApp {
     }
 
     /// 自動バックアップ(毎フレーム呼ぶ): 書き終えたバックアップの結果を拾い、前回から
-    /// [`document::BACKUP_INTERVAL`] 経っていて描き足しがあれば、手を止めている間に次を取る
     fn poll_backup(&mut self, ctx: &egui::Context) {
         if self.backup_job.as_ref().is_some_and(|j| j.is_finished()) {
             self.finish_backup();
@@ -1707,7 +1699,7 @@ impl PaintApp {
         if busy {
             return;
         }
-        self.document.backup_taken();
+        self.document.backup_started();
         match self.export_work() {
             Ok(work) => {
                 let name = self.backup_name();
@@ -1719,7 +1711,10 @@ impl PaintApp {
 
     /// バックアップに付ける名前(開いている作品の名前。まだなければ「無題」)
     fn backup_name(&self) -> String {
-        self.document.name().unwrap_or(backup::UNTITLED).to_owned()
+        self.document
+            .work_name()
+            .unwrap_or(backup::UNTITLED)
+            .to_owned()
     }
 
     /// 裏で書いていたバックアップの終わりを待って結果を残す。失敗だけステータスに出す
@@ -1766,7 +1761,7 @@ impl PaintApp {
             return;
         }
         self.begin_journal_from(&info.path);
-        self.document.restored();
+        self.document.restored_from_backup();
         if info.is_untitled() {
             self.work_ui.store.name.clear();
         } else {
@@ -1782,7 +1777,7 @@ impl PaintApp {
     /// ウィンドウのタイトルに開いている作品名と未保存の印(*)を出す
     fn update_window_title(&mut self, ctx: &egui::Context) {
         let mark = if self.document.is_unsaved() { " *" } else { "" };
-        let title = match self.document.name() {
+        let title = match self.document.work_name() {
             Some(name) => format!("かさねいろ — {name}{mark}"),
             None => format!("かさねいろ{mark}"),
         };
@@ -1840,8 +1835,6 @@ impl PaintApp {
         self.status_msg = Some(format!("読込: {name}"));
     }
 
-    /// 作品の中身でキャンバス全体を差し替える。失敗したらステータスに出して false。
-    /// 成功したら、呼ぶ側が `document` に何を開いたかを伝える
     fn apply_work(&mut self, file: work::WorkFile) -> bool {
         self.stop_replay();
         // テクスチャ寸法が一致しないと書き戻せない(仕様は decode で validate 済み)

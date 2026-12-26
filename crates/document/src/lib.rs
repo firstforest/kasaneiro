@@ -1,66 +1,51 @@
-//! いま描いている絵とファイルの関係: 開いている作品の名前・未保存の印・自動バックアップの要否。
-//! ファイルの読み書きと GPU からの読み戻しは呼ぶ側が行い、ここは「済んだ / 変わった」を受けて状態を進める。
-
 use std::time::Duration;
 
-/// 自動バックアップの間隔(前回のバックアップ・保存から描き足したときだけ書く)
 pub const BACKUP_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
-/// 初期値は、起動した白紙
 #[derive(Debug, Default)]
 pub struct Document {
-    name: Option<String>,
+    work_name: Option<String>,
     painted: bool,
-    /// 最後の保存・読込から絵を変えたか
-    unsaved: bool,
-    /// 最後のバックアップ・保存・読込から絵を変えたか
-    backup_stale: bool,
-    /// 最後のバックアップ・保存・読込からの経過秒
-    since_backup: f32,
+    changed_since_save: bool,
+    changed_since_backup: bool,
+    secs_since_backup: f32,
 }
 
 impl Document {
-    /// 開いている作品の名前(最後に保存・読込した作品)。Some なら確認なしに上書き保存してよい
-    pub fn name(&self) -> Option<&str> {
-        self.name.as_deref()
+    pub fn work_name(&self) -> Option<&str> {
+        self.work_name.as_deref()
     }
 
     pub fn is_unsaved(&self) -> bool {
-        self.unsaved
+        self.changed_since_save
     }
 
-    /// いまのキャンバスに描いたか(絵を破棄する操作の確認を出す条件)。
-    /// 記録の再生だけでできた絵は、もう一度再生すれば出るので数えない
     pub fn is_painted(&self) -> bool {
         self.painted
     }
 
-    /// 筆を下ろした
     pub fn stroke_started(&mut self) {
         self.painted = true;
-        self.changed();
+        self.picture_changed();
     }
 
-    /// 絵が変わった(保存・バックアップの対象ができた)
-    pub fn changed(&mut self) {
-        self.unsaved = true;
-        self.backup_stale = true;
+    pub fn picture_changed(&mut self) {
+        self.changed_since_save = true;
+        self.changed_since_backup = true;
     }
 
-    /// 新規キャンバス・全部消す: 白紙に戻り、開いている作品との結び付きも外れる
     pub fn reset(&mut self) {
         *self = Self::default();
     }
 
     pub fn saved_as(&mut self, name: &str) {
-        self.name = Some(name.to_owned());
-        self.unsaved = false;
-        self.backup_taken();
+        self.work_name = Some(name.to_owned());
+        self.changed_since_save = false;
+        self.backup_started();
     }
 
-    /// 保存した扱いにした後で、ファイルに出せなかったと分かった(Web 版は結果が後のフレームで届く)
     pub fn save_failed(&mut self) {
-        self.unsaved = true;
+        self.changed_since_save = true;
     }
 
     pub fn opened(&mut self, name: &str) {
@@ -68,35 +53,29 @@ impl Document {
         self.saved_as(name);
     }
 
-    /// バックアップから復元した。開いている作品にはしない(保存済みの作品を黙って上書きしないため)。
-    /// 作品としては未保存だが、バックアップにはあるので取り直しはしない
-    pub fn restored(&mut self) {
+    pub fn restored_from_backup(&mut self) {
         *self = Self {
             painted: true,
-            unsaved: true,
+            changed_since_save: true,
             ..Self::default()
         };
     }
 
-    /// 毎フレーム、経過秒を渡す
-    pub fn tick(&mut self, dt: f32) {
-        self.since_backup += dt;
+    pub fn tick(&mut self, elapsed_secs: f32) {
+        self.secs_since_backup += elapsed_secs;
     }
 
-    /// 終了時にバックアップが要るか(間隔によらない)
     pub fn needs_backup(&self) -> bool {
-        self.backup_stale
+        self.changed_since_backup
     }
 
-    /// 自動バックアップを取る時機か
     pub fn backup_due(&self) -> bool {
-        self.backup_stale && self.since_backup >= BACKUP_INTERVAL.as_secs_f32()
+        self.changed_since_backup && self.secs_since_backup >= BACKUP_INTERVAL.as_secs_f32()
     }
 
-    /// バックアップを取り始めた。次はここから数える
-    pub fn backup_taken(&mut self) {
-        self.backup_stale = false;
-        self.since_backup = 0.0;
+    pub fn backup_started(&mut self) {
+        self.changed_since_backup = false;
+        self.secs_since_backup = 0.0;
     }
 }
 
@@ -104,40 +83,40 @@ impl Document {
 mod tests {
     use super::*;
 
-    const LONG: f32 = 10.0 * 60.0;
+    const LONGER_THAN_INTERVAL: f32 = 10.0 * 60.0;
 
     #[test]
     fn backup_waits_for_change_and_interval() {
         let mut d = Document::default();
-        d.tick(LONG);
+        d.tick(LONGER_THAN_INTERVAL);
         assert!(!d.backup_due());
-        d.changed();
+        d.picture_changed();
         assert!(d.backup_due());
-        d.backup_taken();
+        d.backup_started();
         assert!(!d.needs_backup());
-        d.changed();
+        d.picture_changed();
         assert!(d.needs_backup() && !d.backup_due());
-        d.tick(LONG);
+        d.tick(LONGER_THAN_INTERVAL);
         assert!(d.backup_due());
     }
 
     #[test]
     fn backup_does_not_count_as_saving() {
         let mut d = Document::default();
-        d.changed();
-        d.backup_taken();
+        d.picture_changed();
+        d.backup_started();
         assert!(d.is_unsaved());
     }
 
     #[test]
     fn saving_restarts_backup_interval() {
         let mut d = Document::default();
-        d.tick(LONG);
+        d.tick(LONGER_THAN_INTERVAL);
         d.stroke_started();
         d.saved_as("a");
-        assert_eq!(d.name(), Some("a"));
+        assert_eq!(d.work_name(), Some("a"));
         assert!(!d.is_unsaved() && !d.needs_backup());
-        d.changed();
+        d.picture_changed();
         assert!(!d.backup_due());
     }
 
@@ -147,7 +126,7 @@ mod tests {
         d.stroke_started();
         d.saved_as("a");
         d.save_failed();
-        assert_eq!(d.name(), Some("a"));
+        assert_eq!(d.work_name(), Some("a"));
         assert!(d.is_unsaved());
     }
 
@@ -155,22 +134,22 @@ mod tests {
     fn restored_is_unsaved_untitled_and_already_backed_up() {
         let mut d = Document::default();
         d.opened("a");
-        d.changed();
-        d.restored();
-        assert_eq!(d.name(), None);
+        d.picture_changed();
+        d.restored_from_backup();
+        assert_eq!(d.work_name(), None);
         assert!(d.is_painted() && d.is_unsaved() && !d.needs_backup());
     }
 
     #[test]
     fn opened_work_asks_before_discarding_but_reset_does_not() {
         let mut d = Document::default();
-        d.changed();
+        d.picture_changed();
         assert!(!d.is_painted());
         d.opened("a");
         assert!(d.is_painted() && !d.is_unsaved());
         d.stroke_started();
         d.reset();
-        assert_eq!(d.name(), None);
+        assert_eq!(d.work_name(), None);
         assert!(!d.is_painted() && !d.is_unsaved() && !d.needs_backup());
     }
 }

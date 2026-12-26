@@ -203,7 +203,7 @@ impl PaintApp {
             }
             has_base = canvas.layers().has_base();
             if changed {
-                self.document.changed();
+                self.document.picture_changed();
             }
         }
         if sanitize_to_wet {
