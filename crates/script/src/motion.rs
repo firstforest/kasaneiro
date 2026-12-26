@@ -4,17 +4,62 @@ pub const TICKS_PER_SEC: f32 = 60.0;
 
 const CURVE_SEGMENTS: usize = 16;
 
-pub(crate) fn point_per_tick(path: &[Point], speed: f32) -> Vec<Point> {
+/// 刻みの間に進む分も曲線の上から取る。刻みごとに1点だと、速いストロークの曲線が角ばる
+const POINT_GAP: f32 = 1.0;
+
+/// 曲線からこれだけ外れるまでは、直線で進む
+const STRAIGHT_TOLERANCE: f32 = 0.25;
+
+pub(crate) fn points_per_tick(path: &[Point], speed: f32) -> Vec<Vec<Point>> {
     let step = speed / TICKS_PER_SEC;
-    let mut points: Vec<Point> = Vec::new();
+    let per_tick = (step / POINT_GAP).ceil().max(1.0) as usize;
+    let mut ticks: Vec<Vec<Point>> = Vec::new();
     for section in sections_between_corners(path) {
-        for point in evenly_spaced(&smooth_curve(section), step) {
-            if points.last() != Some(&point) {
-                points.push(point);
+        let points = evenly_spaced(&smooth_curve(section), step / per_tick as f32);
+        let Some((first, rest)) = points.split_first() else {
+            continue;
+        };
+        if ticks.last().and_then(|tick| tick.last()) != Some(first) {
+            ticks.push(vec![*first]);
+        }
+        ticks.extend(rest.chunks(per_tick).map(<[Point]>::to_vec));
+    }
+    ticks
+}
+
+/// 水彩の筆は、点を細かく渡すほど濃く塗り、早く使い切る。曲がりを保つのに要る点だけを残す
+pub(crate) fn only_bends(ticks: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
+    let mut from = None;
+    let mut bends_in = |tick: Vec<Point>| {
+        let mut kept: Vec<Point> = Vec::new();
+        let mut skipped = 0;
+        for i in 0..tick.len() {
+            let start = kept.last().copied().or(from);
+            let strays = start.is_some_and(|start| {
+                tick[skipped..i]
+                    .iter()
+                    .any(|p| distance_from_line(*p, start, tick[i]) > STRAIGHT_TOLERANCE)
+            });
+            if strays {
+                kept.push(tick[i - 1]);
+                skipped = i;
             }
         }
+        kept.extend(tick.last());
+        from = kept.last().copied();
+        kept
+    };
+    ticks.into_iter().map(&mut bends_in).collect()
+}
+
+fn distance_from_line(p: Point, a: Point, b: Point) -> f32 {
+    let ([px, py], [ax, ay], [bx, by]) = (p.pos(), a.pos(), b.pos());
+    let (dx, dy) = (bx - ax, by - ay);
+    let length = dx.hypot(dy);
+    if length < 1e-3 {
+        return distance(p, a);
     }
-    points
+    ((px - ax) * dy - (py - ay) * dx).abs() / length
 }
 
 fn evenly_spaced(curve: &[Point], step: f32) -> Vec<Point> {
@@ -29,8 +74,16 @@ fn evenly_spaced(curve: &[Point], step: f32) -> Vec<Point> {
         }
         until_next = at - length;
     }
-    if curve.len() > 1 {
-        points.extend(curve.last());
+    if let [_, .., end] = curve {
+        // 端数の誤差で終点の手前に残った点は、1刻み余らせるので終点に置き換える
+        if points.len() > 1
+            && points
+                .last()
+                .is_some_and(|p| distance(*p, *end) < step * 0.01)
+        {
+            points.pop();
+        }
+        points.push(*end);
     }
     points
 }
@@ -119,8 +172,20 @@ mod tests {
             .collect()
     }
 
+    fn point_per_tick(path: &[Point], speed: f32) -> Vec<Point> {
+        let ticks = points_per_tick(path, speed);
+        ticks.iter().filter_map(|t| t.last().copied()).collect()
+    }
+
     #[test]
-    fn straight_stroke_advances_at_speed() {
+    fn straight_stroke_needs_one_point_per_tick() {
+        let ticks = points_per_tick(&path(&[[0.0, 5.0, 0.0], [700.0, 90.0, 1.0]]), 6000.0);
+        assert!(ticks.iter().skip(1).all(|t| t.len() > 1));
+        assert!(only_bends(ticks).iter().all(|t| t.len() == 1));
+    }
+
+    #[test]
+    fn straight_stroke_advances_advances_at_speed() {
         let points = point_per_tick(&path(&[[0.0, 5.0, 0.0], [100.0, 5.0, 1.0]]), 600.0);
         assert_eq!(points.len(), 11);
         for (i, p) in points.iter().enumerate() {
