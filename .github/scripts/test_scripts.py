@@ -156,6 +156,9 @@ class Gate(Case):
         self.assertEqual(len(tasks), 2)
         self.assertEqual(sorted(re.findall(r"--test (\w+)", "".join(tasks))), sorted(CI_TESTS))
 
+    def test_skipped_check_is_not_passed(self):
+        self.flagged("e2e", self.reasons(e2e="skipped"))
+
     def test_ci_runs_every_e2e_once(self):
         root = Path(__file__).parents[2]
         mise = (root / "mise.toml").read_text("utf-8")
