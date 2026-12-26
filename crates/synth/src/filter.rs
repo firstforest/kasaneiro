@@ -1,6 +1,5 @@
 use std::f32::consts::PI;
 
-/// 目標へ指数で近づく値
 #[derive(Clone, Copy)]
 pub(crate) struct Smooth {
     target: f32,
@@ -9,7 +8,6 @@ pub(crate) struct Smooth {
 }
 
 impl Smooth {
-    /// `tau` は時定数(秒)
     pub(crate) fn new(value: f32, tau: f32, sample_rate: f32) -> Self {
         Self {
             target: value,
@@ -45,7 +43,7 @@ impl Smooth {
     }
 }
 
-/// 状態変数型のフィルタ。周波数を毎サンプル変えても発散しない
+/// 状態変数型。周波数を毎サンプル変えても発散しない
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Filter {
     a: f32,
@@ -59,7 +57,6 @@ pub(crate) struct Bands {
 }
 
 impl Filter {
-    /// `q` は境目の鋭さ
     pub(crate) fn run(&mut self, x: f32, cutoff: f32, q: f32, sample_rate: f32) -> Bands {
         let damp = 1.0 / q;
         let g = (PI * (cutoff / sample_rate).min(0.45)).tan();

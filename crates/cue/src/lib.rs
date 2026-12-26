@@ -1,12 +1,6 @@
-//! 合図の語彙: 描く操作を音のツール(かさねおと)へ伝える形。描く側と鳴らす側の両方が使う。
-//!
-//! 音楽の都合(音階・拍・平滑化)は持たない。位置はキャンバスの左上を原点に 0..1。
-//! いつ何を送るかは `cue-track` が決める。
-
 use serde::{Deserialize, Serialize};
 
-/// [`Cue::StrokeMove`] の speed = 1 とする速さ(キャンバスの幅 / 秒)
-pub const FULL_SPEED: f32 = 1.5;
+pub const FULL_SPEED_CANVAS_WIDTHS_PER_SEC: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,7 +16,6 @@ pub enum CueTool {
 }
 
 impl CueTool {
-    /// 色や線を足さず、減らすツールか
     pub fn removes(self) -> bool {
         matches!(
             self,
@@ -61,23 +54,17 @@ impl Hsv {
     }
 }
 
-/// 筆のいまの様子(穂先)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BrushTone {
-    /// 顔料を含んでいなければ None
     pub color: Option<Hsv>,
-    /// 水の量。1 = 満タン
     pub water: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DryAction {
-    /// 乾かす(固定)
     Bake,
-    /// にじみを止める
     Stop,
-    /// 全体を濡らす
     Rewet,
 }
 
@@ -90,12 +77,11 @@ pub enum Cue {
         y: f32,
         pressure: f32,
     },
-    /// 筆を置いたまま動かさない間も届く
     StrokeMove {
         x: f32,
         y: f32,
         pressure: f32,
-        /// 0..1。1 = [`FULL_SPEED`] 以上
+        /// 0..1。1 = [`FULL_SPEED_CANVAS_WIDTHS_PER_SEC`] 以上
         speed: f32,
     },
     StrokeEnd {
@@ -107,16 +93,13 @@ pub enum Cue {
     Dry {
         action: DryAction,
     },
-    /// 乾いた層の重なり。1枚ずつの様子は続けて `Layer` で届く
     Stack {
         count: u8,
-        /// 下の層を焼き固めた下地がある
         base: bool,
     },
     Layer {
         /// 下から 0..count
         index: u8,
-        /// 主な色
         color: Option<Hsv>,
         /// 濃度倍率。隠していれば 0
         strength: f32,

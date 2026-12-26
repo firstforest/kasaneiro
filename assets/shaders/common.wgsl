@@ -1,24 +1,8 @@
-// common.wgsl — 全シェーダー共通の定義。Rust 側(gpu/mod.rs)が各 .wgsl の先頭に連結する。
-//
-// シミュレーションテクスチャ(rgba32float、ping-pong 2枚組):
-//   水:       r = 水量 / g = 速度x / b = 速度y / a = 濡れマスク(0=乾いた紙 / 1=濡れた領域)
-//   浮遊顔料: rgba = パレットの4スロット(移流する)
-//   沈着顔料: 同上(紙に定着した分。移流しない)
-// 紙ハイト: r32float 1枚、0=谷 / 1=山。ping-pong しない
-// compute パスの binding は全シェーダー共通:
-//   0/1 = 水 src/dst, 2/3 = 浮遊 src/dst, 4/5 = 沈着 src/dst, 6 = params, 7 = splats, 8 = 紙ハイト
-//   9 = 顔料個性 array<vec4f, 4>、各 vec4 = (密度 ρ, ステイニング ω, 粒状感 γ, 粒の細かさ μ)
-//   10 = 清書ペンの線画(r32float、レンダ格子)。シミュのテクセルからは line_coverage で読む
-//   11 = アクティブタイルの状態
-//   12 = 塗る筆の中身(Brush、read_write)
-//   13 = 穂先と紙が受け渡した量の集計(BrushFlow、atomic)
-// ping-pong の反転はテクスチャごと。パスは自分が変えるテクスチャだけを dst に書き、Rust 側がその分だけ反転する
-// (crates/gpu/src/lib.rs の COMPUTE_SHADERS が正典。シェーダーの textureStore と揃える)。
-// 書くテクスチャは TILE_ACTIVE と TILE_COPY のタイルの全テクセルを書くこと。
-// TILE_COLD のタイルは2枚が一致しているので書かない
-// 乾燥レイヤー: rgba32float の texture array(1 スライス = 1 乾燥レイヤー)。bake.wgsl だけが binding 9 に書く
+// 水 = (水量, 速度x, 速度y, 濡れマスク 0|1)、浮遊・沈着顔料 = パレットの4スロット、紙ハイト 0 = 谷 / 1 = 山。
+// 書くテクスチャは TILE_ACTIVE と TILE_COPY のタイルの全テクセルを書く(TILE_COLD は2枚が一致しているので書かない)。
+// どのパスがどれを書くかは crates/gpu/src/lib.rs の COMPUTE_SHADERS と揃える
 
-// crates/params/src/lib.rs の SimParams と同レイアウトにすること(tests/sim_params_layout.rs が検査)
+// crates/params/src/lib.rs の SimParams と同レイアウト(tests/sim_params_layout.rs が検査)
 struct SimParams {
     brush_radius: f32,
     brush_water: f32,
@@ -83,19 +67,15 @@ struct SimParams {
     wick_bare: f32,
     wick_ref: f32,
     edge_aa: f32,
-    pen_smooth: f32,        // CPU 側で使う。シェーダーは読まない
+    pen_smooth: f32,
     pencil_eraser_radius: f32,
     pen_eraser_radius: f32,
     highlight_eraser_radius: f32,
-    pen_smooth_speed: f32,  // CPU 側で使う
-    pen_tail: f32,          // CPU 側で使う
+    pen_smooth_speed: f32,
+    pen_tail: f32,
     brush_contact: f32,
     brush_size_hold: f32,
 };
-
-// アクティブタイル: tilescan + tiledilate がタイルの状態(binding 11。TILE_COLD / TILE_COPY / TILE_ACTIVE)を作る。
-// 各シミュパスは ACTIVE だけ計算し、COPY は自分が書くテクスチャを素通しでコピー、COLD は何も書かない。
-// TILE_SIZE など Rust と共有する定数は crates/gpu/src/prelude.rs の shader_prelude が生成し、このファイルの前に連結する
 
 fn tile_counts(sim_size: vec2u) -> vec2u {
     return sim_size / TILE_SIZE;
@@ -109,8 +89,7 @@ fn render_scale(render_size: vec2u, sim_size: vec2u) -> f32 {
     return f32(render_size.x) / f32(sim_size.x);
 }
 
-// レンダ格子の線画テクスチャ t を、シミュのテクセル ip の足跡 [ip, ip+1) × render_scale で面積平均した値。
-// 比が整数でなければ足跡の端の画素は重なった割合だけ効く
+// 比が整数でなければ、足跡の端の画素は重なった割合だけ効く
 fn line_coverage(t: texture_2d<f32>, ip: vec2i, sim_size: vec2u) -> f32 {
     let render_size = textureDimensions(t);
     let scale = render_scale(render_size, sim_size);
@@ -130,31 +109,29 @@ fn line_coverage(t: texture_2d<f32>, ip: vec2i, sim_size: vec2u) -> f32 {
     return sum / (scale * scale);
 }
 
-// 実効値 = 基準値 × mix(1, pressure_curve(筆圧), 効き)。マウス(筆圧 1.0)は常に 1
 fn pressure_curve(pressure: f32) -> f32 {
     return pow(clamp(pressure, 0.0, 1.0), max(params.pressure_gamma, 0.01));
 }
 
 // crates/brush/src/splat.rs の Splat と同レイアウト(32 バイト)
 struct Splat {
-    pos: vec2f,      // テクセル座標
-    vel: vec2f,      // ストローク方向の単位ベクトル
+    pos: vec2f,
+    vel: vec2f,
     pressure: f32,
-    feed: f32,       // 1 = 塗る筆を置いたまま動かない間に毎フレーム積む splat
-    scale: f32,      // 穂先の中身のうち、この splat の時点で残っている割合の予測(乾いた紙・補充なしの場合)
-    chunk: f32,      // 受け渡しの塊の頭の印(CPU 側だけが読む)
+    feed: f32,
+    scale: f32,
+    chunk: f32,
 };
 
 struct SplatBuffer {
     count: u32,
-    fluid_count: u32,  // 流体へ流す splat 数(線画ツールのフレームは 0)
-    brush_dt: f32,     // 前回の brush パスからの経過秒
+    fluid_count: u32,
+    brush_dt: f32,
     line_origin: u32,  // 線画パスの dispatch 原点(8×8 workgroup 単位。下位 16bit = x / 上位 16bit = y)
     splats: array<Splat>,
 };
 
-// crates/gpu-wire/src/lib.rs の BrushState と同レイアウト(64 バイト)。
-// 水 1 = その室が満タン、顔料 1 = 標準の1回分
+// crates/gpu-wire/src/lib.rs の BrushState と同レイアウト(64 バイト)。水 1 = その室が満タン、顔料 1 = 標準の1回分
 struct Brush {
     tip_water: f32,
     _pad0: f32,
@@ -168,8 +145,7 @@ struct Brush {
     belly_pigment: vec4f,
 };
 
-// 1フレーム分、穂先へ入った向きが正。WGSL に float の atomic が無いので固定小数点(× FLOW_SCALE)の i32 で足す。
-// [0] = 水、[1..4] = 4スロットの顔料
+// WGSL に float の atomic が無いので固定小数点(× FLOW_SCALE)の i32 で足す。穂先へ入った向きが正
 struct BrushFlow {
     amount: array<atomic<i32>, 5>,
 };
@@ -178,7 +154,7 @@ struct BrushFlow {
 // 64px の筆で 1024² のキャンバスを1フレームで横切っても i32 に収まる
 const FLOW_SCALE: f32 = 4096.0;
 
-// 水が動くのは濡れたセルだけ。乾いた紙との境界はキャンバス端と同じ「壁」として扱う
+// 乾いた紙との境界はキャンバス端と同じ「壁」として扱う
 fn is_wet(cell: vec4f) -> bool {
     return cell.a > 0.5;
 }
@@ -201,11 +177,8 @@ fn load_bilinear(t: texture_2d<f32>, p: vec2f) -> vec4f {
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
-// 縁のアンチエイリアス: 「色がある/ない」を3×3テントでならした場 B と、その勾配(Sobel)から縁(B=0.5)までの
-// 符号つき距離を出し、テクセルを覆う割合 cov = clamp(距離 + 0.5, 0, 1) にする。色のあるテクセルは cov で
-// 薄め、色のないテクセルは隣の色のあるテクセルの濃さを cov だけ借りる。グリッドに沿った真っ直ぐな縁は
-// cov が 1 / 0 になるので変わらない。
-// c[(dy+1)*3 + (dx+1)] = 近傍テクセルの顔料濃度(浮遊+沈着)
+// 「色がある/ない」を3×3テントでならした場 B とその Sobel 勾配から、縁(B=0.5)までの符号つき距離を出す。
+// 色のあるテクセルは覆う割合で薄め、色のないテクセルは隣の濃さをその割合だけ借りる。c_in は行優先
 const EDGE_AA_PRESENCE: f32 = 0.002; // density×総濃度(≒被覆率)がこれを超えるテクセルを「色がある」とする
 fn edge_aa_conc(c_in: array<vec4f, 9>, density: f32, strength: f32) -> vec4f {
     var c = c_in;

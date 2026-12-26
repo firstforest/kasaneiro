@@ -1,6 +1,3 @@
-//! Web 版のファイルの出し入れ: 作品と画像はダウンロードで渡し、作品はブラウザのファイル選択で受け取る。
-//! GPU の読み戻しは待てないので、要求しておいて [`PaintApp::poll_web_files`] が後のフレームで受け取る。
-
 use crate::{FileModal, PaintApp};
 use canvas::CanvasSpec;
 use eframe::wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -10,12 +7,11 @@ use std::rc::Rc;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use work::WorkFile;
 
-/// ブラウザがダウンロードを読み終えるまで Blob を残しておく時間
+/// ブラウザがダウンロードを読み終えるまで Blob を残しておく
 const REVOKE_AFTER_MS: i32 = 60_000;
 
 const READING: &str = "読込中: ";
 
-/// 選んだファイル
 enum Picking {
     Reading { file_name: String },
     Read { file_name: String, bytes: Vec<u8> },
@@ -26,13 +22,9 @@ type Picked = Rc<RefCell<Option<Picking>>>;
 
 #[derive(Default)]
 pub(crate) struct WebFiles {
-    /// 読み戻し中の作品と、その名前
     work: Option<(String, Readback<WorkFile>)>,
-    /// 読み戻し中の画像と、そのファイル名・キャンバスの仕様
     image: Option<(String, CanvasSpec, Readback<Vec<u8>>)>,
-    /// 最後に開いたファイル選択が、読み終えたファイルをここへ置く
     picked: Picked,
-    /// 選んだ作品(開く確認を待っている)
     opened: Option<WorkFile>,
 }
 
@@ -69,7 +61,7 @@ impl WebFiles {
 }
 
 impl PaintApp {
-    /// 保存した扱いは要求した時点で付ける(中身はこの時点のもので、届くまでに描き足した分は入らない)
+    /// 届くまでに描き足した分は入らないので、保存した扱いは要求した時点で付ける
     pub(crate) fn save_work(&mut self, name: &str) -> Result<String, String> {
         if self.web_files.work.is_some() {
             return Err("前の保存がまだ終わっていません".to_owned());
@@ -135,7 +127,6 @@ impl PaintApp {
                 .map(|work| (work_name(&file_name).to_owned(), work)),
             Some(Picking::Failed(e)) => Err(e),
         };
-        // 保存や書き出しの結果は消さない
         if self
             .status_msg
             .as_ref()
@@ -231,13 +222,13 @@ fn open_picker(picked: Picked) -> Result<(), JsValue> {
         });
     });
     input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
-    // 選択を閉じるまで input が片付けられないように、受け手ごと残す(ファイルの中身は持たない)
+    // 選択を閉じるまで input が片付けられないように、受け手ごと残す
     on_change.forget();
     input.click();
     Ok(())
 }
 
-/// 動画などの大きいファイルを選ばれてもメモリを使い切らないように、先頭で作品と分かってから全体を読む
+/// 大きいファイルを選ばれてもメモリを使い切らないように、先頭で作品と分かってから全体を読む
 async fn read_work(file: &web_sys::File, file_name: &str) -> Result<Vec<u8>, String> {
     let unreadable = |e: JsValue| format!("{file_name} を読めません: {e:?}");
     let head = file
@@ -261,7 +252,6 @@ async fn read_blob(blob: &web_sys::Blob) -> Result<Vec<u8>, JsValue> {
     Ok(bytes)
 }
 
-/// 拡張子を外したファイル名
 fn work_name(file_name: &str) -> &str {
     file_name
         .strip_suffix(work::EXT)

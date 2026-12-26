@@ -1,5 +1,4 @@
-//! assets/shaders/ の WGSL がコンパイル可能かの検査(実行時ロードのため cargo build では捕まらない)。
-//! 連結ルールは crates/gpu の rebuild_pipelines() と同じ。
+//! 連結ルールは crates/gpu の rebuild_pipelines() と同じ
 
 use gpu::prelude;
 use std::path::Path;

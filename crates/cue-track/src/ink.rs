@@ -1,25 +1,19 @@
-//! 乾いた層の主な色。層の中身は GPU にしかないので、乾かすまでに塗った筆の色から決める。
-
 use cue::Hsv;
 use layers::{LayerStack, MAX_LAYERS};
 
-/// 色相の区切りの数。最後の1つは色味のない色
 const HUES: usize = 12;
 const BINS: usize = HUES + 1;
-/// これより淡い色は色相が当てにならない
-const GRAY: f32 = 0.08;
+const MIN_SATURATION_WITH_RELIABLE_HUE: f32 = 0.08;
 
 #[derive(Default)]
 pub struct LayerInk {
-    /// 乾かす前に塗った量と、その区切りで最後に使った色
     wet: [Option<(f32, Hsv)>; BINS],
-    /// 添字 = 乾いた層の slot。作品を開いたときなど、塗った色を知らなければ None
-    slots: Vec<Option<Hsv>>,
+    color_by_slot: Vec<Option<Hsv>>,
 }
 
 impl LayerInk {
     pub fn paint(&mut self, color: Hsv, amount: f32) {
-        let bin = if color.s < GRAY {
+        let bin = if color.s < MIN_SATURATION_WITH_RELIABLE_HUE {
             HUES
         } else {
             (color.h * HUES as f32).round() as usize % HUES
@@ -32,7 +26,6 @@ impl LayerInk {
         self.wet = Default::default();
     }
 
-    /// 塗った色を、いちばん上に積まれた層のものにする
     pub fn bake(&mut self) {
         let main = self
             .wet
@@ -40,40 +33,36 @@ impl LayerInk {
             .flatten()
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, color)| *color);
-        if self.slots.len() < MAX_LAYERS {
-            self.slots.push(main);
+        if self.color_by_slot.len() < MAX_LAYERS {
+            self.color_by_slot.push(main);
         }
         self.clear_wet();
     }
 
-    /// 下から `kept` に並ぶ slot の層だけが残り、その順に詰め直された
     pub fn keep(&mut self, kept: &[usize]) {
-        self.slots = kept
+        self.color_by_slot = kept
             .iter()
-            .map(|slot| self.slots.get(*slot).copied().flatten())
+            .map(|slot| self.color_by_slot.get(*slot).copied().flatten())
             .collect();
     }
 
-    /// 別の絵になった
     pub fn forget(&mut self) {
         *self = Self::default();
     }
 
-    /// 下から `index` 番目の層の主な色。塗った色を知らなければ、その層のパレットの色で代える
     pub fn color(&self, stack: &LayerStack, index: usize) -> Option<Hsv> {
         let slot = stack.get(index)?.slot as usize;
-        self.slots.get(slot).copied().flatten().or_else(|| {
+        self.color_by_slot.get(slot).copied().flatten().or_else(|| {
             let pigments = &stack.palette_of(index)?.pigments;
             Some(Hsv::from_rgb(pigments[slot % pigments.len()].rgb))
         })
     }
 
-    /// 気付かないうちに層が減っていたら、残りの対応は分からないので忘れる
-    pub fn fit(&mut self, stack: &LayerStack) {
-        if self.slots.len() > stack.len() {
-            self.slots.clear();
+    pub fn forget_if_layers_shrank(&mut self, stack: &LayerStack) {
+        if self.color_by_slot.len() > stack.len() {
+            self.color_by_slot.clear();
         }
-        self.slots.resize(stack.len(), None);
+        self.color_by_slot.resize(stack.len(), None);
     }
 }
 
@@ -129,7 +118,7 @@ mod tests {
     fn unknown_layers_borrow_a_color_from_their_palette() {
         let mut ink = LayerInk::default();
         let s = stack(2);
-        ink.fit(&s);
+        ink.forget_if_layers_shrank(&s);
         assert!(ink.color(&s, 1).is_some());
         assert_eq!(ink.color(&s, 2), None);
     }

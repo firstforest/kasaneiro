@@ -1,5 +1,3 @@
-//! 画面を持たないアプリの中身: キャンバス2枚(本体と混色皿)と、絵・筆・パレットを変える操作。
-
 mod brush_load;
 mod cues;
 mod drying;
@@ -236,7 +234,6 @@ impl Studio {
         &self.palette
     }
 
-    /// 乾いた層の色は変わらない
     pub fn set_palette(&mut self, palette: Palette) {
         self.palette = palette;
         self.apply_palette();
@@ -268,7 +265,6 @@ impl Studio {
         self.mixpad.write().unwrap().clear();
     }
 
-    /// 絵と履歴は捨て、筆の中身とパレットは引き継ぐ
     pub fn recreate_canvas(&mut self, spec: CanvasSpec) {
         self.sync_brush();
         {

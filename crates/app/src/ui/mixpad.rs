@@ -1,8 +1,5 @@
-//! 混色皿: 右パネルの小さな湿レイヤー([`Surface::MixPad`])。筆の中身のバッファは本体と
-//! 共有しているので、皿で塗れば筆が減り、皿の色水を吸えば筆にその色が入る。
-//!
-//! 本体のキャンバスと違い、ストロークは記録(ストローク記録・解析用キャプチャ)にも Undo にも載せない。
-//! 皿は拡大・回転せず、1 テクセル = 皿の幅 / [`MIX_CANVAS_SIZE`] の画面 px で写す。
+//! 筆の中身のバッファは本体と共有しているので、皿で塗れば筆が減り、皿の色水を吸えば筆にその色が入る。
+//! ストロークは記録にも Undo にも載せない
 
 use crate::callback::DrawCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
@@ -16,7 +13,6 @@ use gpu::{Frame, MIX_CANVAS_SIZE, ViewUniform};
 use studio::Surface;
 
 impl PaintApp {
-    /// 折りたたむと皿は描かれず、皿の時間(乾き・にじみ)も止まる
     pub(crate) fn mixpad_panel(&mut self, ui: &mut egui::Ui) {
         let shown = egui::CollapsingHeader::new("混色皿")
             .default_open(true)
@@ -89,7 +85,6 @@ impl PaintApp {
             }
         } else if self.studio.tools().tool().wet().is_some() && !self.studio.is_painting() {
             self.mixpad_pointer_events(&events, rect, &mut splats, &mut brush);
-            // 本体の hold_still と同じ
             if self.mixpad.painting && paint && splats.is_empty() {
                 self.mixpad
                     .stroke

@@ -1,9 +1,3 @@
-//! ストローク記録の動画書き出し。別の [`HeadlessCanvas`] でアプリの再生と同じ経路で記録を流し、
-//! 1シミュレーションフレーム = 動画の1フレームとして ffmpeg の stdin へ生の RGBA で流して MP4(H.264)にする。
-//!
-//! 制作過程の動画([`encode_journal`])は、制作過程の記録(`journal` crate)を同じく headless で
-//! 流し直し、一定のステップ数ごとに1コマ撮って、決めた長さの早回しにする。
-
 use ::brush::load::BrushFrame;
 use ::replay::{Player, Recording};
 use canvas::CanvasSpec;
@@ -22,13 +16,11 @@ use std::thread::JoinHandle;
 /// 記録のフレーム番号はアプリの描画フレームなので、一般的なモニタの 60Hz に合わせる
 pub const VIDEO_FPS: u32 = 60;
 
-/// 再生し終えてから撮り続けるフレーム数。最後のストロークのにじみ・広がりが落ち着くまでを映す
+/// 最後のストロークのにじみ・広がりが落ち着くまでを映す
 pub const TAIL_FRAMES: u32 = 2 * VIDEO_FPS;
 
-/// ffmpeg の実行ファイルを上書き指定する環境変数
 pub const FFMPEG_ENV: &str = "KASANEIRO_FFMPEG";
 
-/// キャンバスの寸法・パラメータは書き出し開始時のアプリの値を写す
 #[derive(Clone)]
 pub struct VideoSettings {
     pub canvas: CanvasSpec,
@@ -42,7 +34,6 @@ pub fn videos_dir() -> PathBuf {
     store::assets::base_dir().join("videos")
 }
 
-/// 環境変数 [`FFMPEG_ENV`] → exe(開発時はリポジトリ)隣の ffmpeg → PATH の ffmpeg
 pub fn ffmpeg_path() -> PathBuf {
     if let Some(p) = std::env::var_os(FFMPEG_ENV) {
         return PathBuf::from(p);
@@ -58,7 +49,6 @@ pub fn ffmpeg_path() -> PathBuf {
     PathBuf::from("ffmpeg")
 }
 
-/// 最後の点のフレーム + 1
 pub fn replay_frames(recording: &Recording) -> u32 {
     recording
         .strokes
@@ -72,11 +62,10 @@ pub fn replay_frames(recording: &Recording) -> u32 {
 #[derive(Default)]
 pub struct Progress {
     pub done: AtomicU32,
-    /// 立っていたら次のフレームの前で打ち切る
     pub cancel: AtomicBool,
 }
 
-/// `canvas` は白紙・記録時パレット設定済みのもの。取り消されたら書きかけのファイルを消して Err を返す
+/// `canvas` は白紙・記録時パレット設定済みのもの
 pub fn encode(
     canvas: &mut HeadlessCanvas,
     recording: Recording,
@@ -126,12 +115,11 @@ pub fn encode(
 struct Ffmpeg {
     child: Child,
     stdin: Option<std::process::ChildStdin>,
-    /// stderr はパイプが詰まらないよう別スレッドで読み切り、失敗時のメッセージに使う
+    /// パイプが詰まらないよう別スレッドで読み切り、失敗時のメッセージに使う
     stderr: Option<JoinHandle<String>>,
 }
 
 impl Ffmpeg {
-    /// `filter` は ffmpeg の映像フィルタ(-vf)。None ならそのままの大きさで書く
     fn spawn(
         width: u32,
         height: u32,
@@ -212,9 +200,8 @@ impl Ffmpeg {
         }
     }
 
-    /// 書き出しをやめる。入力を閉じて ffmpeg が自分で終わるのを待つ(呼び出し側が書きかけを消す)。
-    /// kill はしない: ffmpeg がラッパー(mise の shim など)越しに起動されていると、kill が届くのは
-    /// ラッパーだけで、本体が書きかけのファイルを開いたまま残る
+    /// kill はしない: ffmpeg がラッパー(mise の shim など)越しに起動されていると、kill が届くのはラッパーだけで、
+    /// 本体が書きかけのファイルを開いたまま残る
     fn abort(mut self) {
         self.stdin = None;
         let _ = self.child.wait();
@@ -230,26 +217,19 @@ impl Ffmpeg {
     }
 }
 
-/// 制作過程の動画のフレームレート(早回しなので 30fps で足りる)
 pub const TIMELAPSE_FPS: u32 = 30;
 
-/// 制作過程の動画の最後に、仕上がった絵を止めて映す秒数
 pub const TIMELAPSE_HOLD_SECS: u32 = 2;
 
-/// 制作過程の動画の長辺の上限(画素)。これより大きいキャンバスは縮めて書く
 const TIMELAPSE_MAX_SIDE: u32 = 1920;
 
-/// 制作過程の動画の1コマあたりのシミュレーションのステップ数。記録の長さ `total_steps` を
-/// `secs` 秒に収める(1 より小さくはしない = 短い記録は等速より遅くしない)
+/// 短い記録は等速より遅くしない
 pub fn timelapse_stride(total_steps: u64, secs: u32) -> u64 {
     total_steps
         .div_ceil((secs.max(1) * TIMELAPSE_FPS) as u64)
         .max(1)
 }
 
-/// 制作過程の記録 `journal` を流し直しながら、`secs` 秒ほどの早回しの動画を `path` へ書く。
-/// `base` は記録の起点の作品ファイル(起点が白紙なら None)、`format` は表示先フォーマット
-/// (アプリの画面と同じ色で焼く)。進捗は流し終えたステップ数。取り消されたら書きかけを消して Err
 #[allow(clippy::too_many_arguments)]
 pub fn encode_journal(
     device: wgpu::Device,
@@ -274,14 +254,13 @@ pub fn encode_journal(
         base,
     )?;
     let spec = canvas.spec();
-    // 長辺を上限に収め、H.264(yuv420p)が受け付ける偶数の寸法にする
+    // H.264(yuv420p)は偶数の寸法しか受け付けない
     let filter = format!(
         "scale='if(gt(iw,ih),min(iw,{m}),-2)':'if(gt(iw,ih),-2,min(ih,{m}))'",
         m = TIMELAPSE_MAX_SIDE
     );
     let mut ffmpeg = Ffmpeg::spawn(spec.width, spec.height, TIMELAPSE_FPS, Some(&filter), path)?;
     let result = (|| {
-        // 起点の絵を最初の1コマにする
         ffmpeg.write_frame(&canvas.snapshot()?.rgba)?;
         let mut since_shot = 0u64;
         while let Some(steps) = replay.step(&mut canvas)? {
@@ -295,7 +274,6 @@ pub fn encode_journal(
             }
             progress.done.fetch_add(steps, Ordering::Relaxed);
         }
-        // 仕上がった絵で止める
         let last = canvas.snapshot()?;
         for _ in 0..TIMELAPSE_HOLD_SECS * TIMELAPSE_FPS {
             ffmpeg.write_frame(&last.rgba)?;
@@ -315,7 +293,6 @@ pub fn encode_journal(
 pub struct VideoJob {
     pub name: String,
     pub path: PathBuf,
-    /// 再生 + 余韻
     pub total: u32,
     progress: Arc<Progress>,
     handle: Option<JoinHandle<Result<(), String>>>,
@@ -353,7 +330,6 @@ impl VideoJob {
         }
     }
 
-    /// 制作過程の動画の書き出しを始める([`encode_journal`] を別スレッドで走らせる)。
     /// 進捗の単位はシミュレーションのステップ数
     #[allow(clippy::too_many_arguments)]
     pub fn spawn_journal(
@@ -399,7 +375,7 @@ impl VideoJob {
         }
     }
 
-    /// 書き終えたフレーム数(制作過程の動画では流し終えたステップ数)
+    /// 制作過程の動画では流し終えたステップ数
     pub fn done(&self) -> u32 {
         self.progress.done.load(Ordering::Relaxed)
     }
@@ -408,7 +384,6 @@ impl VideoJob {
         self.progress.cancel.store(true, Ordering::Relaxed);
     }
 
-    /// 終わっていれば結果を返す(1回だけ)
     pub fn poll(&mut self) -> Option<Result<PathBuf, String>> {
         if !self.handle.as_ref()?.is_finished() {
             return None;

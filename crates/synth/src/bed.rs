@@ -1,16 +1,13 @@
 use crate::filter::{Filter, Smooth};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-/// 1つの音を重ねる4本の音程のずれ。左右で向きを変えて広げる
+/// 左右で向きを変えて広げる
 const DETUNE: [f32; 4] = [-0.0048, -0.0016, 0.0016, 0.0048];
 const GAIN: f32 = 0.031;
-/// 和音が入れ替わる長さ(秒)
 const FADE_SECS: f32 = 0.9;
-/// こもり具合をゆっくり揺らす速さと深さ
 const SWAY_HZ: f32 = 0.11;
 const SWAY: f32 = 0.3;
 
-/// 和音1つぶんの、のこぎり波の重なり
 struct Pad {
     hz: [f32; 4],
     phase: [[[f32; 4]; 2]; 4],
@@ -44,14 +41,10 @@ impl Pad {
     }
 }
 
-/// 鳴り続ける和音
 pub(crate) struct Bed {
     sample_rate: f32,
-    /// [鳴っている和音, 次の和音]
     pads: [Pad; 2],
-    /// 次の和音へ移った割合。移っていなければ None
     fade: Option<f32>,
-    /// 移っている間に届いた和音
     waiting: Option<[f32; 4]>,
     started: bool,
     gain: Smooth,
@@ -116,7 +109,7 @@ impl Bed {
     }
 }
 
-/// 折り返し雑音を抑えたのこぎり波(PolyBLEP)
+/// PolyBLEP
 fn saw(phase: f32, step: f32) -> f32 {
     let naive = 2.0 * phase - 1.0;
     let fix = if phase < step {

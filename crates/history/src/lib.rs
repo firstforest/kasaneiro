@@ -1,8 +1,5 @@
-//! 元に戻す / やり直すの履歴。水彩と線画を1本の操作順で持ち、Ctrl+Z を最後の操作の種類で振り分ける。
-//!
-//! - 線画: 操作そのもの([`LineHistory`])を多段で持ち、Undo は引き直し、Redo もできる
-//! - 水彩: 退避は GPU テクスチャ1組だけなので**最新の1件だけ**戻せ、Redo はない。新しい水彩の操作で
-//!   退避が上書きされると古い水彩の印は無効になり、線画の Redo も捨てる(順序が破綻しないように)
+//! 水彩の退避は GPU テクスチャ1組だけなので、戻せるのは最新の1件だけで Redo もない。
+//! 退避が上書きされたら、順序が破綻しないよう古い水彩の印と線画の Redo を捨てる
 
 use lineart::{LineHistory, LineLayer, LineTransform, RasterStroke};
 use params::SimParams;
@@ -17,12 +14,9 @@ pub enum UndoKind {
 #[derive(Default)]
 pub struct History {
     lines: LineHistory,
-    /// 古い順
     order: Vec<UndoKind>,
-    /// 水彩に何か載っているかもしれない間 true。空のまま続けてクリアすると、空の状態で1段の退避を
-    /// 上書きして元に戻すで消した絵が戻らなくなり、空のまま乾かすと空の層が増えるので、どちらも許さない
+    /// 空のまま続けてクリアすると、空の状態で1段の退避を上書きして、消した絵が戻らなくなる
     wet_filled: bool,
-    /// 水彩の退避を取ったときの `wet_filled`
     wet_filled_before: bool,
 }
 
@@ -31,77 +25,64 @@ impl History {
         !self.order.is_empty()
     }
 
-    /// 次の Undo で戻る操作の種類
     pub fn next_undo(&self) -> Option<UndoKind> {
         self.order.last().copied()
     }
 
-    /// 水彩をクリア・乾かす(固定)できるか
     pub fn wet_filled(&self) -> bool {
         self.wet_filled
     }
 
-    /// キャンバスを作り直す・全部消す
     pub fn clear(&mut self) {
         self.lines.clear();
         self.order.clear();
         self.wet_filled = false;
     }
 
-    /// 作品を読み込んだ: 履歴を捨て、いまの線画([鉛筆, ペン, ハイライト])を引き直しの起点にする
     pub fn reset_with_base(&mut self, lines: [Vec<f32>; 3]) {
         self.clear();
         self.lines.reset_with_base(lines);
         self.wet_filled = true;
     }
 
-    /// 水彩のストロークを描き終えた(描き始めに退避を取ってある)
     pub fn wet_stroke_finished(&mut self) {
         self.push_wet();
         self.wet_filled_before = self.wet_filled;
         self.wet_filled = true;
     }
 
-    /// 水彩レイヤーを空にした(空にする前に退避を取ってある)
     pub fn wet_layer_cleared(&mut self) {
         self.push_wet();
         self.wet_filled_before = self.wet_filled;
         self.wet_filled = false;
     }
 
-    /// 乾かす(固定): 水彩は乾いた層へ移って空になり、水彩の Undo はできなくなる
     pub fn wet_baked(&mut self) {
         self.wet_dried();
         self.wet_filled = false;
     }
 
-    /// 記録の再生など、筆のストロークの外で水彩に色が載る
     pub fn wet_painted_elsewhere(&mut self) {
         self.wet_filled = true;
     }
 
-    /// にじみを止める: 水彩を退避と別の経路で書き替えたので、水彩の Undo はできなくなる
     pub fn wet_dried(&mut self) {
         self.order.retain(|k| *k != UndoKind::Wet);
     }
 
-    /// 全体を濡らした: 水彩の Undo はできなくなり、水彩はもう空ではない
     pub fn wet_rewetted(&mut self) {
         self.wet_dried();
         self.wet_filled = true;
     }
 
-    /// 線画のストロークを描き始めた。描画時の実効パラメータを引き直しのために残す
     pub fn line_stroke_started(&mut self, target: LineLayer, params: SimParams) {
         self.lines.begin(target, params);
     }
 
-    /// 描画中の生ポインタ点を1つ足す(補間前。テクセル座標+筆圧)
     pub fn push_line_point(&mut self, pos: [f32; 2], pressure: f32, params: &SimParams) {
         self.lines.push_point(pos, pressure, params);
     }
 
-    /// 描き終えた線画のストロークを積む。点が1つもなければ積まずに false
     pub fn line_stroke_finished(&mut self, params: &SimParams) -> bool {
         let pushed = self.lines.finish(params);
         if pushed {
@@ -120,21 +101,17 @@ impl History {
         self.order.push(UndoKind::Line);
     }
 
-    /// 最後の水彩の操作を取り消した(退避を書き戻した)
     pub fn wet_undone(&mut self) {
         self.wet_filled = self.wet_filled_before;
         self.remove_last(UndoKind::Wet);
     }
 
-    /// 最後の線画の操作を Redo へ移す。引き直す線画レイヤーを返す
-    /// (起点は [`Self::redraw_base`]、操作は [`Self::live_strokes`])
     pub fn undo_line(&mut self) -> Option<LineLayer> {
         let target = self.lines.undo()?;
         self.remove_last(UndoKind::Line);
         Some(target)
     }
 
-    /// Redo の先頭を履歴へ戻す。適用し直す操作を返す
     pub fn redo_line(&mut self) -> Option<&RasterStroke> {
         let stroke = self.lines.redo()?;
         self.order.push(UndoKind::Line);
@@ -153,12 +130,10 @@ impl History {
         self.lines.redo_count()
     }
 
-    /// target の引き直しを始める絵。None ならゼロから
     pub fn redraw_base(&self, target: LineLayer) -> Option<Arc<Vec<f32>>> {
         self.lines.redraw_base(target)
     }
 
-    /// target の引き直しに使う操作(古い順)
     pub fn live_strokes(&self, target: LineLayer) -> impl Iterator<Item = &RasterStroke> {
         self.lines.live_strokes(target)
     }

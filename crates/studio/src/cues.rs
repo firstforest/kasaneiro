@@ -1,5 +1,3 @@
-//! 描く操作を合図にして、かさねおと(音を鳴らす別のツール)へ送る。
-
 use crate::Studio;
 use brush::load::BrushLoad;
 use canvas::CanvasSpec;
@@ -90,7 +88,6 @@ impl CueOut {
         }
     }
 
-    /// フレームに1回呼び、たまった合図を送る
     pub(crate) fn send(&mut self, dt: f32) {
         let cues = self.tracker.tick(dt);
         if let Some(sender) = &mut self.sender {

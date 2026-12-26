@@ -1,14 +1,4 @@
-//! crate 構成の制約の検査。依存の向きの正典はこのファイルの `CRATES` 表
-//! (docs/architecture.md §2 の図はここから起こす)。方針は docs/design.md §3.1。
-//!
-//! - `crate_dependencies_follow_layers`: workspace 内の直接依存が表どおりか、ドメイン層・形式層の直接の外部依存が
-//!   許可リストの中か、推移的にも wgpu / egui をリンクしないか、名指しで絞った crate(mixbox など)に誰が依存しているか
-//! - `domain_and_format_crates_stay_pure`: ドメイン層・形式層のソースがファイル・環境・時刻・プロセスに触れないか
-//! - `domain_state_is_private`: ドメイン層の構造体が、全フィールド公開のデータ(`DATA_TYPES`)か、全フィールド非公開の状態か
-//! - `keys_are_read_only_through_keymap`: キー・修飾キーの判定が `app::keys` の外にないか
-//! - `mixbox_stays_in_the_mix_engine`: mixbox の名前と係数が、混色エンジンとクレジット表示の外に出ていないか
-//! - `compute_shader_table_matches_files`: `COMPUTE_SHADERS` 表・`assets/shaders/`・使う側が過不足なく一致するか
-//! - `crates_inherit_workspace_lints`: 全 crate が `[workspace.lints]` を引き継ぐか
+//! 依存の向きの正典は `CRATES` 表(docs/architecture.md §2 の図はここから起こす)。方針は docs/design.md §3.1
 
 mod source;
 
@@ -18,20 +8,16 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Layer {
-    /// 仕様の概念のモデル。wgpu / egui / ファイルを知らない
     Domain,
-    /// GPU に送る形とファイル形式。ドメインと同じく外の世界に触れない
     Format,
-    /// 保存先・GPU・動画・UI。ファイルや OS に触れてよい
     Infra,
-    /// 起動とテスト用の再エクスポート
     Entry,
 }
 use Layer::*;
 
 const ANY: &[&str] = &["*"];
 
-/// crate を足したらここに1行: (名前, 層, 直接依存してよい workspace crate)
+/// (名前, 層, 直接依存してよい workspace crate)
 const CRATES: &[(&str, Layer, &[&str])] = &[
     ("km", Domain, &[]),
     ("pigment", Domain, &[]),
@@ -143,25 +129,21 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     ("arch-check", Entry, &[]),
 ];
 
-/// ドメイン層が直接依存してよい外部 crate。SimParams / Splat は uniform にそのまま送る Pod なので bytemuck を許す
+/// SimParams / Splat は uniform にそのまま送る Pod なので bytemuck を許す
 const DOMAIN_EXTERNAL: &[&str] = &["serde", "bytemuck", "mixbox"];
 const FORMAT_EXTERNAL: &[&str] = &["serde", "bytemuck", "serde_json", "flate2"];
-/// ドメイン層・形式層が推移的にもリンクしてはいけない外部 crate
 const NEVER_BELOW_INFRA: &[&str] = &["wgpu", "egui", "eframe", "winit"];
 
 const UI_FRAMEWORKS: &[&str] = &["egui", "eframe", "winit"];
 
-/// 直接依存してよい crate を名指しで絞る外部 crate
 const ONLY_FROM: &[(&str, &[&str])] = &[
-    // CC BY-NC。商用化時に差し替える範囲を mix に閉じる(WGSL 側は `mixbox_stays_in_the_mix_engine`)
+    // CC BY-NC。商用化時に差し替える範囲を mix に閉じる
     ("mixbox", &["mix"]),
-    // 描画エンジンは UI の枠組みを知らない
     ("eframe", &["app", "kasaneiro"]),
     ("wgpu", &["gpu"]),
     ("cpal", &["kasaneoto"]),
 ];
 
-/// ドメイン層・形式層のソースから参照してはいけないパス(配下も含む。別名は `use` をたどって解決する)
 const FORBIDDEN_PATHS: &[&str] = &[
     "std::fs",
     "std::env",
@@ -174,7 +156,7 @@ const FORBIDDEN_PATHS: &[&str] = &[
     "include_bytes",
 ];
 
-/// ドメイン層で全フィールドを公開してよい構造体。守る不変条件を持たない値だけを載せる
+/// 守る不変条件を持たない値だけを載せる
 const DATA_TYPES: &[(&str, &[&str])] = &[
     ("cue", &["Hsv", "BrushTone"]),
     ("cue-track", &["Contact"]),
@@ -227,7 +209,6 @@ const DATA_TYPES: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// キー入力を読んでよい唯一のファイル
 const KEYS_FILE: &str = "crates/app/src/keys.rs";
 const KEY_PATHS: &[&str] = &["egui::Key", "egui::Modifiers", "egui::Event::Key"];
 const KEY_METHODS: &[&str] = &[
@@ -238,7 +219,6 @@ const KEY_METHODS: &[&str] = &[
     "consume_shortcut",
 ];
 
-/// compute パスではない WGSL
 const NON_COMPUTE_SHADERS: &[&str] = &["common.wgsl", "display.wgsl", "mix_mixbox.wgsl"];
 
 fn workspace_root() -> PathBuf {
@@ -279,7 +259,6 @@ fn package_names(metadata: &Value) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-/// 通常の依存だけ(dev / build は見ない)
 fn dependency_graph(metadata: &Value) -> BTreeMap<&str, Vec<&str>> {
     strs(&metadata["resolve"]["nodes"])
         .map(|n| {
@@ -393,7 +372,6 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// crate の src 配下を (リポジトリ直下からのパス, 構文木つきのソース) で返す
 fn sources(dir: &str) -> Vec<(String, source::Source)> {
     let root = workspace_root();
     let mut files = Vec::new();
@@ -491,7 +469,6 @@ fn keys_are_read_only_through_keymap() {
     );
 }
 
-/// mixbox(CC BY-NC)の名前が出てよいファイル(混色エンジンの CPU 側・GPU 側と、クレジット表示)
 const MIXBOX_FILES: &[&str] = &[
     "crates/mix/Cargo.toml",
     "crates/mix/src/lib.rs",

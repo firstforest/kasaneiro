@@ -1,9 +1,3 @@
-// bake.wgsl — 「乾かす」= 定着パス。手動ボタンで 1 回だけ走る。
-// 湿レイヤーの顔料(浮遊+沈着)を乾燥レイヤー(binding 9 = texture array の1スライス)へ焼き込み、
-// 湿レイヤーを全ゼロに戻す。焼き込みで dry_shift(薄くなる)/ dry_gran(粒状感)/ dry_edge(縁の濃さ)を掛ける。
-// 縁のアンチエイリアスはここでは掛けない(乾いた層は階段の縁のまま持ち、display.wgsl の dried_cache_main が掛ける)
-// binding は共通レイアウトの 0..6, 8 + 専用の 9(7 は使わない)
-
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
 @group(0) @binding(2) var src_susp: texture_2d<f32>;
@@ -14,8 +8,7 @@
 @group(0) @binding(8) var paper_tex: texture_2d<f32>;
 @group(0) @binding(9) var dst_layer: texture_storage_2d<rgba32float, write>;
 
-// 顔料被覆率(display.wgsl の cover と同式)。縁の検出はこの知覚的な 0..1 の場で行う
-// (生の濃度だと薄い水彩で縁が立たない)
+// display.wgsl の cover と同式。生の濃度だと薄い水彩で縁が立たないので、知覚的な 0..1 の場で縁を検出する
 fn cover_at(ip: vec2i) -> f32 {
     let s = load_clamped(src_susp, ip);
     let d = load_clamped(src_dep, ip);
@@ -33,9 +26,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let susp = textureLoad(src_susp, ip, 0);
     let dep = textureLoad(src_dep, ip, 0);
 
-    // 縁バンド max(cover − blur, 0): 顔料の縁のすぐ内側で正になる帯(幅 edge_radius)。
-    // 濡れマスク基準にしないこと: マスクは顔料より広く、マスク縁は濃度ほぼゼロなので効かない。
-    // 被覆率基準なら Fast Dry 後(マスク=0)でも効く
+    // 縁は濡れマスクではなく被覆率で取る。マスクは顔料より広く、マスクの縁は濃度がほぼゼロなので効かない
     var band = 0.0;
     if (params.dry_edge > 0.0) {
         let cover = cover_at(ip);
@@ -53,7 +44,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
 
-    // 凹部(h=0)で ×(1+gran)、凸部(h=1)で ×(1−gran)
     let h = textureLoad(paper_tex, ip, 0).r;
     let gran = max(1.0 + params.dry_gran * (1.0 - 2.0 * h), 0.0);
 

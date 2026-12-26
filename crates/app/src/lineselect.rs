@@ -1,23 +1,14 @@
-//! 線画の範囲選択([`lineart::Selection`])のポインタ入力・カーソル・枠とボタンの描画。
-//! 動かしている間のプレビューは `GpuCanvas` の pen_base に取った元の絵から作り直す。
-
 use crate::PaintApp;
 use crate::input::{PointerEvent, PointerPhase};
 use eframe::egui;
 use lineart::LineLayer;
 use lineart::select::{Grab, Selection};
 
-/// 隅のハンドルをつかめる距離(画面 px)
-const HANDLE_HIT: f32 = 12.0;
-/// 隅のハンドルの四角の1辺の半分(画面 px)
-const HANDLE_HALF: f32 = 4.0;
-/// 回転のハンドルを上辺の中点から離す距離(画面 px)
-const ROTATE_OFFSET: f32 = 24.0;
-/// 回転のハンドルの丸の半径(画面 px)
-const ROTATE_RADIUS: f32 = 5.0;
-/// 確定・取り消しのボタンを枠の下端から離す距離(画面 px)
-const BAR_GAP: f32 = 12.0;
-/// これより小さく囲んだ範囲は選択にしない(画面 px。クリックだけで選択が残らないように)
+const HANDLE_HIT_PX: f32 = 12.0;
+const HANDLE_HALF_PX: f32 = 4.0;
+const ROTATE_OFFSET_PX: f32 = 24.0;
+const ROTATE_RADIUS_PX: f32 = 5.0;
+const BAR_GAP_PX: f32 = 12.0;
 const MIN_SELECT_PX: f32 = 4.0;
 
 fn pos(v: geom::Vec2) -> egui::Pos2 {
@@ -33,7 +24,6 @@ impl PaintApp {
         self.studio.tools().select_target()
     }
 
-    /// 回転のハンドルの画面上の位置(上辺の中点から、枠の外へ ROTATE_OFFSET だけ離した所)と、その根元
     fn rotate_handle(&self, sel: &Selection, rect: egui::Rect) -> (egui::Pos2, egui::Pos2) {
         let root = self.texel_to_screen(pos(sel.top_mid()), rect);
         let center = self.texel_to_screen(pos(sel.dst().center()), rect);
@@ -44,26 +34,24 @@ impl PaintApp {
         } else {
             egui::vec2(0.0, -1.0)
         };
-        (root + out * ROTATE_OFFSET, root)
+        (root + out * ROTATE_OFFSET_PX, root)
     }
 
-    /// 画面上の `at` が選択のどこに当たるか
     fn grab_at(&self, sel: &Selection, at: egui::Pos2, rect: egui::Rect) -> Option<Grab> {
         let corners = sel.corners();
-        if let Some(k) =
-            (0..4).find(|&k| self.texel_to_screen(pos(corners[k]), rect).distance(at) <= HANDLE_HIT)
+        if let Some(k) = (0..4)
+            .find(|&k| self.texel_to_screen(pos(corners[k]), rect).distance(at) <= HANDLE_HIT_PX)
         {
             return Some(Grab::Corner(k));
         }
         let (knob, _) = self.rotate_handle(sel, rect);
-        if knob.distance(at) <= HANDLE_HIT {
+        if knob.distance(at) <= HANDLE_HIT_PX {
             return Some(Grab::Rotate);
         }
         sel.contains(texel(self.screen_to_texel(at, rect)))
             .then_some(Grab::Inside)
     }
 
-    /// Enter = 確定 / Esc = 取り消し(テキスト入力中・モーダルを開いている間は奪わない)
     pub(crate) fn line_select_keys(&mut self, ctx: &egui::Context) {
         if self.studio.selection().is_none_or(Selection::is_dragging)
             || !crate::keys_free(self, ctx)
@@ -83,9 +71,6 @@ impl PaintApp {
         }
     }
 
-    /// 範囲選択ツールのポインタ入力: 何もない所のドラッグ = 範囲を引く、隅のドラッグ = 拡大縮小、
-    /// 丸いハンドルのドラッグ = 回転(`snap` で 15° 刻み)、内側のドラッグ = 移動、
-    /// 選択の外を押す = 確定して引き直す
     pub(crate) fn line_select_input(
         &mut self,
         target: LineLayer,
@@ -121,9 +106,6 @@ impl PaintApp {
         self.studio.preview_selection();
     }
 
-    /// 確定・取り消しのボタンを、選択の枠のすぐ下に浮かせて出す(キーボードなしでも終えられるように)。
-    /// 枠と回転のハンドルに重ならない位置に置き、キャンバスの枠からはみ出す分は内側へ寄せる。
-    /// ドラッグ中は邪魔にならないよう出さない
     pub(crate) fn line_select_bar(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let Some(sel) = self.studio.selection().filter(|s| !s.is_dragging()) else {
             return;
@@ -133,7 +115,7 @@ impl PaintApp {
         for c in sel.corners() {
             bounds.extend_with(self.texel_to_screen(pos(c), rect));
         }
-        let at = egui::pos2(bounds.center().x, bounds.bottom() + BAR_GAP);
+        let at = egui::pos2(bounds.center().x, bounds.bottom() + BAR_GAP_PX);
         let (mut commit, mut cancel) = (false, false);
         egui::Area::new(egui::Id::new("line_select_bar"))
             .order(egui::Order::Middle)
@@ -158,8 +140,6 @@ impl PaintApp {
         }
     }
 
-    /// 範囲選択ツールのカーソル: 隅の上 = 拡大縮小、丸いハンドルの上 = 回転、選択の内側 = 移動、
-    /// それ以外 = 範囲を引く十字。拡大縮小の矢印の向きは、表示も枠も回していないときだけ隅の向きに合わせる
     pub(crate) fn line_select_cursor(&self, at: egui::Pos2, rect: egui::Rect) -> egui::CursorIcon {
         let Some(sel) = self.studio.selection().filter(|s| !s.is_dragging()) else {
             return egui::CursorIcon::Crosshair;
@@ -176,7 +156,7 @@ impl PaintApp {
         }
     }
 
-    /// 選択の枠と隅のハンドルをキャンバスに重ねる。明暗どちらの下地でも見えるよう黒と白で二重に引く
+    /// 明暗どちらの下地でも見えるよう黒と白で二重に引く
     pub(crate) fn draw_line_select(&self, ui: &egui::Ui, rect: egui::Rect) {
         let Some(sel) = self.studio.selection() else {
             return;
@@ -192,7 +172,6 @@ impl PaintApp {
                 egui::Stroke::new(width, color),
             ));
         }
-        // 範囲を引いている間はハンドルを出さない(まだつかめない)
         if sel.is_drawing() {
             return;
         }
@@ -203,10 +182,10 @@ impl PaintApp {
         ] {
             painter.line_segment([root, knob], egui::Stroke::new(width, color));
         }
-        painter.circle_filled(knob, ROTATE_RADIUS, egui::Color32::WHITE);
-        painter.circle_stroke(knob, ROTATE_RADIUS, (1.0, egui::Color32::BLACK));
+        painter.circle_filled(knob, ROTATE_RADIUS_PX, egui::Color32::WHITE);
+        painter.circle_stroke(knob, ROTATE_RADIUS_PX, (1.0, egui::Color32::BLACK));
         for c in corners {
-            let handle = egui::Rect::from_center_size(c, egui::Vec2::splat(HANDLE_HALF * 2.0));
+            let handle = egui::Rect::from_center_size(c, egui::Vec2::splat(HANDLE_HALF_PX * 2.0));
             painter.rect_filled(handle, egui::CornerRadius::ZERO, egui::Color32::WHITE);
             painter.rect_stroke(
                 handle,

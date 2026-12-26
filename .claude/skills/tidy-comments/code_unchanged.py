@@ -13,12 +13,23 @@ TOKENS = re.compile(
     re.S | re.X,
 )
 
+TRAILING_COMMA = re.compile(r",(?=[)\]}])")
+
 
 def without_comments(source: str) -> str:
-    def keep_literals(match: re.Match) -> str:
-        return " " if match["line"] or match["block"] else match[0]
+    code = []
+    end = 0
+    for match in TOKENS.finditer(source):
+        code.append(squeezed(source[end : match.start()]))
+        if not (match["line"] or match["block"]):
+            code.append(match[0])
+        end = match.end()
+    code.append(squeezed(source[end:]))
+    return TRAILING_COMMA.sub("", "".join(code))
 
-    return "".join(TOKENS.sub(keep_literals, source).split())
+
+def squeezed(code: str) -> str:
+    return "".join(code.split())
 
 
 def git(*args: str) -> str:
@@ -36,7 +47,7 @@ def main() -> int:
     print(f"コメントだけの変更: {len(changed) - len(altered)} / {len(changed)} ファイル")
     for path in altered:
         print(f"コードも変わった: {path}")
-    return 0
+    return 1 if altered else 0
 
 
 if __name__ == "__main__":

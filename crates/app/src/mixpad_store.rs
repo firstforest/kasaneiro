@@ -1,7 +1,4 @@
-//! 混色皿の中身の保存(eframe の保存先の `mixpad.bin`)。濡れたまま戻すので湿レイヤーの
-//! [水, 浮遊, 沈着] をそのまま持つ。パレットは保存しない(戻した皿は今のパレットで発色する)。
-//!
-//! 形式: `MAGIC "KSM1"` + 1辺(u32 LE)+ f32 LE の [水, 浮遊, 沈着](各 1辺²×4)。
+//! 形式: `MAGIC "KSM1"` + 1辺(u32 LE)+ f32 LE の [水, 浮遊, 沈着](各 1辺²×4)
 
 use std::path::PathBuf;
 
@@ -9,7 +6,6 @@ const MAGIC: &[u8; 4] = b"KSM1";
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const FILE_NAME: &str = "mixpad.bin";
 
-/// 各 size²·4 f32、行連続
 #[derive(Debug, PartialEq)]
 pub(crate) struct MixpadState {
     pub size: u32,
@@ -21,7 +17,6 @@ fn path() -> Option<PathBuf> {
     eframe::storage_dir(crate::APP_ID).map(|dir| dir.join(FILE_NAME))
 }
 
-/// Web 版はファイルの保存先を持たない(読まず、書かない)
 #[cfg(target_arch = "wasm32")]
 fn path() -> Option<PathBuf> {
     None

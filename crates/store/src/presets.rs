@@ -1,6 +1,3 @@
-//! SimParams のプリセット保存/読込。SimParams の #[serde(default)] により、
-//! 古いプリセットは不足分を既定値で埋めて読める。
-
 use crate::assets::{asset_dir, json_list, json_load, json_save};
 use params::SimParams;
 use std::path::PathBuf;
@@ -40,7 +37,7 @@ mod tests {
         assert_eq!(partial.evap_rate, SimParams::default().evap_rate);
     }
 
-    /// default.json はアプリの既定値へ戻す入口なので `SimParams::default()` と揃える
+    /// default.json はアプリの既定値へ戻す入口
     #[test]
     fn bundled_default_matches_code() {
         assert_eq!(load("default").unwrap(), SimParams::default());

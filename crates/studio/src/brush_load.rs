@@ -1,4 +1,4 @@
-//! 筆の中身。正典は GPU の筆バッファで、[`Studio::brush`] はその写し(描いている間は数フレーム遅れる)。
+//! 正典は GPU の筆バッファで、[`Studio::brush`] はその写し(描いている間は数フレーム遅れる)
 
 use crate::Studio;
 use ::brush::load::BrushLoad;
@@ -39,7 +39,6 @@ impl Studio {
         self.canvas.write().unwrap().set_brush(load);
     }
 
-    /// 色・水・洗うで筆の中身を作る。塗るツールに替わり、補充するときの中身にもなる
     pub fn prepare_brush(&mut self, edit: impl FnOnce(&mut BrushLoad)) {
         let mut load = self.sync_brush();
         edit(&mut load);
@@ -54,7 +53,7 @@ impl Studio {
         }
     }
 
-    /// 混色皿で変わった筆の中身を、制作過程の記録に残るよう本体のキャンバスへ書き直す
+    /// 制作過程の記録に残るよう、本体のキャンバスへ書き直す
     pub(crate) fn carry_brush_from_mixpad(&mut self) {
         if std::mem::take(&mut self.mixpad_changed_brush) && crate::JOURNALING && !self.auto_refill
         {

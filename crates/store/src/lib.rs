@@ -1,5 +1,3 @@
-//! ファイルの置き場所と読み書き。基準ディレクトリは [`assets::base_dir`] の1か所。
-
 pub mod assets;
 pub mod backup;
 pub mod export;

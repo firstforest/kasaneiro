@@ -206,7 +206,15 @@ mod tests {
         let r = Rect::from_two_pos(vec2(5.0, 1.0), vec2(1.0, 4.0));
         assert_eq!(r.min, vec2(1.0, 1.0));
         assert_eq!(r.max, vec2(5.0, 4.0));
-        assert_eq!(r.corners_clockwise_from_min()[1], vec2(5.0, 1.0));
+        assert_eq!(
+            r.corners_clockwise_from_min(),
+            [
+                vec2(1.0, 1.0),
+                vec2(5.0, 1.0),
+                vec2(5.0, 4.0),
+                vec2(1.0, 4.0)
+            ]
+        );
         assert_eq!(r.clamp(vec2(9.0, 0.0)), vec2(5.0, 1.0));
     }
 }

@@ -1,19 +1,15 @@
-//! 乾いた層の重なり([`LayerStack`]): 重ね順・表示・濃度倍率、層ごとに記録したパレット、下地。
-//! 層の中身(顔料濃度のテクスチャ)は GPU のスライスにあり、ここはスロット番号で指す。
-
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
 
-/// 乾いた層の上限(GPU の乾燥レイヤーのスライス数。WGSL の LayerUniform の配列長にもなる)
+/// WGSL の LayerUniform の配列長にもなる
 pub const MAX_LAYERS: usize = 8;
 const _: () = assert!(MAX_LAYERS.is_multiple_of(4) && MAX_LAYERS <= 32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DriedLayer {
-    /// 中身を置いた GPU のスライス = 記録パレットの添字。使用中は 0..len で、重ね順とは独立
+    /// 中身を置いた GPU のスライス。重ね順とは独立
     pub slot: u32,
     pub visible: bool,
-    /// 合成時に顔料濃度へ掛ける倍率。中身は書き換えないので戻せる
     pub density: f32,
 }
 
@@ -30,23 +26,19 @@ impl DriedLayer {
 }
 
 /// 不変条件: `palettes.len() == layers.len() <= MAX_LAYERS`、各層の slot は 0..len で重複しない
-/// (乾かした層ほど上で、乾かした時点の現行パレットを slot の位置に持つ)
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayerStack {
     /// 先頭が最下層
     layers: Vec<DriedLayer>,
-    /// 添字 = slot。名前・物性込みの正典(GPU の混色の枠は色だけの表示用の写し)
+    /// 添字 = slot
     palettes: Vec<Palette>,
-    /// 下の層を焼き固めた下地があるか。false の間は合成が紙から始まる
     has_base: bool,
 }
 
-/// 層の中身をスロット間で動かす手順(`(from, to)` の順に写す)
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SlotMoves(pub Vec<(usize, usize)>);
 
 impl LayerStack {
-    /// 保存した作品などから組み立てる。不変条件を満たさなければ Err
     pub fn from_parts(
         layers: Vec<DriedLayer>,
         palettes: Vec<Palette>,
@@ -90,7 +82,6 @@ impl LayerStack {
         &self.layers
     }
 
-    /// slot の順の記録パレット
     pub fn palettes(&self) -> &[Palette] {
         &self.palettes
     }
@@ -115,7 +106,6 @@ impl LayerStack {
         self.layers.get(index)
     }
 
-    /// 下から `index` 番目の層を乾かしたときのパレット
     pub fn palette_of(&self, index: usize) -> Option<&Palette> {
         let slot = self.layers.get(index)?.slot as usize;
         self.palettes.get(slot)
@@ -136,21 +126,17 @@ impl LayerStack {
         }
     }
 
-    /// 重ね順の2枚を入れ替える
     pub fn swap(&mut self, a: usize, b: usize) {
         if a < self.layers.len() && b < self.layers.len() {
             self.layers.swap(a, b);
         }
     }
 
-    /// 重ね順・表示・濃度倍率を `layers` に置き換える(スロットの中身と記録パレットはそのまま)。
-    /// 不変条件を満たさなければ Err
     pub fn arrange(&mut self, layers: Vec<DriedLayer>) -> Result<(), String> {
         *self = Self::from_parts(layers, self.palettes.clone(), self.has_base)?;
         Ok(())
     }
 
-    /// 次に乾かす層の中身を置くスロット。満杯なら Err
     pub fn next_slot(&self) -> Result<usize, String> {
         if self.is_full() {
             return Err(format!(
@@ -160,7 +146,6 @@ impl LayerStack {
         Ok(self.layers.len())
     }
 
-    /// [`Self::next_slot`] へ中身を焼いた層を最上層に積む
     pub fn push_dried(&mut self, palette: Palette) -> Result<usize, String> {
         let slot = self.next_slot()?;
         self.layers.push(DriedLayer::new(slot as u32));
@@ -168,7 +153,6 @@ impl LayerStack {
         Ok(slot)
     }
 
-    /// 下から `count` 枚を下地に焼き固めたことにして、残りの層を重ね順のままスロット 0.. へ詰め直す。
     /// 焼く層(`layers()[..count]`)は呼び出し側がこれより前に読む
     pub fn merge_into_base(&mut self, count: usize) -> Result<SlotMoves, String> {
         if count == 0 || count > self.layers.len() {
@@ -179,7 +163,6 @@ impl LayerStack {
         Ok(self.compact(remaining))
     }
 
-    /// 下から `index` 番目の層を消して詰め直す(下地には焼かない)
     pub fn remove(&mut self, index: usize) -> Result<SlotMoves, String> {
         if index >= self.layers.len() {
             return Err(format!("消す乾いた層がありません({index})"));
@@ -189,7 +172,6 @@ impl LayerStack {
         Ok(self.compact(remaining))
     }
 
-    /// 全部の層と下地を捨てる
     pub fn clear(&mut self) {
         *self = Self::default();
     }
@@ -213,9 +195,7 @@ impl LayerStack {
     }
 }
 
-/// スロット詰め直しのコピー手順。`slots[j]` = 残す層 j の今のスロットで、層 j をスロット j へ
-/// 動かす (from, to) の列を返す。同じテクスチャ内のコピーなので、行き先にまだ動かしていない層が
-/// いれば先に空きスロットへ逃がす(統合・削除で1枚以上空くので空きは必ずある)
+/// 同じテクスチャ内のコピーなので、行き先にまだ動かしていない層がいれば先に空きスロットへ逃がす
 fn compaction_moves(slots: impl Iterator<Item = usize>) -> Vec<(usize, usize)> {
     let mut at: Vec<usize> = slots.collect();
     let mut holder: [Option<usize>; MAX_LAYERS] = [None; MAX_LAYERS];
@@ -227,7 +207,6 @@ fn compaction_moves(slots: impl Iterator<Item = usize>) -> Vec<(usize, usize)> {
         if at[j] == j {
             continue;
         }
-        // スロット j にいるのは、まだ動かしていない層(i > j)か、誰もいないか
         if let Some(i) = holder[j] {
             let free = (j + 1..MAX_LAYERS)
                 .find(|&f| holder[f].is_none())
@@ -350,7 +329,6 @@ mod tests {
                 assert_ne!(from, to);
                 tex[to] = tex[from];
             }
-            // 未移動の層を潰していれば、その層はどこにも残らず下の一致が崩れる
             let want: Vec<Option<usize>> = (0..slots.len()).map(Some).collect();
             assert_eq!(tex[..slots.len()], want[..], "{slots:?}");
         }

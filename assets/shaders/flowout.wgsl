@@ -1,8 +1,4 @@
-// flowout.wgsl — Curtis 1997 のエッジダークニング(FlowOutward)。書くのは水だけ。
-// 濡れマスク M のボックスぼかし M'(半径 edge_radius)を使い、縁に近いセルほど水を除去する:
-//   p ← p − η·(1−M')·M
-// 縁で水が減ると水面勾配が縁向きになり、次の速度更新・移流が浮遊顔料を縁へ運んで溜める。
-// edge_eta = 0 のときは CPU 側がこのパスの dispatch 自体を省略する
+// Curtis 1997 の FlowOutward: p ← p − η·(1−M')·M(M' = 濡れマスク M のボックスぼかし)
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
@@ -17,7 +13,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
     let tile = tile_active[tile_index_of(gid.xy, dims)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
