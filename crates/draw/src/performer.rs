@@ -126,6 +126,7 @@ impl Performer {
             .studio
             .params_mut()
             .line_radius_mut(target.line_mode(), eraser) = stroke.radius();
+        let hand_smoothing = std::mem::take(&mut self.studio.params_mut().pen_smooth);
         let mut raster = LineStroke::new(target, self.studio.params());
         for (i, point) in stroke.point_per_tick().into_iter().enumerate() {
             let (pos, pressure) = (point.pos(), point.pressure());
@@ -141,6 +142,7 @@ impl Performer {
         raster.finish(self.studio.params(), &mut tail);
         self.tick(tail, BrushFrame::default());
         self.studio.end_stroke();
+        self.studio.params_mut().pen_smooth = hand_smoothing;
     }
 
     fn tick(&mut self, splats: Vec<Splat>, brush: BrushFrame) {

@@ -4,6 +4,7 @@ use brush::load::BrushFrame;
 use draw::{Performer, Picture, perform};
 use kasaneiro::gpu::journal_replay::Replay;
 use kasaneiro::gpu::{Frame, ViewUniform};
+use params::SimParams;
 use script::Script;
 use studio::{GpuHandles, Settings, Studio};
 
@@ -85,6 +86,20 @@ fn script_paints_erases_and_draws_lines() {
         "ペンの線が引けていない: {ink}"
     );
     assert_eq!(performer.studio().dried_layers().len(), 1);
+}
+
+#[test]
+fn pen_line_reaches_the_corner() {
+    let v = r#"{"line": {"kind": "pen", "radius": 4, "speed": 1500,
+        "path": [[100, 100], [206, 400], [206, 400], [300, 100]]}}"#;
+    let (mut performer, performed) = draw_half_size(v);
+    performed.unwrap();
+    let picture = performer.picture().unwrap();
+    let paper = color(&picture, UNTOUCHED);
+    let ink = difference(color(&picture, [103, 200]), paper);
+    assert!(ink > 200, "角まで線が届いていない: {ink}");
+    let saved = performer.studio().params().pen_smooth;
+    assert_eq!(saved, SimParams::default().pen_smooth);
 }
 
 #[test]

@@ -5,8 +5,19 @@ pub const TICKS_PER_SEC: f32 = 60.0;
 const CURVE_SEGMENTS: usize = 16;
 
 pub(crate) fn point_per_tick(path: &[Point], speed: f32) -> Vec<Point> {
-    let curve = smooth_curve(path);
     let step = speed / TICKS_PER_SEC;
+    let mut points: Vec<Point> = Vec::new();
+    for section in sections_between_corners(path) {
+        for point in evenly_spaced(&smooth_curve(section), step) {
+            if points.last() != Some(&point) {
+                points.push(point);
+            }
+        }
+    }
+    points
+}
+
+fn evenly_spaced(curve: &[Point], step: f32) -> Vec<Point> {
     let mut points: Vec<Point> = curve.first().copied().into_iter().collect();
     let mut until_next = step;
     for pair in curve.windows(2) {
@@ -24,20 +35,12 @@ pub(crate) fn point_per_tick(path: &[Point], speed: f32) -> Vec<Point> {
     points
 }
 
-fn smooth_curve(path: &[Point]) -> Vec<Point> {
-    let mut curve = Vec::new();
-    for section in sections_between_corners(path) {
-        curve.extend(smooth_section(section));
-    }
-    curve
-}
-
 /// 同じ点を続けて2回書いた所は角にする
 fn sections_between_corners(path: &[Point]) -> impl Iterator<Item = &[Point]> {
     path.chunk_by(|a, b| a.pos() != b.pos())
 }
 
-fn smooth_section(points: &[Point]) -> Vec<Point> {
+fn smooth_curve(points: &[Point]) -> Vec<Point> {
     let Some(&first) = points.first() else {
         return Vec::new();
     };
@@ -148,15 +151,28 @@ mod tests {
 
     #[test]
     fn doubled_point_keeps_the_corner() {
-        let corner = [
-            [0.0, 0.0, 1.0],
-            [100.0, 0.0, 1.0],
-            [100.0, 0.0, 1.0],
+        let corner = [203.0, 400.0];
+        let v = [
             [100.0, 100.0, 1.0],
+            [corner[0], corner[1], 1.0],
+            [corner[0], corner[1], 1.0],
+            [300.0, 100.0, 1.0],
         ];
-        for p in smooth_curve(&path(&corner)) {
-            let [x, y] = p.pos();
-            assert!(y.abs() < 0.01 || (x - 100.0).abs() < 0.01, "({x}, {y})");
+        for speed in [600.0, 1500.0] {
+            let points = point_per_tick(&path(&v), speed);
+            let at_corner = points.iter().position(|p| p.pos() == corner);
+            let at_corner = at_corner.expect("角の点を通らない");
+            let sides = [
+                (&points[..=at_corner], path(&v[..2])),
+                (&points[at_corner..], path(&v[2..])),
+            ];
+            for (side, ends) in sides {
+                assert!(side.len() > 2);
+                for p in side {
+                    let detour = distance(ends[0], *p) + distance(*p, ends[1]);
+                    assert!(detour - distance(ends[0], ends[1]) < 0.01, "{p:?}");
+                }
+            }
         }
     }
 }

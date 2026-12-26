@@ -1,11 +1,14 @@
 use crate::motion;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
 const MAX_RADIUS: f32 = 256.0;
 const MAX_WATER: f32 = 1.0;
 const MAX_COLOR: f32 = 4.0;
 const DEFAULT_SPEED: f32 = 600.0;
+const SPEEDS: RangeInclusive<f32> = 1.0..=20_000.0;
+const COORDINATES: RangeInclusive<f32> = -10_000.0..=10_000.0;
 
 fn default_speed() -> f32 {
     DEFAULT_SPEED
@@ -79,8 +82,24 @@ impl Stroke {
         if self.path.iter().any(|p| !(0.0..=1.0).contains(&p.pressure)) {
             return Err("筆圧(点の3つ目の数)は 0〜1 です".to_owned());
         }
-        if !(self.speed >= 1.0 && self.speed.is_finite()) {
-            return Err(format!("速さ(speed)は 1 以上です({})", self.speed));
+        if self
+            .path
+            .iter()
+            .any(|p| p.pos.iter().any(|v| !COORDINATES.contains(v)))
+        {
+            return Err(format!(
+                "点の位置は {}〜{} です",
+                COORDINATES.start(),
+                COORDINATES.end()
+            ));
+        }
+        if !SPEEDS.contains(&self.speed) {
+            return Err(format!(
+                "速さ(speed)は {}〜{} です({})",
+                SPEEDS.start(),
+                SPEEDS.end(),
+                self.speed
+            ));
         }
         Ok(())
     }
