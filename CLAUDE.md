@@ -49,6 +49,11 @@
 - **使い方のログ**: 通常の起動では UI の操作が `usage/<日時>.jsonl` に、F2 の印の画面が `usage/shots/` に残る(git 管理外、`KASANEIRO_USAGE=0` で取らない)。UI の使いにくさを調べるときは `mise run ui:usage` で集計するか、エージェント `usage-analyst` に頼む。キーでもできる操作のボタンを足したら `crates/usage/src/name.rs` の `BUTTONS` にも足す
 - **e2e**(GPU 必須): [tests/e2e_watercolor.rs](tests/e2e_watercolor.rs) = headless でストローク再生 → 3要件を色相・明度の帯で判定 / [tests/e2e_ui.rs](tests/e2e_ui.rs) = egui_kittest で PaintApp を実入力で操作。[tests/e2e_studio.rs](tests/e2e_studio.rs) = 画面なしで `Studio` の操作を判定。流体シェーダーの数値は固定せず「体験が壊れていないか」だけを見る回帰検知なので、調整で指標が外れたら `target/tmp/e2e/*.png` を見て、体験として正しければ閾値側を直す。UI 要素は AccessKit の名前で引くので、文字のないウィジェットを足すときは `widget_info` で名前を付ける
 
+## コメント
+
+- **ソースコードのコメントは基本書かない**。メソッド名・変数名・型で分かるように書く。残すのは、コードからは分からず、知らずに直すと不具合になる理由だけ(1〜2行)。設計の理由は design.md に書く
+- 既にあるコメントの整理はスキル `tidy-comments`([.claude/skills/tidy-comments/SKILL.md](.claude/skills/tidy-comments/SKILL.md))で行う
+
 ## PR の出し方
 
 - **実装の前に完了条件を書く**([.github/pull_request_template.md](.github/pull_request_template.md))。「何をしたら、どうなる」を1行ずつ書き、変更前に失敗し変更後に通るテストを条件ごとに付ける。テストにできない条件は「実機」と書く

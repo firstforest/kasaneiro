@@ -117,7 +117,7 @@ impl Selection {
     pub fn corners(&self) -> [Vec2; 4] {
         let center = self.dst.center();
         self.dst
-            .corners()
+            .corners_clockwise_from_min()
             .map(|c| center + (c - center).rotated(self.angle))
     }
 

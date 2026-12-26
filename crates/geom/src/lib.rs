@@ -1,5 +1,3 @@
-//! 平面の点・ベクトルと軸に沿った矩形。キャンバスのテクセル座標と画面の座標の両方で使う。
-
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -43,7 +41,7 @@ impl Vec2 {
         self.max(lo).min(hi)
     }
 
-    /// 長さ 1 にしたもの。長さ 0 なら成分が NaN になる
+    /// 長さ 0 では成分が NaN になる
     pub fn normalized(self) -> Self {
         self / self.length()
     }
@@ -52,14 +50,11 @@ impl Vec2 {
         self.x.is_finite() && self.y.is_finite()
     }
 
-    /// `angle` だけ回す。点 (x, y) を (x·cos − y·sin, x·sin + y·cos) へ写す向き
-    /// (y が下向きの座標なので、画面では正が時計回り)
     pub fn rotated(self, angle: f32) -> Self {
         let (s, c) = angle.sin_cos();
         vec2(self.x * c - self.y * s, self.x * s + self.y * c)
     }
 
-    /// x 軸から見た向き(ラジアン)
     pub fn angle(self) -> f32 {
         self.y.atan2(self.x)
     }
@@ -109,7 +104,6 @@ impl Mul<f32> for Vec2 {
     }
 }
 
-/// 成分ごとの積
 impl Mul for Vec2 {
     type Output = Self;
     fn mul(self, o: Self) -> Self {
@@ -124,7 +118,6 @@ impl Div<f32> for Vec2 {
     }
 }
 
-/// 成分ごとの商
 impl Div for Vec2 {
     type Output = Self;
     fn div(self, o: Self) -> Self {
@@ -132,7 +125,6 @@ impl Div for Vec2 {
     }
 }
 
-/// 軸に沿った矩形。`min` が左上(y は下向き)
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub min: Vec2,
@@ -148,7 +140,6 @@ impl Rect {
         Self::from_min_max(min, min + size)
     }
 
-    /// 2点を対角に持つ矩形(どちらが左上でもよい)
     pub fn from_two_pos(a: Vec2, b: Vec2) -> Self {
         Self::from_min_max(a.min(b), a.max(b))
     }
@@ -177,8 +168,7 @@ impl Rect {
         vec2(self.center().x, self.min.y)
     }
 
-    /// 左上から時計回り
-    pub fn corners(&self) -> [Vec2; 4] {
+    pub fn corners_clockwise_from_min(&self) -> [Vec2; 4] {
         [
             self.min,
             vec2(self.max.x, self.min.y),
@@ -191,12 +181,10 @@ impl Rect {
         self.min.x <= p.x && p.x <= self.max.x && self.min.y <= p.y && p.y <= self.max.y
     }
 
-    /// `p` を矩形の中へ寄せた点
     pub fn clamp(&self, p: Vec2) -> Vec2 {
         p.clamp(self.min, self.max)
     }
 
-    /// [min_x, min_y, max_x, max_y]
     pub fn to_array(&self) -> [f32; 4] {
         [self.min.x, self.min.y, self.max.x, self.max.y]
     }
@@ -218,7 +206,7 @@ mod tests {
         let r = Rect::from_two_pos(vec2(5.0, 1.0), vec2(1.0, 4.0));
         assert_eq!(r.min, vec2(1.0, 1.0));
         assert_eq!(r.max, vec2(5.0, 4.0));
-        assert_eq!(r.corners()[1], vec2(5.0, 1.0));
+        assert_eq!(r.corners_clockwise_from_min()[1], vec2(5.0, 1.0));
         assert_eq!(r.clamp(vec2(9.0, 0.0)), vec2(5.0, 1.0));
     }
 }
