@@ -41,7 +41,7 @@
 - 絞って回す: `cargo test -p layers` など crate 単位(ドメイン crate と gpu-wire / work / journal / store は wgpu をリンクしないので数秒。まとめて回すのは `mise run test:quick`)/ `cargo test --workspace --test shader_compile` / `cargo test --workspace --test e2e_watercolor wet_on_wet`(テスト名の部分一致)。`--test` で絞るときも `--workspace` を付ける(外すと依存 crate の機能の組み合わせが変わり、`mise run test` との間で作り直しが起きる)
 - **かさねおと**(描く操作で音を鳴らす別の実行ファイル): `mise run oto` で待ち受け、かさねいろの左下の「🎵 かさねおとへ送る」を入れて描く。音の調整は `mise run oto -- --play two-color-adjacent`(記録を繰り返し流す。`--layers 4` で乾いた層が4枚ある所から始まる)のまま `assets/music/default.json` を保存する(人に見せるときの設定は `--settings live`)。耳で聴けないときは `mise run oto -- --render <記録> <wav>` で書き出して確かめる
 - リリース配布だけ `cargo build --release --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
-- コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1 にしている(profile はルートでのみ有効)
+- コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1、デバッグ情報を行番号だけにしている(profile はルートでのみ有効)。デバッガで変数を見るときは `CARGO_PROFILE_DEV_DEBUG=full` を付ける。Windows のリンカは `.cargo/config.toml` で `rust-lld` にしている
 - `crates/km`(Kubelka-Munk 純関数)と `crates/mix`(mixbox 混色)は CPU 参照実装 + `cargo test` の対象
 - WGSL は `cargo build` では検査されない。[tests/shader_compile.rs](tests/shader_compile.rs) が naga で全シェーダーをパース+検証し、[tests/sim_params_layout.rs](tests/sim_params_layout.rs) が `SimParams` の Rust 定義と `common.wgsl` の struct のフィールド名・順序・型の一致を検査する(uniform は bytemuck で生バイトのまま渡すので、ずれてもコンパイルは通る)
 - **性能の計測**(GPU 必須): `cargo test --workspace --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢のフレーム時間・表示時間と、線画のライブ描画1フレーム・Undo の引き直し・キャンバスの作り直しの時間を表で出す([tests/perf_bench.rs](tests/perf_bench.rs))。性能に効く変更の前後で回す

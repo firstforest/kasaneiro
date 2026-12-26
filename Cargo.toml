@@ -67,6 +67,7 @@ egui_kittest = { version = "0.35.0", features = ["eframe", "wgpu"] }
 # workspace 全体に効く(profile はワークスペースルートでのみ有効)
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
