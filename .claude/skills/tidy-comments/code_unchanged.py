@@ -13,23 +13,21 @@ TOKENS = re.compile(
     re.S | re.X,
 )
 
+LITERAL_MARK = "\0"
 TRAILING_COMMA = re.compile(r",(?=[)\]}])")
 
 
-def without_comments(source: str) -> str:
-    code = []
-    end = 0
-    for match in TOKENS.finditer(source):
-        code.append(squeezed(source[end : match.start()]))
-        if not (match["line"] or match["block"]):
-            code.append(match[0])
-        end = match.end()
-    code.append(squeezed(source[end:]))
-    return TRAILING_COMMA.sub("", "".join(code))
+def without_comments(source: str) -> tuple[str, list[str]]:
+    literals = []
 
+    def set_aside(match: re.Match) -> str:
+        if match["line"] or match["block"]:
+            return " "
+        literals.append(match[0])
+        return LITERAL_MARK
 
-def squeezed(code: str) -> str:
-    return "".join(code.split())
+    code = "".join(TOKENS.sub(set_aside, source).split())
+    return TRAILING_COMMA.sub("", code), literals
 
 
 def git(*args: str) -> str:
