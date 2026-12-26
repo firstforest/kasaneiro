@@ -64,7 +64,7 @@ GPU の数値が疑わしくなったカーネルが出たら、そのカーネ�
 - **`SimParams` は「調整パラメータ」のモデルとして1つに保つ**。H2 の定型作業(フィールド1行 + スライダー1行 + WGSL 1行)と、プリセット・記録・作品がこの構造体を丸ごと持てることを優先する。shader の分岐に使う時々刻々の状態(選択中のツールなど)は各モデルが持ち、uniform を作る前に `SimParams` の該当欄へ写す(写す側はモデルの1メソッド。例: `ToolState::write_params`)
 - **ルート crate は起動の bin と、e2e テストが部品を引くための再エクスポートだけ**。PaintApp は app crate、ウィンドウなしの駆動(HeadlessCanvas)は gpu crate にあり、テストはどちらも同じ経路で駆動する
 - **依存クレートは egui の対応バージョンを起点にロックステップで固定**する(egui → egui-wgpu → wgpu → winit の順に合わせる。[note/04](note/04-platform-and-references.md) §1)
-- **コンパイル時間対策**: 依存クレートだけ opt-level 2、自前コードは opt-level 1。シミュレーションは GPU 側なので dev ビルドでも 60fps が出る
+- **コンパイル時間対策**: 依存クレートだけ opt-level 2、自前コードは opt-level 1。シミュレーションは GPU 側なので dev ビルドでも 60fps が出る。デバッグ情報は行番号だけ(panic の場所は出る)、Windows のリンカは Rust 付属の `rust-lld` にして、少し直した後のビルドを短くする
 - **筆圧は winit / egui 標準の Touch イベントで取る**。octotablet はメッセージループのデッドロック([issue #18](https://github.com/Fuzzyzilla/octotablet/issues/18))で使わない。winit が筆圧を捨てる macOS と Web 版では、位置は winit / eframe のマウスイベントのまま、筆圧だけを OS・ブラウザのイベントから拾って足す(ストロークの経路を分けないため)
 
 ### 3.2 シェーダーとパラメータの置き場
