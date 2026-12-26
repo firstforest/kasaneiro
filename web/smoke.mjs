@@ -104,6 +104,21 @@ async function resave(page, when) {
   if (name !== "smoke.kasane") errors.push(`${when}の Ctrl+S で保存した名前が違う: ${name}`);
 }
 
+async function pickerAccept(page) {
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 60_000 }), click(page, WORK.open)]);
+  return { chooser, accept: await chooser.element().getAttribute("accept") };
+}
+
+function pretendDesktopSiteOnIpad() {
+  Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Macintosh) Safari" });
+  Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+}
+
+function stopPretending() {
+  delete navigator.userAgent;
+  delete navigator.maxTouchPoints;
+}
+
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   const file = join(root, path === "/" ? "index.html" : path);
@@ -171,7 +186,12 @@ try {
   const reopened = await shoot(page, "reopened.png");
   await click(page, { x: 420, y: 450 }); // キーを受け取れるように、何もない所を押す
   await pressSave(page);
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 60_000 }), click(page, WORK.open)]);
+  await page.evaluate(pretendDesktopSiteOnIpad);
+  const ipad = await pickerAccept(page);
+  if (ipad.accept) errors.push(`iPad の選択画面では作品も選べなくなる絞り込みが付いている: ${ipad.accept}`);
+  await page.evaluate(stopPretending);
+  const { chooser, accept } = await pickerAccept(page);
+  if (accept !== ".kasane") errors.push(`選択画面が作品ファイルに絞られていない: ${accept}`);
   await chooser.setFiles(work.path);
   await page.waitForTimeout(1000);
   await frames(page, 4);
