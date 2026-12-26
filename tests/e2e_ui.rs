@@ -789,6 +789,20 @@ fn wet_layer_clear_and_undo() {
 
 #[test]
 fn dry_click_during_stroke_is_ignored() {
+    assert_click_waits_for_stroke_end("乾かす(固定)", |h| {
+        h.query_all_by_label("乾いた層 1").count() > 0
+    });
+}
+
+#[test]
+fn stop_click_during_stroke_is_ignored() {
+    assert_click_waits_for_stroke_end("にじみを止める", |h| {
+        let floating = &h.state().debug_journal().expect("記録").textures.wet[1];
+        floating.iter().all(|&amount| amount == 0.0)
+    });
+}
+
+fn assert_click_waits_for_stroke_end(button: &str, dried: fn(&Harness<'_, PaintApp>) -> bool) {
     let mut harness = app();
     harness.get_by_label_contains("塗る色 2:").click();
     frames(&mut harness, 2);
@@ -801,15 +815,15 @@ fn dry_click_during_stroke_is_ignored() {
         pos: rect.lerp_inside(egui::vec2(u, 0.5)),
         force: Some(1.0),
     };
-    let dried = |h: &Harness<'_, PaintApp>| h.query_all_by_label("乾いた層 1").count() > 0;
     harness.event(touch(0.2, egui::TouchPhase::Start));
     frames(&mut harness, 2);
-    harness.get_by_label("乾かす(固定)").click();
+    assert!(!dried(&harness), "押す前から乾いている");
+    harness.get_by_label(button).click();
     frames(&mut harness, 2);
     assert!(!dried(&harness), "描いている途中で乾いた");
     harness.event(touch(0.8, egui::TouchPhase::End));
     frames(&mut harness, 2);
-    harness.get_by_label("乾かす(固定)").click();
+    harness.get_by_label(button).click();
     frames(&mut harness, 2);
     assert!(dried(&harness), "描き終えても乾かない");
 }

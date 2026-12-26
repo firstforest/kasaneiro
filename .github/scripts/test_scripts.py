@@ -156,6 +156,24 @@ class Gate(Case):
         self.assertEqual(len(tasks), 2)
         self.assertEqual(sorted(re.findall(r"--test (\w+)", "".join(tasks))), sorted(CI_TESTS))
 
+    def test_skipped_check_is_not_passed(self):
+        self.flagged("e2e", self.reasons(e2e="skipped"))
+
+    def test_e2e_check_is_skipped_unless_every_part_passes(self):
+        ci = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text("utf-8")
+        job = re.search(r"^  e2e:\n(.*?)(?=^  \S|\Z)", ci, flags=re.S | re.M)[1]
+        keys = dict(re.findall(r"^    ([\w-]+):(.*)$", job, flags=re.M))
+        self.assertEqual(keys["needs"].strip(), "e2e-part")
+        self.assertNotIn("if", keys)
+        self.assertNotIn("continue-on-error", ci)
+
+    def test_ci_runs_every_e2e_once(self):
+        root = Path(__file__).parents[2]
+        mise = (root / "mise.toml").read_text("utf-8")
+        e2e = re.search(r'^\[tasks\."test:e2e"\]$(.*?)(?=^\[|\Z)', mise, flags=re.S | re.M)
+        ci = (root / ".github/workflows/ci.yml").read_text("utf-8")
+        self.assertEqual(sorted(re.findall(r"--test (\w+)", ci)), sorted(re.findall(r"--test (\w+)", e2e[1])))
+
     def test_review(self):
         for body in (
             BODY.replace("abc1234", "0000000"),
@@ -172,7 +190,7 @@ class Gate(Case):
             ("描き味", "crates/brush/src/lib.rs"),
             ("描き味", "crates/app/src/lib.rs"),
             ("描き味", "crates/tool/src/lib.rs"),
-            ("音", "crates/app/src/cues.rs"),
+            ("音", "crates/studio/src/cues.rs"),
             ("見た目や操作", "crates/app/src/ui/tools.rs"),
             ("見た目や操作", "src/main.rs"),
             ("形式", "crates/work/src/lib.rs"),

@@ -150,6 +150,10 @@ fn operations_during_stroke_are_ignored() {
         studio.dry(DryAction::Bake);
     }
     paint(&mut studio);
+    draw_pen_line(&mut studio);
+    studio.undo();
+    studio.select_layer(ActiveLayer::Wet);
+    assert!(studio.can_redo());
     let before = (picture(&studio), studio.dried_layers());
     studio.take_events();
 

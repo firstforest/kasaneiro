@@ -40,20 +40,26 @@ jobs:
         run: mise run test:unit
 
   # 描画と UI の e2e。GitHub の macOS(arm64)ランナーは仮想の GPU を Metal から使える
-  e2e:
+  e2e-part:
+    name: e2e-part (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: ui
+            tests: --test e2e_ui
+          - part: canvas
+            tests: --test e2e_watercolor --test e2e_studio --test e2e_video --test e2e_journal
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      # PR では main と合わせた結果のコミットが来る。その親(main 側)の画像と比べるので2つ分取る
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
 
       - uses: jdx/mise-action@v5
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: workspace
+          key: ${{ matrix.part }}
 
       # 無いと動画の e2e が何もせずに通ってしまう
       - name: ffmpeg を入れる
@@ -65,14 +71,15 @@ jobs:
         run: system_profiler SPDisplaysDataType
 
       - name: e2e のビルド
-        run: mise exec -- cargo test --no-run --workspace --test e2e_watercolor --test e2e_ui --test e2e_studio --test e2e_video --test e2e_journal
+        run: mise exec -- cargo test --no-run --workspace ${{ matrix.tests }}
 
       # shell を書くと pipefail が付き、テストの失敗が perl の成功で隠れない
       - name: e2e
         shell: bash
-        run: mise run test:e2e 2>&1 | perl -MPOSIX -ne '$|=1; print strftime("%H:%M:%S ", localtime), $_'
+        run: mise exec -- cargo test --workspace ${{ matrix.tests }} 2>&1 | perl -MPOSIX -ne '$|=1; print strftime("%H:%M:%S ", localtime), $_'
 
       - name: 画面の一覧を撮る
+        if: matrix.part == 'ui'
         run: mise run ui:gallery
 
       - name: 結果の画像を集める
@@ -80,11 +87,33 @@ jobs:
         run: |
           mkdir -p images
           for dir in e2e ui-gallery; do
-            [ -d "target/tmp/$dir" ] && rsync -a --include='*/' --include='*.png' --exclude='*' "target/tmp/$dir" images/
+            [ ! -d "target/tmp/$dir" ] || rsync -a --include='*/' --include='*.png' --exclude='*' "target/tmp/$dir" images/
           done
 
       - uses: actions/upload-artifact@v4
         if: always()
+        with:
+          name: images-${{ matrix.part }}
+          path: images
+          retention-days: 90
+
+  # gate.yml は、この名前の検査と artifact(images・visual-diff)を見る。e2e-part が落ちると skipped になり、通った扱いにはならない
+  e2e:
+    needs: e2e-part
+    runs-on: ubuntu-latest
+    steps:
+      # PR では main と合わせた結果のコミットが来る。その親(main 側)の画像と比べるので2つ分取る
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: images-*
+          path: images
+          merge-multiple: true
+
+      - uses: actions/upload-artifact@v4
         with:
           name: images
           path: images

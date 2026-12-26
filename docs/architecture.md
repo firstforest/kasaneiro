@@ -442,7 +442,8 @@ paint:
   - ビルドと配信は `mise run web`([web/serve.sh](../web/serve.sh): `trunk watch` で `target/web-dist/` を作り直しつつ、LAN の IP を SAN に入れた自己署名証明書で 0.0.0.0 の https 配信)。リリースビルドは `mise run web:build`(`target/web-dist-release/`)
 - **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で次を回す
   - `check`(windows-latest): `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:unit`(e2e 以外の全テスト)。Linux でないのは eframe を wayland / x11 なしで使っていて Linux ではビルドできないため
-  - `e2e`(macos-26。仮想の GPU を Metal で使う): `mise run test:e2e`、`mise run ui:gallery`。書いた画像を artifact `images` に残し、PR では main 側の親コミットの `images` と [compare_images.py](../.github/scripts/compare_images.py) で比べて `visual-diff` に置く
+  - `e2e-part`(macos-26 で2つ並列。仮想の GPU を Metal で使う): `ui` = e2e_ui と `mise run ui:gallery`、`canvas` = e2e_watercolor・e2e_studio・e2e_video・e2e_journal
+  - `e2e`(ubuntu-latest。`e2e-part` が2つとも通ったら動く): 書いた画像を artifact `images` にまとめ、PR では main 側の親コミットの `images` と [compare_images.py](../.github/scripts/compare_images.py) で比べて `visual-diff` に置く
   - `scripts`(ubuntu-latest): `.github/scripts/` のテスト
 - **マージの振り分け**: [.github/workflows/gate.yml](../.github/workflows/gate.yml)。PR の ci / pages が終わったときと、PR に push したとき・本文を直したとき([pr-changed.yml](../.github/workflows/pr-changed.yml) を経由)に main にある版が動き、差分・検査の結果・`visual-diff`・PR の本文から [merge_gate.py](../.github/scripts/merge_gate.py) が「自動マージ可」か「要確認」を決め、ラベルと理由のコメントを付ける。マージはしない。PR のファイルは読むだけで実行しない(理由は [design.md](design.md) §3.12)
 - **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、[web/smoke.mjs](../web/smoke.mjs) がそれをソフトウェア描画の Chromium で開いて、起動して青い線を1本描けること、PNG を書き出せること、保存した作品を開き直すと線が戻ることを確かめてから、`target/web-dist-release/` を GitHub Pages へ置く。PR では公開の手前まで回す。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている

@@ -61,7 +61,7 @@ REASONS = (
             "crates/gpu/src/persist.rs",
         ),
     ),
-    ("音が変わりうる", ("crates/kasaneoto/", "crates/music/", "crates/synth/", "crates/cue", "crates/app/src/cues.rs", "assets/music/")),
+    ("音が変わりうる", ("crates/kasaneoto/", "crates/music/", "crates/synth/", "crates/cue", "crates/studio/src/cues.rs", "assets/music/")),
     ("画面の見た目や操作が変わりうる", ("crates/app/src/ui/", "crates/app/src/lineselect.rs", "crates/keymap/", "web/", "src/")),
     (
         "描き味が変わりうる",
