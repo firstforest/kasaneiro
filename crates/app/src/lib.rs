@@ -1078,6 +1078,14 @@ impl PaintApp {
     }
 
     #[doc(hidden)]
+    pub fn debug_needs_backup_after(&mut self, write: fn() -> Result<PathBuf, String>) -> bool {
+        self.studio.document_mut().backup_started();
+        self.backup_job = Some(std::thread::spawn(write));
+        self.finish_backup();
+        self.studio.document().needs_backup()
+    }
+
+    #[doc(hidden)]
     pub fn debug_display_pipelines(&self) -> [Option<egui_wgpu::wgpu::RenderPipeline>; 2] {
         [Surface::Canvas, Surface::MixPad].map(|surface| {
             let canvas = self.studio.surface(surface).read().unwrap();
@@ -1126,16 +1134,10 @@ impl PaintApp {
             return;
         }
         self.studio.document_mut().backup_started();
-        match self.export_work() {
-            Ok(work) => {
-                let name = self.backup_name();
-                self.backup_job = Some(std::thread::spawn(move || backup::write(&name, &work)));
-            }
-            Err(e) => {
-                log::warn!("自動バックアップを取れません: {e}");
-                self.studio.document_mut().backup_failed();
-            }
-        }
+        let (name, work) = (self.backup_name(), self.export_work());
+        self.backup_job = Some(std::thread::spawn(move || {
+            work.and_then(|work| backup::write(&name, &work))
+        }));
     }
 
     /// バックアップに付ける名前(開いている作品の名前。まだなければ「無題」)
@@ -1152,16 +1154,15 @@ impl PaintApp {
         let Some(job) = self.backup_job.take() else {
             return;
         };
-        match job.join() {
-            Ok(Ok(path)) => log::info!("自動バックアップ: {}", path.display()),
-            Ok(Err(e)) => {
+        let written = job
+            .join()
+            .unwrap_or_else(|_| Err("書き出しが異常終了しました".to_owned()));
+        match written {
+            Ok(path) => log::info!("自動バックアップ: {}", path.display()),
+            Err(e) => {
                 log::warn!("自動バックアップに失敗: {e}");
                 self.studio.document_mut().backup_failed();
                 self.status_msg = Some(format!("自動バックアップに失敗: {e}"));
-            }
-            Err(_) => {
-                log::warn!("自動バックアップのスレッドが異常終了しました");
-                self.studio.document_mut().backup_failed();
             }
         }
     }

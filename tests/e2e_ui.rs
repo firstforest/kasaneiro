@@ -788,21 +788,31 @@ fn wet_layer_clear_and_undo() {
 }
 
 #[test]
+fn failed_backup_write_is_retried() {
+    let mut harness = app();
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    let app = harness.state_mut();
+    assert!(!app.debug_needs_backup_after(|| Ok("backup.kasane".into())));
+    assert!(app.debug_needs_backup_after(|| Err("書けない".to_owned())));
+    assert!(app.debug_needs_backup_after(|| panic!("書き出しの異常終了")));
+}
+
+#[test]
 fn dry_click_during_stroke_is_ignored() {
-    assert_click_waits_for_stroke_end("乾かす(固定)", |h| {
-        h.query_all_by_label("乾いた層 1").count() > 0
-    });
+    assert_click_waits_for_stroke_end("乾かす(固定)");
 }
 
 #[test]
 fn stop_click_during_stroke_is_ignored() {
-    assert_click_waits_for_stroke_end("にじみを止める", |h| {
-        let floating = &h.state().debug_journal().expect("記録").textures.wet[1];
-        floating.iter().all(|&amount| amount == 0.0)
-    });
+    assert_click_waits_for_stroke_end("にじみを止める");
 }
 
-fn assert_click_waits_for_stroke_end(button: &str, dried: fn(&Harness<'_, PaintApp>) -> bool) {
+fn floating_pigment(harness: &Harness<'_, PaintApp>) -> f32 {
+    let state = harness.state().debug_journal().expect("記録").textures;
+    state.wet[1].iter().sum()
+}
+
+fn assert_click_waits_for_stroke_end(button: &str) {
     let mut harness = app();
     harness.get_by_label_contains("塗る色 2:").click();
     frames(&mut harness, 2);
@@ -817,15 +827,19 @@ fn assert_click_waits_for_stroke_end(button: &str, dried: fn(&Harness<'_, PaintA
     };
     harness.event(touch(0.2, egui::TouchPhase::Start));
     frames(&mut harness, 2);
-    assert!(!dried(&harness), "押す前から乾いている");
+    let before = floating_pigment(&harness);
     harness.get_by_label(button).click();
     frames(&mut harness, 2);
-    assert!(!dried(&harness), "描いている途中で乾いた");
+    let during = floating_pigment(&harness);
+    assert!(
+        during > before * 0.5,
+        "描いている途中で乾いた: {before} → {during}"
+    );
     harness.event(touch(0.8, egui::TouchPhase::End));
     frames(&mut harness, 2);
     harness.get_by_label(button).click();
     frames(&mut harness, 2);
-    assert!(dried(&harness), "描き終えても乾かない");
+    assert_eq!(floating_pigment(&harness), 0.0, "描き終えても乾かない");
 }
 
 #[test]
