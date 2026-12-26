@@ -14,6 +14,8 @@ mod lineselect;
 mod mixpad_store;
 mod ui;
 mod usage_log;
+#[cfg(target_arch = "wasm32")]
+mod web_files;
 
 /// eframe のアプリ ID(保存先のフォルダ名にもなる)
 pub const APP_ID: &str = "kasaneiro";
@@ -264,6 +266,8 @@ pub struct PaintApp {
     timelapse_secs: u32,
     /// かさねおと(音を鳴らす別のツール)へ送る合図
     cues: cues::CueOut,
+    #[cfg(target_arch = "wasm32")]
+    web_files: web_files::WebFiles,
 }
 
 /// テスト用: [`PaintApp::debug_journal`] の返す、キャンバスの状態と制作過程の記録
@@ -521,6 +525,8 @@ impl PaintApp {
             journal_base: None,
             timelapse_secs: 60,
             cues: cues::CueOut::new(DEFAULT_CANVAS, cue_send),
+            #[cfg(target_arch = "wasm32")]
+            web_files: web_files::WebFiles::default(),
         };
         // 保存していない描き足しを含むバックアップが残っていれば、起動時に知らせる
         if app.auto_backup
@@ -1373,42 +1379,60 @@ impl PaintApp {
         ));
     }
 
-    /// ビュー変換なし・レンダ格子の解像度で書く。ファイル名のプリセット名は「どの設定の絵か」を残すため
+    /// ビュー変換なし・レンダ格子の解像度で書く
     fn save_snapshot(&mut self) {
-        let result = (|| -> Result<PathBuf, String> {
-            let data = {
-                let renderer = self.render_state.renderer.read();
-                let canvas = renderer
-                    .callback_resources
-                    .get::<GpuCanvas>()
-                    .ok_or("キャンバスが初期化されていません")?;
-                canvas.export_image(&gpu::ViewUniform::default())?
-            };
-            let dir = store::assets::base_dir().join("snapshots");
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
-            let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-            let preset = self.preset_ui.store.name.trim();
-            let name = if preset.is_empty() {
-                format!("{stamp}.png")
-            } else {
-                format!("{stamp}_{preset}.png")
-            };
-            let path = dir.join(name);
-            store::export::save_png(
-                &path,
-                self.canvas.render_width,
-                self.canvas.render_height,
-                &data,
-                canvas::print_pixels_per_meter(&self.canvas),
-            )
-            .map_err(|e| format!("PNG の書き出しに失敗: {e}"))?;
-            Ok(path)
-        })();
-        self.status_msg = Some(match result {
-            Ok(path) => format!("保存: {}", path.display()),
-            Err(e) => e,
-        });
+        let result = self.write_snapshot(self.snapshot_name());
+        self.status_msg = Some(result.unwrap_or_else(|e| e));
+    }
+
+    /// プリセット名は「どの設定の絵か」を残すため
+    fn snapshot_name(&self) -> String {
+        let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+        let preset = self.preset_ui.store.name.trim();
+        if preset.is_empty() {
+            format!("{stamp}.png")
+        } else {
+            format!("{stamp}_{preset}.png")
+        }
+    }
+
+    fn begin_export_image(&self) -> Result<gpu::Readback<Vec<u8>>, String> {
+        let renderer = self.render_state.renderer.read();
+        let canvas = renderer
+            .callback_resources
+            .get::<GpuCanvas>()
+            .ok_or("キャンバスが初期化されていません")?;
+        canvas.begin_export_image(&gpu::ViewUniform::default())
+    }
+
+    /// 戻り値はステータスに出す文
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_snapshot(&mut self, file_name: String) -> Result<String, String> {
+        let data = self.begin_export_image()?.wait()?;
+        let dir = store::assets::base_dir().join("snapshots");
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
+        let path = dir.join(file_name);
+        store::export::save_png(
+            &path,
+            self.canvas.render_width,
+            self.canvas.render_height,
+            &data,
+            canvas::print_pixels_per_meter(&self.canvas),
+        )
+        .map_err(|e| format!("PNG の書き出しに失敗: {e}"))?;
+        Ok(format!("保存: {}", path.display()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn write_snapshot(&mut self, file_name: String) -> Result<String, String> {
+        if self.web_files.exporting_image() {
+            return Err("前の書き出しがまだ終わっていません".to_owned());
+        }
+        let image = self.begin_export_image()?;
+        let status = format!("書き出し中: {file_name}");
+        self.web_files.start_image(file_name, self.canvas, image);
+        Ok(status)
     }
 
     /// 閉じる要求が来たら一度止めて書き出し、UI スクショが届いてから(待ちきれなければそのまま)閉じる
@@ -1516,7 +1540,9 @@ impl PaintApp {
         });
     }
 
-    fn save_work(&mut self, name: &str) -> Result<PathBuf, String> {
+    /// 戻り値はステータスに出す文
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_work(&mut self, name: &str) -> Result<String, String> {
         let work = self.export_work()?;
         let journal = self.journal_bytes();
         // 記録の起点は、作品ファイルを上書きする前に取っておく(起点が上書き前の作品そのもののことがある)
@@ -1536,7 +1562,7 @@ impl PaintApp {
         }
         self.current_work = Some(name.to_owned());
         self.mark_saved();
-        Ok(path)
+        Ok(format!("保存: {}", path.display()))
     }
 
     /// ここまでの制作過程の記録(ファイルへ書く形)。記録していなければ None
@@ -1607,6 +1633,9 @@ impl PaintApp {
     /// 作品 `name` を開いた直後: 一緒に保存した記録があればその続きへ追記し、無ければ
     /// 開いた作品を起点に新しく記録を始める
     fn resume_journal(&mut self, name: &str) {
+        if !JOURNALING {
+            return;
+        }
         let canvas = self.canvas;
         let loaded = store::journals::load(name).and_then(|(bytes, base)| {
             let (header, _) = journal::read(&bytes).ok()?;
@@ -1837,25 +1866,38 @@ impl PaintApp {
         }
     }
 
+    /// GPU 完了を同期で待つ
     fn export_work(&self) -> Result<work::WorkFile, String> {
+        self.begin_export_work()?.wait()
+    }
+
+    fn begin_export_work(&self) -> Result<gpu::Readback<work::WorkFile>, String> {
         let renderer = self.render_state.renderer.read();
         let canvas = renderer
             .callback_resources
             .get::<GpuCanvas>()
             .ok_or("キャンバスが初期化されていません")?;
-        let textures = canvas.export_state()?;
-        Ok(work::WorkFile {
-            // app 側の写し self.canvas との取り違え防止
-            canvas: canvas.spec(),
-            params: self.params,
-            palette: self.palette.clone(),
-            layers: canvas.layers().clone(),
-            textures,
-        })
+        // app 側の写し self.canvas との取り違え防止
+        let spec = canvas.spec();
+        let (params, palette) = (self.params, self.palette.clone());
+        let layers = canvas.layers().clone();
+        Ok(canvas
+            .begin_export_state()
+            .map(move |textures| work::WorkFile {
+                canvas: spec,
+                params,
+                palette,
+                layers,
+                textures,
+            }))
     }
 
     fn load_work(&mut self, name: &str) {
-        let file = match store::works::load(name) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let file = store::works::load(name);
+        #[cfg(target_arch = "wasm32")]
+        let file = self.web_files.take_opened();
+        let file = match file {
             Ok(f) => f,
             Err(e) => {
                 self.status_msg = Some(e);
@@ -2058,6 +2100,8 @@ impl eframe::App for PaintApp {
         }
         self.capture_frame(ui.ctx());
         self.poll_ui_screenshot(ui.ctx());
+        #[cfg(target_arch = "wasm32")]
+        self.poll_web_files();
 
         // 左右・中央パネルより先に show して上端の帯を確保する
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));

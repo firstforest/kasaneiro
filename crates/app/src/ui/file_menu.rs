@@ -147,18 +147,7 @@ impl PaintApp {
 
             ui.separator();
 
-            ui.label("保存済みの作品");
-            let mut do_load = None;
-            egui::ScrollArea::vertical()
-                .max_height(240.0)
-                .show(ui, |ui| {
-                    if self.work_ui.store.list.is_empty() {
-                        ui.label(egui::RichText::new("まだありません").weak());
-                    } else {
-                        do_load = self.work_ui.store.list_rows(ui, "開く");
-                    }
-                });
-            if let Some(name) = do_load {
+            if let Some(name) = self.pick_work(ui) {
                 if self.canvas_has_content() {
                     self.work_ui.pending = Some(name);
                     self.file_modal = Some(FileModal::WorkLoad);
@@ -178,15 +167,41 @@ impl PaintApp {
         }
     }
 
+    /// 開く作品を選んだら、その名前を返す
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pick_work(&mut self, ui: &mut egui::Ui) -> Option<String> {
+        ui.label("保存済みの作品");
+        let mut picked = None;
+        egui::ScrollArea::vertical()
+            .max_height(240.0)
+            .show(ui, |ui| {
+                if self.work_ui.store.list.is_empty() {
+                    ui.label(egui::RichText::new("まだありません").weak());
+                } else {
+                    picked = self.work_ui.store.list_rows(ui, "開く");
+                }
+            });
+        picked
+    }
+
+    /// 選んだファイルは後のフレームで `poll_web_files` に届くので、ここでは常に None
+    #[cfg(target_arch = "wasm32")]
+    fn pick_work(&mut self, ui: &mut egui::Ui) -> Option<String> {
+        if ui.button("ファイルを開く…").clicked() {
+            self.work_ui.store.error = self.web_files.pick_work().err();
+        }
+        None
+    }
+
     /// 保存できたら true
     pub(crate) fn save_work_with_status(&mut self, name: &str) -> bool {
         let result = self.save_work(name);
         let saved = result.is_ok();
         self.status_msg = Some(match result {
-            Ok(path) => {
+            Ok(status) => {
                 self.work_ui.store.list = store::works::list();
                 self.work_ui.store.error = None;
-                format!("保存: {}", path.display())
+                status
             }
             Err(e) => {
                 self.work_ui.store.error = Some(e.clone());
@@ -221,6 +236,8 @@ impl PaintApp {
             }
             Some(false) => {
                 self.work_ui.pending = None;
+                #[cfg(target_arch = "wasm32")]
+                self.web_files.forget_opened();
                 self.file_modal = Some(FileModal::Work);
             }
             None => {}

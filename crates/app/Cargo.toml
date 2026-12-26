@@ -52,6 +52,10 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 # Web 版(wasm32): chrono の現在時刻をブラウザの Date から取る
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 chrono = { version = "0.4.42", features = ["wasmbind"] }
+# ファイルのダウンロードと選択
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "Url", "Window"] }
 
 [lints]
 workspace = true
