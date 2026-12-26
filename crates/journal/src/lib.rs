@@ -30,6 +30,7 @@ const TAG_OP: u8 = 3;
 const TAG_RASTERIZE: u8 = 4;
 const TAG_BLOB: u8 = 5;
 const TAG_WRITE_LINE: u8 = 6;
+const TAG_CONTINUE_LINE: u8 = 7;
 
 const FLAG_PARAMS: u8 = 1;
 const FLAG_BRUSH_SET: u8 = 2;
@@ -92,6 +93,8 @@ pub enum Event {
         target: LineLayer,
         params: SimParams,
         splats: Vec<Splat>,
+        /// 直前の引き直しと同じストロークの続き(ペンの下地を取り直さない)
+        continued: bool,
     },
     /// 線画1枚分の絵(レンダ格子)。出てきた順に 0, 1, 2… の番号が付く
     Blob(Vec<f32>),
@@ -248,12 +251,20 @@ impl Journal {
     }
 
     pub fn rasterize_line(&mut self, target: LineLayer, params: &SimParams, splats: &[Splat]) {
+        self.line(TAG_RASTERIZE, target, params, splats);
+    }
+
+    pub fn continue_line(&mut self, target: LineLayer, params: &SimParams, splats: &[Splat]) {
+        self.line(TAG_CONTINUE_LINE, target, params, splats);
+    }
+
+    fn line(&mut self, tag: u8, target: LineLayer, params: &SimParams, splats: &[Splat]) {
         let mut body = Vec::with_capacity(8 + std::mem::size_of::<SimParams>());
         body.push(target.index() as u8);
         body.extend_from_slice(bytemuck::bytes_of(params));
         body.extend_from_slice(&(splats.len() as u32).to_le_bytes());
         body.extend_from_slice(bytemuck::cast_slice(splats));
-        self.record(TAG_RASTERIZE, &body);
+        self.record(tag, &body);
     }
 
     /// 線画1枚を `data` で置き換えた。絵は圧縮して1回だけ残し、同じ絵を続けて書くときは番号で指す
@@ -425,10 +436,11 @@ fn decode(tag: u8, body: &[u8]) -> Result<Event, String> {
         TAG_OP => serde_json::from_slice(body)
             .map(Event::Op)
             .map_err(|e| format!("制作過程の記録の操作が不正です: {e}")),
-        TAG_RASTERIZE => Ok(Event::RasterizeLine {
+        TAG_RASTERIZE | TAG_CONTINUE_LINE => Ok(Event::RasterizeLine {
             target: target_from(cur.u8()?)?,
             params: cur.params()?,
             splats: cur.splats()?,
+            continued: tag == TAG_CONTINUE_LINE,
         }),
         TAG_BLOB => {
             let len = cur.u32()? as usize;
@@ -586,6 +598,21 @@ mod tests {
         let bytes = resumed.to_bytes();
         let last = read(&bytes).unwrap().1.last().unwrap().unwrap();
         assert!(matches!(last, Event::WriteLine { blob: 1, .. }));
+    }
+
+    #[test]
+    fn continued_line_is_told_apart() {
+        let mut journal = Journal::new(&header());
+        let params = SimParams::default();
+        journal.rasterize_line(LineLayer::Pen, &params, &[]);
+        journal.continue_line(LineLayer::Pen, &params, &[]);
+        let bytes = journal.to_bytes();
+        let continued: Vec<bool> = read(&bytes)
+            .unwrap()
+            .1
+            .map(|e| matches!(e, Ok(Event::RasterizeLine { continued, .. }) if continued))
+            .collect();
+        assert_eq!(continued, [false, true]);
     }
 
     #[test]

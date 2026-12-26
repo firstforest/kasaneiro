@@ -97,13 +97,13 @@ impl History {
     }
 
     /// 描画中の生ポインタ点を1つ足す(補間前。テクセル座標+筆圧)
-    pub fn push_line_point(&mut self, pos: [f32; 2], pressure: f32) {
-        self.lines.push_point(pos, pressure);
+    pub fn push_line_point(&mut self, pos: [f32; 2], pressure: f32, params: &SimParams) {
+        self.lines.push_point(pos, pressure, params);
     }
 
     /// 描き終えた線画のストロークを積む。点が1つもなければ積まずに false
-    pub fn line_stroke_finished(&mut self) -> bool {
-        let pushed = self.lines.finish();
+    pub fn line_stroke_finished(&mut self, params: &SimParams) -> bool {
+        let pushed = self.lines.finish(params);
         if pushed {
             self.order.push(UndoKind::Line);
         }
@@ -182,8 +182,8 @@ mod tests {
 
     fn draw(h: &mut History, target: LineLayer) {
         h.line_stroke_started(target, SimParams::default());
-        h.push_line_point([1.0, 2.0], 1.0);
-        assert!(h.line_stroke_finished());
+        h.push_line_point([1.0, 2.0], 1.0, &SimParams::default());
+        assert!(h.line_stroke_finished(&SimParams::default()));
     }
 
     #[test]
