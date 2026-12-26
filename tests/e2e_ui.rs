@@ -1812,6 +1812,11 @@ fn slow_resize_drag_changes_line_radius() {
         (after - before - 20.0 * 0.00006 * 512.0).abs() < 0.1,
         "{before} → {after}"
     );
+    let shown: Vec<String> = harness
+        .get_all_by_label("太さ")
+        .filter_map(|n| n.accesskit_node().value())
+        .collect();
+    assert!(shown.contains(&format!("{after:.1} px")), "{shown:?}");
 }
 
 #[test]
