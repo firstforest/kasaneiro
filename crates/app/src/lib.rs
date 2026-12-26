@@ -2056,7 +2056,7 @@ impl PaintApp {
     fn side_panels(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("tools")
             // どのレイヤーのツール欄も収まる幅。足りないとレイヤーを替えたときにパネルが広がり、キャンバスがずれる
-            .default_size(280.0)
+            .min_size(300.0)
             .show(ui, |ui| {
                 // 下端の帯はスクロール域より先に確保しないと、スクロール域が残りの高さを
                 // 取り切って下端の帯に重なる

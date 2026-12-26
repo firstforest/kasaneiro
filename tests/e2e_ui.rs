@@ -1766,6 +1766,116 @@ fn undo_redo_restores_line_erased_midway() {
     assert_journal_reproduces_canvas(&harness, "erase-midway");
 }
 
+/// Ctrl+Alt を押したまま、キャンバスの幅の `du` 倍だけ右へドラッグして太さを変える
+fn resize_drag(harness: &mut Harness<'_, PaintApp>, du: f32) {
+    let rect = canvas_rect(harness);
+    let modifiers = egui::Modifiers::CTRL | egui::Modifiers::ALT | egui::Modifiers::COMMAND;
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    let from = rect.lerp_inside(egui::vec2(0.5, 0.5));
+    let to = rect.lerp_inside(egui::vec2(0.5 + du, 0.5));
+    harness.input_mut().modifiers = modifiers;
+    harness.event(egui::Event::PointerMoved(from));
+    harness.event(button(from, true));
+    frame(harness);
+    harness.input_mut().modifiers = modifiers;
+    harness.event(egui::Event::PointerMoved(to));
+    frame(harness);
+    harness.input_mut().modifiers = modifiers;
+    harness.event(button(to, false));
+    frame(harness);
+    harness.input_mut().modifiers = egui::Modifiers::NONE;
+    frames(harness, 3);
+}
+
+#[test]
+fn slow_resize_drag_changes_line_radius() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let radius = |h: &Harness<'_, PaintApp>| -> f64 {
+        h.get_all_by_label("太さ")
+            .find_map(|n| n.accesskit_node().numeric_value())
+            .expect("太さの値")
+    };
+    let before = radius(&harness);
+    // 1回の増分は 0.05 テクセル未満
+    for _ in 0..20 {
+        resize_drag(&mut harness, 0.00006);
+    }
+    let after = radius(&harness);
+    assert!(
+        (after - before - 20.0 * 0.00006 * 512.0).abs() < 0.1,
+        "{before} → {after}"
+    );
+    let shown: Vec<String> = harness
+        .get_all_by_label("太さ")
+        .filter_map(|n| n.accesskit_node().value())
+        .collect();
+    assert!(shown.contains(&format!("{after:.1} px")), "{shown:?}");
+}
+
+#[test]
+fn canvas_stays_put_when_tools_change() {
+    let mut harness = app();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 5);
+    let start = canvas_rect(&harness);
+    assert!(start.left() >= 300.0, "左パネルが狭い: {start:?}");
+    let mut moved = Vec::new();
+    let mut check = |h: &Harness<'_, PaintApp>, state: String| {
+        let rect = canvas_rect(h);
+        if rect != start {
+            moved.push(format!("{state}: {start:?} → {rect:?}"));
+        }
+    };
+    for layer in [
+        "ハイライト(白)",
+        "清書(ペン)",
+        "下書き(鉛筆)",
+        "水彩(乾く前)",
+        "乾いた層 1",
+    ] {
+        click_in_panel(&mut harness, layer);
+        frames(&mut harness, 3);
+        check(&harness, layer.to_owned());
+        harness.key_down(egui::Key::E);
+        frames(&mut harness, 3);
+        check(&harness, format!("{layer} + E"));
+        resize_drag(&mut harness, 0.0137);
+        check(&harness, format!("{layer} + E で太さを変える"));
+        harness.key_up(egui::Key::E);
+        frames(&mut harness, 3);
+        check(&harness, format!("{layer} E を離す"));
+        resize_drag(&mut harness, 0.0137);
+        check(&harness, format!("{layer} で太さを変える"));
+        if harness.query_by_label("範囲選択").is_some() {
+            harness.get_by_label("範囲選択").click();
+            frames(&mut harness, 3);
+            check(&harness, format!("{layer} 範囲選択"));
+        }
+    }
+    click_in_panel(&mut harness, "水彩(乾く前)");
+    frames(&mut harness, 3);
+    for tool in ["削り", "消す", "吸い取り"] {
+        harness.get_by_label(tool).click();
+        frames(&mut harness, 3);
+        check(&harness, tool.to_owned());
+    }
+    assert!(
+        moved.is_empty(),
+        "キャンバスが動いた:\n{}",
+        moved.join("\n")
+    );
+}
+
 /// キーボードの元に戻す / やり直しは keymap の割り当てどおりに効き、修飾キーが違えば効かない
 #[test]
 fn undo_redo_keys_follow_keymap() {
@@ -2047,6 +2157,8 @@ fn check_line_select_rotates(mut harness: Harness<'_, PaintApp>, name: &str) {
 
     // 線を囲み、上辺の中点の 24px 上にある丸いハンドルを、枠の中心の真横まで回す(90°)
     pen_path(&mut harness, &[(0.2, 0.2), (0.6, 0.4)], 1.0);
+    // 「確定」のバーは出た最初のフレームだけ大きさが決まらず、ハンドルに重なる
+    frames(&mut harness, 2);
     let knob = 0.2 - 24.0 / canvas_rect(&harness).height();
     pen_path(&mut harness, &[(0.4, knob), (0.5, 0.22), (0.58, 0.3)], 1.0);
     frames(&mut harness, 2);
