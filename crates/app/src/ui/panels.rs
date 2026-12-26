@@ -71,7 +71,7 @@ impl PaintApp {
         let Some(recording) = &self.replay_ui.pending_recording else {
             return;
         };
-        match store::strokes::save(name, recording, &self.palette) {
+        match store::strokes::save(name, recording, self.studio.palette()) {
             Ok(path) => {
                 self.replay_ui.store.error = None;
                 self.replay_ui.store.list = store::strokes::list();
@@ -142,7 +142,7 @@ impl PaintApp {
                 }
             }
             if ui.button("試し再生").clicked() {
-                replay_now = Some((recording, self.palette.clone()));
+                replay_now = Some((recording, self.studio.palette().clone()));
             }
         }
         let mut video_name: Option<String> = None;
@@ -168,7 +168,7 @@ impl PaintApp {
             });
         }
         if let Some((recording, palette)) = replay_now {
-            if self.canvas_has_content() {
+            if self.studio.has_picture() {
                 self.replay_ui.pending_replay = Some((recording, palette));
                 self.file_modal = Some(crate::FileModal::Replay);
             } else {
@@ -191,8 +191,8 @@ impl PaintApp {
             }
         };
         let settings = VideoSettings {
-            canvas: self.canvas,
-            params: self.params,
+            canvas: self.studio.canvas_spec(),
+            params: *self.studio.params(),
             steps_per_frame: self.steps_per_tick,
             fps: video::VIDEO_FPS,
             tail_frames: video::TAIL_FRAMES,
@@ -274,7 +274,7 @@ impl PaintApp {
                 store::assets::shader_dir().display()
             ));
         }
-        match &self.shader_error {
+        match self.studio.shader_error() {
             None => {
                 ui.colored_label(ok_color(ui), "コンパイル OK");
             }

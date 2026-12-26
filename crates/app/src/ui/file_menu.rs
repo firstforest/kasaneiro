@@ -16,7 +16,7 @@ impl PaintApp {
                 menu_spacing(ui);
                 // コンボの初期表示を現在の仕様に合わせてからモーダルへ
                 if ui.button("新規キャンバス…").clicked() {
-                    self.pending_canvas = self.canvas;
+                    self.pending_canvas = self.studio.canvas_spec();
                     self.file_modal = Some(FileModal::NewCanvas);
                 }
                 if ui.button("作品…").clicked() {
@@ -148,7 +148,7 @@ impl PaintApp {
             ui.separator();
 
             if let Some(name) = self.pick_work(ui) {
-                if self.canvas_has_content() {
+                if self.studio.has_picture() {
                     self.work_ui.pending = Some(name);
                     self.file_modal = Some(FileModal::WorkLoad);
                 } else {
@@ -256,11 +256,11 @@ impl PaintApp {
             egui::Modal::new(egui::Id::new("file_modal_backup_restore")).show(ctx, |ui| {
                 ui.heading("バックアップから復元");
                 ui.label(format!("「{}」({})", info.name, info.time_label()));
-                if self.canvas_has_content() {
+                if self.studio.has_picture() {
                     ui.label("いまの絵は消えます(元に戻せません)");
                 }
                 ui.horizontal(|ui| {
-                    let restore = if self.canvas_has_content() {
+                    let restore = if self.studio.has_picture() {
                         ui.add(danger_button("破棄して復元する"))
                     } else {
                         ui.button("復元する")
@@ -287,7 +287,7 @@ impl PaintApp {
 
     /// 制作過程の動画の書き出し: 記録の長さを見せ、動画の長さを選んで始める
     fn timelapse_modal(&mut self, ctx: &egui::Context) {
-        let steps = self.journal_steps();
+        let steps = self.studio.journal_steps();
         let mut start = false;
         let response = egui::Modal::new(egui::Id::new("file_modal_timelapse")).show(ctx, |ui| {
             ui.heading("制作過程の動画");
@@ -398,14 +398,14 @@ impl PaintApp {
 
     /// 前の値は「前の設定に戻す」のために残す
     fn replace_preset(&mut self, params: params::SimParams, name: String) {
-        let old_params = std::mem::replace(&mut self.params, params);
+        let old_params = std::mem::replace(self.studio.params_mut(), params);
         let old_name = std::mem::replace(&mut self.preset_ui.store.name, name);
         self.preset_ui.previous = Some((old_params, old_name));
     }
 
     /// 保存できたら true。できなければ名前の欄の下に理由を出す
     fn save_preset(&mut self, name: &str) -> bool {
-        match store::presets::save(name, &self.params) {
+        match store::presets::save(name, self.studio.params()) {
             Ok(path) => {
                 self.preset_ui.store.list = store::presets::list();
                 self.preset_ui.store.error = None;
@@ -436,12 +436,12 @@ impl PaintApp {
             // 選び直すたびに大きさが変わると、中央に置き直されてボタンの位置がずれる
             ui.set_width(300.0);
             ui.heading("新規キャンバス");
-            let loses = self.canvas_has_content();
+            let loses = self.studio.has_picture();
             if loses {
                 ui.label("いまの絵は消えます(元に戻せません)");
             }
             ui.label(
-                egui::RichText::new(format!("現在 {}", canvas_title(self.canvas)))
+                egui::RichText::new(format!("現在 {}", canvas_title(self.studio.canvas_spec())))
                     .weak()
                     .small(),
             );

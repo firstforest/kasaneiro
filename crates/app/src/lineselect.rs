@@ -4,7 +4,6 @@
 use crate::PaintApp;
 use crate::input::{PointerEvent, PointerPhase};
 use eframe::egui;
-use geom::Rect;
 use lineart::LineLayer;
 use lineart::select::{Grab, Selection};
 
@@ -31,52 +30,7 @@ fn texel(v: egui::Vec2) -> geom::Vec2 {
 
 impl PaintApp {
     pub(crate) fn select_target(&self) -> Option<LineLayer> {
-        self.tools.select_target()
-    }
-
-    fn has_line_select(&self) -> bool {
-        self.line_select.as_ref().is_some_and(|s| !s.is_dragging())
-    }
-
-    /// 確定すると履歴に載る変形があるか
-    pub(crate) fn line_select_changed(&self) -> bool {
-        self.line_select.as_ref().is_some_and(Selection::changed)
-    }
-
-    /// 選択の対象でないツール・レイヤーへ移っていたら、動かした分を確定して選択を外す
-    pub(crate) fn sync_line_select(&mut self) {
-        if let Some(sel) = &self.line_select
-            && self.select_target() != Some(sel.layer())
-        {
-            self.commit_line_select();
-        }
-    }
-
-    /// 選択を外す。動かしてあれば線画の履歴へ1件積む(線画テクスチャはプレビューのまま確定)
-    pub(crate) fn commit_line_select(&mut self) {
-        let Some(sel) = self.line_select.take() else {
-            return;
-        };
-        if sel.is_applied() && sel.changed() {
-            self.history.line_transformed(sel.layer(), sel.transform());
-            self.status_msg = Some("選んだ範囲を変形しました".to_owned());
-        }
-    }
-
-    /// 選択を外し、動かした分を元の絵へ戻す。絵を戻したら true
-    pub(crate) fn cancel_line_select(&mut self) -> bool {
-        let Some(sel) = self.line_select.take() else {
-            return false;
-        };
-        if !sel.is_applied() {
-            return false;
-        }
-        let target = sel.layer();
-        self.run_canvas_action(move |c| {
-            c.restore_line_base(target);
-            Ok(())
-        });
-        sel.changed()
+        self.studio.tools().select_target()
     }
 
     /// 回転のハンドルの画面上の位置(上辺の中点から、枠の外へ ROTATE_OFFSET だけ離した所)と、その根元
@@ -109,14 +63,11 @@ impl PaintApp {
             .then_some(Grab::Inside)
     }
 
-    /// 選択を、絵に触れずに捨てる(キャンバスごと作り直す・読み込むとき)
-    pub(crate) fn drop_line_select(&mut self) {
-        self.line_select = None;
-    }
-
     /// Enter = 確定 / Esc = 取り消し(テキスト入力中・モーダルを開いている間は奪わない)
     pub(crate) fn line_select_keys(&mut self, ctx: &egui::Context) {
-        if !self.has_line_select() || !crate::keys_free(self, ctx) {
+        if self.studio.selection().is_none_or(Selection::is_dragging)
+            || !crate::keys_free(self, ctx)
+        {
             return;
         }
         let (enter, escape) = ctx.input(|i| {
@@ -126,9 +77,9 @@ impl PaintApp {
             )
         });
         if enter {
-            self.commit_line_select();
+            self.studio.confirm_selection();
         } else if escape {
-            self.cancel_line_select();
+            self.studio.cancel_selection();
         }
     }
 
@@ -142,10 +93,6 @@ impl PaintApp {
         rect: egui::Rect,
         snap: bool,
     ) {
-        let bounds = Rect::from_min_size(
-            geom::Vec2::ZERO,
-            geom::vec2(self.canvas.width as f32, self.canvas.height as f32),
-        );
         for ev in events {
             let p = texel(self.screen_to_texel(ev.pos, rect));
             match ev.phase {
@@ -156,62 +103,29 @@ impl PaintApp {
                     // 押して前の選択を確定したときの知らせは残す
                     self.dismiss_status_overlay();
                     let grab = self
-                        .line_select
-                        .as_ref()
+                        .studio
+                        .selection()
                         .and_then(|sel| self.grab_at(sel, ev.pos, rect));
-                    match (grab, &mut self.line_select) {
-                        (Some(grab), Some(sel)) => sel.grab(grab, p),
-                        _ => {
-                            self.commit_line_select();
-                            self.show_line_layer(target);
-                            self.line_select = Some(Selection::start(target, bounds.clamp(p)));
-                        }
-                    }
+                    self.studio.press_selection(target, grab, p);
                 }
                 PointerPhase::Move => {}
                 PointerPhase::Up => {
-                    let texel_px = rect.width() / self.canvas.width as f32 * self.view.zoom();
-                    let keep = self.line_select.as_mut().is_some_and(|sel| {
-                        !sel.release() || (sel.src().size() * texel_px).min_elem() >= MIN_SELECT_PX
-                    });
-                    if !keep {
-                        self.line_select = None;
-                    }
+                    let texel_px =
+                        rect.width() / self.studio.canvas_spec().width as f32 * self.view.zoom();
+                    self.studio.release_selection(MIN_SELECT_PX / texel_px);
                     continue;
                 }
             }
-            if let Some(sel) = &mut self.line_select {
-                sel.drag_to(p, bounds, snap);
-            }
+            self.studio.drag_selection(p, snap);
         }
-        self.preview_line_select();
-    }
-
-    /// 行き先が変わっていたら、元の絵から線画テクスチャを作り直す。最初の1回の前に元の絵を複製する
-    fn preview_line_select(&mut self) {
-        let Some(sel) = &self.line_select else {
-            return;
-        };
-        let Some((transform, first)) = sel.pending_preview() else {
-            return;
-        };
-        let target = sel.layer();
-        let ok = self.run_canvas_action(move |c| {
-            if first {
-                c.snapshot_line_base(target);
-            }
-            c.apply_line_transform(target, &transform)
-        });
-        if ok && let Some(sel) = &mut self.line_select {
-            sel.mark_applied();
-        }
+        self.studio.preview_selection();
     }
 
     /// 確定・取り消しのボタンを、選択の枠のすぐ下に浮かせて出す(キーボードなしでも終えられるように)。
     /// 枠と回転のハンドルに重ならない位置に置き、キャンバスの枠からはみ出す分は内側へ寄せる。
     /// ドラッグ中は邪魔にならないよう出さない
     pub(crate) fn line_select_bar(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        let Some(sel) = self.line_select.as_ref().filter(|s| !s.is_dragging()) else {
+        let Some(sel) = self.studio.selection().filter(|s| !s.is_dragging()) else {
             return;
         };
         let (knob, _) = self.rotate_handle(sel, rect);
@@ -238,16 +152,16 @@ impl PaintApp {
                 });
             });
         if commit {
-            self.commit_line_select();
+            self.studio.confirm_selection();
         } else if cancel {
-            self.cancel_line_select();
+            self.studio.cancel_selection();
         }
     }
 
     /// 範囲選択ツールのカーソル: 隅の上 = 拡大縮小、丸いハンドルの上 = 回転、選択の内側 = 移動、
     /// それ以外 = 範囲を引く十字。拡大縮小の矢印の向きは、表示も枠も回していないときだけ隅の向きに合わせる
     pub(crate) fn line_select_cursor(&self, at: egui::Pos2, rect: egui::Rect) -> egui::CursorIcon {
-        let Some(sel) = self.line_select.as_ref().filter(|s| !s.is_dragging()) else {
+        let Some(sel) = self.studio.selection().filter(|s| !s.is_dragging()) else {
             return egui::CursorIcon::Crosshair;
         };
         match self.grab_at(sel, at, rect) {
@@ -264,7 +178,7 @@ impl PaintApp {
 
     /// 選択の枠と隅のハンドルをキャンバスに重ねる。明暗どちらの下地でも見えるよう黒と白で二重に引く
     pub(crate) fn draw_line_select(&self, ui: &egui::Ui, rect: egui::Rect) {
-        let Some(sel) = &self.line_select else {
+        let Some(sel) = self.studio.selection() else {
             return;
         };
         let painter = ui.painter().with_clip_rect(rect);

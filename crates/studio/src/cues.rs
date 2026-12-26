@@ -1,12 +1,11 @@
 //! 描く操作を合図にして、かさねおと(音を鳴らす別のツール)へ送る。
 
-use crate::PaintApp;
+use crate::Studio;
 use brush::load::BrushLoad;
 use canvas::CanvasSpec;
 use cue::DryAction;
 use cue_link::Sender;
 use cue_track::{Contact, CueTracker, LayerInk, brush_tone, cue_tool};
-use eframe::egui;
 use layers::LayerStack;
 use pigment::Palette;
 use replay::Player;
@@ -102,17 +101,29 @@ impl CueOut {
     }
 }
 
-impl PaintApp {
-    /// Web 版は UDP を送れないので出さない
-    pub(crate) fn cue_toggle(&mut self, ui: &mut egui::Ui) {
-        if cfg!(target_arch = "wasm32") {
-            return;
+impl Studio {
+    pub fn sends_cues(&self) -> bool {
+        self.cues.on()
+    }
+
+    pub fn set_sending_cues(&mut self, on: bool) {
+        if let Err(e) = self.cues.set_on(on) {
+            self.report_status(e);
         }
-        let mut on = self.cues.on();
-        if ui.checkbox(&mut on, "🎵 かさねおとへ送る").changed()
-            && let Err(e) = self.cues.set_on(on)
-        {
-            self.status_msg = Some(e);
-        }
+    }
+
+    pub fn release_cues(&mut self) {
+        self.cues.release();
+    }
+
+    /// 記録の再生を1刻み進めた直後に呼ぶ
+    pub fn follow_replay(&mut self, player: &Player) {
+        self.cues.follow(player, &self.palette);
+    }
+
+    pub fn send_cues(&mut self, dt: f32) {
+        self.cues.tone(&self.brush, &self.palette);
+        self.cues.layers(self.canvas.read().unwrap().layers());
+        self.cues.send(dt);
     }
 }

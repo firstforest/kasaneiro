@@ -6,7 +6,6 @@ use ::brush::load::{self, BrushLoad};
 use ::tool::{ActiveLayer, Tool, WetTool};
 use cue::DryAction;
 use eframe::egui;
-use gpu::GpuCanvas;
 use layers::DriedLayer;
 use lineart::LineLayer;
 
@@ -16,7 +15,7 @@ pub(crate) const SWATCH_WIPE: usize = 5;
 impl PaintApp {
     pub(crate) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
         egui::Frame::group(ui.style()).show(ui, |ui| {
-            match self.tools.active() {
+            match self.studio.tools().active() {
                 ActiveLayer::Wet => self.brush_panel(ui),
                 ActiveLayer::Pencil => self.pencil_panel(ui),
                 ActiveLayer::Pen => self.pen_panel(ui),
@@ -31,12 +30,12 @@ impl PaintApp {
     /// 線画・水彩は確認なしで消して Ctrl+Z で戻せる。乾いた層は戻せないので、
     /// サブメニューの確認ボタンを押して層ごと消す
     fn layer_clear_control(&mut self, ui: &mut egui::Ui) {
-        match self.tools.active() {
+        match self.studio.tools().active() {
             ActiveLayer::Dried(index) => {
                 ui.menu_button("この層を削除…", |ui| {
                     ui.label("元に戻せません");
                     if ui.add(danger_button("削除する")).clicked() {
-                        self.delete_dried_layer(index);
+                        self.studio.delete_dried_layer(index);
                         ui.close();
                     }
                 });
@@ -45,16 +44,16 @@ impl PaintApp {
             | ActiveLayer::Pencil
             | ActiveLayer::Pen
             | ActiveLayer::Highlight) => {
-                let emptied = layer == ActiveLayer::Wet && !self.history.wet_filled();
+                let emptied = layer == ActiveLayer::Wet && !self.studio.history().wet_filled();
                 if ui
                     .add_enabled(
-                        !self.painting && !emptied,
+                        !self.studio.is_painting() && !emptied,
                         egui::Button::new("このレイヤーをクリア"),
                     )
                     .on_disabled_hover_text("空です")
                     .clicked()
                 {
-                    self.clear_active_layer();
+                    self.studio.clear_active_layer();
                 }
             }
         }
@@ -70,7 +69,7 @@ impl PaintApp {
                 |label: egui::RichText| egui::Button::new(label).min_size(egui::vec2(0.0, HEIGHT));
             if ui
                 .add_enabled(
-                    self.history.wet_filled(),
+                    self.studio.history().wet_filled(),
                     button(egui::RichText::new("乾かす(固定)").strong()),
                 )
                 .on_disabled_hover_text("水彩(乾く前)が空です")
@@ -80,27 +79,18 @@ impl PaintApp {
                 ))
                 .clicked()
             {
-                self.bake_dry();
+                self.studio.dry(DryAction::Bake);
             }
             ui.add_space(16.0);
             if ui
                 .add(button("にじみを止める".into()))
                 .on_hover_text("水の動きだけ止める(固定しない)")
                 .clicked()
-                && {
-                    log::info!("にじみを止める");
-                    self.run_canvas_action(|c| c.fast_dry())
-                }
             {
-                self.history.wet_dried();
-                self.cues.dry(DryAction::Stop);
+                self.studio.dry(DryAction::Stop);
             }
-            if ui.add(button("全体を濡らす".into())).clicked() && {
-                log::info!("全体を濡らす");
-                self.run_canvas_action(|c| c.rewet())
-            } {
-                self.history.wet_rewetted();
-                self.cues.dry(DryAction::Rewet);
+            if ui.add(button("全体を濡らす".into())).clicked() {
+                self.studio.dry(DryAction::Rewet);
             }
         });
         let resp = ui
@@ -112,45 +102,23 @@ impl PaintApp {
         self.fast_forward_button = resp.is_pointer_button_down_on();
     }
 
-    /// 水彩が空なら何もしない(空の層が枠を使わないように)
-    pub(crate) fn bake_dry(&mut self) {
-        if !self.history.wet_filled() {
-            self.usage_refused(usage::Refusal::EmptyWet);
-            return;
-        }
-        // 焼き込み時点のパレットを CPU 側にも記録する(抽出の正典)
-        let pal = self.palette.clone();
-        log::info!("乾かす(固定)");
-        if self.run_canvas_action(move |c| c.bake_dry(&pal)) {
-            self.history.wet_baked();
-            self.cues.dry(DryAction::Bake);
-            // パネルが出ていれば、レイヤーの一覧に層が増えたのが見える
-            if self.panels_hidden {
-                self.status_msg = Some("乾かしました".to_owned());
-            }
-        }
-    }
-
     pub(crate) fn undo_controls(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let can_undo =
-                !self.painting && (self.history.can_undo() || self.line_select_changed());
-            let can_redo = !self.painting && self.history.can_redo();
             let button = |label| egui::Button::new(label).min_size(egui::vec2(0.0, 32.0));
             if ui
-                .add_enabled(can_undo, button("元に戻す"))
+                .add_enabled(self.studio.can_undo(), button("元に戻す"))
                 .on_hover_text(keymap::binding(keymap::Action::Undo).chords[0].label())
                 .clicked()
             {
-                self.undo();
+                self.studio.undo();
             }
             if ui
-                .add_enabled(can_redo, button("やり直し"))
+                .add_enabled(self.studio.can_redo(), button("やり直し"))
                 .on_hover_text(keymap::binding(keymap::Action::Redo).chords[0].label())
                 .clicked()
             {
-                self.redo();
+                self.studio.redo();
             }
         });
     }
@@ -163,8 +131,19 @@ impl PaintApp {
         ui.add_space(4.0);
     }
 
+    /// Web 版は UDP を送れないので出さない
+    fn cue_toggle(&mut self, ui: &mut egui::Ui) {
+        if cfg!(target_arch = "wasm32") {
+            return;
+        }
+        let mut on = self.studio.sends_cues();
+        if ui.checkbox(&mut on, "🎵 かさねおとへ送る").changed() {
+            self.studio.set_sending_cues(on);
+        }
+    }
+
     pub(crate) fn wet_palette_panel(&mut self, ui: &mut egui::Ui) {
-        if self.tools.active() != ActiveLayer::Wet {
+        if self.studio.tools().active() != ActiveLayer::Wet {
             return;
         }
         egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -184,7 +163,8 @@ impl PaintApp {
     fn wet_toolbar(&mut self, ui: &mut egui::Ui) {
         // 色・水・洗うは筆の中身を作る操作で、押すと塗るツールにもなる
         let swatches: Vec<([u8; 3], String)> = self
-            .palette
+            .studio
+            .palette()
             .pigments
             .iter()
             .map(|p| {
@@ -197,11 +177,11 @@ impl PaintApp {
                 )
             })
             .collect();
-        let edited = self.params.brush_channel.min(3) as usize;
-        let painting_tool = self.tools.tool() == Tool::Wet(WetTool::Paint);
+        let edited = self.studio.params().brush_channel.min(3) as usize;
+        let painting_tool = self.studio.tools().tool() == Tool::Wet(WetTool::Paint);
         ui.horizontal_wrapped(|ui| {
             for (i, (rgb, hover)) in swatches.iter().enumerate() {
-                let selected = painting_tool && self.brush_load.pigment[i] > 0.0;
+                let selected = painting_tool && self.studio.brush().pigment[i] > 0.0;
                 let mut button = swatch_button(*rgb, 28.0);
                 if selected {
                     button = button.stroke((3.0, ui.visuals().selection.stroke.color));
@@ -211,7 +191,11 @@ impl PaintApp {
                     keymap::binding(keymap::Action::TakeColor).chords[i].label()
                 ));
                 // 文字のないボタンなので AccessKit の名前を付ける(e2e テストもこの名前でスウォッチを引く)
-                let name = format!("塗る色 {}: {}", i + 1, self.palette.pigments[i].name);
+                let name = format!(
+                    "塗る色 {}: {}",
+                    i + 1,
+                    self.studio.palette().pigments[i].name
+                );
                 name_button(&resp, &name);
                 if selected {
                     separate_selected_frame(ui, resp.rect);
@@ -222,10 +206,13 @@ impl PaintApp {
                 self.swatch_input(ui.ctx(), i, &resp);
                 // 色をつくるは筆の中身を変えずにスロットだけ選ぶ(編集対象 = brush_channel)
                 resp.context_menu(|ui| {
-                    let pname = self.palette.pigments[i].name.trim().to_owned();
-                    ui.label(egui::RichText::new(self.palette.pigments[i].name.as_str()).strong());
+                    let pname = self.studio.palette().pigments[i].name.trim().to_owned();
+                    ui.label(
+                        egui::RichText::new(self.studio.palette().pigments[i].name.as_str())
+                            .strong(),
+                    );
                     if ui.button("この色をつくる…").clicked() {
-                        self.params.brush_channel = i as u32;
+                        self.studio.params_mut().brush_channel = i as u32;
                         self.open_color_modal();
                         ui.close();
                     }
@@ -266,83 +253,99 @@ impl PaintApp {
                 ))
                 .clicked()
             {
-                self.edit_brush(BrushLoad::wash);
-                self.after_brush_take();
+                self.studio.prepare_brush(BrushLoad::wash);
             }
             // horizontal_wrapped の折返し挙動を壊さないよう、区切りは要素を足さず隙間だけにする
             ui.add_space(8.0);
-            // Paint はスウォッチ側で出すので飛ばす。高さ 28px は色スウォッチと揃える
-            for wt in WetTool::ALL {
-                if wt == WetTool::Paint {
-                    continue;
-                }
-                let selected = self.tools.tool() == Tool::Wet(wt);
-                if tool_button(ui, selected, wt.label())
-                    .on_hover_text(wt.hint())
-                    .clicked()
-                {
-                    self.edit_tools(|t| t.select_wet(wt));
-                }
-            }
+            self.wet_tool_buttons(ui);
         });
+    }
+
+    fn wet_tool_buttons(&mut self, ui: &mut egui::Ui) {
+        // Paint はスウォッチ側で出すので飛ばす。高さ 28px は色スウォッチと揃える
+        for wt in WetTool::ALL {
+            if wt == WetTool::Paint {
+                continue;
+            }
+            let selected = self.studio.tools().tool() == Tool::Wet(wt);
+            if tool_button(ui, selected, wt.label())
+                .on_hover_text(wt.hint())
+                .clicked()
+            {
+                self.studio.edit_tools(|t| t.select_wet(wt));
+            }
+        }
     }
 
     pub(crate) fn brush_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("水彩ブラシ");
-        if self.tools.tool() == Tool::Wet(WetTool::Paint) {
+        if self.studio.tools().tool() == Tool::Wet(WetTool::Paint) {
             self.brush_load_view(ui);
         }
         ui.add(
             egui::Slider::new(
-                &mut self.params.brush_radius,
+                &mut self.studio.params_mut().brush_radius,
                 1.0..=params::BRUSH_RADIUS_MAX,
             )
             .logarithmic(true)
             .text("太さ")
             .suffix(" px"),
         );
-        ui.add(egui::Slider::new(&mut self.params.brush_water, 0.0..=2.0).text("水量"));
-        ui.add(egui::Slider::new(&mut self.params.brush_velocity, 0.0..=2.0).text("筆の勢い"))
-            .on_hover_text("上げるほど置いた色が流れ出す");
-        match self.tools.tool().wet() {
+        ui.add(
+            egui::Slider::new(&mut self.studio.params_mut().brush_water, 0.0..=2.0).text("水量"),
+        );
+        ui.add(
+            egui::Slider::new(&mut self.studio.params_mut().brush_velocity, 0.0..=2.0)
+                .text("筆の勢い"),
+        )
+        .on_hover_text("上げるほど置いた色が流れ出す");
+        match self.studio.tools().tool().wet() {
             Some(WetTool::Paint) => {
-                ui.checkbox(&mut self.auto_refill, "筆を下ろすたびに含み直す")
-                    .on_hover_text("オフ: 前のストロークの残りから続く");
+                let mut auto_refill = self.studio.auto_refill();
+                if ui
+                    .checkbox(&mut auto_refill, "筆を下ろすたびに含み直す")
+                    .on_hover_text("オフ: 前のストロークの残りから続く")
+                    .changed()
+                {
+                    self.studio.set_auto_refill(auto_refill);
+                }
                 ui.add(
-                    egui::Slider::new(&mut self.params.brush_hold, 0.0..=5000.0)
+                    egui::Slider::new(&mut self.studio.params_mut().brush_hold, 0.0..=5000.0)
                         .text("筆の含み")
                         .suffix(" px"),
                 )
                 .on_hover_text("大きいほど長く塗り続けられる(0 = 減らない)");
                 ui.add(
-                    egui::Slider::new(&mut self.params.brush_size_hold, 0.0..=2.0)
+                    egui::Slider::new(&mut self.studio.params_mut().brush_size_hold, 0.0..=2.0)
                         .text("太さと含み"),
                 )
                 .on_hover_text("1 = 半径に比例 / 0 = 太さによらず同じ長さ");
                 ui.add(
-                    egui::Slider::new(&mut self.params.brush_tip, 10.0..=1000.0)
+                    egui::Slider::new(&mut self.studio.params_mut().brush_tip, 10.0..=1000.0)
                         .text("穂先の大きさ")
                         .suffix(" px"),
                 )
                 .on_hover_text("小さいほど、吸った色にすぐ染まる");
                 ui.add(
-                    egui::Slider::new(&mut self.params.paint_pickup, 0.0..=1.0)
+                    egui::Slider::new(&mut self.studio.params_mut().paint_pickup, 0.0..=1.0)
                         .text("下の色を溶かす"),
                 )
                 .on_hover_text("水だけの筆では、ぼかしの強さになる");
             }
             Some(WetTool::Lift) => {
                 ui.add(
-                    egui::Slider::new(&mut self.params.lift_strength, 0.0..=1.0).text("削りの強さ"),
+                    egui::Slider::new(&mut self.studio.params_mut().lift_strength, 0.0..=1.0)
+                        .text("削りの強さ"),
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.params.lift_blot, 0.0..=1.0).text("押さえて吸う"),
+                    egui::Slider::new(&mut self.studio.params_mut().lift_blot, 0.0..=1.0)
+                        .text("押さえて吸う"),
                 )
                 .on_hover_text("上げるほど白く抜ける(0 = 色は周りへ移る)");
             }
             Some(WetTool::Absorb) => {
                 ui.add(
-                    egui::Slider::new(&mut self.params.absorb_rate, 0.0..=1.0)
+                    egui::Slider::new(&mut self.studio.params_mut().absorb_rate, 0.0..=1.0)
                         .text("吸い取りの強さ"),
                 );
             }
@@ -353,8 +356,11 @@ impl PaintApp {
     /// 描く / 消しゴム / 範囲選択の切り替え。
     /// 太さは描くときと消しゴムで別に持つので、スライダーはいま使っている方を動かす
     fn raster_tool_header(&mut self, ui: &mut egui::Ui, kind: LineLayer) {
-        let mut selecting = matches!(self.tools.tool(), Tool::Select { .. });
-        let mut eraser = matches!(self.tools.tool(), Tool::Raster { eraser: true, .. });
+        let mut selecting = matches!(self.studio.tools().tool(), Tool::Select { .. });
+        let mut eraser = matches!(
+            self.studio.tools().tool(),
+            Tool::Raster { eraser: true, .. }
+        );
         ui.horizontal(|ui| {
             for (label, mode, hover) in [
                 ("描く", (false, false), String::new()),
@@ -371,7 +377,8 @@ impl PaintApp {
                 }
                 if resp.clicked() {
                     (eraser, selecting) = mode;
-                    self.edit_tools(|t| t.select_line_mode(kind, eraser, selecting));
+                    self.studio
+                        .edit_tools(|t| t.select_line_mode(kind, eraser, selecting));
                 }
             }
         });
@@ -382,7 +389,9 @@ impl PaintApp {
         };
         ui.add(
             egui::Slider::new(
-                self.params.line_radius_mut(kind.line_mode(), eraser),
+                self.studio
+                    .params_mut()
+                    .line_radius_mut(kind.line_mode(), eraser),
                 1.0..=params::LINE_RADIUS_MAX,
             )
             // 桁が増えると行がパネルの幅を越え、キャンバスがずれる。max_decimals は値まで丸め、
@@ -396,43 +405,51 @@ impl PaintApp {
     pub(crate) fn pencil_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("下書き鉛筆");
         self.raster_tool_header(ui, LineLayer::Pencil);
-        ui.add(egui::Slider::new(&mut self.params.pencil_strength, 0.0..=1.0).text("濃さ"));
-        ui.add(egui::Slider::new(&mut self.params.pencil_gran, 0.0..=1.0).text("粒状感"));
+        ui.add(
+            egui::Slider::new(&mut self.studio.params_mut().pencil_strength, 0.0..=1.0)
+                .text("濃さ"),
+        );
+        ui.add(
+            egui::Slider::new(&mut self.studio.params_mut().pencil_gran, 0.0..=1.0).text("粒状感"),
+        );
     }
 
     pub(crate) fn pen_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("清書ペン");
         self.raster_tool_header(ui, LineLayer::Pen);
-        ui.add(egui::Slider::new(&mut self.params.pen_strength, 0.0..=1.0).text("濃さ"));
-        ui.add(egui::Slider::new(&mut self.params.pen_smooth, 0.0..=1.0).text("手ぶれ補正"))
-            .on_hover_text("上げるほどなめらかになり、ペン先から遅れる");
         ui.add(
-            egui::Slider::new(&mut self.params.pen_smooth_speed, 0.0..=1.0).text("速い線は弱める"),
+            egui::Slider::new(&mut self.studio.params_mut().pen_strength, 0.0..=1.0).text("濃さ"),
         );
-        ui.add(egui::Slider::new(&mut self.params.pen_tail, 0.0..=1.0).text("抜き"))
+        ui.add(
+            egui::Slider::new(&mut self.studio.params_mut().pen_smooth, 0.0..=1.0)
+                .text("手ぶれ補正"),
+        )
+        .on_hover_text("上げるほどなめらかになり、ペン先から遅れる");
+        ui.add(
+            egui::Slider::new(&mut self.studio.params_mut().pen_smooth_speed, 0.0..=1.0)
+                .text("速い線は弱める"),
+        );
+        ui.add(egui::Slider::new(&mut self.studio.params_mut().pen_tail, 0.0..=1.0).text("抜き"))
             .on_hover_text("線の終わりを細らせる(手ぶれ補正 0 では効かない)");
-        ui.add(egui::Slider::new(&mut self.params.line_block, 0.0..=1.0).text("線で水を止める"))
-            .on_hover_text("0 = 線を越えてにじむ");
+        ui.add(
+            egui::Slider::new(&mut self.studio.params_mut().line_block, 0.0..=1.0)
+                .text("線で水を止める"),
+        )
+        .on_hover_text("0 = 線を越えてにじむ");
     }
 
     pub(crate) fn highlight_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("ハイライト");
         self.raster_tool_header(ui, LineLayer::Highlight);
-        ui.add(egui::Slider::new(&mut self.params.highlight_strength, 0.0..=1.0).text("不透明度"));
+        ui.add(
+            egui::Slider::new(&mut self.studio.params_mut().highlight_strength, 0.0..=1.0)
+                .text("不透明度"),
+        );
     }
 
     pub(crate) fn dried_info_panel(&mut self, ui: &mut egui::Ui, index: usize) {
-        // slot 解決と記録時パレットの clone は renderer.read() の間に済ませる
-        // (取り込みの apply_palette は renderer.write() を取るためロックを跨げない)
-        let (slot, recorded) = {
-            let renderer = self.render_state.renderer.read();
-            let canvas = renderer.callback_resources.get::<GpuCanvas>();
-            let slot = canvas
-                .and_then(|c| c.layers().get(index))
-                .map(|l| l.slot as usize);
-            let recorded = canvas.and_then(|c| c.layers().palette_of(index).cloned());
-            (slot, recorded)
-        };
+        let slot = self.studio.dried_layer(index).map(|l| l.slot as usize);
+        let recorded = self.studio.dried_layer_palette(index);
         match slot {
             Some(slot) => ui.heading(format!("乾いた層 {}", slot + 1)),
             None => ui.heading("乾いた層"),
@@ -471,16 +488,14 @@ impl PaintApp {
         });
         if let Some(i) = pick {
             self.keep_previous_palette();
-            self.palette.pigments[i] = rec.pigments[i].clone();
-            self.apply_palette();
+            self.studio.set_pigment(i, rec.pigments[i].clone());
             self.status_msg = Some(format!("層{layer_no}の色{}を取り込みました", i + 1));
         }
         if ui.button("この4色をいまのパレットにする").clicked() {
             self.keep_previous_palette();
-            self.palette = rec.clone();
+            self.studio.set_palette(rec);
             self.palette_ui.store.name.clear();
             self.palette_ui.loaded.clear();
-            self.apply_palette();
             self.status_msg = Some(format!("層{layer_no}のパレットを取り込みました"));
         }
         self.previous_palette_button(ui);
@@ -488,11 +503,7 @@ impl PaintApp {
 
     /// 合成時に顔料濃度へ掛けるだけなので、いつでも 1 に戻せる
     fn dried_density_slider(&mut self, ui: &mut egui::Ui, index: usize) {
-        let mut renderer = self.render_state.renderer.write();
-        let Some(canvas) = renderer.callback_resources.get_mut::<GpuCanvas>() else {
-            return;
-        };
-        let Some(mut density) = canvas.layers().get(index).map(|l| l.density) else {
+        let Some(mut density) = self.studio.dried_layer(index).map(|l| l.density) else {
             return;
         };
         let mut changed = false;
@@ -509,8 +520,7 @@ impl PaintApp {
             }
         });
         if changed {
-            canvas.set_layer_density(index, density);
-            self.document.picture_changed();
+            self.studio.set_dried_layer_density(index, density);
         }
     }
 
@@ -527,16 +537,15 @@ impl PaintApp {
         } else if self.brush_keys_free(ctx)
             && ctx.input(|i| crate::keys::pressed(i, keymap::Action::WashBrush))
         {
-            self.edit_brush(BrushLoad::wash);
-            self.after_brush_take();
+            self.studio.prepare_brush(BrushLoad::wash);
         }
     }
 
     /// マウス・ペンで何か押している間は、描いている筆の中身を変えないよう受けない
     fn brush_keys_free(&self, ctx: &egui::Context) -> bool {
         crate::keys_free(self, ctx)
-            && self.tools.active() == ActiveLayer::Wet
-            && !self.painting
+            && self.studio.tools().active() == ActiveLayer::Wet
+            && !self.studio.is_painting()
             && !self.mixpad.painting
             && !ctx.input(|i| i.pointer.any_down())
     }
@@ -577,7 +586,7 @@ impl PaintApp {
         let dt = ctx.input(|i| i.stable_dt);
         let switch = first
             && ctx.input(|i| crate::keys::mouse_mods(i.modifiers, keymap::Action::SwitchColor));
-        self.edit_brush(|b| match (idx, first) {
+        self.studio.prepare_brush(|b| match (idx, first) {
             (SWATCH_WATER, true) => b.dip_water(load::DIP_KEEP),
             (SWATCH_WATER, false) => b.dip_water(BrushLoad::dip_keep(dt)),
             (SWATCH_WIPE, true) => b.wipe(load::WIPE_KEEP),
@@ -590,23 +599,17 @@ impl PaintApp {
             }
             (color, false) => b.take_pigment(color as u32, load::TAKE_RATE * dt),
         });
-        self.after_brush_take();
         if first && idx < SWATCH_WATER {
-            self.params.brush_channel = idx as u32;
+            self.studio.params_mut().brush_channel = idx as u32;
         }
-    }
-
-    pub(crate) fn after_brush_take(&mut self) {
-        self.edit_tools(|t| t.select_wet(WetTool::Paint));
-        self.brush_refill = self.brush_load;
     }
 
     /// GPU から読み戻した値なので数フレーム遅れる
     fn brush_load_view(&self, ui: &mut egui::Ui) {
-        let load = self.brush_load;
+        let load = self.studio.brush();
         let tip = load.tip();
         let paper = pigment::PAPER_RGB.map(|c| c * 255.0);
-        let shown = match mix::mix_rgb(&self.palette, &tip.pigment) {
+        let shown = match mix::mix_rgb(self.studio.palette(), &tip.pigment) {
             Some(rgb) => {
                 // 見本の色の乗り方: 濃さ 1 で 7 割、2 で 9 割ほど
                 let t = 1.0 - (-1.2 * load.concentration()).exp();
@@ -669,7 +672,7 @@ impl PaintApp {
                     track,
                     |painter, r| {
                         let mut x = r.min.x;
-                        for (p, a) in self.palette.pigments.iter().zip(chamber.pigment) {
+                        for (p, a) in self.studio.palette().pigments.iter().zip(chamber.pigment) {
                             let w = r.width() * (a / load::PIGMENT_MAX).clamp(0.0, 1.0);
                             if w <= 0.0 {
                                 continue;
@@ -694,7 +697,8 @@ impl PaintApp {
             let tip_total = tip.pigment_total();
             if tip_total > 0.0 {
                 let parts = self
-                    .palette
+                    .studio
+                    .palette()
                     .pigments
                     .iter()
                     .zip(tip.pigment)
