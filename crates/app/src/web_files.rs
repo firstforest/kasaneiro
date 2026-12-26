@@ -196,11 +196,23 @@ fn try_download(file_name: &str, mime: &str, bytes: &[u8]) -> Result<(), JsValue
     Ok(())
 }
 
-/// 選ばずに閉じたら何も届かない。種類は絞らない(iPadOS は知らない拡張子を指定すると、その
-/// ファイルも選べなくなることがある)。違うファイルは読んだ後に断る
+fn picker_grays_out_unregistered_extensions() -> bool {
+    let Some(navigator) = web_sys::window().map(|w| w.navigator()) else {
+        return false;
+    };
+    let user_agent = navigator.user_agent().unwrap_or_default();
+    let is_iphone_or_ipad = user_agent.contains("iPhone") || user_agent.contains("iPad");
+    let is_ipad_requesting_desktop_site =
+        user_agent.contains("Macintosh") && navigator.max_touch_points() > 1;
+    is_iphone_or_ipad || is_ipad_requesting_desktop_site
+}
+
 fn open_picker(picked: Picked) -> Result<(), JsValue> {
     let input: web_sys::HtmlInputElement = document()?.create_element("input")?.dyn_into()?;
     input.set_type("file");
+    if !picker_grays_out_unregistered_extensions() {
+        input.set_accept(&format!(".{}", work::EXT));
+    }
     let source = input.clone();
     let on_change = Closure::<dyn FnMut()>::new(move || {
         let Some(file) = source.files().and_then(|files| files.get(0)) else {

@@ -55,7 +55,7 @@ chrono = { version = "0.4.42", features = ["wasmbind"] }
 # ファイルのダウンロードと選択
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "Url", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "Navigator", "Url", "Window"] }
 
 [lints]
 workspace = true
