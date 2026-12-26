@@ -1,8 +1,10 @@
 //! キャンバスの1フレーム。パス実行順は [`GpuCanvas::encode_frame`] が正典(アプリも headless も同じ経路を通る)。
 
-use super::{GpuCanvas, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, ViewUniform, wet_writes};
+use super::{
+    GpuCanvas, LINE_REDRAW_CHUNK, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, ViewUniform, wet_writes,
+};
 use ::brush::Splat;
-use ::brush::load::{BrushFrame, MAX_BRUSH_CHUNKS};
+use ::brush::load::{BrushFrame, MAX_BRUSH_CHUNKS, restart_chunk_from_current_tip};
 use ::tool::WetTool;
 use gpu_wire::MAX_SPLATS;
 use gpu_wire::SplatHeader;
@@ -23,9 +25,56 @@ pub struct Frame {
     pub brush: BrushFrame,
 }
 
+impl Frame {
+    fn max_splats_per_submit(&self) -> usize {
+        if self.line_target.is_some() {
+            LINE_REDRAW_CHUNK
+        } else {
+            MAX_SPLATS
+        }
+    }
+
+    fn split_to_fit_splat_buffer(&self) -> Vec<Frame> {
+        let pieces = self.splats.chunks(self.max_splats_per_submit());
+        let last = pieces.len() - 1;
+        pieces
+            .enumerate()
+            .map(|(i, piece)| {
+                let mut splats = piece.to_vec();
+                if i > 0 {
+                    restart_chunk_from_current_tip(&mut splats);
+                }
+                Frame {
+                    params: self.params,
+                    splats,
+                    sim_steps: if i == last { self.sim_steps } else { 0 },
+                    line_target: self.line_target,
+                    view: self.view,
+                    brush: BrushFrame {
+                        set: self.brush.set.filter(|_| i == 0),
+                        dt: self.brush.dt * piece.len() as f32 / self.splats.len() as f32,
+                        ..self.brush
+                    },
+                }
+            })
+            .collect()
+    }
+}
+
 impl GpuCanvas {
     /// 1フレーム進める。筆の中身を書き換えうるパス(brush.wgsl)を積んだら true
     pub fn step(&mut self, frame: &Frame) -> bool {
+        if frame.splats.len() <= frame.max_splats_per_submit() {
+            return self.submit_frame(frame);
+        }
+        let mut brush_ran = false;
+        for piece in frame.split_to_fit_splat_buffer() {
+            brush_ran |= self.submit_frame(&piece);
+        }
+        brush_ran
+    }
+
+    fn submit_frame(&mut self, frame: &Frame) -> bool {
         // 前のフレームの読み戻しのコピーは submit 済み
         self.poll_brush();
         let mut encoder = self
@@ -60,10 +109,9 @@ impl GpuCanvas {
     fn encode_frame(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) -> bool {
         let canvas = self;
         canvas.rec(|j| {
-            let splats = &frame.splats[..frame.splats.len().min(MAX_SPLATS)];
             j.frame(
                 &frame.params,
-                splats,
+                &frame.splats,
                 frame.sim_steps,
                 frame.line_target,
                 &frame.brush,
@@ -78,15 +126,8 @@ impl GpuCanvas {
             canvas.brush.set(&canvas.queue, load);
         }
 
-        if frame.splats.len() > MAX_SPLATS {
-            log::warn!(
-                "1フレームの splat が上限を超えたため {} 個を切り捨てます({} > {MAX_SPLATS})",
-                frame.splats.len() - MAX_SPLATS,
-                frame.splats.len()
-            );
-        }
-        let splat_count = frame.splats.len().min(MAX_SPLATS);
-        let splats = &frame.splats[..splat_count];
+        let splats = &frame.splats;
+        let splat_count = splats.len();
         // 線画ツールのフレームは splat の足跡を覆うレンダ格子の範囲だけ回す
         let line_range = frame
             .line_target
@@ -282,5 +323,48 @@ impl GpuCanvas {
         }
         self.queue.write_buffer(&self.splat_chunks, 0, &bytes);
         copies
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::brush::load::BrushLoad;
+
+    fn frame_with(splat_count: usize, line_target: Option<LineLayer>) -> Frame {
+        Frame {
+            params: SimParams::default(),
+            splats: (0..splat_count)
+                .map(|i| Splat::new([i as f32, 0.0], [1.0, 0.0], 1.0))
+                .collect(),
+            sim_steps: 3,
+            line_target,
+            view: ViewUniform::default(),
+            brush: BrushFrame {
+                set: Some(BrushLoad::standard(0)),
+                dt: 0.5,
+                ..BrushFrame::default()
+            },
+        }
+    }
+
+    #[test]
+    fn split_frame_keeps_every_splat_and_the_elapsed_time() {
+        for line_target in [None, Some(LineLayer::Pen)] {
+            let frame = frame_with(MAX_SPLATS * 2 + 5, line_target);
+            let pieces = frame.split_to_fit_splat_buffer();
+            assert!(pieces.iter().all(|p| p.splats.len() <= MAX_SPLATS));
+            let positions = |splats: &[Splat]| splats.iter().map(|s| s.pos).collect::<Vec<_>>();
+            let joined: Vec<_> = pieces.iter().flat_map(|p| positions(&p.splats)).collect();
+            assert_eq!(joined, positions(&frame.splats));
+
+            let (last, before) = pieces.split_last().unwrap();
+            assert_eq!(last.sim_steps, 3);
+            assert!(before.iter().all(|p| p.sim_steps == 0));
+            assert!(pieces[0].brush.set.is_some());
+            assert!(pieces[1..].iter().all(|p| p.brush.set.is_none()));
+            let dt: f32 = pieces.iter().map(|p| p.brush.dt).sum();
+            assert!((dt - 0.5).abs() < 1e-4, "{dt}");
+        }
     }
 }

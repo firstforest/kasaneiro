@@ -48,7 +48,7 @@ use prelude::{LIVE_PALETTE, shader_prelude, tile_counts};
 use ::brush::Splat;
 use canvas::CanvasSpec;
 use gpu_wire::LineDispatch;
-use gpu_wire::MAX_SPLATS;
+pub use gpu_wire::MAX_SPLATS;
 use gpu_wire::SplatHeader;
 use journal::{Journal, JournalHeader, Op};
 use lineart::LineTransform;

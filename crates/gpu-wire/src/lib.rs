@@ -17,8 +17,7 @@ pub const LIVE_PALETTE: usize = MAX_LAYERS;
 /// 下地テクスチャのスライス数(0 = 乗算の透過率の積 / 1 = KM 反射率)
 pub const BASE_SLICES: usize = 2;
 
-/// 1フレームで GPU に送る splat の上限(storage buffer の固定長)。
-/// 1回のポインタ移動の補間数はキャンバス対角 / 最小間隔 0.5(2048² で約 5800)以下なので通常は届かない
+/// 1回の submit で GPU に送る splat の上限(storage buffer の固定長)。超えるフレームは crates/gpu/src/frame.rs が分けて送る
 pub const MAX_SPLATS: usize = 8192;
 
 /// splat storage buffer の先頭 16 バイト

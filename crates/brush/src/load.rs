@@ -280,6 +280,16 @@ impl BrushFrame {
     }
 }
 
+pub fn restart_chunk_from_current_tip(splats: &mut [Splat]) {
+    let Some(tip_left) = splats.first().map(|s| s.scale).filter(|&left| left > 0.0) else {
+        return;
+    };
+    let same_chunk = splats.iter().skip(1).take_while(|s| s.chunk == 0.0).count() + 1;
+    for s in &mut splats[..same_chunk] {
+        s.scale /= tip_left;
+    }
+}
+
 /// 腹から穂先へ補充する時間を数える。brush パスは塗るツールで splat があるフレームにしか走らないので、
 /// それ以外のフレーム(筆を上げている間など)の刻みも溜めておき、次に塗るフレームでまとめて渡す
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -493,6 +503,24 @@ mod tests {
             }
         }
         assert!(splats[n].scale < 1.0 && splats[39].scale < splats[n].scale);
+    }
+
+    #[test]
+    fn restarted_chunk_predicts_from_its_first_splat() {
+        let mut splats = [0.8, 0.4, 0.2, 1.0, 0.5].map(|scale| Splat {
+            scale,
+            ..Splat::new([0.0, 0.0], [0.0, 0.0], 1.0)
+        });
+        splats[3].chunk = 1.0;
+        restart_chunk_from_current_tip(&mut splats);
+        assert_eq!(splats.map(|s| s.scale), [1.0, 0.5, 0.25, 1.0, 0.5]);
+
+        let mut dry = [Splat {
+            scale: 0.0,
+            ..splats[0]
+        }];
+        restart_chunk_from_current_tip(&mut dry);
+        assert_eq!(dry[0].scale, 0.0);
     }
 
     #[test]

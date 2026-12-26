@@ -5,7 +5,7 @@ mod common;
 use brush::WetStroke;
 use brush::load::{BrushFrame, TAKE_DOSE};
 use cue::DryAction;
-use kasaneiro::gpu::{Frame, ViewUniform};
+use kasaneiro::gpu::{Frame, MAX_SPLATS, ViewUniform};
 use lineart::{LineLayer, LineStroke};
 use studio::{Event, GpuHandles, Settings, Studio};
 use tool::ActiveLayer;
@@ -113,6 +113,64 @@ fn paints_and_undoes_without_window() {
     let events = studio.take_events();
     assert_eq!(events[..3], undone);
     assert_eq!(events[3..], [Event::Refused(Refusal::NothingToUndo)]);
+}
+
+const SCRIBBLE_ROWS: [f32; 13] = [
+    10.0, 50.0, 90.0, 130.0, 170.0, 210.0, 250.0, 290.0, 330.0, 370.0, 410.0, 450.0, 490.0,
+];
+
+fn scribble() -> impl Iterator<Item = [f32; 2]> {
+    let sides = [10.0, 500.0].into_iter().cycle();
+    sides.zip(SCRIBBLE_ROWS).map(|(x, y)| [x, y])
+}
+
+#[test]
+fn thin_pen_scribble_in_one_frame_is_not_cut() {
+    let mut studio = studio();
+    studio.params_mut().pen_radius = 1.0;
+    studio.select_layer(ActiveLayer::Pen);
+    let mut line = LineStroke::new(LineLayer::Pen, studio.params());
+    let mut splats = Vec::new();
+    studio.begin_stroke([10.0, 10.0], 1.0);
+    for pos in scribble() {
+        studio.move_stroke(pos, 1.0);
+        line.push(pos, 1.0, studio.params(), &mut splats);
+    }
+    line.finish(studio.params(), &mut splats);
+    assert!(splats.len() > MAX_SPLATS, "{}", splats.len());
+    step(&mut studio, splats, BrushFrame::default());
+    studio.end_stroke();
+
+    let live = picture(&studio);
+    studio.undo();
+    studio.redo();
+    assert_same_picture(&live, &picture(&studio), "描いた線がやり直した線と違う");
+}
+
+#[test]
+fn thin_wet_scribble_in_one_frame_is_not_cut() {
+    let mut studio = studio();
+    studio.params_mut().brush_radius = 1.0;
+    studio.params_mut().brush_hold = 0.0;
+    studio.prepare_brush(|b| b.take_pigment(1, TAKE_DOSE));
+    let blank = picture(&studio);
+    let mut stroke = WetStroke::default();
+    let (mut splats, mut brush) = (Vec::new(), BrushFrame::default());
+    studio.begin_stroke([10.0, 10.0], 1.0);
+    for pos in scribble() {
+        studio.move_stroke(pos, 1.0);
+        stroke.push(pos, 1.0, studio.params(), Some(&mut brush), &mut splats);
+    }
+    assert!(splats.len() > MAX_SPLATS, "{}", splats.len());
+    step(&mut studio, splats, brush);
+    studio.end_stroke();
+
+    let painted = picture(&studio);
+    let row_bytes = 512 * 4;
+    for y in SCRIBBLE_ROWS {
+        let row = y as usize * row_bytes..(y as usize + 1) * row_bytes;
+        assert!(painted[row.clone()] != blank[row], "{y} 行目の線が無い");
+    }
 }
 
 #[test]
