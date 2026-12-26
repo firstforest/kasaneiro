@@ -156,6 +156,13 @@ class Gate(Case):
         self.assertEqual(len(tasks), 2)
         self.assertEqual(sorted(re.findall(r"--test (\w+)", "".join(tasks))), sorted(CI_TESTS))
 
+    def test_ci_runs_every_e2e_once(self):
+        root = Path(__file__).parents[2]
+        mise = (root / "mise.toml").read_text("utf-8")
+        e2e = re.search(r'^\[tasks\."test:e2e"\]$(.*?)(?=^\[|\Z)', mise, flags=re.S | re.M)
+        ci = (root / ".github/workflows/ci.yml").read_text("utf-8")
+        self.assertEqual(sorted(re.findall(r"--test (\w+)", ci)), sorted(re.findall(r"--test (\w+)", e2e[1])))
+
     def test_review(self):
         for body in (
             BODY.replace("abc1234", "0000000"),
