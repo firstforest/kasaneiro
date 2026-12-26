@@ -1430,6 +1430,9 @@ impl PaintApp {
 
     #[cfg(target_arch = "wasm32")]
     fn write_snapshot(&mut self, file_name: String) -> Result<String, String> {
+        if self.web_files.exporting_image() {
+            return Err("前の書き出しがまだ終わっていません".to_owned());
+        }
         let image = self.begin_export_image()?;
         let status = format!("書き出し中: {file_name}");
         self.web_files.start_image(file_name, self.canvas, image);

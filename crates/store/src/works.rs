@@ -30,5 +30,14 @@ pub fn load(name: &str) -> Result<WorkFile, String> {
 
 /// `file_name` はエラーの表示に使う
 pub fn parse(file_name: &str, bytes: &[u8]) -> Result<WorkFile, String> {
-    decode(bytes).map_err(|e| format!("{file_name} の形式が不正です: {e}"))
+    decode(bytes).map_err(|e| invalid(file_name, e))
+}
+
+/// 全体を読む前に、先頭の `work::MAGIC_LEN` バイトだけで断る
+pub fn check_head(file_name: &str, head: &[u8]) -> Result<(), String> {
+    work::check_magic(head).map_err(|e| invalid(file_name, e))
+}
+
+fn invalid(file_name: &str, e: String) -> String {
+    format!("{file_name} の形式が不正です: {e}")
 }

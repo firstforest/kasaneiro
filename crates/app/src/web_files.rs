@@ -13,6 +13,8 @@ use work::WorkFile;
 /// ブラウザがダウンロードを読み終えるまで Blob を残しておく時間
 const REVOKE_AFTER_MS: i32 = 60_000;
 
+const READING: &str = "読込中: ";
+
 /// 選んだファイル
 enum Picking {
     Reading { file_name: String },
@@ -35,6 +37,10 @@ pub(crate) struct WebFiles {
 }
 
 impl WebFiles {
+    pub(crate) fn exporting_image(&self) -> bool {
+        self.image.is_some()
+    }
+
     pub(crate) fn start_image(
         &mut self,
         file_name: String,
@@ -88,7 +94,11 @@ impl PaintApp {
                 Ok(()) => format!("保存: {file_name}"),
                 Err(e) => {
                     self.unsaved = true;
-                    format!("保存に失敗: {e}")
+                    // 保存できていない絵を、選んであったファイルで置き換えない
+                    self.web_files.picked = Picked::default();
+                    let error = format!("保存に失敗: {e}");
+                    self.work_ui.store.error = Some(error.clone());
+                    error
                 }
             });
         }
@@ -111,18 +121,29 @@ impl PaintApp {
             self.web_files.image = None;
             self.status_msg = Some(result.unwrap_or_else(|e| format!("PNG の書き出しに失敗: {e}")));
         }
+        // 保存できたか分かるまで、いまの絵を置き換えない
+        if self.web_files.work.is_some() {
+            return;
+        }
         let picked = self.web_files.picked.borrow_mut().take();
         let read = match picked {
             None => return,
             Some(Picking::Reading { file_name }) => {
-                self.status_msg = Some(format!("読込中: {file_name}"));
+                self.status_msg = Some(format!("{READING}{file_name}"));
                 return;
             }
             Some(Picking::Read { file_name, bytes }) => store::works::parse(&file_name, &bytes)
                 .map(|work| (work_name(&file_name).to_owned(), work)),
             Some(Picking::Failed(e)) => Err(e),
         };
-        self.status_msg = None;
+        // 保存や書き出しの結果は消さない
+        if self
+            .status_msg
+            .as_ref()
+            .is_some_and(|s| s.starts_with(READING))
+        {
+            self.status_msg = None;
+        }
         // 読んでいる間に作品モーダルを閉じたら、開くのをやめたとみなす
         if self.file_modal != Some(FileModal::Work) {
             return;
@@ -191,12 +212,9 @@ fn open_picker(picked: Picked) -> Result<(), JsValue> {
             file_name: file_name.clone(),
         });
         spawn_local(async move {
-            let result = match JsFuture::from(file.array_buffer()).await {
-                Ok(buffer) => Picking::Read {
-                    bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
-                    file_name,
-                },
-                Err(e) => Picking::Failed(format!("{file_name} を読めません: {e:?}")),
+            let result = match read_work(&file, &file_name).await {
+                Ok(bytes) => Picking::Read { file_name, bytes },
+                Err(e) => Picking::Failed(e),
             };
             *picked.borrow_mut() = Some(result);
         });
@@ -206,6 +224,30 @@ fn open_picker(picked: Picked) -> Result<(), JsValue> {
     on_change.forget();
     input.click();
     Ok(())
+}
+
+/// 動画などの大きいファイルを選ばれてもメモリを使い切らないように、先頭で作品と分かってから全体を読む
+async fn read_work(file: &web_sys::File, file_name: &str) -> Result<Vec<u8>, String> {
+    let unreadable = |e: JsValue| format!("{file_name} を読めません: {e:?}");
+    let head = file
+        .slice_with_i32_and_i32(0, work::MAGIC_LEN as i32)
+        .map_err(unreadable)?;
+    let head = read_blob(&head).await.map_err(unreadable)?;
+    store::works::check_head(file_name, &head)?;
+    read_blob(file).await.map_err(unreadable)
+}
+
+async fn read_blob(blob: &web_sys::Blob) -> Result<Vec<u8>, JsValue> {
+    let source = js_sys::Uint8Array::new(&JsFuture::from(blob.array_buffer()).await?);
+    let len = source.length() as usize;
+    let mut bytes = Vec::new();
+    // `to_vec` は確保に失敗するとアプリごと落ちる
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| "メモリが足りません")?;
+    bytes.resize(len, 0);
+    source.copy_to(&mut bytes);
+    Ok(bytes)
 }
 
 /// 拡張子を外したファイル名

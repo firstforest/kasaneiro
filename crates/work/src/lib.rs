@@ -15,6 +15,9 @@ const MAGIC: &[u8; 4] = b"KSN2";
 
 pub const EXT: &str = "kasane";
 
+/// [`check_magic`] に要る先頭のバイト数
+pub const MAGIC_LEN: usize = MAGIC.len();
+
 /// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
 #[derive(Clone, PartialEq)]
 pub struct WorkTextures {
@@ -113,22 +116,25 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// 先頭の [`MAGIC_LEN`] バイトだけで、作品ファイルかどうかを見る
+pub fn check_magic(head: &[u8]) -> Result<(), String> {
+    if head.starts_with(MAGIC) {
+        Ok(())
+    } else {
+        Err("識別子が一致しません(現行形式の作品ファイルではありません)".to_owned())
+    }
+}
+
 /// ブロブの並びはメタのキャンバス寸法 / layer_count から決まる
 pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
-    let mut cur = 0usize;
-    if bytes.len() < 8 || &bytes[0..4] != MAGIC {
-        return Err("識別子が一致しません(現行形式の作品ファイルではありません)".to_owned());
-    }
-    cur += 4;
-    let meta_len = u32::from_le_bytes(bytes[cur..cur + 4].try_into().unwrap()) as usize;
-    cur += 4;
-    let meta_end = cur + meta_len;
-    if meta_end > bytes.len() {
-        return Err("メタ情報が途中で切れています".to_owned());
-    }
-    let meta: WorkMeta =
-        serde_json::from_slice(&bytes[cur..meta_end]).map_err(|e| e.to_string())?;
-    cur = meta_end;
+    check_magic(bytes)?;
+    // 長さは壊れていることがあり、wasm の usize(32bit)では足すと桁あふれするので、位置を計算せずに切り出す
+    let (meta_json, blobs) = bytes[MAGIC_LEN..]
+        .split_first_chunk::<4>()
+        .and_then(|(len, rest)| rest.split_at_checked(u32::from_le_bytes(*len) as usize))
+        .ok_or("メタ情報が途中で切れています")?;
+    let meta: WorkMeta = serde_json::from_slice(meta_json).map_err(|e| e.to_string())?;
+    let mut cur = bytes.len() - blobs.len();
 
     // 壊れたメタで巨大確保に走らないよう、GPU 資源を作れない仕様は拒否する(選択肢とは照合しない)
     let canvas = meta.spec();
@@ -351,6 +357,17 @@ mod tests {
             ),
             Ok(_) => panic!("「{needle}」の不正が受理されました"),
         }
+    }
+
+    #[test]
+    fn rejects_broken_header() {
+        expect_err(b"", "識別子");
+        expect_err(b"\0\0\0\x18ftypmp42", "識別子");
+        expect_err(MAGIC, "メタ情報が途中");
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(b"{}");
+        expect_err(&bytes, "メタ情報が途中");
     }
 
     #[test]
