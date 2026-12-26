@@ -1793,6 +1793,28 @@ fn resize_drag(harness: &mut Harness<'_, PaintApp>, du: f32) {
 }
 
 #[test]
+fn slow_resize_drag_changes_line_radius() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let radius = |h: &Harness<'_, PaintApp>| -> f64 {
+        h.get_all_by_label("太さ")
+            .find_map(|n| n.accesskit_node().numeric_value())
+            .expect("太さの値")
+    };
+    let before = radius(&harness);
+    // 1回の増分は 0.05 テクセル未満
+    for _ in 0..20 {
+        resize_drag(&mut harness, 0.00006);
+    }
+    let after = radius(&harness);
+    assert!(
+        (after - before - 20.0 * 0.00006 * 512.0).abs() < 0.1,
+        "{before} → {after}"
+    );
+}
+
+#[test]
 fn canvas_stays_put_when_tools_change() {
     let mut harness = app();
     harness.get_by_label_contains("塗る色 2:").click();
@@ -1801,6 +1823,7 @@ fn canvas_stays_put_when_tools_change() {
     harness.get_by_label("乾かす(固定)").click();
     frames(&mut harness, 5);
     let start = canvas_rect(&harness);
+    assert!(start.left() >= 300.0, "左パネルが狭い: {start:?}");
     let mut moved = Vec::new();
     let mut check = |h: &Harness<'_, PaintApp>, state: String| {
         let rect = canvas_rect(h);
