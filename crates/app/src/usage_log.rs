@@ -88,7 +88,7 @@ impl PaintApp {
             self.status_msg = Some("使い方のログを取っていません".to_owned());
         }
         let free = keys_free(self, ctx);
-        let accepts_press = free && !self.painting;
+        let accepts_press = free && !self.studio.is_painting();
         let Some(log) = &mut self.usage else {
             return;
         };
@@ -132,8 +132,11 @@ impl PaintApp {
             Some(modal) => Some(format!("{modal:?}")),
             None => self.palette_ui.color_modal.then(|| "Color".to_owned()),
         };
-        let drawing = if self.painting {
-            Some((format!("{:?}", self.tools.tool()), self.pen.is_active()))
+        let drawing = if self.studio.is_painting() {
+            Some((
+                format!("{:?}", self.studio.tools().tool()),
+                self.pen.is_active(),
+            ))
         } else {
             self.mixpad
                 .painting
@@ -149,7 +152,10 @@ impl PaintApp {
             std::env::consts::OS,
             [size.x as u32, size.y as u32],
         );
-        r.canvas([self.canvas.width, self.canvas.height]);
+        r.canvas([
+            self.studio.canvas_spec().width,
+            self.studio.canvas_spec().height,
+        ]);
         match used_widget(ctx) {
             Some((true, name)) => r.clicked(&name),
             Some((false, name)) => r.changed(&name),
@@ -157,7 +163,7 @@ impl PaintApp {
         }
         r.modal(modal.as_deref());
         r.stroke(drawing.as_ref().map(|(tool, pen)| (tool.as_str(), *pen)));
-        r.layer(&format!("{:?}", self.tools.active()));
+        r.layer(&format!("{:?}", self.studio.tools().active()));
         r.panels(!self.panels_hidden);
         r.focused(ctx.input(|i| i.focused));
         if log.now.saturating_sub(log.written) >= WRITE_INTERVAL_MS {

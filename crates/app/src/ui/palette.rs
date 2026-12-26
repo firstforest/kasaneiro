@@ -56,7 +56,10 @@ impl PaintApp {
 
     /// 4色を入れ替える前に呼ぶ。[`Self::previous_palette_button`] で戻せるようにする
     pub(crate) fn keep_previous_palette(&mut self) {
-        self.palette_ui.previous = Some((self.palette.clone(), self.palette_ui.store.name.clone()));
+        self.palette_ui.previous = Some((
+            self.studio.palette().clone(),
+            self.palette_ui.store.name.clone(),
+        ));
         self.palette_ui.before_edit = None;
     }
 
@@ -77,8 +80,7 @@ impl PaintApp {
             .clicked();
         if clicked && let Some((palette, name)) = self.palette_ui.previous.take() {
             self.keep_previous_palette();
-            self.palette = palette;
-            self.apply_palette();
+            self.studio.set_palette(palette);
             self.palette_ui.store.name = name;
             self.palette_ui.loaded.clear();
             self.status_msg = Some("前の4色に戻しました".to_owned());
@@ -87,7 +89,7 @@ impl PaintApp {
 
     /// 編集対象は選択中スロット(最後に押した色スウォッチ)
     pub(crate) fn color_edit_button(&mut self, ui: &mut egui::Ui) {
-        let ch = self.params.brush_channel.min(3) as usize;
+        let ch = self.studio.params().brush_channel.min(3) as usize;
         if ui.button(format!("色をつくる(#{})…", ch + 1)).clicked() {
             self.open_color_modal();
         }
@@ -95,8 +97,10 @@ impl PaintApp {
 
     pub(crate) fn open_color_modal(&mut self) {
         self.palette_ui.color_modal = true;
-        self.palette_ui.before_edit =
-            Some((self.palette.clone(), self.palette_ui.store.name.clone()));
+        self.palette_ui.before_edit = Some((
+            self.studio.palette().clone(),
+            self.palette_ui.store.name.clone(),
+        ));
     }
 
     pub(crate) fn eyedropper_control(&mut self, ui: &mut egui::Ui) {
@@ -118,7 +122,7 @@ impl PaintApp {
             Some(Eyedropper::Brush) => "💧 → 筆".to_owned(),
             Some(Eyedropper::Slot) => format!(
                 "キャンバスから拾う → #{}",
-                self.params.brush_channel.min(3) + 1
+                self.studio.params().brush_channel.min(3) + 1
             ),
             None => return,
         };
@@ -145,9 +149,9 @@ impl PaintApp {
     }
 
     fn color_edit_body(&mut self, ui: &mut egui::Ui) {
-        let ch = self.params.brush_channel.min(3) as usize;
+        let ch = self.studio.params().brush_channel.min(3) as usize;
         let mut changed = false;
-        let p = &mut self.palette.pigments[ch];
+        let mut p = self.studio.palette().pigments[ch].clone();
         let mut pick = false;
         ui.horizontal(|ui| {
             let color = ui.color_edit_button_srgb(&mut p.rgb);
@@ -183,10 +187,10 @@ impl PaintApp {
 
         if changed {
             self.keep_palette_before_edit();
-            self.apply_palette();
+            self.studio.set_pigment(ch, p);
         }
 
-        let has_name = !self.palette.pigments[ch].name.trim().is_empty();
+        let has_name = !self.studio.palette().pigments[ch].name.trim().is_empty();
         if ui
             .add_enabled(has_name, egui::Button::new("この色をとっておく"))
             .clicked()
@@ -197,7 +201,7 @@ impl PaintApp {
 
     /// 同じ名前で中身の違う色がライブラリにあれば、上書きを確認してから残す
     pub(crate) fn save_pigment_or_ask(&mut self, slot: usize) {
-        let pigment = &self.palette.pigments[slot];
+        let pigment = &self.studio.palette().pigments[slot];
         let name = store::assets::sanitize_name(&pigment.name).unwrap_or_default();
         let saved = pigment::Pigment {
             name: name.clone(),
@@ -254,7 +258,7 @@ impl PaintApp {
     }
 
     fn save_palette(&mut self, name: &str) {
-        self.status_msg = Some(match store::palettes::save(name, &self.palette) {
+        self.status_msg = Some(match store::palettes::save(name, self.studio.palette()) {
             Ok(path) => {
                 self.palette_ui.palette_cache = store::palettes::load_all();
                 self.palette_ui.loaded = name.to_owned();
@@ -267,11 +271,11 @@ impl PaintApp {
     /// 保存名 = 顔料名。保存名はファイル名として正規化されるので、変わった場合はパレット上の
     /// 顔料名もその名前に揃える
     pub(crate) fn save_pigment_to_library(&mut self, slot: usize) {
-        let pigment = self.palette.pigments[slot].clone();
+        let pigment = self.studio.palette().pigments[slot].clone();
         self.status_msg = Some(match store::pigments::save(&pigment.name, &pigment) {
             Ok((path, saved_name)) => {
                 if saved_name != pigment.name {
-                    self.palette.pigments[slot].name = saved_name;
+                    self.studio.rename_pigment(slot, saved_name);
                 }
                 self.palette_ui.pigment_cache = store::pigments::load_all();
                 format!("保存: {}", path.display())
@@ -282,7 +286,7 @@ impl PaintApp {
 
     /// クリックで選択中スロット(brush_channel)へ読み込む
     fn pigment_library_section(&mut self, ui: &mut egui::Ui) {
-        let ch = self.params.brush_channel.min(3) as usize;
+        let ch = self.studio.params().brush_channel.min(3) as usize;
         ui.horizontal(|ui| {
             ui.strong(format!(
                 "色ライブラリ({}色)→ #{}",
@@ -310,7 +314,7 @@ impl PaintApp {
         ui.horizontal_wrapped(|ui| {
             for idx in order {
                 let (name, p) = &self.palette_ui.pigment_cache[idx];
-                let in_slot = self.palette.pigments.iter().position(|q| q == p);
+                let in_slot = self.studio.palette().pigments.iter().position(|q| q == p);
                 let resp = ui.add(swatch_button(p.rgb, 24.0));
                 name_button(&resp, &format!("ライブラリの色: {name}"));
                 if in_slot.is_some() {
@@ -362,8 +366,7 @@ impl PaintApp {
         match act {
             Some(Act::Load(slot, name, p)) => {
                 self.keep_previous_palette();
-                self.palette.pigments[slot] = p;
-                self.apply_palette();
+                self.studio.set_pigment(slot, p);
                 self.status_msg = Some(format!("スロット #{} ← {name}", slot + 1));
             }
             Some(Act::Delete(name)) => {
@@ -393,7 +396,7 @@ impl PaintApp {
         ui.horizontal(|ui| {
             ui.strong("パレット(4色一式)");
             match saved {
-                Some(pal) if *pal == self.palette => {
+                Some(pal) if pal == self.studio.palette() => {
                     ui.label(egui::RichText::new("保存済み").weak().small());
                 }
                 Some(_) => {
@@ -484,8 +487,7 @@ impl PaintApp {
         match act {
             Some(Act::Load(name, pal)) => {
                 self.keep_previous_palette();
-                self.palette = pal;
-                self.apply_palette();
+                self.studio.set_palette(pal);
                 // 以降このパレットが「変更あり」判定と上書き保存の基準になる
                 self.palette_ui.store.name = name.clone();
                 self.palette_ui.loaded = name.clone();
@@ -506,8 +508,7 @@ impl PaintApp {
         self.previous_palette_button(ui);
         if ui.button("既定のパレットに戻す").clicked() {
             self.keep_previous_palette();
-            self.palette = pigment::Palette::default_palette();
-            self.apply_palette();
+            self.studio.set_palette(pigment::Palette::default_palette());
             self.palette_ui.store.name.clear();
             self.palette_ui.loaded.clear();
             self.status_msg = Some("既定のパレットに戻しました".to_owned());

@@ -50,6 +50,7 @@ lineart = { path = "crates/lineart" }
 params = { path = "crates/params" }
 pigment = { path = "crates/pigment" }
 replay = { path = "crates/replay" }
+studio = { path = "crates/studio" }
 tool = { path = "crates/tool" }
 usage = { path = "crates/usage" }
 

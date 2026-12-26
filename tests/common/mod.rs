@@ -14,8 +14,7 @@ use std::sync::{Arc, OnceLock};
 /// テスト用の wgpu render state(ウィンドウなし)。
 ///
 /// Adapter・Device・Queue はテストのプロセス全体で1つを使い回し、egui の Renderer だけ呼ぶたびに作る
-/// (`PaintApp` が Renderer の callback_resources に自分の GpuCanvas を入れるので、並列のテスト間で
-/// 共有できない)。テストごとに Device を作ると、並列実行で「あるテストの Device 作成」と「終えた
+/// (Renderer は描画の状態を持つので、並列のテスト間で共有できない)。テストごとに Device を作ると、並列実行で「あるテストの Device 作成」と「終えた
 /// 別テストのスレッド終了」が重なったとき NVIDIA の Vulkan ドライバの中でデッドロックし、
 /// テストのプロセスが止まる(ドライバのロックと OS のローダーロックを逆順で取り合う)。
 pub(crate) fn render_state() -> egui_wgpu::RenderState {

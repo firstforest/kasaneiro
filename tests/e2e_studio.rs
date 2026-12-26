@@ -1,0 +1,217 @@
+//! 画面なしで `Studio` を操作し、描く・乾かす・層を動かす・元に戻すを確かめる。
+
+mod common;
+
+use brush::WetStroke;
+use brush::load::{BrushFrame, TAKE_DOSE};
+use cue::DryAction;
+use kasaneiro::gpu::{Frame, ViewUniform};
+use lineart::{LineLayer, LineStroke};
+use studio::{Event, GpuHandles, Settings, Studio};
+use tool::ActiveLayer;
+use usage::{Refusal, Undone};
+
+type Operation = fn(&mut Studio);
+
+const FROM: [f32; 2] = [100.0, 256.0];
+const TO: [f32; 2] = [400.0, 256.0];
+
+fn studio() -> Studio {
+    let gpu = common::render_state();
+    let mut studio = Studio::new(
+        GpuHandles {
+            device: gpu.device.clone(),
+            queue: gpu.queue.clone(),
+            target_format: gpu.target_format,
+            shader_dir: store::assets::shader_dir(),
+        },
+        Settings::default(),
+    );
+    studio.recreate_canvas(canvas::CanvasSpec::square(512));
+    studio
+}
+
+fn step(studio: &mut Studio, splats: Vec<brush::Splat>, brush: BrushFrame) {
+    let frame = Frame {
+        params: *studio.params(),
+        splats,
+        sim_steps: 0,
+        line_target: studio.tools().line_target(),
+        view: ViewUniform::default(),
+        brush,
+    };
+    studio.step(Some(&frame), None);
+}
+
+fn paint(studio: &mut Studio) {
+    studio.prepare_brush(|b| b.take_pigment(1, TAKE_DOSE));
+    studio.begin_stroke(FROM, 1.0);
+    let mut stroke = WetStroke::default();
+    stroke.begin();
+    for pos in [FROM, TO] {
+        let (mut splats, mut brush) = (Vec::new(), BrushFrame::default());
+        studio.move_stroke(pos, 1.0);
+        stroke.push(pos, 1.0, studio.params(), Some(&mut brush), &mut splats);
+        step(studio, splats, brush);
+    }
+    studio.end_stroke();
+}
+
+fn draw_pen_line(studio: &mut Studio) {
+    studio.select_layer(ActiveLayer::Pen);
+    studio.begin_stroke(FROM, 1.0);
+    let mut line = LineStroke::new(LineLayer::Pen, studio.params());
+    let mut splats = Vec::new();
+    for pos in [FROM, TO] {
+        studio.move_stroke(pos, 1.0);
+        line.push(pos, 1.0, studio.params(), &mut splats);
+    }
+    line.finish(studio.params(), &mut splats);
+    step(studio, splats, BrushFrame::default());
+    studio.end_stroke();
+}
+
+fn picture(studio: &Studio) -> Vec<u8> {
+    studio.snapshot().expect("キャンバスの画像")
+}
+
+fn assert_same_picture(actual: &[u8], expected: &[u8], message: &str) {
+    let largest = actual.iter().zip(expected).map(|(a, b)| a.abs_diff(*b));
+    let differing = actual.iter().zip(expected).filter(|(a, b)| a != b).count();
+    let largest = largest.max().unwrap_or(0);
+    assert!(
+        differing == 0,
+        "{message}: {differing} か所、最大 {largest}"
+    );
+}
+
+fn slots(studio: &Studio) -> Vec<u32> {
+    studio.dried_layers().iter().map(|l| l.slot).collect()
+}
+
+#[test]
+fn paints_and_undoes_without_window() {
+    let mut studio = studio();
+    let blank = picture(&studio);
+    paint(&mut studio);
+    let painted = picture(&studio);
+    assert!(painted != blank, "水彩で描けていない");
+    draw_pen_line(&mut studio);
+    let lined = picture(&studio);
+    assert!(lined != painted, "線画で描けていない");
+
+    studio.take_events();
+    studio.undo();
+    assert_same_picture(&picture(&studio), &painted, "線画が戻らない");
+    studio.redo();
+    assert_same_picture(&picture(&studio), &lined, "線画をやり直せない");
+    studio.undo();
+    studio.undo();
+    assert_same_picture(&picture(&studio), &blank, "水彩が戻らない");
+    studio.undo();
+    let undone = [Undone::Line, Undone::Line, Undone::Wet].map(Event::Undone);
+    let events = studio.take_events();
+    assert_eq!(events[..3], undone);
+    assert_eq!(events[3..], [Event::Refused(Refusal::NothingToUndo)]);
+}
+
+#[test]
+fn dries_and_arranges_layers_without_window() {
+    let mut studio = studio();
+    for _ in 0..3 {
+        paint(&mut studio);
+        studio.dry(DryAction::Bake);
+    }
+    assert_eq!(slots(&studio), [0, 1, 2]);
+    studio.dry(DryAction::Bake);
+    assert_eq!(slots(&studio), [0, 1, 2], "空の層が増えた");
+
+    studio.select_layer(ActiveLayer::Dried(2));
+    studio.swap_dried_layers(2, 1);
+    assert_eq!(slots(&studio), [0, 2, 1]);
+    assert_eq!(studio.tools().active(), ActiveLayer::Dried(1));
+
+    studio.merge_dried_layers(2);
+    assert!(studio.has_base());
+    assert_eq!(studio.dried_layers().len(), 1);
+    assert_eq!(studio.tools().active(), ActiveLayer::Wet);
+
+    studio.select_layer(ActiveLayer::Dried(0));
+    studio.delete_dried_layer(0);
+    assert!(studio.dried_layers().is_empty());
+    assert_eq!(studio.tools().active(), ActiveLayer::Wet);
+}
+
+#[test]
+fn operations_during_stroke_are_ignored() {
+    let mut studio = studio();
+    for _ in 0..2 {
+        paint(&mut studio);
+        studio.dry(DryAction::Bake);
+    }
+    paint(&mut studio);
+    draw_pen_line(&mut studio);
+    studio.undo();
+    studio.select_layer(ActiveLayer::Wet);
+    assert!(studio.can_redo());
+    let before = (picture(&studio), studio.dried_layers());
+    studio.take_events();
+
+    let operations: [(&str, Operation); 11] = [
+        ("元に戻す", Studio::undo),
+        ("やり直し", Studio::redo),
+        ("乾かす", |s| s.dry(DryAction::Bake)),
+        ("にじみを止める", |s| s.dry(DryAction::Stop)),
+        ("全体を濡らす", |s| s.dry(DryAction::Rewet)),
+        ("レイヤーをクリア", Studio::clear_active_layer),
+        ("並べ替え", |s| s.swap_dried_layers(0, 1)),
+        ("表示", |s| s.set_dried_layer_visible(0, false)),
+        ("濃さ", |s| s.set_dried_layer_density(0, 0.5)),
+        ("削除", |s| s.delete_dried_layer(0)),
+        ("統合", |s| s.merge_dried_layers(1)),
+    ];
+    studio.begin_stroke(FROM, 1.0);
+    for (name, operate) in operations {
+        operate(&mut studio);
+        let after = (picture(&studio), studio.dried_layers());
+        assert!(after == before, "描いている途中に効いた: {name}");
+        assert_eq!(studio.take_events(), [], "{name}");
+    }
+    studio.end_stroke();
+    studio.merge_dried_layers(1);
+    assert_eq!(studio.dried_layers().len(), 1, "描き終えても効かない");
+}
+
+#[test]
+fn failed_layer_operation_is_reported() {
+    let mut studio = studio();
+    let failures: [Operation; 2] = [|s| s.merge_dried_layers(1), |s| s.delete_dried_layer(0)];
+    for operate in failures {
+        operate(&mut studio);
+        let events = studio.take_events();
+        assert_eq!(events[0], Event::Refused(Refusal::Failed));
+        assert!(matches!(&events[1], Event::Status(text) if !text.is_empty()));
+        assert!(!studio.document().is_unsaved());
+    }
+}
+
+#[test]
+fn opened_work_looks_the_same() {
+    let mut original = studio();
+    paint(&mut original);
+    original.dry(DryAction::Bake);
+    draw_pen_line(&mut original);
+    let work = original.begin_export_work().wait().expect("作品");
+
+    let mut opened = studio();
+    opened.recreate_canvas(common::PORTRAIT);
+    opened.import_work(work).expect("作品を開く");
+    assert_eq!(opened.canvas_spec(), original.canvas_spec());
+    step(&mut opened, Vec::new(), BrushFrame::default());
+    step(&mut original, Vec::new(), BrushFrame::default());
+    assert_same_picture(
+        &picture(&opened),
+        &picture(&original),
+        "開いた作品が違って見える",
+    );
+}

@@ -38,7 +38,7 @@ AUTOMATIC = (
 DOCUMENTS = ("README.md", "docs/")
 
 # CI が回すルートのテスト(mise.toml の test:unit と test:e2e)。crates/ の中のテストはすべて回る
-CI_TESTS = ("e2e_journal", "e2e_ui", "e2e_video", "e2e_watercolor", "shader_compile", "sim_params_layout")
+CI_TESTS = ("e2e_journal", "e2e_studio", "e2e_ui", "e2e_video", "e2e_watercolor", "shader_compile", "sim_params_layout")
 
 # 「要確認」の理由の書き分け。上から順に見る
 REASONS = (
@@ -61,7 +61,7 @@ REASONS = (
             "crates/gpu/src/persist.rs",
         ),
     ),
-    ("音が変わりうる", ("crates/kasaneoto/", "crates/music/", "crates/synth/", "crates/cue", "crates/app/src/cues.rs", "assets/music/")),
+    ("音が変わりうる", ("crates/kasaneoto/", "crates/music/", "crates/synth/", "crates/cue", "crates/studio/src/cues.rs", "assets/music/")),
     ("画面の見た目や操作が変わりうる", ("crates/app/src/ui/", "crates/app/src/lineselect.rs", "crates/keymap/", "web/", "src/")),
     (
         "描き味が変わりうる",

@@ -190,7 +190,7 @@ class Gate(Case):
             ("描き味", "crates/brush/src/lib.rs"),
             ("描き味", "crates/app/src/lib.rs"),
             ("描き味", "crates/tool/src/lib.rs"),
-            ("音", "crates/app/src/cues.rs"),
+            ("音", "crates/studio/src/cues.rs"),
             ("見た目や操作", "crates/app/src/ui/tools.rs"),
             ("見た目や操作", "src/main.rs"),
             ("形式", "crates/work/src/lib.rs"),

@@ -788,6 +788,61 @@ fn wet_layer_clear_and_undo() {
 }
 
 #[test]
+fn failed_backup_write_is_retried() {
+    let mut harness = app();
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    let app = harness.state_mut();
+    assert!(!app.debug_needs_backup_after(|| Ok("backup.kasane".into())));
+    assert!(app.debug_needs_backup_after(|| Err("書けない".to_owned())));
+    assert!(app.debug_needs_backup_after(|| panic!("書き出しの異常終了")));
+}
+
+#[test]
+fn dry_click_during_stroke_is_ignored() {
+    assert_click_waits_for_stroke_end("乾かす(固定)");
+}
+
+#[test]
+fn stop_click_during_stroke_is_ignored() {
+    assert_click_waits_for_stroke_end("にじみを止める");
+}
+
+fn floating_pigment(harness: &Harness<'_, PaintApp>) -> f32 {
+    let state = harness.state().debug_journal().expect("記録").textures;
+    state.wet[1].iter().sum()
+}
+
+fn assert_click_waits_for_stroke_end(button: &str) {
+    let mut harness = app();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    pen_stroke(&mut harness, 0.2, 0.8, 0.3, 1.0);
+    let rect = canvas_rect(&harness);
+    let touch = |u: f32, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
+        force: Some(1.0),
+    };
+    harness.event(touch(0.2, egui::TouchPhase::Start));
+    frames(&mut harness, 2);
+    let before = floating_pigment(&harness);
+    harness.get_by_label(button).click();
+    frames(&mut harness, 2);
+    let during = floating_pigment(&harness);
+    assert!(
+        during > before * 0.5,
+        "描いている途中で乾いた: {before} → {during}"
+    );
+    harness.event(touch(0.8, egui::TouchPhase::End));
+    frames(&mut harness, 2);
+    harness.get_by_label(button).click();
+    frames(&mut harness, 2);
+    assert_eq!(floating_pigment(&harness), 0.0, "描き終えても乾かない");
+}
+
+#[test]
 fn layer_click_during_stroke_is_ignored() {
     let mut harness = app();
     harness.get_by_label_contains("塗る色 2:").click();
