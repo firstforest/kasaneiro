@@ -16,12 +16,23 @@ use std::sync::Arc;
 pub struct RasterStroke {
     /// 消しゴムも同じ target(減算として引き直す)
     pub target: LineLayer,
-    /// 描画時点の実効 SimParams。再ラスタライズはこの値で linesplat を回す
+    /// 描き始めの実効 SimParams。再ラスタライズはこの値で linesplat を回す
     pub params: SimParams,
+    /// 途中で変わった SimParams と、それが効き始める点の番号(`points.len()` なら離したときの抜きだけに効く)
+    pub params_changes: Vec<(usize, SimParams)>,
     /// 生ポインタ点(テクセル座標, 筆圧)。再生時に StrokeState で補間し直す
     pub points: Vec<([f32; 2], f32)>,
     /// 操作の種類。線以外(クリア・範囲の変形)は points が空
     pub op: LineOp,
+}
+
+impl RasterStroke {
+    fn params_now(&mut self, params: &SimParams) {
+        let last = self.params_changes.last().map_or(&self.params, |(_, p)| p);
+        if last != params {
+            self.params_changes.push((self.points.len(), *params));
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -53,6 +64,7 @@ impl LineHistory {
         self.building = Some(RasterStroke {
             target,
             params,
+            params_changes: Vec::new(),
             points: Vec::new(),
             op: LineOp::Stroke,
         });
@@ -72,6 +84,7 @@ impl LineHistory {
         self.done.push(RasterStroke {
             target,
             params: SimParams::default(),
+            params_changes: Vec::new(),
             points: Vec::new(),
             op,
         });
@@ -109,18 +122,20 @@ impl LineHistory {
     }
 
     /// 描画中の生ポインタ点を1つ足す(補間前。テクセル座標+筆圧)
-    pub fn push_point(&mut self, pos: [f32; 2], pressure: f32) {
+    pub fn push_point(&mut self, pos: [f32; 2], pressure: f32, params: &SimParams) {
         if let Some(b) = &mut self.building {
+            b.params_now(params);
             b.points.push((pos, pressure));
         }
     }
 
     /// 点があれば履歴へ積み、Redo 履歴を破棄する。確定したストロークはすでにテクスチャへライブ描画済み。
     /// 実際に1本積んだら true(統一 undo スタックへ Line マーカーを積むかの判断に使う)
-    pub fn finish(&mut self) -> bool {
-        if let Some(b) = self.building.take()
+    pub fn finish(&mut self, params: &SimParams) -> bool {
+        if let Some(mut b) = self.building.take()
             && !b.points.is_empty()
         {
+            b.params_now(params);
             self.done.push(b);
             self.redo.clear();
             return true;
@@ -207,14 +222,32 @@ impl LineStroke {
     }
 }
 
-pub fn stroke_splats(stroke: &RasterStroke) -> Vec<Splat> {
+/// 1ストロークのうち、同じ SimParams で引く区間
+pub type LineSegment = (SimParams, Vec<Splat>);
+
+/// 最初の区間は空でも残す
+pub fn stroke_splats(stroke: &RasterStroke) -> Vec<LineSegment> {
     let mut line = LineStroke::new(stroke.target, &stroke.params);
+    let mut done = Vec::new();
+    let mut params = stroke.params;
     let mut out = Vec::new();
-    for &(pos, pressure) in &stroke.points {
-        line.push(pos, pressure, &stroke.params, &mut out);
+    let mut drawn = 0;
+    for &(start, changed) in &stroke.params_changes {
+        for &(pos, pressure) in &stroke.points[drawn..start] {
+            line.push(pos, pressure, &params, &mut out);
+        }
+        drawn = start;
+        done.push((params, std::mem::take(&mut out)));
+        params = changed;
     }
-    line.finish(&stroke.params, &mut out);
-    out
+    for &(pos, pressure) in &stroke.points[drawn..] {
+        line.push(pos, pressure, &params, &mut out);
+    }
+    line.finish(&params, &mut out);
+    done.push((params, out));
+    let mut first = true;
+    done.retain(|(_, splats)| std::mem::take(&mut first) || !splats.is_empty());
+    done
 }
 
 #[cfg(test)]
@@ -223,8 +256,48 @@ mod tests {
 
     fn draw(history: &mut LineHistory, target: LineLayer, x: f32) {
         history.begin(target, SimParams::default());
-        history.push_point([x, 0.0], 1.0);
-        history.finish();
+        history.push_point([x, 0.0], 1.0, &SimParams::default());
+        history.finish(&SimParams::default());
+    }
+
+    #[test]
+    fn redraw_follows_params_changed_during_stroke() {
+        let draw = SimParams {
+            line_mode: LineLayer::Pen.line_mode(),
+            ..SimParams::default()
+        };
+        let erase = SimParams {
+            line_eraser: 1,
+            ..draw
+        };
+        for used in [
+            vec![draw, draw, erase, erase, draw, draw],
+            vec![draw, draw, draw, draw, draw, erase],
+            vec![draw; 6],
+        ] {
+            let mut h = LineHistory::default();
+            let mut line = LineStroke::new(LineLayer::Pen, &used[0]);
+            let mut live: Vec<LineSegment> = Vec::new();
+            let mut add = |params: SimParams, splats: Vec<Splat>| match live.last_mut() {
+                Some((p, all)) if *p == params => all.extend(splats),
+                _ if splats.is_empty() => {}
+                _ => live.push((params, splats)),
+            };
+            h.begin(LineLayer::Pen, used[0]);
+            for (i, params) in used[..5].iter().enumerate() {
+                let pos = [i as f32 * 20.0, 0.0];
+                let mut out = Vec::new();
+                line.push(pos, 1.0, params, &mut out);
+                h.push_point(pos, 1.0, params);
+                add(*params, out);
+            }
+            let mut out = Vec::new();
+            line.finish(&used[5], &mut out);
+            add(used[5], out);
+            assert!(h.finish(&used[5]));
+            let redrawn = stroke_splats(&h.done[0]);
+            assert_eq!(format!("{redrawn:?}"), format!("{live:?}"));
+        }
     }
 
     #[test]

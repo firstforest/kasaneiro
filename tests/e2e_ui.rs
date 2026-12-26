@@ -1707,6 +1707,65 @@ fn pen_undo_redo_restores_same_lines_a6() {
     check_pen_undo_redo_restores_same_lines(app_with_canvas(A6), "pen-undo-a6");
 }
 
+#[test]
+fn undo_redo_restores_line_erased_midway() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.7, 0.2), (0.7, 0.8)], 1.0);
+    let rect = canvas_rect(&harness);
+    let touch = |u: f32, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
+        force: Some(0.6),
+    };
+    let drag = |h: &mut Harness<'_, PaintApp>, from: f32, to: f32| {
+        for i in 1..=12 {
+            let u = from + (to - from) * i as f32 / 12.0;
+            h.event(touch(u, egui::TouchPhase::Move));
+            frame(h);
+        }
+    };
+    harness.event(touch(0.2, egui::TouchPhase::Start));
+    frame(&mut harness);
+    drag(&mut harness, 0.2, 0.6);
+    harness.key_down(egui::Key::E);
+    frame(&mut harness);
+    drag(&mut harness, 0.6, 0.85);
+    harness.key_up(egui::Key::E);
+    frame(&mut harness);
+    drag(&mut harness, 0.85, 0.3);
+    harness.key_down(egui::Key::E);
+    frame(&mut harness);
+    drag(&mut harness, 0.3, 0.4);
+    harness.event(touch(0.4, egui::TouchPhase::End));
+    frame(&mut harness);
+    harness.key_up(egui::Key::E);
+    frames(&mut harness, 3);
+
+    let at: Vec<(f32, f32)> = (0..80)
+        .flat_map(|i| (0..30).map(move |j| (0.1 + 0.01 * i as f32, 0.45 + 0.004 * j as f32)))
+        .collect();
+    let before = canvas_color(&mut harness, "erase-midway-before", &at);
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    let undone = canvas_color(&mut harness, "erase-midway-undone", &at);
+    harness.get_by_label("やり直し").click();
+    frames(&mut harness, 3);
+    let after = canvas_color(&mut harness, "erase-midway-after", &at);
+    let differs = |a: &[[f32; 3]], b: &[[f32; 3]]| -> usize {
+        a.iter()
+            .zip(b)
+            .filter(|(a, b)| (luma(**a) - luma(**b)).abs() > 0.02)
+            .count()
+    };
+    assert!(differs(&before, &undone) > 100, "元に戻っていない");
+    assert_eq!(differs(&before, &after), 0, "やり直すと線が変わる");
+    assert_journal_reproduces_canvas(&harness, "erase-midway");
+}
+
 /// キーボードの元に戻す / やり直しは keymap の割り当てどおりに効き、修飾キーが違えば効かない
 #[test]
 fn undo_redo_keys_follow_keymap() {
