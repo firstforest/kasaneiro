@@ -63,7 +63,7 @@ jobs:
         run: system_profiler SPDisplaysDataType
 
       - name: e2e のビルド
-        run: mise exec -- cargo test --no-run --test e2e_watercolor --test e2e_ui --test e2e_video --test e2e_journal
+        run: mise exec -- cargo test --no-run --workspace --test e2e_watercolor --test e2e_ui --test e2e_video --test e2e_journal
 
       # shell を書くと pipefail が付き、テストの失敗が perl の成功で隠れない
       - name: e2e

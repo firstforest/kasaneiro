@@ -9,7 +9,7 @@ use eframe::egui_wgpu;
 use kasaneiro::headless::{HeadlessCanvas, Image};
 use replay::{Player, RecordedStroke, Recording, TimedPoint};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// テスト用の wgpu render state(ウィンドウなし)。
 ///
@@ -75,9 +75,24 @@ pub(crate) fn canvas() -> HeadlessCanvas {
 }
 
 pub(crate) fn canvas_with(spec: CanvasSpec) -> HeadlessCanvas {
-    let rs = render_state();
-    HeadlessCanvas::new(rs.device, rs.queue, store::assets::shader_dir(), spec)
-        .expect("シェーダーのビルドに失敗")
+    static COMPILED: OnceLock<Mutex<HeadlessCanvas>> = OnceLock::new();
+    let rs = shared_render_state();
+    let (device, queue) = (rs.device.clone(), rs.queue.clone());
+    let shader_dir = store::assets::shader_dir();
+    let compiled = COMPILED.get_or_init(|| {
+        let smallest = CanvasSpec::square(512);
+        HeadlessCanvas::new(device.clone(), queue.clone(), shader_dir.clone(), smallest)
+            .expect("シェーダーのビルドに失敗")
+            .into()
+    });
+    HeadlessCanvas::new_reusing_pipelines(
+        device,
+        queue,
+        shader_dir,
+        spec,
+        &compiled.lock().unwrap(),
+    )
+    .expect("キャンバスを作れない")
 }
 
 /// 長方形キャンバスの検査に使う縦長の寸法(横 16 タイル × 縦 24 タイル)

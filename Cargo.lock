@@ -2082,6 +2082,7 @@ dependencies = [
  "app",
  "brush",
  "canvas",
+ "clock",
  "cue",
  "cue-link",
  "eframe",
