@@ -38,7 +38,7 @@ pub struct JournalHeader {
     pub base: bool,
 }
 
-/// `GpuCanvas` の同名のメソッドに対応する。線画の描画先は [`LineLayer::index`] の番号
+/// `GpuCanvas` への操作。線画の描画先は [`LineLayer::index`] の番号
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Op {
     Clear,

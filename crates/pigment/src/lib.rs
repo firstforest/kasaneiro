@@ -52,7 +52,7 @@ impl Palette {
         }
     }
 
-    /// common.wgsl の binding 9 と同じ並び(ρ, ω, γ, μ)。ρ・μ は負だと吸着・拡散が逆向きになるので 0 以上に収める
+    /// 各シェーダーの binding 9(`pigment`)と同じ並び(ρ, ω, γ, μ)。ρ・μ は負だと吸着・拡散が逆向きになるので 0 以上に収める
     pub fn physics_uniform(&self) -> [[f32; 4]; PIGMENT_COUNT] {
         let non_neg = |v: f32| if v.is_nan() { 0.0 } else { v.max(0.0) };
         let unit = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };

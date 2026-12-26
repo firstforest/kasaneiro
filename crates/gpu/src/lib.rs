@@ -703,7 +703,7 @@ impl GpuCanvas {
         self.sync_layers_quiet();
     }
 
-    /// 記録には足さない(乾かす・統合・削除の内側から呼ぶ)
+    /// 記録には足さない(記録済みの操作の内側から呼ぶ)
     fn sync_layers_quiet(&self) {
         let uniform = LayerUniform::new(self.layers.layers(), self.layers.has_base(), 0);
         self.queue
@@ -835,7 +835,6 @@ impl GpuCanvas {
         );
     }
 
-    /// `palette` を CPU 側にも記録し、layer_palettes の不変条件をこの関数内に閉じる
     pub fn bake_dry(&mut self, palette: &pigment::Palette) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let slot = self.layers.next_slot()?;

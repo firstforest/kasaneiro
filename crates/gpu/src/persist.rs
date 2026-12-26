@@ -24,7 +24,7 @@ impl GpuCanvas {
         let wet: Vec<wgpu::Buffer> = (0..TEX_KINDS)
             .map(|kind| self.copy_texture(&mut encoder, self.live_texture(kind), 0, RGBA32))
             .collect();
-        // bake は slot = layers.len() で採番し解放しないので、使用スロットは常に連続 0..len
+        // 統合・削除で空いたスロットは LayerStack::compact が詰めるので、使用スロットは常に連続 0..len
         let dried: Vec<wgpu::Buffer> = (0..self.layers.len() as u32)
             .map(|slot| self.copy_texture(&mut encoder, &self.dried_texture, slot, RGBA32))
             .collect();

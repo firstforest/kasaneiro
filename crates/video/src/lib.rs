@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::JoinHandle;
 
-/// 記録のフレーム番号はアプリの描画フレームなので、一般的なモニタの 60Hz に合わせる
+/// 記録のフレーム番号はシミュの刻み(1/60 秒)
 pub const VIDEO_FPS: u32 = 60;
 
 /// 最後のストロークのにじみ・広がりが落ち着くまでを映す

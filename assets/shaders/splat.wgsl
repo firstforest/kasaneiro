@@ -53,7 +53,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
     for (var i = 0u; i < splat_buf.count; i++) {
         let s = splat_buf.splats[i];
-        // CPU 側の SimParams::radius_at と同じ式
+        // pressure_radius が 0..1 なら CPU 側の SimParams::radius_at と同じ式
         let press = pressure_curve(s.pressure);
         let radius = max(params.brush_radius * mix(1.0, press, params.pressure_radius), 0.5);
         let dist = distance(p, s.pos);

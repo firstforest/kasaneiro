@@ -84,7 +84,7 @@ impl GpuCanvas {
             .line_target
             .filter(|_| splat_count > 0)
             .and_then(|_| canvas.line_dispatch(&frame.params, splats));
-        // tilescan が前フレームの count・位置でタイルを立て続けないよう、splat 0 個のフレームでも毎回書く
+        // tilescan が前フレームの fluid_count・位置でタイルを立て続けないよう、splat 0 個のフレームでも毎回書く
         let header = SplatHeader {
             count: splat_count as u32,
             fluid_count: if frame.line_target.is_none() {

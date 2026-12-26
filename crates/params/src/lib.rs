@@ -105,7 +105,7 @@ pub struct SimParams {
 }
 
 impl SimParams {
-    /// splat.wgsl / linesplat.wgsl と同じ式
+    /// `pressure_radius` が 0..1 なら splat.wgsl / linesplat.wgsl と同じ式
     pub fn radius_at_base(&self, base: f32, pressure: f32) -> f32 {
         let p = pressure.clamp(0.0, 1.0).powf(self.pressure_gamma.max(0.01));
         let factor = 1.0 + (p - 1.0) * self.pressure_radius.clamp(0.0, 1.0);
