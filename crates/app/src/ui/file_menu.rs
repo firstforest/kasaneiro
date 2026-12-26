@@ -1,6 +1,3 @@
-//! 上部のメニューバー(ファイル・ヘルプ)と、そこから開くモーダル群。
-//! 破壊操作(新規キャンバス・全部消す・同名作品への上書き保存・描いた絵を破棄する作品読込)はモーダル内の明示ボタンで確認する。
-
 use crate::ui::{confirm_modal, danger_button};
 use crate::{FileModal, PaintApp};
 use canvas::CANVAS_PRESETS;
@@ -9,12 +6,10 @@ use eframe::egui;
 use store::backup;
 
 impl PaintApp {
-    /// 項目クリックで menu_button は自動で閉じる(既定 PopupCloseBehavior=CloseOnClick)ので明示 close は不要
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("ファイル", |ui| {
                 menu_spacing(ui);
-                // コンボの初期表示を現在の仕様に合わせてからモーダルへ
                 if ui.button("新規キャンバス…").clicked() {
                     self.pending_canvas = self.studio.canvas_spec();
                     self.file_modal = Some(FileModal::NewCanvas);
@@ -22,7 +17,6 @@ impl PaintApp {
                 if ui.button("作品…").clicked() {
                     self.open_work_modal();
                 }
-                // 上書き保存: 開いている作品へ確認なしで保存。まだ名前がなければ作品モーダルが開く
                 if ui
                     .add(
                         egui::Button::new("上書き保存")
@@ -32,7 +26,6 @@ impl PaintApp {
                 {
                     self.save_current();
                 }
-                // 自動バックアップ(1世代)から戻す。残っているときだけ押せる
                 let found = backup::latest();
                 if ui
                     .add_enabled(found.is_some(), egui::Button::new("バックアップから復元…"))
@@ -48,11 +41,9 @@ impl PaintApp {
                     self.file_modal = Some(FileModal::Preset);
                 }
                 ui.separator();
-                // 非破壊なので確認なしで即実行
                 if ui.button("画像を書き出す (PNG)").clicked() {
                     self.save_snapshot();
                 }
-                // 制作過程の動画: 描いている間ずっと取っている記録を、早回しの動画にする
                 if ui
                     .add_enabled(
                         self.replay_ui.video.is_none(),
@@ -100,7 +91,6 @@ impl PaintApp {
         });
     }
 
-    /// 背景クリック/Esc/[キャンセル] はいずれも「実行せず閉じる」=安全側
     pub(crate) fn file_modals(&mut self, ctx: &egui::Context) {
         match self.file_modal {
             Some(FileModal::Work) => self.work_modal(ctx),
@@ -127,7 +117,6 @@ impl PaintApp {
         self.file_modal = Some(FileModal::Work);
     }
 
-    /// 保存できたら閉じる。できなければ開いたまま、名前の欄の下に理由を出す
     fn work_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_work")).show(ctx, |ui| {
             ui.heading("作品");
@@ -167,7 +156,6 @@ impl PaintApp {
         }
     }
 
-    /// 開く作品を選んだら、その名前を返す
     #[cfg(not(target_arch = "wasm32"))]
     fn pick_work(&mut self, ui: &mut egui::Ui) -> Option<String> {
         ui.label("保存済みの作品");
@@ -184,7 +172,6 @@ impl PaintApp {
         picked
     }
 
-    /// 選んだファイルは後のフレームで `poll_web_files` に届くので、ここでは常に None
     #[cfg(target_arch = "wasm32")]
     fn pick_work(&mut self, ui: &mut egui::Ui) -> Option<String> {
         if ui.button("ファイルを開く…").clicked() {
@@ -193,7 +180,6 @@ impl PaintApp {
         None
     }
 
-    /// 保存できたら true
     pub(crate) fn save_work_with_status(&mut self, name: &str) -> bool {
         let result = self.save_work(name);
         let saved = result.is_ok();
@@ -211,7 +197,6 @@ impl PaintApp {
         saved
     }
 
-    /// [キャンセル]・背景クリック・Esc は保存せず作品モーダルへ戻る
     fn work_overwrite_modal(&mut self, ctx: &egui::Context) {
         let name = self.work_ui.pending.clone().unwrap_or_default();
         let text = format!("作品「{name}」は既にあります。いまのキャンバスで上書きしますか?");
@@ -223,7 +208,6 @@ impl PaintApp {
         }
     }
 
-    /// [キャンセル]・背景クリック・Esc は読み込まず作品モーダルへ戻る
     fn work_load_modal(&mut self, ctx: &egui::Context) {
         let name = self.work_ui.pending.clone().unwrap_or_default();
         let text = format!("「{name}」を開くと、いまの絵は消えます(元に戻せません)");
@@ -244,8 +228,6 @@ impl PaintApp {
         }
     }
 
-    /// 自動バックアップから復元する確認。いまのキャンバスは破棄される。[キャンセル]・背景クリック・
-    /// Esc は復元せず閉じる
     fn backup_restore_modal(&mut self, ctx: &egui::Context) {
         let Some(info) = self.backup_found.clone() else {
             self.file_modal = None;
@@ -285,7 +267,6 @@ impl PaintApp {
         }
     }
 
-    /// 制作過程の動画の書き出し: 記録の長さを見せ、動画の長さを選んで始める
     fn timelapse_modal(&mut self, ctx: &egui::Context) {
         let steps = self.studio.journal_steps();
         let mut start = false;
@@ -396,14 +377,12 @@ impl PaintApp {
         }
     }
 
-    /// 前の値は「前の設定に戻す」のために残す
     fn replace_preset(&mut self, params: params::SimParams, name: String) {
         let old_params = std::mem::replace(self.studio.params_mut(), params);
         let old_name = std::mem::replace(&mut self.preset_ui.store.name, name);
         self.preset_ui.previous = Some((old_params, old_name));
     }
 
-    /// 保存できたら true。できなければ名前の欄の下に理由を出す
     fn save_preset(&mut self, name: &str) -> bool {
         match store::presets::save(name, self.studio.params()) {
             Ok(path) => {
@@ -419,7 +398,6 @@ impl PaintApp {
         }
     }
 
-    /// [キャンセル]・背景クリック・Esc は保存せずプリセットのモーダルへ戻る
     fn preset_overwrite_modal(&mut self, ctx: &egui::Context) {
         let name = self.preset_ui.pending.clone().unwrap_or_default();
         let text = format!("プリセット「{name}」は既にあります。いまの設定で上書きしますか?");
@@ -483,7 +461,7 @@ impl PaintApp {
             ui.set_width(820.0_f32.min(ctx.content_rect().width() - 60.0));
             ui.heading("操作説明");
             ui.separator();
-            // 節ごとに Grid を分けると列の位置が節ごとにずれるので、1つの Grid に見出し行を挟む
+            // 節ごとに Grid を分けると列の位置がずれるので、1つの Grid に見出し行を挟む
             egui::ScrollArea::vertical()
                 .max_height(ctx.content_rect().height() * 0.7)
                 .show(ui, |ui| {
@@ -523,9 +501,8 @@ impl PaintApp {
         }
     }
 
-    /// mixbox のクレジットは CC BY-NC 4.0 の表示義務。M PLUS 1p はフォントを埋め込むので OFL 全文をここに出す。
-    /// クレート一覧は assets/licenses/third-party.txt を埋め込む。依存を追加・更新したら、同ファイル冒頭の
-    /// コマンドで再生成する
+    /// mixbox のクレジットは CC BY-NC 4.0 の表示義務。M PLUS 1p は埋め込むので OFL 全文を出す。
+    /// 依存を追加・更新したら assets/licenses/third-party.txt を冒頭のコマンドで再生成する
     fn about_modal(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::new("file_modal_about")).show(ctx, |ui| {
             ui.set_max_width(520.0);
@@ -636,7 +613,6 @@ fn menu_spacing(ui: &mut egui::Ui) {
     ui.spacing_mut().button_padding.y = 4.0;
 }
 
-/// 選択肢にあれば「名前(寸法)」、なければ寸法だけ(作品から読んだ仕様など)
 fn canvas_title(spec: CanvasSpec) -> String {
     match CANVAS_PRESETS.iter().find(|p| p.spec == spec) {
         Some(preset) => format!("{}({})", preset.name, spec.label()),

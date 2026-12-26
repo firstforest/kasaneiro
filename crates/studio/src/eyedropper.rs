@@ -5,14 +5,13 @@ use usage::Refusal;
 
 /// 紙の斑・粒状感で1テクセルの比が揺れるのをならす
 const SAMPLE_RADIUS: u32 = 3;
-/// 1テクセルあたりの顔料の合計。被覆率 1−exp(−総濃度) で 0.5% 程度
+/// 被覆率 1−exp(−総濃度) で 0.5% 程度
 const MIN_PIGMENT: f32 = 0.005;
-/// これ未満の割合の色は、筆の色見本に余計な色が出ないように落とす
+/// 筆の色見本に余計な色が出ないように落とす
 const MIN_SHARE: f32 = 0.02;
 
 impl Studio {
-    /// 乾いた層は、乾かした時点のパレットの色で今の4スロットへ写せないので拾わない。
-    /// `replace` なら筆の顔料を捨ててから取る
+    /// 乾いた層は、乾かした時点のパレットの色で今の4スロットへ写せないので拾わない
     pub fn pick_to_brush(&mut self, surface: Surface, [x, y]: [f32; 2], replace: bool) {
         let spec = self.surface(surface).read().unwrap().spec();
         if !(0.0..spec.width as f32).contains(&x) || !(0.0..spec.height as f32).contains(&y) {
@@ -71,7 +70,6 @@ impl Studio {
         parts.join(" / ")
     }
 
-    /// `at` は `view` で映した画面の 0..1。取れたら true
     pub fn pick_to_slot(&mut self, surface: Surface, view: &ViewUniform, at: [f32; 2]) -> bool {
         let shown = {
             let canvas = self.surface(surface).read().unwrap();

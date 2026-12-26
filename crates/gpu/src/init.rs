@@ -1,5 +1,3 @@
-//! GpuCanvas の初期化(リソース生成)。パイプラインは WGSL の実行時ロードに委ね、`pipelines: None` で始める。
-
 use super::{
     BASE_SLICES, DRIED_CACHE_FORMAT, GpuCanvas, MAX_LAYERS, PAPER_SEED, SIM_FORMAT, TEX_KINDS,
     ViewUniform, tile_counts,
@@ -15,7 +13,6 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 impl GpuCanvas {
-    /// 全テクスチャ・バッファの寸法がここで固定されるため、寸法の変更はインスタンスの作り直しで行う
     pub fn new(
         device: wgpu::Device,
         queue: wgpu::Queue,
@@ -26,8 +23,7 @@ impl GpuCanvas {
         Self::with_brush(device, queue, target_format, shader_dir, spec, None, true)
     }
 
-    /// `brush_state` が Some なら別のキャンバスと同じ筆のバッファを使う。同じバッファを使うキャンバスの
-    /// うち1つだけが `readback` = true で読み戻し、置き換えもそのキャンバスから行う
+    /// 同じ `brush_state` を使うキャンバスのうち1つだけが `readback` = true で読み戻し、置き換えもそのキャンバスから行う
     #[expect(clippy::too_many_lines)]
     pub fn with_brush(
         device: wgpu::Device,
@@ -57,7 +53,7 @@ impl GpuCanvas {
                 format: SIM_FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::STORAGE_BINDING
-                    // COPY_SRC は湿レイヤーの undo 退避でテクスチャ間コピーの読み元にするため
+                    // 湿レイヤーの undo 退避でテクスチャ間コピーの読み元にする
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
@@ -74,8 +70,6 @@ impl GpuCanvas {
             })
         });
 
-        // 湿レイヤーの 1 段 undo: ストローク開始時に current の 3 テクスチャをここへ退避する。
-        // コピーの読み元/書き先にしかならないので usage は COPY のみ
         let wet_backup: [wgpu::Texture; TEX_KINDS] = std::array::from_fn(|_| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("wet_backup"),
@@ -105,14 +99,13 @@ impl GpuCanvas {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: SIM_FORMAT,
-            // COPY_SRC/DST は作品保存で乾燥レイヤーを読み戻し/書き戻しするため
+            // 作品保存で乾燥レイヤーを読み戻し/書き戻しする
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        // 合成キャッシュ用: 全スライスを 2d array で / 焼き込み用: スライスごとの 2d ビュー
         let dried_array_view = dried_texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
@@ -127,8 +120,7 @@ impl GpuCanvas {
                 })
             })
             .collect();
-        // dried_cache_main が焼き、fs_main が読む。乾燥スライスの縁を画素ごとに再構成した結果を
-        // 下地へ固めるためレンダ格子で持つ
+        // 乾燥スライスの縁を画素ごとに再構成した結果を下地へ固めるため、レンダ格子で持つ
         let dried_cache_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_cache"),
             size: wgpu::Extent3d {
@@ -140,7 +132,7 @@ impl GpuCanvas {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DRIED_CACHE_FORMAT,
-            // COPY_SRC は下地への統合(merge_into_base)がキャッシュを下地へ写すため
+            // 下地への統合(merge_into_base)がキャッシュを下地へ写す
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
@@ -148,8 +140,7 @@ impl GpuCanvas {
         });
         let dried_cache_view =
             dried_cache_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // 下地: 下の乾燥レイヤーを焼き固めた合成結果。2スライス(0 = 乗算 / 1 = KM)。
-        // has_base が立つまで読まれない
+        // スライス 0 = 乗算 / 1 = KM。has_base が立つまで読まれない
         let base_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dried_base"),
             size: wgpu::Extent3d {
@@ -161,7 +152,7 @@ impl GpuCanvas {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DRIED_CACHE_FORMAT,
-            // COPY_SRC/DST は統合時の書き込みと作品保存の読み戻し/書き戻し
+            // 統合時の書き込みと作品保存の読み戻し/書き戻し
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
@@ -178,7 +169,6 @@ impl GpuCanvas {
             mapped_at_creation: false,
         });
 
-        // ping-pong せず全パスから読み専用。
         // r = 紙ハイト / g, b = 混ざりムラの場2枚(diffuse.wgsl の mix_mottle)/ a = 未使用
         let paper_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("paper_height"),
@@ -194,7 +184,6 @@ impl GpuCanvas {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        // ノイズはテクセル座標基準なので、寸法を変えても紙目の細かさは不変
         let texels: Vec<[f32; 4]> = paper::generate(width, height, PAPER_SEED)
             .into_iter()
             .zip(paper::generate_mottle(width, height, PAPER_SEED))
@@ -221,7 +210,7 @@ impl GpuCanvas {
         );
         let paper_view = paper_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // 線画はレンダ格子。ping-pong せず linesplat.wgsl が read_write storage で直接インクを蓄積する
+        // ping-pong せず linesplat.wgsl が read_write storage で直接インクを蓄積する
         let make_line_texture = |label: &str| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -236,7 +225,7 @@ impl GpuCanvas {
                 format: wgpu::TextureFormat::R32Float,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::STORAGE_BINDING
-                    // COPY_SRC は作品保存で線画を読み戻すため
+                    // 作品保存で線画を読み戻す
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
@@ -251,7 +240,6 @@ impl GpuCanvas {
         let line_views: [wgpu::TextureView; 3] = std::array::from_fn(|i| {
             line_textures[i].create_view(&wgpu::TextureViewDescriptor::default())
         });
-        // 清書ペンのストローク開始時の複製。描いている1本はこれを下地に重ねる(linesplat.wgsl)
         let pen_base = make_line_texture("line_pen_base");
         let pen_base_view = pen_base.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -304,7 +292,6 @@ impl GpuCanvas {
             usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // 地の色 + パレット PALETTE_SLOTS 個。起動時は既定パレットで全スロットを埋める
         let palette = pigment::Palette::default_palette();
         let live_mix = mix::palette_data(&palette);
         let mut mix_data = [[0.0f32; 4]; super::MIX_DATA_VEC4S];
@@ -321,7 +308,6 @@ impl GpuCanvas {
         });
         queue.write_buffer(&mix_buffer, 0, bytemuck::cast_slice(&mix_data));
 
-        // 顔料個性 ρ/ω/γ(binding 9、全レイヤー共通)
         let physics = palette.physics_uniform();
         let physics_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pigment_physics"),
@@ -339,8 +325,6 @@ impl GpuCanvas {
         });
         queue.write_buffer(&view_buffer, 0, bytemuck::bytes_of(&ViewUniform::default()));
 
-        // タイルごとの値(u32 × タイル総数)。raw = tilescan の生フラグ、active = tiledilate で1タイル
-        // 膨張した最終値(TILE_COLD / TILE_COPY / TILE_ACTIVE)。シミュ各パス(binding 11)と display(binding 12)が読む。
         // シミュが進むフレームは tilescan が全要素を書き直すので初期値は問わない
         let tiles = tile_counts(&spec);
         let num_tiles = tiles[0] * tiles[1];
@@ -357,9 +341,7 @@ impl GpuCanvas {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // ping-pong の2枚が食い違っているかもしれないタイル(1=食い違いうる)。tiledilate が読み書きし、
-        // フレーム外で全面を書き替える操作(乾かす・Fast Dry など)の後は CPU が全タイル 1 にする。
-        // 作成直後は2枚ともゼロで一致しているので 0 のまま
+        // フレーム外で全面を書き替える操作の後は CPU が全タイル 1 にする。作成直後は2枚ともゼロで一致しているので 0 のまま
         let tile_dirty_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("tile_dirty"),
             size: tile_flags_size,
@@ -403,11 +385,8 @@ impl GpuCanvas {
                 }
             };
 
-        // 全 compute パス共通のレイアウト。binding は common.wgsl と対応:
-        // 0/1 = 水 src/dst, 2/3 = 浮遊 src/dst, 4/5 = 沈着 src/dst, 6 = params, 7 = splats,
-        // 8 = 紙ハイト, 9 = 顔料個性 ρ/ω/γ,
-        // 10 = 清書ペンの線画(透水率の境界。velocity/diffuse だけが読む。他パスは宣言せず素通し)、
-        // 11 = アクティブタイル、12/13 = 塗る筆の中身と受け渡しの集計(splat / brush だけが宣言する)
+        // 0/1 = 水 src/dst, 2/3 = 浮遊 src/dst, 4/5 = 沈着 src/dst, 6 = params, 7 = splats, 8 = 紙ハイト, 9 = 顔料個性,
+        // 10 = 清書ペンの線画, 11 = アクティブタイル, 12/13 = 塗る筆の中身と受け渡しの集計
         let compute_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sim_bgl"),
             entries: &[
@@ -480,7 +459,7 @@ impl GpuCanvas {
                     wgpu::ShaderStages::FRAGMENT,
                     wgpu::BufferBindingType::Uniform,
                 ),
-                // アクティブタイル(表示モード 7 の可視化)
+                // アクティブタイル
                 buffer_entry(
                     12,
                     wgpu::ShaderStages::FRAGMENT,
@@ -491,7 +470,7 @@ impl GpuCanvas {
             ],
         });
 
-        // dried_cache_main: params(3)・混色(4)・乾燥レイヤー(6)・レイヤー構成(7)・下地(15)を読み、キャッシュ(14)へ書く
+        // params(3)・混色(4)・乾燥レイヤー(6)・レイヤー構成(7)・下地(15)を読み、キャッシュ(14)へ書く
         let dried_cache_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("dried_cache_bgl"),
             entries: &[
@@ -543,8 +522,7 @@ impl GpuCanvas {
             ],
         });
 
-        // bake: 共通の 0..6, 8 + 乾燥レイヤースライス 9(splats の 7 は不要)。
-        // 書き込み先スライスが焼き込みごとに変わるため、bind group はボタン押下時に組む
+        // 共通の 0..6, 8 + 乾燥レイヤースライス 9。書き込み先が焼き込みごとに変わるため、bind group はボタン押下時に組む
         let bake_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bake_bgl"),
             entries: &[
@@ -564,8 +542,7 @@ impl GpuCanvas {
             ],
         });
 
-        // ラスタ線画: 0 = 線画(read_write)、1 = params、2 = splats、3 = 紙ハイト、4 = ペンの下地。
-        // 描画先は bind group を差し替えて選ぶ(パイプラインは1本)
+        // 0 = 線画(read_write)、1 = params、2 = splats、3 = 紙ハイト、4 = ペンの下地
         let raster_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("raster_bgl"),
             entries: &[
@@ -594,7 +571,6 @@ impl GpuCanvas {
             ],
         });
 
-        // tilescan: 水・浮遊顔料の最新の面を src として読むので bind group は current の値ごと
         let tilescan_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tilescan_bgl"),
             entries: &[
@@ -618,7 +594,7 @@ impl GpuCanvas {
             ],
         });
 
-        // tiledilate: raw_active(read)→ active(write)、dirty(read_write)
+        // raw_active(read)→ active(write)、dirty(read_write)
         let tiledilate_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tiledilate_bgl"),
             entries: &[
@@ -632,7 +608,7 @@ impl GpuCanvas {
                     wgpu::ShaderStages::COMPUTE,
                     wgpu::BufferBindingType::Storage { read_only: false },
                 ),
-                // common.wgsl の pressure_curve が params を参照するため束ねる(このパスでは未使用)
+                // common.wgsl の pressure_curve が params を参照するため束ねる
                 buffer_entry(
                     2,
                     wgpu::ShaderStages::COMPUTE,
@@ -648,7 +624,7 @@ impl GpuCanvas {
         });
 
         let brush = super::brush::GpuBrush::new(&device, brush_state, readback);
-        // current の値ごと: 3枚それぞれ src = 最新の面 / dst = もう片方
+        // src = 最新の面 / dst = もう片方
         let make_compute_bg = |current: usize| {
             let mut entries = Vec::new();
             for (kind, pair) in sim_views.iter().enumerate() {
@@ -787,7 +763,6 @@ impl GpuCanvas {
             ],
         });
 
-        // 線画は ping-pong しないので current に依存せず固定。paper_view は鉛筆の粒状変調に使う
         let make_raster_bg = |i: usize, label: &str| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
@@ -973,8 +948,7 @@ impl GpuCanvas {
             device,
             queue,
         };
-        // テクスチャ・バッファは wgpu が作成時にゼロ初期化する(= 乾いた白い紙・線なし)。
-        // レイヤー uniform だけ空の構成で明示的に書いておく
+        // テクスチャ・バッファは wgpu が作成時にゼロ初期化するので、レイヤー uniform だけ書く
         canvas.sync_layers_quiet();
         canvas
     }

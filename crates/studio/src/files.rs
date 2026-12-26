@@ -35,13 +35,11 @@ impl Studio {
         Ok(())
     }
 
-    /// レンダ格子の解像度で、表示の拡大・回転は入れない
     pub fn begin_export_image(&self) -> Result<Readback<Vec<u8>>, String> {
         let canvas = self.canvas.read().unwrap();
         canvas.begin_export_image(&ViewUniform::default())
     }
 
-    /// シミュ格子の解像度で、表示の拡大・回転は入れない
     pub fn snapshot(&self) -> Result<Vec<u8>, String> {
         let canvas = self.canvas.read().unwrap();
         canvas.snapshot(&ViewUniform::default())

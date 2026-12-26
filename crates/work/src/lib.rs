@@ -1,7 +1,3 @@
-//! 作品: 描きかけの全状態([`WorkFile`])と、その1ファイルの形式(encode / decode)。
-//! 数十 MB の生 f32 を持つので独自バイナリにする: 先頭にメタ JSON、続けて生ブロブを固定順で並べる。
-//! GPU ⇄ f32 配列の変換は GPU 側が受け持ち、ここはファイル形式だけを扱う。
-
 use canvas::CanvasSpec;
 use gpu_wire::BASE_SLICES;
 use layers::{DriedLayer, LayerStack};
@@ -9,16 +5,14 @@ use params::SimParams;
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
 
-/// 形式バージョン 2。リリース前は互換を持たない方針なので、形式を変えたらここを上げて
-/// 古いファイルは拒否する
+/// リリース前は互換を持たない方針なので、形式を変えたらここを上げて古いファイルは拒否する
 const MAGIC: &[u8; 4] = b"KSN2";
 
 pub const EXT: &str = "kasane";
 
-/// [`check_magic`] に要る先頭のバイト数
 pub const MAGIC_LEN: usize = MAGIC.len();
 
-/// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ。
+/// 各ブロブは行連続(パディングなし)。線画と下地はレンダ格子、それ以外はシミュ格子の寸法で並ぶ
 #[derive(Clone, PartialEq)]
 pub struct WorkTextures {
     /// [水, 浮遊, 沈着]。rgba32float、現在表示中の parity
@@ -27,7 +21,7 @@ pub struct WorkTextures {
     pub dried: Vec<Vec<f32>>,
     /// [鉛筆, ペン, ハイライト]。r32float
     pub lines: [Vec<f32>; 3],
-    /// BASE_SLICES 枚の rgba16float の生ビット。下地がなければ None
+    /// BASE_SLICES 枚の rgba16float の生ビット
     pub base: Option<Vec<u16>>,
 }
 
@@ -37,20 +31,17 @@ struct WorkMeta {
     height: u32,
     render_width: u32,
     render_height: u32,
-    /// 生ブロブの個数を決める
     layer_count: u32,
     params: SimParams,
     palette: Palette,
     /// 先頭が最下層
     layers: Vec<DriedLayer>,
-    /// index = slot。decode が layer_count との個数一致を検査する
+    /// index = slot
     layer_palettes: Vec<Palette>,
-    /// true のときだけ末尾に下地のブロブが続く
     has_base: bool,
 }
 
 impl WorkMeta {
-    /// 検査前の値
     fn spec(&self) -> CanvasSpec {
         CanvasSpec {
             width: self.width,
@@ -69,7 +60,7 @@ pub struct WorkFile {
     pub textures: WorkTextures,
 }
 
-/// MAGIC + メタ長 + メタ JSON + 生 f32 ブロブ(固定順)
+/// MAGIC + メタ長 + メタ JSON + 生ブロブ(固定順)
 pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     let meta = WorkMeta {
         width: work.canvas.width,
@@ -84,7 +75,7 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
         has_base: work.layers.has_base(),
     };
     let meta_json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
-    // 大きいキャンバスでは数百 MB になる。伸ばしながら書くと確保し直す分のメモリが余計に要る
+    // 大きいキャンバスでは数百 MB になり、伸ばしながら書くと確保し直す分のメモリが余計に要る
     // (Web 版は 4GB までしか使えない)
     let textures = &work.textures;
     let floats: usize = textures
@@ -99,8 +90,7 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(meta_json.len() as u32).to_le_bytes());
     out.extend_from_slice(&meta_json);
-    // 生ブロブ: 湿レイヤー3 → 乾燥レイヤー → 線画3(以上 f32)→ 下地(f16、あるときだけ)。
-    // gpu/persist.rs の export と同順
+    // 湿レイヤー3 → 乾燥レイヤー → 線画3(以上 f32)→ 下地(f16、あるときだけ)。crates/gpu/src/persist.rs の export と同順
     for v in &work.textures.wet {
         out.extend_from_slice(bytemuck::cast_slice(v));
     }
@@ -116,7 +106,6 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// 先頭の [`MAGIC_LEN`] バイトだけで、作品ファイルかどうかを見る
 pub fn check_magic(head: &[u8]) -> Result<(), String> {
     if head.starts_with(MAGIC) {
         Ok(())
@@ -125,7 +114,6 @@ pub fn check_magic(head: &[u8]) -> Result<(), String> {
     }
 }
 
-/// ブロブの並びはメタのキャンバス寸法 / layer_count から決まる
 pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     check_magic(bytes)?;
     // 長さは壊れていることがあり、wasm の usize(32bit)では足すと桁あふれするので、位置を計算せずに切り出す
@@ -136,7 +124,7 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     let meta: WorkMeta = serde_json::from_slice(meta_json).map_err(|e| e.to_string())?;
     let mut cur = bytes.len() - blobs.len();
 
-    // 壊れたメタで巨大確保に走らないよう、GPU 資源を作れない仕様は拒否する(選択肢とは照合しない)
+    // 壊れたメタで巨大確保に走らないよう、GPU 資源を作れない仕様は拒否する
     let canvas = meta.spec();
     canvas.validate()?;
     if meta.layers.len() != meta.layer_count as usize {
@@ -160,14 +148,12 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     for _ in 0..meta.layer_count {
         dried.push(take_f32(bytes, &mut cur, rgba)?);
     }
-    // 線画はレンダ格子
     let line_len = canvas.render_texels();
     let lines = [
         take_f32(bytes, &mut cur, line_len)?,
         take_f32(bytes, &mut cur, line_len)?,
         take_f32(bytes, &mut cur, line_len)?,
     ];
-    // 下地もレンダ格子
     let base = if layers.has_base() {
         Some(take_u16(bytes, &mut cur, BASE_SLICES * line_len * 4)?)
     } else {
@@ -194,7 +180,6 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     })
 }
 
-/// バイト列から `count` 個の u16(下地の f16 の生ビット)を読み進める
 fn take_u16(bytes: &[u8], cur: &mut usize, count: usize) -> Result<Vec<u16>, String> {
     let end = *cur + count * 2;
     if end > bytes.len() {
@@ -208,8 +193,7 @@ fn take_u16(bytes: &[u8], cur: &mut usize, count: usize) -> Result<Vec<u16>, Str
     Ok(v)
 }
 
-/// バイト列から `count` 個の f32 を読み進める。ブロブ開始オフセットは 4 の倍数とは限らない
-/// (メタ JSON 長が可変)ため、cast_slice(要整列)でなく from_le_bytes で1個ずつ組む
+/// メタ JSON 長が可変でブロブの先頭が 4 の倍数とは限らないため、cast_slice(要整列)は使えない
 fn take_f32(bytes: &[u8], cur: &mut usize, count: usize) -> Result<Vec<f32>, String> {
     let end = *cur + count * 4;
     if end > bytes.len() {
@@ -228,7 +212,7 @@ mod tests {
     use super::*;
     use layers::MAX_LAYERS;
 
-    /// 値はインデックス由来の決定論値にして、ブロブの並びの取り違えも検出する
+    /// ブロブの並びの取り違えも検出できるよう、値はインデックス由来にする
     #[test]
     fn roundtrip() {
         let specs = [
@@ -296,7 +280,7 @@ mod tests {
             assert_eq!(back.params, work.params);
             assert_eq!(back.palette, work.palette);
             assert_eq!(back.layers, work.layers);
-            // テクスチャは巨大なので assert_eq!(Debug ダンプ)を避け、等価判定だけ行う
+            // テクスチャは巨大なので、Debug ダンプを出す assert_eq! を避ける
             assert!(back.textures == textures, "テクスチャの往復が一致しません");
         }
     }

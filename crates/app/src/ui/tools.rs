@@ -1,5 +1,3 @@
-//! 乾燥ボタン・元に戻す(常時表示)と、アクティブレイヤーごとのツールパネル。
-
 use crate::PaintApp;
 use crate::ui::{SWATCH_EDGE, danger_button, name_button, swatch_button, tool_button};
 use ::brush::load::{self, BrushLoad};
@@ -27,8 +25,7 @@ impl PaintApp {
         });
     }
 
-    /// 線画・水彩は確認なしで消して Ctrl+Z で戻せる。乾いた層は戻せないので、
-    /// サブメニューの確認ボタンを押して層ごと消す
+    /// 乾いた層は元に戻せないので、確認ボタンを挟む
     fn layer_clear_control(&mut self, ui: &mut egui::Ui) {
         match self.studio.tools().active() {
             ActiveLayer::Dried(index) => {
@@ -59,7 +56,7 @@ impl PaintApp {
         }
     }
 
-    /// 乾燥操作は「にじみを止めたい瞬間」に間に合う必要があるため、スクロール領域の外に常時表示する。
+    /// 「にじみを止めたい瞬間」に間に合うよう、スクロール領域の外に常時表示する。
     /// 元に戻せない「乾かす」は、押し間違えないよう他の2つから離す
     pub(crate) fn dry_controls(&mut self, ui: &mut egui::Ui) {
         const HEIGHT: f32 = 32.0;
@@ -123,7 +120,6 @@ impl PaintApp {
         });
     }
 
-    /// 誤操作しにくいよう、左パネルの下端へ固定して置く(mod.rs の Panel::bottom)
     pub(crate) fn dev_mode_toggle(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.checkbox(&mut self.dev_mode, "🔧 開発モード");
@@ -153,7 +149,7 @@ impl PaintApp {
                 self.color_edit_button(ui);
                 self.eyedropper_control(ui);
             });
-            // スポイト待機の表示は皿の下に出す(皿の上に出すと待機の間だけ皿がずれる)
+            // 皿の上に出すと待機の間だけ皿がずれる
             self.mixpad_panel(ui);
             self.eyedropper_status(ui);
             self.palette_panel(ui);
@@ -161,7 +157,6 @@ impl PaintApp {
     }
 
     fn wet_toolbar(&mut self, ui: &mut egui::Ui) {
-        // 色・水・洗うは筆の中身を作る操作で、押すと塗るツールにもなる
         let swatches: Vec<([u8; 3], String)> = self
             .studio
             .palette()
@@ -190,7 +185,7 @@ impl PaintApp {
                     "{hover}\n{}",
                     keymap::binding(keymap::Action::TakeColor).chords[i].label()
                 ));
-                // 文字のないボタンなので AccessKit の名前を付ける(e2e テストもこの名前でスウォッチを引く)
+                // e2e テストもこの名前でスウォッチを引く
                 let name = format!(
                     "塗る色 {}: {}",
                     i + 1,
@@ -204,7 +199,6 @@ impl PaintApp {
                     mark_edited_slot(ui, resp.rect);
                 }
                 self.swatch_input(ui.ctx(), i, &resp);
-                // 色をつくるは筆の中身を変えずにスロットだけ選ぶ(編集対象 = brush_channel)
                 resp.context_menu(|ui| {
                     let pname = self.studio.palette().pigments[i].name.trim().to_owned();
                     ui.label(
@@ -262,7 +256,6 @@ impl PaintApp {
     }
 
     fn wet_tool_buttons(&mut self, ui: &mut egui::Ui) {
-        // Paint はスウォッチ側で出すので飛ばす。高さ 28px は色スウォッチと揃える
         for wt in WetTool::ALL {
             if wt == WetTool::Paint {
                 continue;
@@ -353,8 +346,6 @@ impl PaintApp {
         }
     }
 
-    /// 描く / 消しゴム / 範囲選択の切り替え。
-    /// 太さは描くときと消しゴムで別に持つので、スライダーはいま使っている方を動かす
     fn raster_tool_header(&mut self, ui: &mut egui::Ui, kind: LineLayer) {
         let mut selecting = matches!(self.studio.tools().tool(), Tool::Select { .. });
         let mut eraser = matches!(
@@ -395,7 +386,7 @@ impl PaintApp {
                 1.0..=params::LINE_RADIUS_MAX,
             )
             // 桁が増えると行がパネルの幅を越え、キャンバスがずれる。max_decimals は値まで丸め、
-            // Ctrl+Alt+ドラッグの小さな増分を消す
+            // Ctrl+Alt+ドラッグの小さな増分を消すので使わない
             .custom_formatter(|v, _| format!("{v:.1}"))
             .text(label)
             .suffix(" px"),
@@ -456,8 +447,6 @@ impl PaintApp {
         };
         self.dried_density_slider(ui, index);
 
-        // 読込時正規化により通常 recorded は常に Some だが、不変条件が崩れたときの破綻検知を兼ねて
-        // None も明示する
         ui.separator();
         let Some(rec) = recorded else {
             ui.label(egui::RichText::new("この層のパレット記録はありません").weak());
@@ -501,7 +490,6 @@ impl PaintApp {
         self.previous_palette_button(ui);
     }
 
-    /// 合成時に顔料濃度へ掛けるだけなので、いつでも 1 に戻せる
     fn dried_density_slider(&mut self, ui: &mut egui::Ui, index: usize) {
         let Some(mut density) = self.studio.dried_layer(index).map(|l| l.density) else {
             return;
@@ -524,7 +512,7 @@ impl PaintApp {
         }
     }
 
-    /// 色・水・拭う・洗うのキー。右パネルを隠していても効くよう、ツールバーの描画とは別に毎フレーム呼ぶ
+    /// 右パネルを隠していても効くよう、ツールバーの描画とは別に毎フレーム呼ぶ
     pub(crate) fn handle_brush_keys(&mut self, ctx: &egui::Context) {
         if !crate::takes_input(ctx) {
             return;
@@ -541,7 +529,7 @@ impl PaintApp {
         }
     }
 
-    /// マウス・ペンで何か押している間は、描いている筆の中身を変えないよう受けない
+    /// 押している間は、描いている筆の中身を変えないよう受けない
     fn brush_keys_free(&self, ctx: &egui::Context) -> bool {
         crate::keys_free(self, ctx)
             && self.studio.tools().active() == ActiveLayer::Wet
@@ -550,8 +538,6 @@ impl PaintApp {
             && !ctx.input(|i| i.pointer.any_down())
     }
 
-    /// キーで取っている色・水・拭うの番号([`Self::take_from_swatch`] の idx)。
-    /// 2つ押していたら先に取り始めた方
     fn held_swatch_key(&self, ctx: &egui::Context) -> Option<usize> {
         use crate::keys::{held, held_chord};
         if !self.brush_keys_free(ctx) {
@@ -580,16 +566,15 @@ impl PaintApp {
         }
     }
 
-    /// 筆に取る。押した瞬間(first)は1回分、押し続けている間は時間に応じた量。
     /// idx: 0〜3 = 色、[`SWATCH_WATER`]、[`SWATCH_WIPE`]
     fn take_from_swatch(&mut self, ctx: &egui::Context, idx: usize, first: bool) {
         let dt = ctx.input(|i| i.stable_dt);
         let switch = first
             && ctx.input(|i| crate::keys::mouse_mods(i.modifiers, keymap::Action::SwitchColor));
         self.studio.prepare_brush(|b| match (idx, first) {
-            (SWATCH_WATER, true) => b.dip_water(load::DIP_KEEP),
+            (SWATCH_WATER, true) => b.dip_water(load::DIP_PIGMENT_KEEP),
             (SWATCH_WATER, false) => b.dip_water(BrushLoad::dip_keep(dt)),
-            (SWATCH_WIPE, true) => b.wipe(load::WIPE_KEEP),
+            (SWATCH_WIPE, true) => b.wipe(load::WIPE_WATER_KEEP),
             (SWATCH_WIPE, false) => b.wipe(BrushLoad::wipe_keep(dt)),
             (color, true) => {
                 if switch {
@@ -597,7 +582,7 @@ impl PaintApp {
                 }
                 b.take_pigment(color as u32, load::TAKE_DOSE);
             }
-            (color, false) => b.take_pigment(color as u32, load::TAKE_RATE * dt),
+            (color, false) => b.take_pigment(color as u32, load::TAKE_DOSE_PER_SEC * dt),
         });
         if first && idx < SWATCH_WATER {
             self.studio.params_mut().brush_channel = idx as u32;
@@ -611,7 +596,7 @@ impl PaintApp {
         let paper = pigment::PAPER_RGB.map(|c| c * 255.0);
         let shown = match mix::mix_rgb(self.studio.palette(), &tip.pigment) {
             Some(rgb) => {
-                // 見本の色の乗り方: 濃さ 1 で 7 割、2 で 9 割ほど
+                // 濃さ 1 で 7 割、2 で 9 割ほど
                 let t = 1.0 - (-1.2 * load.concentration()).exp();
                 let ch = |k: usize| (paper[k] + (rgb[k] as f32 - paper[k]) * t).round() as u8;
                 egui::Color32::from_rgb(ch(0), ch(1), ch(2))
@@ -641,7 +626,6 @@ impl PaintApp {
                 });
             });
 
-            // 水はその室が満タン = 1。顔料は色ごとの量を左から積み上げ、上限 PIGMENT_MAX 回分
             for (name, chamber) in [("穂先", tip), ("腹", load.belly())] {
                 let water = chamber.water.clamp(0.0, 1.0);
                 gauge_row(
@@ -712,7 +696,7 @@ impl PaintApp {
     }
 }
 
-/// 筆に入っている色の太枠と近い明るさの色でも境目が見えるよう、枠の内側に反対の明るさの線を引く
+/// 筆に入っている色の太枠と近い明るさの色でも境目が見えるよう、内側に反対の明るさの線を引く
 fn separate_selected_frame(ui: &egui::Ui, rect: egui::Rect) {
     ui.painter().rect_stroke(
         rect.shrink(3.0),
@@ -722,7 +706,7 @@ fn separate_selected_frame(ui: &egui::Ui, rect: egui::Rect) {
     );
 }
 
-/// 「色をつくる」・色ライブラリの対象のスロットの印。筆に入っている色の太枠と区別できるよう、左上の三角にする
+/// 筆に入っている色の太枠と区別できるよう、左上の三角にする
 fn mark_edited_slot(ui: &egui::Ui, rect: egui::Rect) {
     let corner = rect.min + egui::vec2(3.0, 3.0);
     ui.painter().add(egui::Shape::convex_polygon(
@@ -736,7 +720,6 @@ fn mark_edited_slot(ui: &egui::Ui, rect: egui::Rect) {
     ));
 }
 
-/// draw は枠内(トラック上)に中身を描く
 fn gauge_row(
     ui: &mut egui::Ui,
     label: &str,

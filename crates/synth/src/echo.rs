@@ -6,7 +6,6 @@ const MAX_SECS: f32 = 1.6;
 const LOW_CUT_HZ: f32 = 250.0;
 const HIGH_CUT_HZ: f32 = 2500.0;
 
-/// 返るたびに左右が入れ替わり、こもっていくこだま
 pub(crate) struct Echo {
     sample_rate: f32,
     buffer: Vec<[f32; 2]>,

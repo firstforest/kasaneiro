@@ -1,12 +1,8 @@
-//! 連結した WGSL と、コンパイルエラーの行番号を元のファイルの行へ戻す規則。
-
 use crate::prelude::shared_shaders;
 
-/// プレリュード + 共有ファイル + 本体を連結したもの
 pub(super) struct ShaderSource {
     name: String,
     text: String,
-    /// 連結したファイルごとの (名前, 手前にある行数)。最後が本体
     files: Vec<(String, usize)>,
 }
 
@@ -38,7 +34,6 @@ impl ShaderSource {
         &self.text
     }
 
-    /// 連結後の行番号 → (ファイル名, その中の行番号)。プレリュードの中なら None
     fn locate(&self, line: usize) -> Option<(&str, usize)> {
         self.files
             .iter()
@@ -48,8 +43,7 @@ impl ShaderSource {
     }
 }
 
-/// どのシェーダーのエラーかは、wgpu がメッセージに入れるモジュールの label(= ファイル名)で決める。
-/// 見つからなければそのまま返す
+/// wgpu はメッセージにモジュールの label(= ファイル名)を入れる
 pub(super) fn describe_error(msg: &str, sources: &[ShaderSource]) -> String {
     let Some(source) = sources.iter().find(|s| msg.contains(s.name())) else {
         return msg.to_owned();
@@ -60,8 +54,7 @@ pub(super) fn describe_error(msg: &str, sources: &[ShaderSource]) -> String {
         .join("\n")
 }
 
-/// naga/codespan の2形式(`wgsl:LINE:COL` とコードフレームのガター `␠LINE␠│`)を補正する。
-/// 想定外の形式の行は変更しない(fail-safe)
+/// naga/codespan の2形式(`wgsl:LINE:COL` とコードフレームのガター `␠LINE␠│`)。想定外の形式の行は変更しない
 fn remap_error_line(line: &str, source: &ShaderSource) -> String {
     if let Some(idx) = line.find("wgsl:") {
         let rest = &line[idx + "wgsl:".len()..];
@@ -70,7 +63,6 @@ fn remap_error_line(line: &str, source: &ShaderSource) -> String {
             return format!("{}{file}:{n}{}", &line[..idx], &rest[digits.len()..]);
         }
     }
-    // 数字の直後に空白を挟んで │ / | が来る行だけ
     let indent: usize = line.len() - line.trim_start().len();
     let body = &line[indent..];
     let digits: String = body.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -87,7 +79,6 @@ fn remap_error_line(line: &str, source: &ShaderSource) -> String {
 mod tests {
     use super::*;
 
-    /// プレリュード 2 行、共有ファイルは各 10 行、本体は 10 行
     fn source(name: &str) -> ShaderSource {
         ShaderSource::concat(name, "p\np\n", |_| Ok(["x"; 10].join("\n"))).unwrap()
     }

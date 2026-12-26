@@ -1,20 +1,16 @@
-// linexform.wgsl — 線画の範囲の変形(拡大縮小・移動・回転)。
-// 元の絵 base_tex から、矩形 src の中を切り取り、矩形 dst をその中心まわりに回した中へ src の中身を
-// 引き伸ばして重ねる(元からある線とは max)。base_tex だけを読むので、何度掛けても結果は dst だけで決まる。
-// bind group は linesplat.wgsl と同じ Raster レイアウト。binding 2 は splat バッファの先頭を LineXform として読み、
-// binding 4(pen_base)が元の絵。binding 3 は使わない。
-// 矩形はレンダ格子の画素の座標。dispatch は src と回した dst を覆う範囲だけ(origin がその左上)
+// binding 2 は splat バッファの先頭を LineXform として読む。矩形はレンダ格子の画素の座標。
+// 元の絵 base_tex だけを読むので、何度掛けても結果は dst だけで決まる
 
 struct LineXform {
     // [min_x, min_y, max_x, max_y]
     src: vec4f,
     dst: vec4f,
     origin: vec2u,
-    // 回転角の (cos, sin)。dst の中心から見た点 (x, y) を (x·cos − y·sin, x·sin + y·cos) へ写す
+    // 回転角の (cos, sin)
     rot: vec2f,
 }
 
-// 縮小で dst の1画素に集める src のサンプル数の上限(1軸あたり)。これより強い縮小は間引きになる
+// これより強い縮小は間引きになる
 const MAX_TAPS: i32 = 8;
 
 @group(0) @binding(0) var line_tex: texture_storage_2d<r32float, read_write>;
@@ -26,7 +22,6 @@ fn in_rect(p: vec2f, r: vec4f) -> bool {
     return p.x >= r.x && p.y >= r.y && p.x < r.z && p.y < r.w;
 }
 
-// src の外(選んでいない線)は拾わない
 fn src_texel(ip: vec2i) -> f32 {
     if (!in_rect(vec2f(ip) + 0.5, xf.src)) {
         return 0.0;
@@ -58,12 +53,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (in_rect(c, xf.src)) {
         ink = 0.0;
     }
-    // 回転を戻して、回す前の dst の中での位置にする
     let dst_center = (xf.dst.xy + xf.dst.zw) * 0.5;
     let d = c - dst_center;
     let local = dst_center + vec2f(d.x * xf.rot.x + d.y * xf.rot.y, d.y * xf.rot.x - d.x * xf.rot.y);
     if (in_rect(local, xf.dst)) {
-        // dst の1画素が覆う src の範囲を複数サンプルで平均する(縮小で細い線が途切れないように)
+        // 縮小で細い線が途切れないよう、dst の1画素が覆う src の範囲を平均する
         let step = (xf.src.zw - xf.src.xy) / (xf.dst.zw - xf.dst.xy);
         let center = xf.src.xy + (local - xf.dst.xy) * step;
         let taps = clamp(vec2i(ceil(step)), vec2i(1), vec2i(MAX_TAPS));

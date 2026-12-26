@@ -1,5 +1,3 @@
-//! 開発モードのセクション: 調整パラメータ・診断表示・シミュ制御。
-
 use crate::PaintApp;
 use eframe::egui;
 
@@ -40,7 +38,6 @@ impl PaintApp {
                         .text("焼き込みエッジダークニング(縁バンド幅は M1d の値を共用)"),
                 );
 
-                // 普段の濃淡は色を取る長さと水で作るので、筆の濃さの基準量は通常 UI には出さない
                 ui.separator();
                 ui.heading("筆");
                 ui.add(
@@ -172,8 +169,6 @@ impl PaintApp {
                         .logarithmic(true)
                         .text("発色の濃さ(濃度→被覆率)"),
                 );
-
-                // 毛細管拡散・水依存 γ・吸着カーブはスライダーでなく WGSL 定数(ホットリロードで再調整する)
 
                 ui.separator();
                 ui.heading("紙・エッジ (M1d)");

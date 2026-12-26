@@ -1,19 +1,15 @@
-//! Rust と WGSL で共有する定数と、それを WGSL の const として生成するプレリュード。
-//! WGSL 側はここの名前を参照し、値をベタ書きしない。
+//! WGSL 側はここの名前を参照し、値をベタ書きしない
 
 use canvas::CanvasSpec;
 
-/// texture array のスライス数として固定確保する。display.wgsl の visible_mask が u32 なので 32 が上限、
-/// LayerUniform.order を vec4u 単位で詰めるため 4 の倍数に限る
+/// display.wgsl の visible_mask が u32 なので 32 が上限、LayerUniform.order を vec4u 単位で詰めるため 4 の倍数に限る
 pub use layers::MAX_LAYERS;
 
 pub use gpu_wire::LIVE_PALETTE;
 
-/// 混色の uniform の vec4 の個数(地の色 + パレット枠)
 pub(crate) const MIX_DATA_VEC4S: usize =
     mix::GLOBAL_VEC4S + gpu_wire::PALETTE_SLOTS * mix::PIGMENT_VEC4S;
 
-/// プレリュードに続けて本体 `name` の前に連結するファイル
 pub fn shared_shaders(name: &str) -> &'static [&'static str] {
     if name == "display.wgsl" {
         &["common.wgsl", mix::SHADER]
@@ -24,10 +20,7 @@ pub fn shared_shaders(name: &str) -> &'static [&'static str] {
 
 pub const TILE_SIZE: u32 = 16;
 
-/// タイルの状態(tiledilate が active 配列に書く値)。
-/// COLD = ping-pong の2枚が一致していて計算も不要 → シミュの各パスは何も書かずに戻る。
-/// COPY = 計算は不要だが2枚が食い違いうる → 3テクスチャを素通しでコピーして2枚を揃える。
-/// ACTIVE = 濡れている/ブラシが触れる → 計算する
+/// COLD = 2枚が一致し計算も不要(何も書かない)/ COPY = 計算は不要だが2枚が食い違いうる(素通しでコピー)
 pub const TILE_COLD: u32 = 0;
 pub const TILE_COPY: u32 = 1;
 pub const TILE_ACTIVE: u32 = 2;
@@ -36,7 +29,6 @@ pub fn tile_counts(spec: &CanvasSpec) -> [u32; 2] {
     [spec.width / TILE_SIZE, spec.height / TILE_SIZE]
 }
 
-/// common.wgsl より前に連結する
 pub fn shader_prelude() -> String {
     format!(
         "const TILE_SIZE: u32 = {TILE_SIZE}u;\n\

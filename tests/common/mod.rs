@@ -1,4 +1,3 @@
-//! e2e テストの共通部品: テスト用 GPU の用意、記録の組み立て、色の指標。
 #![allow(dead_code)] // テストファイルごとに使う部品が違う
 
 use ::tool::WetTool;
@@ -11,12 +10,8 @@ use replay::{Player, RecordedStroke, Recording, TimedPoint};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-/// テスト用の wgpu render state(ウィンドウなし)。
-///
-/// Adapter・Device・Queue はテストのプロセス全体で1つを使い回し、egui の Renderer だけ呼ぶたびに作る
-/// (Renderer は描画の状態を持つので、並列のテスト間で共有できない)。テストごとに Device を作ると、並列実行で「あるテストの Device 作成」と「終えた
-/// 別テストのスレッド終了」が重なったとき NVIDIA の Vulkan ドライバの中でデッドロックし、
-/// テストのプロセスが止まる(ドライバのロックと OS のローダーロックを逆順で取り合う)。
+/// テストごとに Device を作ると、並列実行で Device の作成と別スレッドの終了が重なったとき、
+/// NVIDIA の Vulkan ドライバの中でデッドロックしてテストが止まるので、プロセス全体で1つを使い回す
 pub(crate) fn render_state() -> egui_wgpu::RenderState {
     let shared = shared_render_state();
     let renderer = egui_wgpu::Renderer::new(
@@ -42,9 +37,8 @@ pub(crate) fn wait_for_gpu() {
         .expect("GPU の完了待ち");
 }
 
-/// egui_kittest の既定セットアップは CPU アダプタ(Windows では DX12 WARP)を優先するが、
-/// 流体シミュレーションを CPU で回すと e2e が数十倍遅くなるので実 GPU を選ぶ。
-/// `KASANEIRO_TEST_ADAPTER=cpu` で既定(ソフトウェアラスタライザ優先)に戻せる
+/// egui_kittest の既定は CPU アダプタを優先するが、流体シミュレーションが数十倍遅くなるので実 GPU を選ぶ。
+/// `KASANEIRO_TEST_ADAPTER=cpu` で既定に戻せる
 fn create_render_state() -> egui_wgpu::RenderState {
     let mut setup = egui_kittest::wgpu::default_wgpu_setup();
     let use_cpu = std::env::var("KASANEIRO_TEST_ADAPTER").is_ok_and(|v| v == "cpu");
@@ -68,7 +62,6 @@ fn create_render_state() -> egui_wgpu::RenderState {
     egui_kittest::wgpu::create_render_state(setup, egui_wgpu::RendererOptions::PREDICTABLE)
 }
 
-/// 既定パレット・既定パラメータの 512² 白紙キャンバス
 pub(crate) fn canvas() -> HeadlessCanvas {
     canvas_with(CanvasSpec::square(512))
 }
@@ -79,10 +72,8 @@ pub(crate) fn canvas_with(spec: CanvasSpec) -> HeadlessCanvas {
         .expect("シェーダーのビルドに失敗")
 }
 
-/// 長方形キャンバスの検査に使う縦長の寸法(横 16 タイル × 縦 24 タイル)
 pub(crate) const PORTRAIT: CanvasSpec = CanvasSpec::same_grid(256, 384);
 
-/// 結果画像の書き出し先(target/e2e/<name>.png)。指標が外れたとき目で確かめる用
 pub(crate) fn save(image: &Image, name: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("e2e")
@@ -106,9 +97,7 @@ pub(crate) fn save_png(image: &Image, path: &Path, pixels_per_meter: Option<u32>
 /// 再生が終わらない記録(壊れたフレーム番号など)でテストが止まらないための上限
 const MAX_REPLAY_FRAMES: u32 = 100_000;
 
-/// ストローク記録を最後まで流す
 pub(crate) trait Play {
-    /// 進めたフレーム数を返す
     fn play(&mut self, recording: Recording) -> u32;
 }
 
@@ -128,7 +117,6 @@ impl Play for HeadlessCanvas {
     }
 }
 
-/// (x0, y) から (x1, y) へ水平に引く1ストローク([`stroke`] と同じテンポ)
 pub(crate) fn hstroke(
     tool: WetTool,
     channel: u32,
@@ -140,7 +128,6 @@ pub(crate) fn hstroke(
     stroke(tool, channel, [x0, y], [x1, y], start_frame)
 }
 
-/// a から b へ直線に引く1ストローク(2フレームごとに 10.8 テクセル = 記録済みストロークと同じテンポ)
 pub(crate) fn stroke(
     tool: WetTool,
     channel: u32,
@@ -173,7 +160,6 @@ pub(crate) fn recording(strokes: Vec<RecordedStroke>) -> Recording {
     Recording { strokes }
 }
 
-/// sRGB → (色相 0..360°, 彩度 0..1, 明度 0..1)。HSV で十分(色名の帯で判定するため)
 pub(crate) fn hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
     let [r, g, b] = rgb;
     let max = r.max(g).max(b);
@@ -192,12 +178,10 @@ pub(crate) fn hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
     (h, s, max)
 }
 
-/// 2色の差(RGB ユークリッド距離、0..√3)
 pub(crate) fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// 明るさ(RGB 平均)
 pub(crate) fn lightness(rgb: [f32; 3]) -> f32 {
     (rgb[0] + rgb[1] + rgb[2]) / 3.0
 }

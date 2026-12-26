@@ -1,15 +1,9 @@
-//! パレット編集パネル。
-//!
-//! スウォッチのクリックは筆に色を取る操作なので、「色をつくる」(選択中スロットの編集)は
-//! クリックと別の入口(ボタン・右クリックメニュー)から開くモーダルに分ける。
-
 use crate::PaintApp;
 use crate::ui::{
     Eyedropper, Overwrite, SWATCH_EDGE, confirm_modal, danger_button, name_button, swatch_button,
 };
 use eframe::egui;
 
-/// クリック不可の小さな色角丸
 fn palette_chips(ui: &mut egui::Ui, palette: &pigment::Palette) {
     for p in &palette.pigments {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
@@ -23,16 +17,15 @@ fn palette_chips(ui: &mut egui::Ui, palette: &pigment::Palette) {
     }
 }
 
-/// 色相順(彩度の低いグレー系は最後に、明→暗)。探すのは「あの青っぽい色」のような色の記憶なので、
-/// 名前順より色相順が目で辿れる。返り値は cache への添字列(cache 自体はファイル名順のまま)
+/// 色の記憶で探すので、名前順より色相順が目で辿れる
 fn hue_order(cache: &[(String, pigment::Pigment)]) -> Vec<usize> {
     let key = |p: &pigment::Pigment| -> (u8, f32) {
         let c = egui::Color32::from_rgb(p.rgb[0], p.rgb[1], p.rgb[2]);
         let hsva = egui::ecolor::Hsva::from(c);
         if hsva.s < 0.15 {
-            (1, -hsva.v) // グレー系グループ: 明るい順
+            (1, -hsva.v)
         } else {
-            (0, hsva.h) // 有彩色グループ: 色相環順
+            (0, hsva.h)
         }
     };
     let mut order: Vec<usize> = (0..cache.len()).collect();
@@ -54,7 +47,6 @@ impl PaintApp {
         self.palette_file_section(ui);
     }
 
-    /// 4色を入れ替える前に呼ぶ。[`Self::previous_palette_button`] で戻せるようにする
     pub(crate) fn keep_previous_palette(&mut self) {
         self.palette_ui.previous = Some((
             self.studio.palette().clone(),
@@ -63,14 +55,12 @@ impl PaintApp {
         self.palette_ui.before_edit = None;
     }
 
-    /// 「色をつくる」で(キャンバスから拾うのも含む)最初に変えたとき、開く前の4色を「前の4色に戻す」に残す
     pub(crate) fn keep_palette_before_edit(&mut self) {
         if let Some(before) = self.palette_ui.before_edit.take() {
             self.palette_ui.previous = Some(before);
         }
     }
 
-    /// いまの4色と入れ替えるので、もう一度押すと戻す前の4色になる
     pub(crate) fn previous_palette_button(&mut self, ui: &mut egui::Ui) {
         let clicked = ui
             .add_enabled(
@@ -87,7 +77,6 @@ impl PaintApp {
         }
     }
 
-    /// 編集対象は選択中スロット(最後に押した色スウォッチ)
     pub(crate) fn color_edit_button(&mut self, ui: &mut egui::Ui) {
         let ch = self.studio.params().brush_channel.min(3) as usize;
         if ui.button(format!("色をつくる(#{})…", ch + 1)).clicked() {
@@ -129,7 +118,6 @@ impl PaintApp {
         ui.colored_label(ui.visuals().hyperlink_color, text);
     }
 
-    /// 編集対象は brush_channel。編集は即時反映済みなので閉じても失われない
     pub(crate) fn color_edit_modal(&mut self, ctx: &egui::Context) {
         if !self.palette_ui.color_modal {
             return;
@@ -170,8 +158,7 @@ impl PaintApp {
             self.palette_ui.eyedropper = Some(Eyedropper::Slot);
             self.palette_ui.color_modal = false;
         }
-        // per-顔料の密度 ρ は「沈着の速さ」。表示の被覆率カーブ(SimParams の
-        // pigment_density)とは別概念なので用語を分ける
+        // 顔料の密度 ρ は「沈着の速さ」。表示の被覆率カーブ(SimParams の pigment_density)とは別概念なので用語を分ける
         changed |= ui
             .add(egui::Slider::new(&mut p.density, 0.1..=2.0).text("沈みやすさ"))
             .changed();
@@ -199,7 +186,6 @@ impl PaintApp {
         }
     }
 
-    /// 同じ名前で中身の違う色がライブラリにあれば、上書きを確認してから残す
     pub(crate) fn save_pigment_or_ask(&mut self, slot: usize) {
         let pigment = &self.studio.palette().pigments[slot];
         let name = store::assets::sanitize_name(&pigment.name).unwrap_or_default();
@@ -221,14 +207,12 @@ impl PaintApp {
         }
     }
 
-    /// 「色をつくる」の上に重ねず、いったん閉じて聞く
     fn ask_overwrite(&mut self, target: Overwrite) {
         self.palette_ui.reopen_color_modal = std::mem::take(&mut self.palette_ui.color_modal);
         self.palette_ui.overwrite = Some(target);
         self.file_modal = Some(crate::FileModal::PaletteOverwrite);
     }
 
-    /// 色・パレットの上書きの確認。[キャンセル]・背景クリック・Esc は保存しない
     pub(crate) fn palette_overwrite_modal(&mut self, ctx: &egui::Context) {
         let Some(target) = self.palette_ui.overwrite.clone() else {
             self.file_modal = None;
@@ -268,8 +252,7 @@ impl PaintApp {
         });
     }
 
-    /// 保存名 = 顔料名。保存名はファイル名として正規化されるので、変わった場合はパレット上の
-    /// 顔料名もその名前に揃える
+    /// 保存名はファイル名として正規化されるので、変わった場合はパレット上の顔料名も揃える
     pub(crate) fn save_pigment_to_library(&mut self, slot: usize) {
         let pigment = self.studio.palette().pigments[slot].clone();
         self.status_msg = Some(match store::pigments::save(&pigment.name, &pigment) {
@@ -284,7 +267,6 @@ impl PaintApp {
         });
     }
 
-    /// クリックで選択中スロット(brush_channel)へ読み込む
     fn pigment_library_section(&mut self, ui: &mut egui::Ui) {
         let ch = self.studio.params().brush_channel.min(3) as usize;
         ui.horizontal(|ui| {
@@ -304,7 +286,7 @@ impl PaintApp {
             return;
         }
 
-        /// ループ内では溜めるだけ。self の可変借用はループの外で
+        /// self の可変借用をループの外で行うため、ループ内では溜めるだけにする
         enum Act {
             Load(usize, String, pigment::Pigment),
             Delete(String),
@@ -350,7 +332,6 @@ impl PaintApp {
                         }
                     }
                     ui.separator();
-                    // 1クリック誤爆を防ぐためサブメニューの確認ボタン経由
                     ui.menu_button("この色を削除", |ui| {
                         ui.label("元に戻せません");
                         if ui
@@ -382,8 +363,6 @@ impl PaintApp {
         }
     }
 
-    /// 名前欄=「いま使っているパレットの保存名」: 読込で名前が入り、編集すると「変更あり」が
-    /// 出て、[保存] 一発で上書きできる
     #[expect(clippy::too_many_lines)]
     fn palette_file_section(&mut self, ui: &mut egui::Ui) {
         let current_name = self.palette_ui.store.name.trim().to_owned();
@@ -427,7 +406,6 @@ impl PaintApp {
             name_button(&save, "パレットを保存");
             if save.clicked() {
                 match self.palette_ui.store.sanitize_input() {
-                    // 読み込んだパレットを直して保存し直すのは確認しない
                     Ok(name)
                         if name != self.palette_ui.loaded
                             && self
@@ -488,7 +466,6 @@ impl PaintApp {
             Some(Act::Load(name, pal)) => {
                 self.keep_previous_palette();
                 self.studio.set_palette(pal);
-                // 以降このパレットが「変更あり」判定と上書き保存の基準になる
                 self.palette_ui.store.name = name.clone();
                 self.palette_ui.loaded = name.clone();
                 self.status_msg = Some(format!("パレット読込: {name}"));

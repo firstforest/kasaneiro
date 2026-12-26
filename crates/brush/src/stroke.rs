@@ -1,12 +1,9 @@
-//! ストローク → splat 列への変換と線画の手ぶれ補正。
-
 use crate::load::BrushFrame;
 use crate::splat::Splat;
 use params::SimParams;
 
 #[derive(Default)]
 pub struct StrokeState {
-    /// 直前のサンプル(位置, 筆圧)
     last: Option<([f32; 2], f32)>,
 }
 
@@ -19,9 +16,8 @@ impl StrokeState {
         self.last = None;
     }
 
-    /// pos はテクセル座標、spacing_at は筆圧 → サンプル間隔(テクセル)。
-    /// 間隔は区間内の各地点の筆圧から決める。端点の筆圧1つで決めると、払いの区間の太い部分に
-    /// 細い筆用の間隔で splat が詰まり、筆の中身を使い切って払いの先が薄く抜ける。
+    /// 間隔を端点の筆圧1つで決めると、払いの区間の太い部分に細い筆用の間隔で splat が詰まり、
+    /// 筆の中身を使い切って払いの先が薄く抜ける
     pub fn add_motion(
         &mut self,
         pos: [f32; 2],
@@ -109,45 +105,32 @@ impl WetStroke {
     }
 }
 
-/// 平滑化した点として新しく採る最小の移動量(テクセル)。これより近い点は曲線の制御点にしない
-/// (重なった制御点は centripetal Catmull-Rom の節点間隔を 0 にする)
-const SMOOTH_MIN_STEP: f32 = 0.5;
-/// 曲線補間で1区間を刻む長さ(テクセル)。この後 StrokeState が筆の間隔で引き直すので、
-/// 曲線の形が折れ線に見えない程度に細かければよい
-const SMOOTH_SUBDIV: f32 = 1.0;
-/// ペンを離したとき、遅れているペン先を終点まで追わせる最大の歩数
+/// 重なった制御点は centripetal Catmull-Rom の節点間隔を 0 にするので、これより近い点は採らない
+const SMOOTH_MIN_STEP_TEXELS: f32 = 0.5;
+/// この後 StrokeState が筆の間隔で引き直すので、折れ線に見えない程度に細かければよい
+const SMOOTH_SUBDIV_TEXELS: f32 = 1.0;
 const SMOOTH_CATCHUP_STEPS: usize = 64;
 
-/// 1€ フィルタの速度の低域通過の割合(入力1点あたり)。生の移動ベクトルをこれで均してから
-/// 大きさを速度とするので、往復する手の震えは打ち消し合い、速さとして数えない
+/// 生の移動ベクトルを均してから大きさを速度とするので、往復する手の震えは打ち消し合い、速さとして数えない
 const SMOOTH_SPEED_FOLLOW: f32 = 0.3;
 /// `pen_smooth_speed` = 1 のときの 1€ フィルタの beta(遮断周波数の増分 [周期/入力点] ÷ 速度 [テクセル/入力点])
 const SMOOTH_BETA_MAX: f32 = 0.4;
 
-/// 線画の手ぶれ補正。生ポインタ点を 1€ フィルタ(入力1点 = 1刻み)で均し、centripetal
-/// Catmull-Rom 曲線でつなぐ。筆圧も位置と同じだけ遅らせるので、離す直前の筆圧の落ち込みが線の終わりに来る。
-/// 曲線は次の点が来てから前の区間を確定するので、表示は入力点1つ分遅れる。
-/// 生ポインタ点だけから決まること(線画履歴の引き直しで同じ線になる)を崩さないこと。
+/// 1€ フィルタで均し、centripetal Catmull-Rom 曲線でつなぐ。
+/// 生ポインタ点だけから決まること(線画履歴の引き直しで同じ線になる)を崩さないこと
 pub struct LineSmoother {
     /// 速度 0 での遮断周波数 [周期/入力点]。None = 平滑化なし
     min_cutoff: Option<f32>,
-    /// 遮断周波数が速度に比例して上がる割合
     beta: f32,
-    /// 追いつき区間で細らせる量(0 = 細らせない / 1 = 終点で筆圧 0)
     tail: f32,
-    /// 最後の生ポインタ点(ペンを離したとき、ここまで追いつく)
     last_raw: Option<([f32; 2], f32)>,
     smoothed: Option<([f32; 2], f32)>,
-    /// 低域通過した生の移動ベクトル [テクセル/入力点]
     vel: [f32; 2],
-    /// 曲線の制御点(位置, 筆圧)。最大4点。末尾2点の間が未確定の区間
+    /// 最大4点。末尾2点の間が未確定の区間
     ctrl: Vec<([f32; 2], f32)>,
 }
 
 impl LineSmoother {
-    /// strength: 速度 0 での均す強さ(0 = 曲線補間だけ / 1 = 強く均す。入力へ近づく割合が 1 − 0.9×strength)。
-    /// speed: 速いほど均すのを弱める強さ(0 = 速度によらず strength のまま)。
-    /// tail: ペンを離したあとの追いつき区間で細らせる量
     pub fn new(strength: f32, speed: f32, tail: f32) -> Self {
         let follow = 1.0 - 0.9 * strength.clamp(0.0, 1.0);
         // follow = 2πfc / (2πfc + 1) を fc について解く
@@ -194,14 +177,12 @@ impl LineSmoother {
         self.add_ctrl(s, sp, out);
     }
 
-    /// 遅れているペン先を終点まで追わせ(ペンが終点に止まっているものとして平滑化を続ける)、
-    /// 追いつき区間は残りの距離に応じて `tail` の分だけ細らせる
     pub fn finish(&mut self, out: &mut Vec<([f32; 2], f32)>) {
         if let (Some((raw, pressure)), Some((s0, _))) = (self.last_raw, self.smoothed) {
             let lag = dist2(s0, raw);
             let tail = self.tail;
             let taper = move |s: [f32; 2]| {
-                if lag < SMOOTH_MIN_STEP {
+                if lag < SMOOTH_MIN_STEP_TEXELS {
                     1.0
                 } else {
                     1.0 - tail * (1.0 - dist2(s, raw) / lag)
@@ -209,17 +190,16 @@ impl LineSmoother {
             };
             let mut last = (s0, pressure);
             for _ in 0..SMOOTH_CATCHUP_STEPS {
-                if dist2(last.0, raw) < SMOOTH_MIN_STEP {
+                if dist2(last.0, raw) < SMOOTH_MIN_STEP_TEXELS {
                     break;
                 }
                 last = self.step(raw, pressure);
                 self.add_ctrl(last.0, last.1 * taper(last.0), out);
             }
             let end = (raw, last.1 * taper(raw));
-            // 終点が直前の制御点に近すぎるときは、まだ確定していないその制御点を終点に置き換える
-            // (捨てると終点の位置と筆圧に届かない)
+            // 終点が直前の制御点に近すぎるときは、その制御点を終点に置き換える(捨てると終点の位置と筆圧に届かない)
             let n = self.ctrl.len();
-            if n >= 2 && dist2(self.ctrl[n - 1].0, raw) < SMOOTH_MIN_STEP {
+            if n >= 2 && dist2(self.ctrl[n - 1].0, raw) < SMOOTH_MIN_STEP_TEXELS {
                 self.ctrl[n - 1] = end;
             } else {
                 self.add_ctrl(end.0, end.1, out);
@@ -244,7 +224,7 @@ impl LineSmoother {
     fn add_ctrl(&mut self, pos: [f32; 2], pressure: f32, out: &mut Vec<([f32; 2], f32)>) {
         match self.ctrl.last() {
             None => out.push((pos, pressure)),
-            Some(&(last, _)) if dist2(last, pos) < SMOOTH_MIN_STEP => return,
+            Some(&(last, _)) if dist2(last, pos) < SMOOTH_MIN_STEP_TEXELS => return,
             Some(_) => {}
         }
         self.ctrl.push((pos, pressure));
@@ -271,9 +251,7 @@ fn dist2(a: [f32; 2], b: [f32; 2]) -> f32 {
     ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt()
 }
 
-/// p1 → p2 の区間を centripetal Catmull-Rom で刻み、p1 を除いて p2 までを out に積む。
-/// 筆圧は p1 → p2 で線形。端の区間で隣の点が無い(p0 == p1 / p3 == p2)ときは、
-/// 区間を折り返した点を隣とする(節点間隔が 0 にならず、端で曲線が直線に寄る)
+/// 端の区間で隣の点が無いときは、節点間隔が 0 にならないよう区間を折り返した点を隣とする
 fn emit_segment(
     p0: ([f32; 2], f32),
     p1: ([f32; 2], f32),
@@ -296,7 +274,7 @@ fn emit_segment(
     let t1 = dist2(p0, a).sqrt();
     let t2 = t1 + len.sqrt();
     let t3 = t2 + dist2(b, p3).sqrt();
-    let n = ((len / SMOOTH_SUBDIV).ceil() as usize).clamp(1, 256);
+    let n = ((len / SMOOTH_SUBDIV_TEXELS).ceil() as usize).clamp(1, 256);
     for i in 1..=n {
         let u = i as f32 / n as f32;
         let t = t1 + (t2 - t1) * u;
@@ -356,7 +334,7 @@ mod tests {
         let mut out = Vec::new();
         stroke.add_motion([0.0, 0.0], 0.0, |_| 1.0, &mut out);
         stroke.add_motion([4.0, 0.0], 1.0, |_| 1.0, &mut out);
-        assert_eq!(out.len(), 5); // 始点 + 補間4点
+        assert_eq!(out.len(), 5);
         assert_eq!(out[0].pressure, 0.0);
         assert_eq!(out.last().unwrap().pressure, 1.0);
         for pair in out.windows(2) {
@@ -384,7 +362,6 @@ mod tests {
         let thick = out.iter().filter(|s| s.pressure > 0.5).count();
         let thin = out.iter().filter(|s| s.pressure <= 0.5).count();
         assert!(thick < thin, "{thick} vs {thin}");
-        // 終点の筆圧(細い筆)の間隔で区間全体を埋めた場合(100 本)より十分少ない
         assert!(out.len() < 60, "{} splats", out.len());
     }
 
@@ -416,7 +393,11 @@ mod tests {
             );
         }
         for w in out.windows(2) {
-            assert!(dist2(w[0].0, w[1].0) <= SMOOTH_SUBDIV * 1.6, "{:?}", w);
+            assert!(
+                dist2(w[0].0, w[1].0) <= SMOOTH_SUBDIV_TEXELS * 1.6,
+                "{:?}",
+                w
+            );
         }
         assert!((out.last().unwrap().1 - 1.0).abs() < 1e-6);
     }
@@ -455,7 +436,6 @@ mod tests {
         assert_eq!(smooth_all(0.5, &pts), smooth_all(0.5, &pts));
     }
 
-    /// 離す前に出ている点が生の最後の点からどれだけ遅れているか(テクセル)
     fn lag_before_finish(sm: &mut LineSmoother, pts: &[([f32; 2], f32)]) -> f32 {
         let mut out = Vec::new();
         for &(p, pr) in pts {

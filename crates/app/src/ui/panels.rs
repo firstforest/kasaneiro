@@ -1,5 +1,3 @@
-//! ストローク記録再生・シェーダー状態・操作結果表示・ビューのパネル。
-
 use crate::PaintApp;
 use crate::ui::{confirm_modal, name_button, ok_color};
 use ::replay::{Recorder, Recording};
@@ -7,7 +5,6 @@ use eframe::egui;
 use video::{self, VideoJob, VideoSettings};
 
 impl PaintApp {
-    /// 左パネルのスクロール外・常時可視の位置で呼び、どの操作の結果も同じ場所に出す
     pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
         if let Some(msg) = &self.status_msg {
             ui.add_space(2.0);
@@ -17,7 +14,7 @@ impl PaintApp {
         self.video_progress(ui);
     }
 
-    /// パネルを隠している間の知らせ。場所を取るとキャンバスの大きさが変わって次の一筆の狙いがずれるので、重ねて出す
+    /// 場所を取るとキャンバスの大きさが変わって次の一筆の狙いがずれるので、重ねて出す
     pub(crate) fn status_overlay(&mut self, ctx: &egui::Context) {
         let exporting = self.replay_ui.video.is_some();
         if self.status_msg.is_none() && !exporting {
@@ -36,14 +33,12 @@ impl PaintApp {
             });
     }
 
-    /// 紙に触れたら、重ねて出している知らせを消す
     pub(crate) fn dismiss_status_overlay(&mut self) {
         if self.panels_hidden {
             self.status_msg = None;
         }
     }
 
-    /// 走っている動画の書き出しの進み具合と取り消し
     fn video_progress(&mut self, ui: &mut egui::Ui) {
         let Some(job) = &self.replay_ui.video else {
             return;
@@ -66,7 +61,6 @@ impl PaintApp {
         ui.add_space(2.0);
     }
 
-    /// 保存には記録時のパレット(現行パレット)を添える
     fn save_strokes(&mut self, name: &str) {
         let Some(recording) = &self.replay_ui.pending_recording else {
             return;
@@ -180,8 +174,7 @@ impl PaintApp {
         }
     }
 
-    /// キャンバスの寸法・パラメータは今の値、パレットは記録時のもの(画面の再生と同じ条件)。
-    /// 書き出しは別スレッドの別キャンバスで行う
+    /// パレットは記録時のもの(画面の再生と同じ条件)
     fn start_video_export(&mut self, name: String) {
         let stored = match store::strokes::load(&name) {
             Ok(s) => s,
@@ -224,8 +217,6 @@ impl PaintApp {
         }
     }
 
-    /// 描いている途中で全体を見られるよう、右パネルのスクロール域の外に置く。
-    /// 拡大/パンの実操作はキャンバス上のホイール・中ボタンドラッグで行う(canvas.rs)
     pub(crate) fn view_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {

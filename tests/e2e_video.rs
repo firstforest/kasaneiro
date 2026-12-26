@@ -1,6 +1,4 @@
-//! 動画書き出しの e2e: headless で記録を再生しながら ffmpeg に流し、MP4 ができること・
-//! 取り消すと書きかけが残らないことを見る。ffmpeg が起動できない環境では何もせず通す。
-//! 書き出した動画は target/tmp/e2e/*.mp4 に残るので、目で確かめられる。
+//! ffmpeg が起動できない環境では何もせず通す
 
 mod common;
 
@@ -63,7 +61,6 @@ fn exports_replay_to_mp4() {
     );
     let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     assert!(len > 0, "{} が空", path.display());
-    // 白紙のままの動画でないこと: 最後のフレームに絵が載っている
     let last = c.snapshot().unwrap().mean_rgb(200, 220, 310, 270);
     assert!(
         lightness(last) < 0.9,
@@ -85,7 +82,6 @@ fn cancel_removes_partial_file() {
     assert!(!path.exists(), "書きかけ {} が残っている", path.display());
 }
 
-/// 制作過程の記録を早回しの動画にできる: 決めた長さに収まるコマ数になり、流し直した絵が記録した絵と一致する
 #[test]
 fn exports_journal_timelapse() {
     if !ffmpeg_available() {
@@ -110,7 +106,6 @@ fn exports_journal_timelapse() {
     let journal = c.journal_bytes().unwrap();
     let total = ::journal::total_steps(&journal).unwrap();
     assert!(total > 300, "記録が短すぎる: {total}");
-    // 2 秒の動画に収める: 60 コマで全体を映す
     let stride = video::timelapse_stride(total, 2);
     assert_eq!(stride, total.div_ceil(60));
 
@@ -132,7 +127,6 @@ fn exports_journal_timelapse() {
     let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     assert!(len > 0, "{} が空", path.display());
 
-    // 取り消すと書きかけが残らない
     let cancel_path = out_path("journal_timelapse_cancel");
     let cancelled = Progress::default();
     cancelled.cancel.store(true, Ordering::Relaxed);

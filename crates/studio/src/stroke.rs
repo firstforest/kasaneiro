@@ -1,5 +1,3 @@
-//! ストロークの始め・途中・終わりに、履歴と合図へ伝えること。splat への変換は呼び出し側が行う。
-
 use crate::Studio;
 use lineart::LineLayer;
 

@@ -1,29 +1,19 @@
-//! 混色エンジン: 顔料の量の比から色を出す。いまの実装は mixbox。
-//!
-//! 計算は CPU(ここ)と GPU([`SHADER`])にまたがる。別の混色に替えるときはこの crate の中身と
-//! WGSL のファイルを差し替え、次の約束を保つ:
-//!
-//! - CPU: [`global_data`] と [`palette_data`] を GPU が uniform(display の binding 4)へ並べる。中身の意味は
-//!   [`SHADER`] だけが知っていればよい。長さは [`GLOBAL_VEC4S`] / [`PIGMENT_VEC4S`] で変えられる
-//! - GPU: [`SHADER`] が binding 4 と `mix_color(conc, ground, pal)`(sRGB 0..1)、`GROUND_PAPER` /
-//!   `GROUND_WHITE` / `GROUND_BLACK` を定義する
+//! 混色を替えるときに保つ約束: [`SHADER`] が display の binding 4 と `mix_color(conc, ground, pal)`(sRGB 0..1)、
+//! `GROUND_PAPER` / `GROUND_WHITE` / `GROUND_BLACK` を定義する
 
 use pigment::{PAPER_RGB, PIGMENT_COUNT, Palette};
 
-/// display.wgsl の前に連結するファイル(assets/shaders/)
 pub const SHADER: &str = "mix_mixbox.wgsl";
 
-/// 地の色(紙・白・黒)の vec4 数。白・黒は KM 合成で層の R_w / R_b を得る基準色(crates/km/src/lib.rs)
 pub const GLOBAL_VEC4S: usize = 6;
 
-/// 1パレット分の vec4 数: 顔料ごとに (c0..c3 / RGB 残差)
 pub const PIGMENT_VEC4S: usize = PIGMENT_COUNT * 2;
 
 fn latent_pair(z: [f32; mixbox::LATENT_SIZE]) -> [[f32; 4]; 2] {
     [[z[0], z[1], z[2], z[3]], [z[4], z[5], z[6], 0.0]]
 }
 
-/// [0],[1] = 紙 / [2],[3] = 白 / [4],[5] = 黒
+/// 並びは [`SHADER`] と対: [0],[1] = 紙 / [2],[3] = 白 / [4],[5] = 黒
 pub fn global_data() -> [[f32; 4]; GLOBAL_VEC4S] {
     let mut out = [[0.0; 4]; GLOBAL_VEC4S];
     for (pair, rgb) in out.chunks_exact_mut(2).zip([PAPER_RGB, [1.0; 3], [0.0; 3]]) {
@@ -32,7 +22,7 @@ pub fn global_data() -> [[f32; 4]; GLOBAL_VEC4S] {
     out
 }
 
-/// [2i] = 顔料 i の (c0..c3) / [2i+1] = RGB 残差(w は 0)
+/// 並びは [`SHADER`] と対: [2i] = 顔料 i の (c0..c3) / [2i+1] = RGB 残差
 pub fn palette_data(palette: &Palette) -> [[f32; 4]; PIGMENT_VEC4S] {
     let mut out = [[0.0; 4]; PIGMENT_VEC4S];
     for (pair, pigment) in out.chunks_exact_mut(2).zip(&palette.pigments) {
@@ -41,7 +31,6 @@ pub fn palette_data(palette: &Palette) -> [[f32; 4]; PIGMENT_VEC4S] {
     out
 }
 
-/// 筆の中身の表示色。[`SHADER`] と同じく latent を量の比で線形混合する。顔料がなければ None
 pub fn mix_rgb(palette: &Palette, amounts: &[f32; PIGMENT_COUNT]) -> Option<[u8; 3]> {
     let total: f32 = amounts.iter().map(|a| a.max(0.0)).sum();
     if total <= 0.0 {
@@ -84,7 +73,6 @@ mod tests {
         );
     }
 
-    /// ここが緑なら GPU 側が濁る原因は WGSL の移植に絞れる
     #[test]
     fn yellow_plus_blue_is_green() {
         let pal = Palette::default_palette();

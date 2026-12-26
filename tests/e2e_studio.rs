@@ -1,5 +1,3 @@
-//! 画面なしで `Studio` を操作し、描く・乾かす・層を動かす・元に戻すを確かめる。
-
 mod common;
 
 use brush::WetStroke;

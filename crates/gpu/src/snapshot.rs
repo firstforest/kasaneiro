@@ -1,5 +1,3 @@
-//! 見た目の読み戻し: 書き出し(レンダ格子)とスナップショット(シミュ格子)、スポイト。
-
 use super::{GpuCanvas, ViewUniform};
 use crate::readback::Readback;
 use std::sync::atomic::Ordering;
@@ -11,8 +9,7 @@ pub struct WetSample {
 }
 
 impl GpuCanvas {
-    /// RGBA8(行連続、シミュ格子の幅×高さ)。view_buffer は表示と共有で、
-    /// 次フレームの encode_frame が表示用に書き直す。GPU 完了を同期で待つ
+    /// view_buffer は表示と共有で、次フレームの encode_frame が表示用に書き直す
     pub fn snapshot(&self, view: &ViewUniform) -> Result<Vec<u8>, String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
 
@@ -46,13 +43,10 @@ impl GpuCanvas {
         .wait()
     }
 
-    /// RGBA8(行連続、レンダ格子の幅×高さ)。`view` が全体・無回転ならレンダ格子の画素と 1:1。
-    /// view_buffer の扱いと同期待ちは [`Self::snapshot`] と同じ
     pub fn export_image(&self, view: &ViewUniform) -> Result<Vec<u8>, String> {
         self.begin_export_image(view)?.wait()
     }
 
-    /// 待たずに要求だけ出す [`Self::export_image`]
     pub fn begin_export_image(&self, view: &ViewUniform) -> Result<Readback<Vec<u8>>, String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let extent = self.render_extent();
@@ -67,7 +61,7 @@ impl GpuCanvas {
             view_formats: &[],
         });
         let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // レンダ幅は 64 の倍数(CanvasSpec::validate)なので 1 行 = 幅×4 バイトが 256B 整列を満たす
+        // レンダ幅は 64 の倍数(CanvasSpec::validate)なので 256B 整列を満たす
         let bytes_per_row = self.spec.render_width * 4;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("export_readback"),
@@ -102,8 +96,6 @@ impl GpuCanvas {
         }))
     }
 
-    /// キャンバステクセル (x, y) を中心とする (2·radius+1)² の窓の平均。窓はキャンバス内に切り詰める。
-    /// GPU 完了を同期で待つ
     pub fn read_wet_sample(&self, x: u32, y: u32, radius: u32) -> Result<WetSample, String> {
         const TEXEL: u32 = 16; // rgba32float
         let (width, height) = (self.spec.width, self.spec.height);
@@ -124,7 +116,6 @@ impl GpuCanvas {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("eyedropper_encoder"),
             });
-        // [水(r = 水位), 浮遊, 沈着] の3種類
         for (i, kind) in [0usize, 1, 2].into_iter().enumerate() {
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
@@ -191,7 +182,6 @@ impl GpuCanvas {
         })
     }
 
-    /// 焼き直しコストの計測(tests/perf_bench.rs)用で、完了は待たない
     pub fn render_dried_cache(&self) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let mut encoder = self
@@ -204,7 +194,6 @@ impl GpuCanvas {
         Ok(())
     }
 
-    /// 表示コストの計測(tests/perf_bench.rs)用で、完了は待たない
     pub fn render_offscreen(&self) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let mut encoder = self
@@ -217,9 +206,8 @@ impl GpuCanvas {
         Ok(())
     }
 
-    /// フレームを挟まずに呼ばれる(乾かした直後のスナップショットなど)ので、合成キャッシュが古ければ先に焼く。
-    /// dirty は下ろさず、次の encode_frame がそのフレームの SimParams で焼き直す
-    /// (params_buffer は rasterize_line が別の値で上書きしていることがある)
+    /// フレームを挟まずに呼ばれるので、合成キャッシュが古ければ先に焼く。params_buffer は rasterize_line が別の値で
+    /// 上書きしていることがあるので、dirty は下ろさず次の encode_frame に焼き直させる
     fn encode_display_to(
         &self,
         encoder: &mut wgpu::CommandEncoder,

@@ -1,5 +1,5 @@
-//! 演奏の設定(`assets/music/*.json`)。省いた欄は既定値、知らない欄はエラーになる。
-//! 音の高さは MIDI ノート番号(60 = 真ん中のド)、譜面の書き方は `phrase`。
+//! JSON の欄の単位: 音の高さは MIDI ノート番号(60 = 真ん中のド)、cutoff は Hz、割合と勢いは 0..1。
+//! 譜面の書き方は `phrase`
 
 use crate::phrase::{check_hits, check_notes};
 use crate::{BAR, PART};
@@ -10,9 +10,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MusicSettings {
-    /// 全体の音量。0..1
     pub volume: f32,
-    /// 1分あたりの4分音符の数。拍子は 4/4
     pub bpm: f32,
     /// 裏の16分音符を遅らせる割合。0 で均等
     pub swing: f32,
@@ -32,24 +30,17 @@ pub struct MusicSettings {
     pub drift: DriftLayer,
     pub echo: Echo,
     pub reverb: Reverb,
-    /// 削る・消すあいだ、全体をこの周波数(Hz)より上でこもらせる
     pub remove_cutoff: f32,
-    /// 筆の色 → 音色。色相がいちばん近いものを使う
     pub timbres: Vec<HueTimbre>,
-    /// 線画と、色を含まない筆の音色
     pub plain_timbre: Timbre,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Instrument {
-    /// 電子ピアノ
     Keys,
-    /// 伸びる硝子
     Glass,
-    /// 打って消える鐘
     Bell,
-    /// ゆっくり膨らむ柔らかい音
     Soft,
     Bass,
     Kick,
@@ -65,7 +56,7 @@ pub struct Chord {
 }
 
 impl Chord {
-    /// `upper` の音をオクターブごとに低い順へ並べた梯子の `step` 段目。0 は 48(C3)以上のいちばん低い音
+    /// 0 は 48(C3)以上のいちばん低い音
     pub fn rung(&self, step: i32) -> f32 {
         const LOWEST: f32 = 48.0;
         let mut ladder = self.upper.map(|n| (n - LOWEST).rem_euclid(12.0));
@@ -74,7 +65,6 @@ impl Chord {
         LOWEST + ladder[step.rem_euclid(len) as usize] + 12.0 * step.div_euclid(len) as f32
     }
 
-    /// `pitch` にいちばん近い段。`avoid` の高さは選ばない
     pub fn nearest(&self, pitch: f32, avoid: Option<f32>) -> i32 {
         (-12..28)
             .filter(|i| avoid != Some(self.rung(*i)))
@@ -86,68 +76,56 @@ impl Chord {
     }
 }
 
-/// 8小節の節
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
     /// 1小節ごとの和音の名前を空白で区切った列
     pub chords: String,
-    /// 旋律。1行が1小節で、8分音符8つ
+    /// 1行が1小節で、8分音符8つ
     pub tune: Vec<String>,
 }
 
-/// 描く勢い(0..1)がここを超えると、次の小節から音が加わる。下がるときは 0.7 倍で抜ける
+/// 描く勢いがここを超えると、次の小節から音が加わる。下がるときは 0.7 倍で抜ける
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Scenes {
-    /// 分散和音
     pub arp: f32,
-    /// 低音とビート
     pub beat: f32,
-    /// 旋律を前に出す
     pub full: f32,
 }
 
-/// 筆を下ろすと鳴る音
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TouchLayer {
     pub on: bool,
     pub instrument: Instrument,
     pub volume: f32,
-    /// 音の長さ(秒)
     pub secs: f32,
     /// ビートが鳴っている間は、次の16分音符まで待って鳴らす
     pub quantize: bool,
-    /// キャンバスの下端の高さ
     pub low: f32,
     /// キャンバスの下端から上端までの音の幅(半音)
     pub range: f32,
 }
 
-/// 旋律。勢いがないうちは4小節のうち2小節だけを遠くで歌う
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MelodyLayer {
     pub on: bool,
     pub instrument: Instrument,
     pub volume: f32,
-    /// 勢いがないときの音量の割合
     pub far: f32,
 }
 
-/// 和音をそっと置く電子ピアノ
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct KeysLayer {
     pub on: bool,
     pub volume: f32,
     pub secs: f32,
-    /// 小節ごとに順に使う刻み
     pub hits: Vec<String>,
 }
 
-/// 分散和音
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ArpLayer {
@@ -156,7 +134,7 @@ pub struct ArpLayer {
     pub secs: f32,
     /// 和音の `upper` の何番目を鳴らすか(0..3)。1行が1小節で、16分音符16個
     pub notes: Vec<String>,
-    /// 筆の速さがここに届くと、裏の16分音符も表と同じ大きさになる。0..1
+    /// 筆の速さがここに届くと、裏の16分音符も表と同じ大きさになる
     pub fast_speed: f32,
 }
 
@@ -181,23 +159,17 @@ pub struct BeatLayer {
     pub hat: Vec<String>,
 }
 
-/// 鳴り続ける和音
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BedLayer {
     pub on: bool,
     pub volume: f32,
-    /// 描いていないときの音量の割合
     pub quiet: f32,
-    /// 描いておらず、筆の色が暗い・淡いときのこもり具合(Hz)
     pub dark_cutoff: f32,
-    /// 勢いよく描き、筆の色が明るく鮮やかなときのこもり具合(Hz)
     pub bright_cutoff: f32,
-    /// 描いていないままこの秒数が経つと、曲が消えて遠い音だけになる
     pub silence_secs: f32,
 }
 
-/// 乾いた層の声。1枚が1つの声を持つ
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WeaveLayer {
@@ -205,23 +177,18 @@ pub struct WeaveLayer {
     pub volume: f32,
     /// いちばん下の層の音の長さ(秒)。上の層ほど短い
     pub secs: f32,
-    /// 同時に歌う声の数。層がこれより多ければ交代で歌う
     pub together: usize,
-    /// 層の主な色 → 楽器。色相がいちばん近いものを使う
     pub instruments: Vec<HueInstrument>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HueInstrument {
-    /// 0..1
     pub hue: f32,
     pub instrument: Instrument,
-    /// 楽器どうしの大きさをそろえる倍率
     pub level: f32,
 }
 
-/// 描いていなくても、長さの違う周期で重なり方を変えながら鳴る遠い音
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DriftLayer {
@@ -241,7 +208,6 @@ pub struct DriftLoop {
     pub pan: f32,
 }
 
-/// 付点8分音符ごとに左右へ返るこだま
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Echo {
@@ -257,7 +223,6 @@ pub struct Reverb {
     pub wet: f32,
 }
 
-/// 2つの正弦波の周波数変調の音色
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Timbre {
@@ -270,7 +235,6 @@ pub struct Timbre {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HueTimbre {
-    /// 0..1
     pub hue: f32,
     pub ratio: f32,
     pub index: f32,
@@ -517,7 +481,6 @@ impl Default for Reverb {
 }
 
 impl MusicSettings {
-    /// 手で書いた値を、演奏が壊れない範囲に収める
     pub fn sanitized(mut self) -> Self {
         let d = Self::default();
         let fit = |v: &mut f32, lo: f32, hi: f32, fallback: f32| {
@@ -594,7 +557,6 @@ impl MusicSettings {
         self
     }
 
-    /// 譜面の書き間違い
     pub fn check(&self) -> Result<(), String> {
         for part in [&self.part_a, &self.part_b] {
             for name in part.chords.split_whitespace() {
@@ -622,7 +584,6 @@ impl MusicSettings {
         [&self.part_a, &self.part_b][part]
     }
 
-    /// `part`(A なら 0)の `bar` 小節目の和音
     pub fn chord(&self, part: usize, bar: usize) -> Chord {
         self.part(part)
             .chords
@@ -657,7 +618,6 @@ fn nearest_hue<T>(items: &[T], hue: f32, of: impl Fn(&T) -> f32) -> Option<&T> {
 }
 
 impl WeaveLayer {
-    /// 色がなければ電子ピアノ
     pub fn instrument(&self, color: Option<Hsv>) -> (Instrument, f32) {
         color
             .and_then(|c| nearest_hue(&self.instruments, c.h, |i| i.hue))

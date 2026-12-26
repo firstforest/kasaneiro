@@ -1,9 +1,5 @@
-//! 水彩シミュの e2e: ストロークを headless で再生し、3つのコア要件(wet-on-wet / グレージング /
-//! 削り)を見た目の指標で判定する。
-//!
-//! シェーダーの挙動を細かく固定するテストではなく、「目で見て判定する体験」(docs/design.md §1 の設計原則)が
-//! 壊れていないかを色相・明度の帯で見る回帰検知。パラメータ調整で色味が多少動いても通る幅にしてある。
-//! 結果画像は target/tmp/e2e/*.png に書き出すので、落ちたらまず画像を見る。
+//! シェーダーの数値は固定せず、「目で見て判定する体験」が壊れていないかを色相・明度の帯で見る。
+//! 落ちたらまず target/tmp/e2e/*.png を見る。
 //! 既定パレット: 0=ハンザイエロー / 1=フタロブルー / 2=キナクリドンマゼンタ / 3=バーントシェンナ
 
 mod common;
@@ -23,15 +19,14 @@ const YELLOW: u32 = 0;
 const BLUE: u32 = 1;
 const SIENNA: u32 = 3;
 
-/// 緑とみなす色相の帯(黄 ≈ 60°、青 ≈ 200° の間)
+/// 黄 ≈ 60°、青 ≈ 200° の間
 const GREEN_HUE: std::ops::Range<f32> = 90.0..170.0;
 
 fn paper(c: &HeadlessCanvas) -> [f32; 3] {
     c.snapshot().unwrap().mean_rgb(0, 0, 32, 32)
 }
 
-/// wet-on-wet: 濡れた黄と青を隣接させると、境界が緑のグラデーションで馴染む
-/// (assets/strokes/two-color-adjacent.json: 黄 y=230 / 青 y=258、x=120..390)
+/// two-color-adjacent.json: 黄 y=230 / 青 y=258、x=120..390
 #[test]
 fn wet_on_wet_blends_into_green_gradient() {
     let mut c = canvas();
@@ -42,7 +37,6 @@ fn wet_on_wet_blends_into_green_gradient() {
     let img = c.snapshot().unwrap();
     let png = save(&img, "wet_on_wet");
 
-    // x=200..310(ストローク中央部)を 4 行ずつ平均した色相の縦断面
     let rows: Vec<(u32, [f32; 3])> = (216..272)
         .step_by(4)
         .map(|y| (y, img.mean_rgb(200, y, 310, y + 4)))
@@ -63,14 +57,12 @@ fn wet_on_wet_blends_into_green_gradient() {
     assert!(
         rows.iter().any(|(_, m)| {
             let (h, s, _) = hsv(*m);
-            // 受け渡しの式では筆跡の重なりで顔料が積み上がらず全体が淡いので、彩度は控えめに見る
+            // 筆跡の重なりで顔料が積み上がらず全体が淡いので、彩度は控えめに見る
             GREEN_HUE.contains(&h) && s > 0.05
         }),
         "境界に緑が出ていない(混ざっていない)\n{ctx}"
     );
-    // 境目がくっきり分かれず、色が少しずつ移る: 隣の行どうしの色の差が、上端(黄)から
-    // 下端(青)までの色の差の一部にとどまる。境目は淡く彩度が低いので、色相の角度ではなく
-    // RGB の距離で見る(灰色に近い所では色相がわずかな色の揺れで大きく振れる)
+    // 境目は灰色に近く、色相はわずかな色の揺れで大きく振れるので、RGB の距離で見る
     let dist = |a: [f32; 3], b: [f32; 3]| {
         ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
     };
@@ -86,7 +78,6 @@ fn wet_on_wet_blends_into_green_gradient() {
         "色が段差で切り替わっている(隣の行の差が黄→青の差の {:.0}%)\n{ctx}",
         ratio * 100.0
     );
-    // 境界が紙の白で途切れていない
     let gap = rows
         .iter()
         .map(|(_, m)| lightness(*m))
@@ -97,12 +88,10 @@ fn wet_on_wet_blends_into_green_gradient() {
     );
 }
 
-/// 下地への統合: 下の乾燥レイヤーを焼き固めても見た目(乗算・KM の両方式)は変わらず、
-/// 空いた枠にまた乾かせる。合成キャッシュと下地をレンダ格子 1.5 倍で持つ A6 縦で見る
 #[test]
 fn merge_into_base_keeps_look_at_render_scale() {
     let mut c = canvas_with(A6);
-    // 横・縦・斜めに交差させて、重ね順が効く KM 合成の交差部も比べる
+    // 重ね順が効く KM 合成の交差部も比べる
     let strokes = [
         (YELLOW, [100.0, 250.0], [400.0, 250.0]),
         (BLUE, [250.0, 100.0], [250.0, 400.0]),
@@ -134,7 +123,7 @@ fn merge_into_base_keeps_look_at_render_scale() {
             .map(|(a, b)| a.abs_diff(*b))
             .max()
             .unwrap();
-        // 下地は合成キャッシュと同じ半精度なので、丸めの差が 8bit で数段出る程度に収まる
+        // 下地は合成キャッシュと同じ半精度なので、丸めの差が 8bit で数段出る
         assert!(
             worst <= 2,
             "統合で見た目が変わった(合成方式 {mode}、最大差 {worst})\n{}",
@@ -142,7 +131,6 @@ fn merge_into_base_keeps_look_at_render_scale() {
         );
     }
 
-    // 空いた枠にまた乾かせて、下地の上に重なる
     c.play(recording(vec![hstroke(
         WetTool::Paint,
         BLUE,
@@ -156,16 +144,12 @@ fn merge_into_base_keeps_look_at_render_scale() {
     assert_eq!(c.layer_count(), 2);
 }
 
-/// 乾かしても見た目が変わらない: 焼き込みの効果(dry_shift / 粒状感 / エッジダークニング)を切って乾かすと、
-/// 乾かす前(湿レイヤー)と後(乾いた層 → 合成キャッシュ)のスナップショットが乗算・KM の両方式で一致する。
 /// 斜めのストロークで階段の縁を作り、縁のアンチエイリアスが乾いた層にも同じに掛かることも見る
 #[test]
 fn bake_keeps_look() {
     check_bake_keeps_look(CanvasSpec::square(512), "bake_keeps_look");
 }
 
-/// 合成キャッシュがレンダ格子 1.5 倍の A6 縦でも、乾かす前後で書き出しの見た目が変わらない
-/// (湿レイヤーも乾いた層も、レンダ画素の中心で同じ縁の再構成を通る)
 #[test]
 fn bake_keeps_look_at_render_scale() {
     check_bake_keeps_look(A6, "bake_keeps_look_x1.5");
@@ -205,8 +189,8 @@ fn check_bake_keeps_look(spec: CanvasSpec, name: &str) {
     save(&before[1], &format!("{name}_before"));
     let png = save(&after[1], &format!("{name}_after"));
 
-    // 乗算は湿レイヤー(紙の上で発色)と乾いた層(白地に置いた透過率 × 紙)で式が違い、
-    // 縁のアンチエイリアスがなくても 8bit で数段ずれる。KM は同じ式なので半精度の丸めだけ
+    // 乗算は湿レイヤーと乾いた層で式が違い、縁のアンチエイリアスがなくても 8bit で数段ずれる。
+    // KM は同じ式なので半精度の丸めだけ
     for (mode, tolerance) in [(0, 4), (1, 2)] {
         let d = worst(&before[mode], &after[mode]);
         eprintln!("合成方式 {mode}: 乾かす前後の最大差 {d}");
@@ -217,8 +201,7 @@ fn check_bake_keeps_look(spec: CanvasSpec, name: &str) {
         );
     }
 
-    // 乾いた層の縁にもアンチエイリアスが掛かっている(切ると縁の見た目が変わる)。
-    // 合成方式は KM のまま edge_aa だけ変え、合成キャッシュが edge_aa の変化で焼き直されることも見る
+    // edge_aa だけ変え、合成キャッシュが焼き直されることも見る
     c.params.edge_aa = 0.0;
     c.idle(1);
     let stair = c.export_image().unwrap();
@@ -231,7 +214,6 @@ fn check_bake_keeps_look(spec: CanvasSpec, name: &str) {
     );
 }
 
-/// 乾いた層の濃度倍率: 倍率を下げると薄く、上げると濃くなり、0 で紙に戻り、1 に戻せば元の見た目になる
 #[test]
 fn dried_layer_density_scales_look() {
     let mut c = canvas();
@@ -282,7 +264,6 @@ fn dried_layer_density_scales_look() {
     );
 }
 
-/// グレージング: 乾かした黄の上に青を重ねると、交差部だけ緑に濃くなり、下の層は変わらない
 #[test]
 fn glazing_layers_over_dried_paint() {
     let mut c = canvas();
@@ -336,7 +317,6 @@ fn glazing_layers_over_dried_paint() {
     );
 }
 
-/// 完全消去: 濡れている色を消すと紙の白まで戻り、消していない部分は残る
 #[test]
 fn erase_restores_paper_white() {
     let mut c = canvas();
@@ -375,7 +355,7 @@ fn erase_restores_paper_white() {
     assert!(hsv(kept).1 > 0.2, "消していない部分まで色が抜けた\n{ctx}");
 }
 
-/// 削り(リフト → 吸い取り → 乾燥)で薄くなった割合(0 = 変化なし、1 = 紙の白まで)
+/// 0 = 変化なし、1 = 紙の白まで
 fn lift_ratio(channel: u32, name: &str) -> (f32, String) {
     let mut c = canvas();
     let paper = lightness(paper(&c));
@@ -427,7 +407,7 @@ fn lift_ratio(channel: u32, name: &str) -> (f32, String) {
     ((a - b) / (paper - b), ctx)
 }
 
-/// 削り: 乾いた色を水で浮かせて吸い取ると薄くなる。顔料個性: 染みつき(ω)の強いフタロブルーは、弱いバーントシェンナより削れ残る
+/// 染みつき(ω)の強いフタロブルーは、弱いバーントシェンナより削れ残る
 #[test]
 fn staining_pigment_resists_lift() {
     let (sienna, ctx_s) = lift_ratio(SIENNA, "lift_sienna_cmp");
@@ -442,10 +422,8 @@ fn staining_pigment_resists_lift() {
     );
 }
 
-/// アクティブタイル: 計算しないタイルの書き込みを省いても、全面計算(active_tiles=0)と同じ絵になる。
-/// 乾かす(bake)・Fast Dry で全面が書き替わった後に ping-pong の2枚がずれていれば、
-/// 古い側が表に出て差が出る。縦長のキャンバス(横と縦でタイル数が違う)で、
-/// 横幅を超える高さ(y ≥ 256)にも描いて、タイルの添字が横・縦で取り違えられていないかを見る
+/// ping-pong の2枚がずれていれば、古い側が表に出て差が出る。横幅を超える高さ(y ≥ 256)にも描いて、
+/// タイルの添字が横・縦で取り違えられていないかも見る
 #[test]
 fn active_tiles_match_full_compute_on_portrait() {
     let run = |active_tiles: u32| {
@@ -544,8 +522,7 @@ fn active_tiles_follow_water_spreading_on_bare_paper() {
     );
 }
 
-/// アクティブタイル: 蒸発で水が尽きた領域(濡れマスクは残る)は計算から外れるが、その隣に
-/// 新しく水を置いて湿った紙を伝って広がる場合も、全面計算と同じ絵になる
+/// 水が尽きた領域は濡れマスクを残したまま計算から外れる
 #[test]
 fn active_tiles_match_full_compute_after_evaporation() {
     let run = |active_tiles: u32| {
@@ -591,9 +568,7 @@ fn active_tiles_match_full_compute_after_evaporation() {
     );
 }
 
-/// アクティブタイル: 計算から外れたタイル(書き込みを省くタイル)では ping-pong の2枚が一致している。
-/// Fast Dry・乾かす(bake)は current 側だけを書き替えるので、片方が古いまま残ると
-/// 後でそのタイルを読むパスに混ざる。縦長のキャンバスで見る
+/// Fast Dry・乾かす(bake)は current 側だけを書き替えるので、片方が古いまま残ると後でそのタイルを読むパスに混ざる
 #[test]
 fn inactive_tiles_keep_pingpong_in_sync_on_portrait() {
     let mut c = canvas_with(PORTRAIT);
@@ -636,8 +611,6 @@ fn inactive_tiles_keep_pingpong_in_sync_on_portrait() {
     );
 }
 
-/// 縦長のキャンバスでは、指した位置(シミュ格子のテクセル)にだけ色が乗る。
-/// 横幅を超える高さ(y ≥ 256)の点が描け、縦横を入れ替えた位置には色が出ない
 #[test]
 fn rectangular_canvas_paints_where_pointed() {
     let mut c = canvas_with(PORTRAIT);
@@ -663,7 +636,6 @@ fn rectangular_canvas_paints_where_pointed() {
         hsv(on),
         png.display()
     );
-    // 縦横を入れ替えた位置・上半分は紙のまま
     for (x0, y0) in [(200u32, 70u32), (70, 60)] {
         let away = img.mean_rgb(x0, y0, x0 + 20, y0 + 8);
         assert!(
@@ -674,14 +646,11 @@ fn rectangular_canvas_paints_where_pointed() {
     }
 }
 
-/// 塗る筆の吸い込み: 濡れた黄の上を、乾きかけの透明な筆でなでて乾いた紙まで引くと、
-/// 筆が水と黄を吸って黄の筆になり、その先の紙へ黄を運ぶ。溜まりのない紙で同じ筆を引いたものと比べる
 #[test]
 fn paint_brush_picks_up_wet_color() {
     let run = |pool: bool| {
         let mut c = canvas();
         if pool {
-            // 濡れた黄の溜まり(3本並べて太くする)
             let strokes = [230.0, 250.0, 270.0]
                 .iter()
                 .enumerate()
@@ -690,7 +659,6 @@ fn paint_brush_picks_up_wet_color() {
             c.play(recording(strokes));
             c.idle(10);
         }
-        // 左から右の乾いた紙へ、水が 5% だけ残った透明な筆で引く
         let mut thirsty = hstroke(WetTool::Paint, YELLOW, 80.0, 440.0, 250.0, 0);
         thirsty.load = Some(BrushLoad {
             water: 0.05,
@@ -706,7 +674,6 @@ fn paint_brush_picks_up_wet_color() {
     let (control, control_brush) = run(false);
     let png = save(&img, "brush_pickup");
     save(&control, "brush_pickup_off");
-    // 黄の溜まりを抜けた先(乾いた紙だった所)の線
     let trail = img.mean_rgb(300, 244, 420, 256);
     let control_trail = control.mean_rgb(300, 244, 420, 256);
     let ctx = format!(
@@ -722,7 +689,6 @@ fn paint_brush_picks_up_wet_color() {
         control_brush
     );
 
-    // 溜まりは標準の濃さ(濃さ 1)なので、吸った筆はその色に寄り、水も増える
     assert!(
         brush.concentration() > 0.3 && brush.tip().water > 0.07,
         "筆が黄の溜まりを吸い込んでいない
@@ -741,9 +707,7 @@ fn paint_brush_picks_up_wet_color() {
     );
 }
 
-/// 満タンの筆は乾いた紙で減り(腹の大きさ brush_hold の見積もりより少し長持ちする。穂先の濡れ具合の分だけ
-/// 出る量が少ないため)、ふつうの速さなら穂先は腹からの補充で乾かない。自分が塗ったばかりの所を
-/// 戻っても、行きより減りがずっと小さい(紙と穂先の濡れ具合がほぼ釣り合っている)
+/// 出る量は穂先の濡れ具合の分だけ少ないので、腹の大きさ brush_hold の見積もりより少し長持ちする
 #[test]
 fn full_brush_depletes_on_dry_paper_only() {
     let mut c = canvas();
@@ -771,7 +735,7 @@ fn full_brush_depletes_on_dry_paper_only() {
         there.tip().water > 0.85 * there.water,
         "ふつうの速さで穂先が乾いた(腹からの補充が追いつかない): {ctx}"
     );
-    // 戻りで減るのは、行きで減った量の半分以下(紙が穂先とほぼ同じだけ濡れているので受け渡しが小さい)
+    // 紙が穂先とほぼ同じだけ濡れているので、戻りでは受け渡しが小さい
     assert!(
         back.water <= there.water + 0.01 && there.water - back.water < 0.5 * (1.0 - there.water),
         "自分が塗った所を戻って筆が大きく変わった: {ctx}"
@@ -782,8 +746,7 @@ fn full_brush_depletes_on_dry_paper_only() {
     );
 }
 
-/// 太い筆ほど多く含み、乾いた紙を同じ長さ塗っても減りが少ない(brush_size_hold = 1 で塗れる長さが半径に比例)。
-/// 0 にすると太さによらず同じだけ減る
+/// brush_size_hold = 1 では塗れる長さが半径に比例し、0 では太さによらない
 #[test]
 fn thick_brush_lasts_longer() {
     let left = |radius: f32, size_hold: f32| {
@@ -817,17 +780,13 @@ fn thick_brush_lasts_longer() {
     );
 }
 
-/// 洗った空の筆: 乾いた紙では何も置かず、濡れた絵の具の中をなでると穂先が色水を吸い取る
-/// (吸った跡は溜まりより淡くなる)
 #[test]
 fn washed_brush_lifts_wet_paint() {
     let mut c = canvas();
-    // 乾いた紙を空の筆でなでても何も起きない
     let mut dry = hstroke(WetTool::Paint, YELLOW, 60.0, 450.0, 400.0, 0);
     dry.load = Some(BrushLoad::empty());
     c.play(recording(vec![dry]));
     let after_dry = c.brush_load().unwrap();
-    // 濡れた黄の溜まり(3本並べて太くする)の中を、空の筆で横切る
     let pool = [230.0, 250.0, 270.0]
         .iter()
         .enumerate()
@@ -883,11 +842,8 @@ fn assert_painted(img: &Image, png: &std::path::Path) {
     );
 }
 
-/// 濃い色の溜まりに乾いた紙の切れ込みが残っても、切れ込みの先端が光る点(周りより明るい円)にならない。
-/// 記録 assets/strokes/dark-pool-notches.json = ユーザーが3色を何本も重ねて塗った溜まり(--capture の記録)。
-/// 流れを遡った先の乾いたセルから水も色もない値を取り込むと、色が消えて光る点になる(advect.wgsl)。
-/// 光る場所は流れのわずかな違いで移るので、決まった座標ではなく、塗りの内側(紙の地から 5px 以上離れた所)の
-/// すべての画素で、中心(3×3 の平均)と周りの輪(半径 6..10、紙の地を除く)の中央値の明度の差の最大を見る
+/// 光る場所は流れのわずかな違いで移るので、決まった座標ではなく、塗りの内側のすべての画素で、
+/// 中心(3×3 の平均)と周りの輪(半径 6..10)の中央値の明度の差の最大を見る
 #[test]
 fn dark_pool_notches_do_not_glow() {
     let stored = store::strokes::load("dark-pool-notches").unwrap();
@@ -942,10 +898,7 @@ fn dark_pool_notches_do_not_glow() {
     );
 }
 
-/// 洗った筆で濃い濡れ色をなぞった筋が、なぞった方向に段々(粒の列)にならない。
-/// 記録 assets/strokes/washed-brush-over-dense.json = 濃い色を塗る → 洗う → 空の筆で3本なぞる(ペン入力で、
-/// 1フレームに来る splat の数がむらになる)。最後の1本の、溜まりを出た先の筋に沿って明度を取り、
-/// 15px の移動平均からの揺れを見る
+/// ペン入力の記録なので、1フレームに来る splat の数がむらになる
 #[test]
 fn washed_brush_trail_has_no_beads() {
     let stored = store::strokes::load("washed-brush-over-dense").unwrap();
@@ -958,8 +911,7 @@ fn washed_brush_trail_has_no_beads() {
     let png = save(&img, "washed_brush_trail");
     assert_painted(&img, &png);
 
-    // 記録した軌跡そのものに沿って弧長 t の位置を取る(軌跡は曲がっているので、始点と終点を
-    // 結ぶ直線で取ると細い筋の縁を拾い、縁の段差を揺れとして数えてしまう)
+    // 軌跡は曲がっているので、始点と終点を結ぶ直線で取ると筋の縁の段差を揺れとして数えてしまう
     let along = |t: f32| {
         let mut rest = t;
         let mut pos = *path.last().unwrap();
@@ -975,7 +927,7 @@ fn washed_brush_trail_has_no_beads() {
         }
         lightness(img.rgb(pos[0] as u32, pos[1] as u32))
     };
-    // 溜まりを出た先(軌跡に沿って始点から 120〜200px。溜まりの縁の段差は含めない)
+    // 溜まりの縁の段差を含めないよう、溜まりを出た先(始点から 120〜200px)だけを見る
     const WINDOW: i32 = 15;
     let ripple: Vec<f32> = (120..200)
         .map(|t| {
@@ -994,8 +946,6 @@ fn washed_brush_trail_has_no_beads() {
     );
 }
 
-/// 筆圧が弱いほど線が細くなり(細部を塗れる)、濃さはほぼ変わらない。
-/// 筆圧 1.0 / 0.3 / 0.1 の水平線を引き、縦断面で幅と中心の濃さを比べる
 #[test]
 fn light_pressure_paints_thin_lines() {
     const YS: [f32; 3] = [120.0, 250.0, 380.0];
@@ -1019,7 +969,6 @@ fn light_pressure_paints_thin_lines() {
     let png = save(&img, "light_pressure_thin");
     let paper = img.mean_rgb(0, 0, 32, 32);
 
-    // x=200..312 で平均した縦断面から、紙より目に見えて暗い行の数(幅)と中心の濃さ
     let profile = |y: f32| -> (u32, f32) {
         let ink = |row: u32| lightness(paper) - lightness(img.mean_rgb(200, row, 312, row + 1));
         let rows = (y as u32 - 40)..(y as u32 + 40);
@@ -1043,9 +992,8 @@ fn light_pressure_paints_thin_lines() {
     assert!(p[2].1 > p[0].1 * 0.7, "弱い筆圧の線が薄すぎる: {ctx}");
 }
 
-/// 勢いよく払うと、最後のポインタ点は「遠くへ飛び、筆圧はほぼ 0」で届く。その1区間でも splat の
-/// 間隔が各地点の太さに見合い、払いの先まで胴と同じ濃さで細っていく(終点の細い筆圧の間隔で
-/// 区間全体を埋めると、太い所に splat が詰まって筆の中身を使い切り、払いの先が薄く抜ける)
+/// 最後のポインタ点は「遠くへ飛び、筆圧はほぼ 0」で届く。終点の細い筆圧の間隔で区間全体を埋めると、
+/// 太い所に splat が詰まって筆の中身を使い切り、払いの先が薄く抜ける
 #[test]
 fn fast_flick_tail_keeps_density() {
     const Y: f32 = 256.0;
@@ -1066,7 +1014,6 @@ fn fast_flick_tail_keeps_density() {
     let png = save(&img, "fast_flick_tail");
     let paper = img.mean_rgb(0, 0, 32, 32);
 
-    // 列 x..x+4 の線の中心(上下1行)の濃さと、紙より目に見えて暗い行の数(線の幅)
     let ink = |x: u32, row: u32| lightness(paper) - lightness(img.mean_rgb(x, row, x + 4, row + 1));
     let center = |x: u32| {
         (Y as u32 - 1..=Y as u32 + 1)
@@ -1079,7 +1026,6 @@ fn fast_flick_tail_keeps_density() {
             .count()
     };
     let body = (140..280).step_by(10).map(center).fold(0.0, f32::max);
-    // 払いの区間(320..440)の、まだ幅のある前半〜中ほど
     let tail: Vec<f32> = (330..400).step_by(10).map(center).collect();
     let widths: Vec<usize> = (330..440).step_by(10).map(width).collect();
     let ctx = format!(
@@ -1096,9 +1042,7 @@ fn fast_flick_tail_keeps_density() {
     );
 }
 
-/// 乾いた色の上に別の色を置くと、水が色の上へ染みて置いた色が下の色へ境界なく馴染み、
-/// 白い紙へは広がらない(wet_expand × 沈着量の門)。乾いたシエナの横帯を濡れた青の縦線で横切り、
-/// 帯に沿って明度を取る。比較の基準は同じ手順をにじみ拡張なし(wet_expand = 0)で再生したキャンバス
+/// 比較の基準は、同じ手順をにじみ拡張なし(wet_expand = 0)で再生したキャンバス
 #[test]
 fn color_blends_over_dried_paint_but_not_onto_bare_paper() {
     let run = |wet_expand: Option<f32>, name: &str| {
@@ -1132,8 +1076,6 @@ fn color_blends_over_dried_paint_but_not_onto_bare_paper() {
     let (on, png) = run(None, "blend_over_paint_on");
     let (off, _) = run(Some(0.0), "blend_over_paint_off");
 
-    // 帯(y ≈ 234..266)の中心を、青の筆跡の中心(x = 200)から右へ 6px ごとに取った明度。
-    // 隣どうしの差の最大 = 境界の段の高さ
     let profile = |img: &Image| -> Vec<f32> {
         (0..17)
             .map(|k| lightness(img.mean_rgb(204 + k * 6, 246, 207 + k * 6, 254)))
@@ -1180,9 +1122,7 @@ fn color_blends_over_dried_paint_but_not_onto_bare_paper() {
     );
 }
 
-/// 拭った筆でジグザグに往復しても、往復の縁どうしが触れ合う所が白い筋にならず、重ねた所は濃くなる。
-/// 縦の往復 x = 200 / 230 / 260(半径 16 なので縁が 2px 重なる)の後、同じストロークで横に戻って
-/// 縦の往復を横切る(y = 300)
+/// 往復は x = 200 / 230 / 260。半径 16 なので縁が 2px 重なる
 #[test]
 fn wiped_brush_zigzag_has_no_white_seams() {
     let mut c = canvas();
@@ -1210,7 +1150,6 @@ fn wiped_brush_zigzag_has_no_white_seams() {
     let img = c.snapshot().unwrap();
     let png = save(&img, "wiped_brush_zigzag");
 
-    // y = 180..220(横切る前の所)の帯で、往復の中心と、往復の境目(x = 215 / 245)の明度
     let band = |x: u32| lightness(img.mean_rgb(x - 1, 180, x + 2, 220));
     let centers = [band(200), band(230), band(260)];
     let seams = [band(215), band(245)];
@@ -1233,9 +1172,7 @@ fn wiped_brush_zigzag_has_no_white_seams() {
     );
 }
 
-/// 拭った筆(水だけ減らして顔料は残す)は紙をあまり濡らさないので、乾いた紙に引いた線が筆幅いっぱいへ
-/// 広がらない。置く顔料の量は満タンの筆とほぼ同じなので、線の芯は同じくらいの濃さで乗り、
-/// 少ない水が1歩ごとの濡れ縁へ寄って粒の列にもならない(芯の明度の、15px 移動平均からの揺れを見る)
+/// 少ない水が1歩ごとの濡れ縁へ寄ると粒の列になるので、芯の明度の 15px 移動平均からの揺れを見る
 #[test]
 fn wiped_brush_paints_without_spreading() {
     let run = |keep: f32| {
@@ -1252,7 +1189,6 @@ fn wiped_brush_paints_without_spreading() {
     let wiped = run(0.3);
     let png = save(&full, "wiped_brush_full");
     let wiped_png = save(&wiped, "wiped_brush_wiped");
-    // 線の中心からの距離 dy の帯の明度(x = 200..300)
     let band = |img: &Image, dy: u32| lightness(img.mean_rgb(200, 250 + dy, 300, 251 + dy));
     let ripple = |img: &Image| {
         let l: Vec<f32> = (150..350).map(|x| lightness(img.rgb(x, 250))).collect();
@@ -1285,9 +1221,7 @@ fn wiped_brush_paints_without_spreading() {
     );
 }
 
-/// 水の少ない濃い筆でも、濡れた所に描くと色がにじみ込む(たらし込み)。水だけの筆で横帯を濡らし、
-/// 濡れているうちに水 27%・顔料2回分の青で縦に横切る。紙のほうが穂先より濡れているので水は筆へ吸われるが、
-/// 顔料は接触で紙へ移り、帯の中にも青が乗る(乾いた紙の所の線と比べて、色の付き方が一定以上)
+/// 紙のほうが穂先より濡れているので水は筆へ吸われるが、顔料は接触で紙へ移る
 #[test]
 fn dense_dry_brush_bleeds_into_wet_wash() {
     let mut c = canvas();
@@ -1327,11 +1261,8 @@ fn dense_dry_brush_bleeds_into_wet_wash() {
     );
 }
 
-/// 太い筆を速く動かしても線が数珠にならない: A4 縦で半径 62 の筆を1フレームに 100 テクセルずつ動かす
-/// (1フレームに splat が6個ほど入る)。塗れる長さを太さによらず一定(brush_size_hold = 0)にして、
-/// 穂先の残りの予測が1 splat で 3 割ずつ減るいちばん厳しい筆にする。受け渡しを塊に分けて
-/// 塊ごとに穂先を確定させるので、フレームの後ろの splat だけ水が細ってフレームごとに丸が並ぶことはない。
-/// 線の中心に沿った明るさから、前後 48 テクセルの平均とのずれ(フレームの間隔 100 テクセルの濃淡)の最大を見る
+/// 1フレームに splat が6個ほど入り、穂先の残りの予測が1 splat で 3 割ずつ減るいちばん厳しい筆にする。
+/// 受け渡しを塊に分けないと、フレームの後ろの splat だけ水が細ってフレームごとに丸が並ぶ
 #[test]
 fn fast_thick_stroke_has_no_beads() {
     let spec = canvas::CANVAS_PRESETS
@@ -1385,8 +1316,6 @@ fn fast_thick_stroke_has_no_beads() {
     );
 }
 
-/// 混色皿の保存と復元: 濡れた塗りを読み戻して白紙の皿へ書き戻すと、同じ見た目になり、
-/// その後も濡れたまま同じように乾いていく(水と浮いた顔料ごと戻る)
 #[test]
 fn wet_state_roundtrip_keeps_wet_paint() {
     let mut a = canvas_with(kasaneiro::gpu::MIX_CANVAS);
@@ -1428,9 +1357,8 @@ fn wet_state_roundtrip_keeps_wet_paint() {
     assert!(back[0].iter().any(|&w| w > 0.0), "戻した皿の水がすぐ消えた");
 }
 
-/// 筆が水と顔料を置いたセルは必ず濡れマスクが立つ: 乾いたセルは移流・拡散・吸着・蒸発から外れるので、
-/// マスクの外に置かれた色水は筆の色のまま筆跡の縁に点で居座る。斜めの筆跡は円の外周がテクセルを
-/// いろいろな距離でかすめるので、縁の取りこぼしが出やすい
+/// マスクの外に置かれた色水は、筆の色のまま筆跡の縁に点で居座る。
+/// 斜めの筆跡は円の外周がテクセルをいろいろな距離でかすめるので、縁の取りこぼしが出やすい
 #[test]
 fn paint_leaves_no_water_on_dry_cells() {
     let mut c = canvas();
@@ -1453,7 +1381,6 @@ fn paint_leaves_no_water_on_dry_cells() {
     assert_eq!(stray, 0, "乾いたセルに水か顔料が残っている({stray} セル)");
 }
 
-/// 新規キャンバスの A6 縦(シミュ 768×1088 → レンダ 1152×1632、比 1.5)
 const A6: CanvasSpec = CanvasSpec {
     width: 768,
     height: 1088,
@@ -1461,7 +1388,6 @@ const A6: CanvasSpec = CanvasSpec {
     render_height: 1632,
 };
 
-/// [`PORTRAIT`] と同じシミュ格子で、レンダ格子を 1.5 倍で持つ仕様
 const PORTRAIT_X15: CanvasSpec = CanvasSpec {
     width: 256,
     height: 384,
@@ -1469,7 +1395,6 @@ const PORTRAIT_X15: CanvasSpec = CanvasSpec {
     render_height: 576,
 };
 
-/// 線画ツールのパラメータ(line_mode を target に合わせる)
 fn line_params(base: &SimParams, target: LineLayer) -> SimParams {
     SimParams {
         line_mode: match target {
@@ -1481,7 +1406,7 @@ fn line_params(base: &SimParams, target: LineLayer) -> SimParams {
     }
 }
 
-/// 点列 path を順に結ぶ線の splat 列(アプリと同じ間隔 = 実効半径 × 0.25)
+/// アプリと同じ間隔 = 実効半径 × 0.25
 fn line_splats(params: &SimParams, path: &[[f32; 2]], pressure: f32) -> Vec<Splat> {
     let step = params.splat_spacing(params.line_base_radius(), pressure);
     let mut out = Vec::new();
@@ -1504,7 +1429,6 @@ fn line_splats(params: &SimParams, path: &[[f32; 2]], pressure: f32) -> Vec<Spla
     out
 }
 
-/// 同じ長さの2枚の最大の差
 fn max_diff(a: &[f32], b: &[f32]) -> f32 {
     assert_eq!(a.len(), b.len());
     a.iter()
@@ -1513,8 +1437,7 @@ fn max_diff(a: &[f32], b: &[f32]) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// 線画(レンダ格子)の矩形 [x0,x1)×[y0,y1)(シミュのテクセル単位。レンダ画素の境界に乗る値で渡す)の
-/// インク量の合計を、シミュのテクセル1つの面積を 1 として数えた値
+/// 矩形はシミュのテクセル単位で、レンダ画素の境界に乗る値を渡す。インク量はテクセル1つの面積を 1 と数える
 fn ink_in(line: &[f32], spec: CanvasSpec, [x0, y0, x1, y1]: [u32; 4]) -> f32 {
     let scale = spec.render_scale();
     let px = |v: u32| (v as f32 * scale).round() as usize;
@@ -1528,7 +1451,6 @@ fn ink_in(line: &[f32], spec: CanvasSpec, [x0, y0, x1, y1]: [u32; 4]) -> f32 {
     sum / (scale * scale)
 }
 
-/// 鉛筆・ペン・ハイライト・ペンの消しゴムで引く線(キャンバスの端をはみ出す線と交差を含む)
 fn line_strokes(base: &SimParams) -> Vec<(LineLayer, SimParams, Vec<Splat>)> {
     let pencil = line_params(base, LineLayer::Pencil);
     let pen = line_params(base, LineLayer::Pen);
@@ -1566,16 +1488,12 @@ fn line_strokes(base: &SimParams) -> Vec<(LineLayer, SimParams, Vec<Splat>)> {
     ]
 }
 
-/// 線画の範囲の変形: 動かさなければ元の絵のまま、移動は中身をそのまま(画素の整数だけ)ずらし、
-/// 縮小は範囲の中身を行き先の中へ収める。範囲の外の線は動かず、行き先に元からあった線は残る。
-/// 比 1 と 1.5 で
 #[test]
 fn line_transform_moves_and_scales_selection() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
         let mut c = canvas_with(spec);
         let pencil = line_params(&c.params, LineLayer::Pencil);
         let target = LineLayer::Pencil;
-        // 選ぶ線(y = 100)と、範囲の外に残る線(y = 300)
         c.line_stroke(
             target,
             &pencil,
@@ -1592,7 +1510,6 @@ fn line_transform_moves_and_scales_selection() {
         let src_ink = ink_in(&before, spec, [40, 80, 200, 120]);
         assert!(src_ink > 100.0, "{spec:?} 選ぶ線が描けていない: {src_ink}");
 
-        // 動かさない変形は元の絵と一致する
         let same = LineTransform {
             src,
             dst: src,
@@ -1605,7 +1522,6 @@ fn line_transform_moves_and_scales_selection() {
             "{spec:?}"
         );
 
-        // 下へ 100 動かす: 元の所は空になり、行き先に同じ量のインクが移る。外の線はそのまま
         let moved = LineTransform {
             src,
             dst: [40.0, 180.0, 200.0, 220.0],
@@ -1628,7 +1544,7 @@ fn line_transform_moves_and_scales_selection() {
             "{spec:?} 範囲の外の線が変わった"
         );
 
-        // 左上を止めて半分に縮める: 線は行き先の中に収まり、長さが半分になる(インクはおよそ 1/4)
+        // 長さも太さも半分なので、インクはおよそ 1/4
         let shrunk = LineTransform {
             src: [40.0, 180.0, 200.0, 220.0],
             dst: [40.0, 180.0, 120.0, 200.0],
@@ -1647,7 +1563,6 @@ fn line_transform_moves_and_scales_selection() {
             "{spec:?} 縮めた範囲の外に線が残っている"
         );
 
-        // 行き先に元からあった線(y = 300)は、上に重ねても消えない
         let onto = LineTransform {
             src: [40.0, 180.0, 120.0, 200.0],
             dst: [40.0, 290.0, 120.0, 310.0],
@@ -1664,8 +1579,6 @@ fn line_transform_moves_and_scales_selection() {
     }
 }
 
-/// 線画の範囲の回転: その場で 90° 回すと、横の線が枠の中心を通る縦の線になり、インクの量は変わらない。
-/// 範囲の外の線は動かない。比 1 と 1.5 で
 #[test]
 fn line_transform_rotates_selection() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
@@ -1683,7 +1596,6 @@ fn line_transform_rotates_selection() {
             &line_splats(&pencil, &[[60.0, 300.0], [180.0, 300.0]], 1.0),
         );
         let before = c.read_line(target).unwrap();
-        // 中心 (120, 100) の範囲。線は中心を通る
         let src = [40.0, 60.0, 200.0, 140.0];
         let src_ink = ink_in(&before, spec, [40, 60, 200, 140]);
         let outside = ink_in(&before, spec, [40, 280, 200, 320]);
@@ -1740,8 +1652,6 @@ fn line_transform_rotates_clockwise_without_mirroring() {
     }
 }
 
-/// 範囲選択のプレビュー: ドラッグの途中経過を何度掛け直しても、最後の行き先を1回掛けたのと同じ絵になり、
-/// 取り消すと元の絵へ戻る。Undo の引き直し(ゼロから線 → 変形 → 線)も描いたときと同じ絵になる
 #[test]
 fn line_transform_preview_and_redraw_match() {
     let spec = PORTRAIT_X15;
@@ -1801,13 +1711,11 @@ fn line_transform_preview_and_redraw_match() {
     );
 }
 
-/// 3枚の線画をまとめて読む([鉛筆, ペン, ハイライト])
+/// [鉛筆, ペン, ハイライト]
 fn read_lines(c: &HeadlessCanvas) -> [Vec<f32>; 3] {
     [LineLayer::Pencil, LineLayer::Pen, LineLayer::Highlight].map(|t| c.read_line(t).unwrap())
 }
 
-/// 線画パスを splat の足跡の範囲だけ回しても、全面を回したのと同じ線になる。
-/// ライブ描画(フレームごと)と引き直し(Undo。連続 splat の塊ごと)のどちらの経路でも、比 1 と 1.5 で
 #[test]
 fn line_bbox_dispatch_matches_full_dispatch() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
@@ -1854,18 +1762,14 @@ fn line_bbox_dispatch_matches_full_dispatch() {
     }
 }
 
-/// [`pen_line_downscales_to_same_coverage`] の1本
 struct PenCase {
     name: &'static str,
     radius: f32,
     path: [[f32; 2]; 2],
-    /// 線の両端から離れた区間を、線の幅より十分広く囲む [x0, y0, x1, y1]
+    /// [x0, y0, x1, y1]。線の端の丸みを含めないよう、両端から離れた区間を囲む
     rect: [u32; 4],
 }
 
-/// 清書ペンの線をレンダ格子 1.5 倍で持っても、シミュのテクセルの面積で数えたインク量
-/// (線の断面の合計 × 長さ)は比 1 と一致する。太い線・細い線(最小半径を下回る)・斜めの線で、
-/// 表示(シミュ解像度のスナップショット)の線の濃さも揃う
 #[test]
 fn pen_line_downscales_to_same_coverage() {
     let cases = [
@@ -1964,9 +1868,7 @@ fn light_pressure_pen_line_has_no_gaps() {
     }
 }
 
-/// 透水率(line_block)の境界は、線画がレンダ格子 1.5 倍でも水を止める。
-/// 白い紙へも濡れが広がる設定(wick_bare = 1)で、ペンの縦線の左に色水を置くと、線の右は紙のまま残る。
-/// line_block = 0 なら同じ配置で線の右まで色が届く(検査が効いていることの確認)
+/// line_block = 0 でも同じ配置で試し、検査が効いていることを確かめる
 #[test]
 fn line_block_stops_water_at_render_scale() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
@@ -2024,8 +1926,7 @@ fn line_block_stops_water_at_render_scale() {
     }
 }
 
-/// レンダ格子の検査に使う絵(座標は [`PORTRAIT`] 基準 × `scale`): 交差する斜めの帯を2枚乾かし、
-/// その上に濡れた横帯を置く。`extras` なら下の1枚を下地に統合し、鉛筆とペンの線も引く
+/// 座標は [`PORTRAIT`] 基準 × `scale`
 fn layered_scene(c: &mut HeadlessCanvas, scale: f32, extras: bool) {
     let at = |p: [f32; 2]| [p[0] * scale, p[1] * scale];
     for (channel, a, b) in [
@@ -2090,7 +1991,6 @@ fn linear_to_srgb(l: f32) -> f32 {
     }
 }
 
-/// 画像をリニア光の面積平均で `width`×`height` へ縮小する(リニアの RGB、行連続)
 fn downscale_linear(img: &Image, width: u32, height: u32) -> Vec<[f32; 3]> {
     let sx = img.width as f32 / width as f32;
     let sy = img.height as f32 / height as f32;
@@ -2120,15 +2020,13 @@ fn downscale_linear(img: &Image, width: u32, height: u32) -> Vec<[f32; 3]> {
     out
 }
 
-/// リニアの RGB 2つを sRGB の 8bit 段数で比べた最大の差
 fn diff_255(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3)
         .map(|c| ((linear_to_srgb(a[c]) - linear_to_srgb(b[c])) * 255.0).abs())
         .fold(0.0, f32::max)
 }
 
-/// シミュのテクセルごとの「色がある」(display.wgsl の edge_aa_conc と同じ判定)を、湿レイヤーと
-/// 各乾燥レイヤーについて並べたもの。[層][テクセル]
+/// 0.002 は common.wgsl の EDGE_AA_PRESENCE と同じ値。[層][テクセル]
 fn presence(state: &kasaneiro::gpu::WorkTextures, density: f32) -> Vec<Vec<bool>> {
     let mark = |conc: &dyn Fn(usize) -> f32, n: usize| -> Vec<bool> {
         (0..n).map(|i| density * conc(i) > 0.002).collect()
@@ -2149,7 +2047,6 @@ fn presence(state: &kasaneiro::gpu::WorkTextures, density: f32) -> Vec<Vec<bool>
     layers
 }
 
-/// 書き出しはレンダ格子の寸法で、比 1 ではシミュ解像度のスナップショットと同じ画像になる
 #[test]
 fn export_image_matches_snapshot_at_scale_1() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
@@ -2174,17 +2071,14 @@ fn export_image_matches_snapshot_at_scale_1() {
     }
 }
 
-/// レンダ格子 1.5 倍の書き出しは、シミュ格子へ縮小すると比 1 の描画と同じ見た目になる。
-/// 同じシミュ寸法で比だけ違う2枚に同じ絵を描き(湿レイヤー・乾いた層は同じになる)、
-/// - 色の有無が一様な領域: リニア光で面積平均してシミュ解像度へ縮小した値がテクセルごとに一致する
-/// - 縁をまたぐ 8×8 テクセルの窓: 窓の平均色が一致する(縁の位置が比でずれない)
+/// 色の有無が一様な領域はテクセルごとに、縁をまたぐ所は 8×8 テクセルの窓の平均色で比べる
 #[test]
 fn render_scale_downscales_to_same_look() {
     let mut a = canvas_with(PORTRAIT);
     let mut b = canvas_with(PORTRAIT_X15);
     for c in [&mut a, &mut b] {
         layered_scene(c, 1.0, false);
-        // 比べる間はシミュを止める(合成方式を変えるフレームで湿レイヤーが動かないように)
+        // 合成方式を変えるフレームで湿レイヤーが動かないように、シミュを止める
         c.steps_per_frame = 0;
     }
     let (sa, sb) = (a.export_state().unwrap(), b.export_state().unwrap());
@@ -2194,7 +2088,7 @@ fn render_scale_downscales_to_same_look() {
     );
     let layers = presence(&sa, a.params.pigment_density);
     let (w, h) = (PORTRAIT.width, PORTRAIT.height);
-    // 5×5 近傍で全層の「色がある」が揃っているテクセル(縁の再構成が素通しになる)
+    // 縁の再構成が素通しになるテクセルだけを選ぶ
     let uniform = |x: u32, y: u32| {
         layers.iter().all(|l| {
             let v = l[(y * w + x) as usize];
@@ -2269,7 +2163,6 @@ fn render_scale_downscales_to_same_look() {
     }
 }
 
-/// 作品の往復(レンダ格子 1.5 倍、下地あり): 書き出して読み直した作品は同じ書き出し画像になる
 #[test]
 fn work_roundtrip_keeps_export_at_render_scale() {
     let mut c = canvas_with(PORTRAIT_X15);
@@ -2291,13 +2184,10 @@ fn work_roundtrip_keeps_export_at_render_scale() {
         "読み直した作品の書き出しが違う\n{}",
         png.display()
     );
-    // 仕様の違うキャンバスには読まない
     let mut other = canvas_with(PORTRAIT);
     assert!(other.load_work(&bytes).is_err());
 }
 
-/// A4 縦の書き出し: レンダ格子 2496×3528 で、PNG に約 302dpi の解像度が書かれる。
-/// 乾いた層・下地・湿レイヤー・線画を含む絵を target/tmp/e2e/a4_export.png に残す(目で縁と線を見る用)
 #[test]
 fn a4_export_has_print_size_and_resolution() {
     let spec = canvas::CANVAS_PRESETS

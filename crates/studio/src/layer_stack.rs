@@ -22,7 +22,6 @@ impl Studio {
         self.canvas.read().unwrap().layers().has_base()
     }
 
-    /// 乾いた層はクリアせず [`Self::delete_dried_layer`] で層ごと消す
     pub fn clear_active_layer(&mut self) {
         self.unless_painting(|studio| {
             studio.confirm_selection();
@@ -107,7 +106,7 @@ impl Studio {
         });
     }
 
-    /// 奥から `count` 枚を下地に統合する。元に戻せない
+    /// 元に戻せない
     pub fn merge_dried_layers(&mut self, count: usize) {
         self.unless_painting(|studio| {
             let slots = studio.dried_slots();

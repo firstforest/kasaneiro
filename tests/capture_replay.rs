@@ -1,7 +1,5 @@
-//! 解析用キャプチャ(`target/capture/<日時>/`)を headless で再生し、`replay.png` をそのディレクトリへ書く
-//! (`mise run replay:capture`)。乾燥操作・スライダーの変更は記録に入らないので、終了時の `canvas.png` との差は
-//! log.txt を見て判断する。headless は表示先を sRGB にしているので、非 sRGB の画面で撮った canvas.png より
-//! 明るく写る。形と濃淡の並びで比べる
+//! 乾燥操作・スライダーの変更は記録に入らないので、`canvas.png` との差は log.txt を見て判断する。
+//! headless は表示先を sRGB にしているので、非 sRGB の画面で撮った canvas.png より明るく写る
 
 mod common;
 
@@ -46,7 +44,6 @@ fn replay_capture() {
     );
 }
 
-/// target/capture/ の中でいちばん新しいキャプチャ(ディレクトリ名が日時なので名前順の最後)
 fn latest_capture() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .parent()

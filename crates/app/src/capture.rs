@@ -1,6 +1,4 @@
-//! 解析用キャプチャ(`--capture` 付きで起動したときだけ動く)。起動直後から終了までを
-//! `target/capture/<日時>/` に残す。ログの刻み番号(`frame`)は記録([`Recorder`])の刻みと同じなので、
-//! ログの行と `strokes.json` の点を突き合わせられる。
+//! ログの刻み番号(`frame`)は記録([`Recorder`])の刻みと同じ数え方で、`strokes.json` の点と突き合わせられる
 
 use ::replay::{Recorder, StoredRecording};
 use canvas::CanvasSpec;
@@ -25,7 +23,6 @@ pub fn dir_from_args() -> Option<PathBuf> {
     }
 }
 
-/// 起動した checkout の `target/capture`(exe の祖先の `target`)。見つからなければ基準ディレクトリ直下
 fn capture_root() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -38,8 +35,7 @@ fn capture_root() -> PathBuf {
         .join("capture")
 }
 
-/// ログを初期化する。ふだんは error だけ。キャプチャ中は `log.txt` にも書き、自前のクレートを debug まで、
-/// ほかを warn まで出す(wgpu の内部はローダーの警告が大量に出るので error まで)。RUST_LOG があればそれで上書きする
+/// wgpu の内部はローダーの警告が大量に出るので error まで
 pub fn init_logging(dir: Option<&Path>) {
     let mut builder = env_logger::Builder::new();
     builder.filter_level(log::LevelFilter::Error);
@@ -69,7 +65,6 @@ pub fn init_logging(dir: Option<&Path>) {
     }
     builder.init();
     if dir.is_some() {
-        // パニックもログファイルへ残す(標準の表示はそのまま続ける)
         let default = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             log::error!("パニック: {info}");
@@ -97,40 +92,32 @@ impl Write for Tee {
 /// 再生は `strokes.json` を流した後、`frames` まで何も描かずに進めると終了時と同じ時点になる
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Session {
-    /// 記録の刻みと同じ数え方
     pub frames: u32,
     pub canvas: CanvasSpec,
 }
 
-/// 終了時の書き出しの進み具合
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Closing {
     Running,
-    /// 閉じる要求を止めて書き出し、UI スクショの到着を待っている(待った刻み数)
     WaitingShot(u32),
-    /// 次の閉じる要求はそのまま通す
     Done,
 }
 
 /// 届かなくても閉じる
 pub const SHOT_TIMEOUT_FRAMES: u32 = 60;
-/// パラメータが変わってからこのフレーム数動かなければ、変化をまとめて1行に書く(スライダーのドラッグで毎フレーム書かない)
+/// スライダーのドラッグで毎フレーム書かないよう、これだけ動かなくなってからまとめて書く
 const PARAMS_SETTLE_FRAMES: u32 = 20;
 
 pub struct Capture {
     pub dir: PathBuf,
     pub recorder: Recorder,
-    /// ログの行に付ける
     pub frame: u32,
     pub closing: Closing,
     logged_params: SimParams,
-    /// まだ書いていない変化: 最後に見た値と、その値のまま動かなかったフレーム数
     params_pending: Option<(SimParams, u32)>,
-    /// ログの通し番号
     strokes: usize,
     last_tool: String,
     last_status: Option<String>,
-    /// UI スクショを除く
     flushed: bool,
 }
 
@@ -157,7 +144,6 @@ impl Capture {
         self.frame += 1;
     }
 
-    /// 毎フレーム呼ぶ
     pub fn observe(&mut self, tool: &str, params: &SimParams, status: Option<&String>) {
         if tool != self.last_tool {
             log::info!("[frame {}] ツール: {tool}", self.frame);
@@ -173,7 +159,6 @@ impl Capture {
             self.params_pending = None;
             return;
         }
-        // 変わり続けている間(スライダーのドラッグ中)は待ち、止まってから前回書いた値との差をまとめて書く
         match &mut self.params_pending {
             Some((seen, still)) if seen == params => {
                 *still += 1;
@@ -209,7 +194,6 @@ impl Capture {
         log::info!("[frame {}] ストローク終了: 筆 {load:?}", self.frame);
     }
 
-    /// UI スクショ以外。2回目以降は何もしない
     pub fn flush(
         &mut self,
         params: &SimParams,
@@ -298,7 +282,6 @@ fn write_json<T: serde::Serialize>(path: &Path, value: &T) {
     }
 }
 
-/// 値が違うフィールドだけを `名前: 前 → 後` で並べる
 fn params_diff(before: &SimParams, after: &SimParams) -> String {
     let (Ok(serde_json::Value::Object(a)), Ok(serde_json::Value::Object(b))) =
         (serde_json::to_value(before), serde_json::to_value(after))

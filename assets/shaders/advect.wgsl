@@ -1,6 +1,4 @@
-// advect.wgsl — 水・速度・浮遊顔料の移流。セミラグランジアン法に MacCormack の誤差補正を advect_sharp の割合で掛ける
-// (バイリニア補間は毎ステップぼかすので、補正なしでは流れの筋が数十ステップで溶ける)。
-// 浮遊顔料は水と同じバックトレースで運ぶ。沈着顔料は移流しない(書くのは水と浮遊顔料)
+// セミラグランジアン法に MacCormack の誤差補正を掛ける。補正なしではバイリニア補間のぼけで、流れの筋が数十ステップで溶ける
 
 @group(0) @binding(0) var src_water: texture_2d<f32>;
 @group(0) @binding(1) var dst_water: texture_storage_2d<rgba32float, write>;
@@ -10,10 +8,8 @@
 @group(0) @binding(7) var<storage, read> splat_buf: SplatBuffer;
 @group(0) @binding(11) var<storage, read> tile_active: array<u32>;
 
-// 濡れたタップだけのバイリニア補間と、そのタップの最小・最大(MacCormack のリミッタ用)。
-// 乾いたセルは水も浮遊顔料も 0 なので、混ぜると取り込んだ分だけ水と色が消える(質量が保存されない)。
-// 乾いた紙に囲まれた所では毎ステップ消え続けて光る点になるので、乾いたタップは重みから外して割り直す。
-// 濡れたタップが無ければ ok = false
+// 乾いたタップは重みから外して割り直す。水も浮遊顔料も 0 なので、混ぜると毎ステップ水と色が消え、
+// 乾いた紙に囲まれた所が光る点になる
 struct Bilinear {
     water: vec4f,
     susp: vec4f,
@@ -56,7 +52,7 @@ fn bilinear_wet(p: vec2f) -> Bilinear {
     return b;
 }
 
-// 格子点 j の前進移流の値 φ̂_j = bilinear(src, p_j − dt·v_j)。乾いたセルは速度 0 なので自セル値
+// φ̂_j = bilinear(src, p_j − dt·v_j)。乾いたセルは速度 0 なので自セル値
 fn forward_at(j: vec2i) -> array<vec4f, 2> {
     let own = load_clamped(src_water, j);
     let b = bilinear_wet(vec2f(j) + 0.5 - params.dt * own.gb);
@@ -72,7 +68,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (gid.x >= dims.x || gid.y >= dims.y) {
         return;
     }
-    // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
     let tile = tile_active[tile_index_of(gid.xy, dims)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
@@ -101,9 +96,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     var s = b.water;
     var susp = b.susp;
 
-    // MacCormack: φ̂ を逆向きに dt 進めた φ̃ と元の φ の差が往復の誤差なので、その半分を戻す。
-    // φ̂ の格子値は x + dt·v を囲む4格子点でその場で前進移流して求める(1パスで完結させるため)。
-    // 補正後の値を前進サンプルの4タップの範囲に収めて(リミッタ)振動と負値を防ぐ
+    // φ̂ を逆向きに dt 進めた φ̃ と元の φ の差が往復の誤差なので、その半分を戻す。
+    // 前進サンプルの4タップの範囲に収めて、振動と負値を防ぐ
     if (params.advect_sharp > 0.0) {
         let q = pos + params.dt * cell.gb - 0.5;
         let base = floor(q);

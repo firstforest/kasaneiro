@@ -8,7 +8,6 @@ use std::path::Path;
 
 const TICK: f32 = 1.0 / 60.0;
 
-/// ストローク記録を、かさねいろで再生したときと同じ合図の列にする。最後に乾かして層を1枚積む
 pub(crate) struct Performance {
     recording: Recording,
     player: Player,
@@ -20,8 +19,6 @@ pub(crate) struct Performance {
 }
 
 impl Performance {
-    /// `name` は assets/strokes/ の名前か、JSON ファイルのパス
-    /// `layers` = 始めから積んである乾いた層の数
     pub(crate) fn load(name: &str, canvas: [u32; 2], layers: usize) -> Result<Self, String> {
         let path = Path::new(name);
         let stored = if path.is_file() {
@@ -44,7 +41,6 @@ impl Performance {
             mut recording,
             palette,
         } = stored;
-        // 描き始めるまでの待ちは飛ばす
         let points = || recording.strokes.iter().flat_map(|s| &s.points);
         let first = points().map(|p| p.frame).min().unwrap_or(0);
         for p in recording.strokes.iter_mut().flat_map(|s| &mut s.points) {
@@ -61,7 +57,6 @@ impl Performance {
         }
     }
 
-    /// 積んだ層を残して、記録の頭からやり直す。満杯なら下の半分を下地に統合する
     pub(crate) fn restart(&mut self) -> Result<(), String> {
         if self.stack.is_full() {
             let half = self.stack.len() / 2;
@@ -75,7 +70,6 @@ impl Performance {
         Ok(())
     }
 
-    /// 1刻み(1/60 秒)進める。終わっていれば None
     pub(crate) fn tick(&mut self) -> Option<Vec<Cue>> {
         if self.finished {
             return None;

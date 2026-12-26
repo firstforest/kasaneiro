@@ -4,12 +4,9 @@ use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 /// 中央に置いた音が、左右それぞれでほぼ元の大きさになる倍率
 const PAN_GAIN: f32 = 1.3;
-/// これだけの大きさの電子ピアノを、強く弾いたとみなす
 const LOUD_KEYS: f32 = 0.2;
-/// `timbre.index` がこの値のとき、電子ピアノと硝子は素の明るさになる
 const PLAIN_INDEX: f32 = 0.8;
 
-/// 1音
 pub(crate) struct Voice {
     sample_rate: f32,
     instrument: Instrument,
@@ -20,11 +17,8 @@ pub(crate) struct Voice {
     ratio: f32,
     index: f32,
     gain: [f32; 2],
-    /// 鳴り始めからの秒数
     age: f32,
-    /// 鳴り終わる秒数
     end: f32,
-    /// 今の大きさの目安
     level: f32,
     phase: [f32; 3],
     filters: [Filter; 2],
@@ -108,7 +102,6 @@ impl Voice {
         self.gain.map(|g| x * self.level * g)
     }
 
-    /// `i` 番目の発振器を進めた正弦波。`bend` は位相のずれ(ラジアン)
     fn sine(&mut self, i: usize, hz: f32, bend: f32) -> f32 {
         self.phase[i] = (self.phase[i] + hz / self.sample_rate).fract();
         (self.phase[i] * TAU + bend).sin()
@@ -122,7 +115,6 @@ impl Voice {
         (self.age / secs).min(1.0)
     }
 
-    /// 音の終わりへ向けて `secs` かけて閉じる
     fn close(&self, secs: f32) -> f32 {
         ((self.end - self.age) / secs).clamp(0.0, 1.0)
     }
@@ -131,19 +123,16 @@ impl Voice {
         0.6 + 0.4 * self.index / PLAIN_INDEX
     }
 
-    /// 強く弾くほど明るい本体と、打った瞬間だけの金属の響き
     fn keys(&mut self) -> (f32, f32) {
         let force = (self.amp / LOUD_KEYS).min(1.2) * self.brightness();
         let tine = self.sine(2, self.hz * 7.0, 0.0) * self.fall(0.09) * 0.22 * force;
         let depth = (0.35 + 1.3 * force) * self.fall(0.7) + 0.12;
         let bend = depth * self.sine(1, self.hz * 1.001, 0.0) + tine;
         let x = self.sine(0, self.hz, bend);
-        // 高い音ほど早く消える
         let ring = 1.0 / (1.6 * (self.hz / 330.0).powf(0.4));
         (x, self.rise(0.003) * self.fall(ring) * self.close(0.5))
     }
 
-    /// ビブラートは少し遅れて深くなる
     fn glass(&mut self) -> (f32, f32) {
         let deep = ((self.age - 0.25) / 0.4).clamp(0.0, 1.0);
         let hz = self.hz * (1.0 + 0.0022 * (self.age * 4.8 * TAU).sin() * deep);
@@ -189,7 +178,6 @@ impl Voice {
         )
     }
 
-    /// 音程が一気に落ちる胴と、叩いた瞬間の雑音
     fn kick(&mut self) -> (f32, f32) {
         let hz = 47.0 + 95.0 * self.fall(0.022);
         let body = self.sine(0, hz, 0.0) * self.fall(0.17) * self.rise(0.0015);

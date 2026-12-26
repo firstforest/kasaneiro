@@ -1,5 +1,3 @@
-//! 線画の範囲選択。動かしている間のプレビューは、`GpuCanvas` に取った元の絵から作り直す。
-
 use crate::Studio;
 use geom::{Rect, Vec2};
 use lineart::LineLayer;
@@ -10,7 +8,6 @@ impl Studio {
         self.selection.as_ref()
     }
 
-    /// `grab` が None なら、前の選択を確定して `at` から範囲を引き始める
     pub fn press_selection(&mut self, target: LineLayer, grab: Option<Grab>, at: Vec2) {
         match (grab, &mut self.selection) {
             (Some(grab), Some(selection)) => selection.grab(grab, at),
@@ -30,7 +27,6 @@ impl Studio {
         }
     }
 
-    /// 引いた範囲の短い辺が `min_side` より小さければ、選択にしない
     pub fn release_selection(&mut self, min_side: f32) {
         if let Some(selection) = &mut self.selection {
             let just_drawn = selection.release();
@@ -70,7 +66,6 @@ impl Studio {
         }
     }
 
-    /// 動かした分を元の絵へ戻したら true
     pub fn cancel_selection(&mut self) -> bool {
         let Some(selection) = self.selection.take() else {
             return false;

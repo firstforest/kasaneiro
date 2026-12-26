@@ -1,6 +1,3 @@
-//! 使い方のログ(`usage/*.jsonl`)を数えて `target/usage-report.md` に書く。
-//! `mise run ui:usage -- [--since YYYYMMDD] [--until YYYYMMDD] [--dir <ログの場所>]`
-
 use std::path::PathBuf;
 use store::assets::base_dir;
 

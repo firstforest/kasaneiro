@@ -32,7 +32,6 @@ pub(crate) struct Args {
     pub buffer: Option<u32>,
 }
 
-/// `--help` なら None
 pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String> {
     let mut out = Args {
         source: Source::Listen,

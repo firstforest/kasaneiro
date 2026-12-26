@@ -1,18 +1,13 @@
-//! 描画先のレイヤーとツールの選択。レイヤーごとに使えるツールが決まっている。
-
 use crate::{Tool, WetTool};
 use lineart::LineLayer;
 use params::SimParams;
 
-/// 並びは合成順(上=手前)。乾燥レイヤーは選択できるが描けない
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActiveLayer {
     Highlight,
-    /// 水の境界にもなる
     Pen,
     Pencil,
     Wet,
-    /// 乾いた層の重なりの下から何番目か
     Dried(usize),
 }
 
@@ -41,11 +36,8 @@ impl From<LineLayer> for ActiveLayer {
 pub struct ToolState {
     active: ActiveLayer,
     tool: Tool,
-    /// 水彩レイヤーへ戻ったときに復元する
     last_wet: WetTool,
-    /// 線画レイヤーの消しゴム。範囲選択に切り替えている間も覚えておく
     eraser: bool,
-    /// E キーを押している間の、離したとき戻す元ツール
     erase_hold: Option<Tool>,
 }
 
@@ -70,12 +62,10 @@ impl ToolState {
         self.tool
     }
 
-    /// 乾いた層を選んでいる間は描けない
     pub fn drawing_locked(&self) -> bool {
         matches!(self.active, ActiveLayer::Dried(_))
     }
 
-    /// 線画テクスチャへ直接描くなら、その描画先
     pub fn line_target(&self) -> Option<LineLayer> {
         match self.tool {
             Tool::Raster { kind, .. } => Some(kind),
@@ -83,7 +73,6 @@ impl ToolState {
         }
     }
 
-    /// 範囲選択ツールなら、その対象
     pub fn select_target(&self) -> Option<LineLayer> {
         match self.tool {
             Tool::Select { kind } => Some(kind),
@@ -100,14 +89,11 @@ impl ToolState {
         }
     }
 
-    /// 描画先を選ぶ。水彩は最後に使っていたツールへ戻し、消しゴムは線画レイヤー間で引き継ぐ。
-    /// E キーの一時消しゴムは元ツールへ戻してから切り替える
     pub fn select_layer(&mut self, layer: ActiveLayer) {
         if let Some(prev) = self.erase_hold.take() {
             self.tool = prev;
         }
         self.active = layer;
-        // 消しゴムを引き継ぐのは、切り替える前が消しゴムの線画ツールのときだけ
         match layer {
             ActiveLayer::Wet => self.tool = Tool::Wet(self.last_wet),
             ActiveLayer::Dried(_) => {}
@@ -122,7 +108,6 @@ impl ToolState {
         }
     }
 
-    /// 乾いた層の a 番目と b 番目を入れ替えた。選んでいた層を追う
     pub fn dried_swapped(&mut self, a: usize, b: usize) {
         if self.active == ActiveLayer::Dried(a) {
             self.active = ActiveLayer::Dried(b);
@@ -131,8 +116,6 @@ impl ToolState {
         }
     }
 
-    /// 下から n 枚を下地に統合した。残った層を選んでいれば詰めた位置へ追い、
-    /// 選んでいた層が焼かれたら true(描画先を選び直す必要がある)
     pub fn dried_merged(&mut self, n: usize) -> bool {
         match self.active {
             ActiveLayer::Dried(i) if i < n => true,
@@ -146,13 +129,11 @@ impl ToolState {
         }
     }
 
-    /// 水彩レイヤーのツールを選ぶ
     pub fn select_wet(&mut self, tool: WetTool) {
         self.tool = Tool::Wet(tool);
         self.last_wet = tool;
     }
 
-    /// 線画レイヤー `kind` の描く / 消す / 範囲選択を選ぶ
     pub fn select_line_mode(&mut self, kind: LineLayer, eraser: bool, selecting: bool) {
         self.eraser = eraser;
         self.tool = if selecting {
@@ -162,12 +143,10 @@ impl ToolState {
         };
     }
 
-    /// 線画レイヤーで消しゴムを選んでいるか(範囲選択中も覚えている値)
     pub fn eraser(&self) -> bool {
         self.eraser
     }
 
-    /// E キーを押している間だけ、そのレイヤーの消すツールにする。押していないときに呼ぶと元へ戻す
     pub fn hold_erase(&mut self, down: bool) {
         let erase = match (down, self.active) {
             (false, _) | (true, ActiveLayer::Dried(_)) => None,
@@ -190,7 +169,6 @@ impl ToolState {
         }
     }
 
-    /// splat.wgsl / linesplat.wgsl の分岐に渡す値を書く(水彩は `tool`、線画は `line_mode` / `line_eraser`)
     pub fn write_params(&self, params: &mut SimParams) {
         match self.tool {
             Tool::Wet(w) => params.tool = w.gpu_id(),
@@ -278,7 +256,6 @@ mod tests {
         s.hold_erase(false);
         assert_eq!(s.tool(), Tool::Wet(WetTool::Paint));
 
-        // 押したままレイヤーを変えると、元ツールへ戻してから切り替える
         s.select_layer(ActiveLayer::Pen);
         s.hold_erase(true);
         assert_eq!(

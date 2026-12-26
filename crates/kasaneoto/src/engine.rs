@@ -8,7 +8,6 @@ pub(crate) enum Message {
     Settings(Box<MusicSettings>),
 }
 
-/// 合図を受けて波形を作る。音声のスレッドで動く
 pub(crate) struct Engine {
     inbox: Receiver<Message>,
     settings: MusicSettings,
@@ -29,7 +28,6 @@ impl Engine {
         }
     }
 
-    /// 出力先のサンプリング周波数に合わせて作り直す。鳴らせない間にたまった合図は捨てる
     pub(crate) fn set_rate(&mut self, rate: u32) {
         while let Ok(message) = self.inbox.try_recv() {
             if let Message::Settings(settings) = message {

@@ -1,5 +1,3 @@
-//! ストローク記録(assets/strokes/*.json)の保存/読込。
-
 use crate::assets::{asset_dir, json_list, json_load, json_save};
 use pigment::Palette;
 use std::path::PathBuf;
@@ -13,7 +11,7 @@ pub fn list() -> Vec<String> {
     json_list(&strokes_dir())
 }
 
-/// 記録はサイズが大きいので整形しない JSON で保存する
+/// 記録はサイズが大きいので整形しない
 pub fn save(name: &str, recording: &Recording, palette: &Palette) -> Result<PathBuf, String> {
     let stored = StoredRecording {
         recording: recording.clone(),

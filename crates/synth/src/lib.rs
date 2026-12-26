@@ -1,6 +1,4 @@
-//! 音の合成: 演奏の列([`music::Event`])をステレオの波形にする。
-//!
-//! [`Synth::render`] は音声のスレッドから呼ぶので、メモリを確保しない。
+//! [`Synth::render`] は音声のスレッドから呼ぶので、メモリを確保しない
 
 mod bed;
 mod chorus;
@@ -18,33 +16,28 @@ use reverb::Reverb;
 use voice::Voice;
 
 const MAX_VOICES: usize = 40;
-/// 全体のこもりの、開いているときの周波数
 const OPEN_HZ: f32 = 18000.0;
-/// この大きさのバスドラムで、ほかの音がいちばん沈む
 const FULL_KICK: f32 = 0.42;
 const PUMP_BACK_SECS: f32 = 0.16;
-/// 低音だけは、設定によらずこの割合まで沈めてバスドラムに場所を空ける
+/// 設定によらずこの割合まで沈めて、バスドラムに場所を空ける
 const BASS_PUMP: f32 = 0.6;
-/// 残響へ送る割合
 const SEND_KEYS: f32 = 0.32;
 const SEND_LONG: f32 = 0.84;
 const SEND_SNARE: f32 = 0.5;
 const SEND_BED: f32 = 0.56;
 const SEND_ECHO: f32 = 0.6;
-/// 奥の音ほど多く送る(手前, 中ほど, 奥)
+/// 手前, 中ほど, 奥
 const DEPTH: [f32; 3] = [1.0, 1.3, 2.0];
-/// こだまへ送る電子ピアノの割合と、戻す割合
 const ECHO_KEYS: f32 = 0.44;
 const ECHO_BACK: f32 = 0.55;
-/// これより低い、音として聞こえない揺れを切る
+/// 音として聞こえない揺れを切る
 const RUMBLE_HZ: f32 = 28.0;
-/// 全体がこれより大きくなった分を、この指数で抑える
 const PRESS_FROM: f32 = 0.22;
 const PRESS: f32 = 0.4;
 const PRESS_IN_SECS: f32 = 0.02;
 const PRESS_OUT_SECS: f32 = 0.25;
 const GAIN: f32 = 2.96;
-/// 出力の天井(-1 dB)。近づくほど丸く抑える
+/// -1 dB
 const CEILING: f32 = 0.89;
 
 pub struct Synth {
@@ -54,12 +47,10 @@ pub struct Synth {
     chorus: Chorus,
     echo: Echo,
     reverb: Reverb,
-    /// バスドラムの余韻。1 でいちばん沈む
     pumped: Smooth,
     pump: f32,
     rumble: [Filter; 2],
     tone: [Filter; 2],
-    /// 全体の大きさ
     loudness: Smooth,
     volume: Smooth,
     send: Smooth,
@@ -117,7 +108,6 @@ impl Synth {
             self.pumped.jump(depth.max(self.pumped.value()));
             self.pumped.aim(0.0);
         }
-        // 空きがなければ、いちばん小さく鳴っている音を譲る
         if let Some(v) = self
             .voices
             .iter_mut()
@@ -131,7 +121,6 @@ impl Synth {
         self.volume.aim(mix.volume * mix.volume);
         self.send.aim(mix.reverb);
         self.pump = mix.pump;
-        // 削る間はすぐこもり、終わるとゆっくり開く
         let secs = if mix.muffle.is_some() { 0.15 } else { 0.6 };
         self.muffle_hz.set_tau(secs, self.sample_rate);
         self.muffle_hz.aim(mix.muffle.unwrap_or(OPEN_HZ));
@@ -185,7 +174,6 @@ impl Synth {
         })
     }
 
-    /// 大きい所を軽く抑えて、全体をまとめる倍率
     fn press(&mut self, peak: f32) -> f32 {
         let secs = if peak > self.loudness.value() {
             PRESS_IN_SECS
@@ -259,7 +247,6 @@ mod tests {
         assert!(out[out.len() - 2000..].iter().all(|x| x.abs() < 1e-3));
     }
 
-    /// 自己相関がいちばん高くなる周期
     fn period(x: &[f32]) -> usize {
         let score = |lag: usize| x.iter().zip(&x[lag..]).map(|(a, b)| a * b).sum::<f32>();
         (80..400)
@@ -287,7 +274,6 @@ mod tests {
             let out = render(&[m, n], 5.0);
             let left: Vec<f32> = out.iter().step_by(2).copied().collect();
             let early = &left[SR as usize / 4..SR as usize / 4 + 9600];
-            // 周期 163.45 サンプル
             assert!(
                 (163..=164).contains(&period(early)),
                 "{instrument:?} {}",

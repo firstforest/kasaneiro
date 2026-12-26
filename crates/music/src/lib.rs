@@ -1,6 +1,4 @@
-//! 演奏: 合図の列を、和音と拍に乗った音の列に変える。音の合成は synth が受け持つ。
-//!
-//! 時刻はサンプル数で数え、[`Band::advance`] で進める。
+//! 時刻はサンプル数で数える
 
 mod phrase;
 mod settings;
@@ -16,58 +14,46 @@ use cue::{BrushTone, Cue, CueTool, DryAction};
 use phrase::{hit_at, note_at};
 use weave::{Layer, PHRASE_BARS, Weave};
 
-/// 1小節と1拍の16分音符の数
+/// 16分音符の数
 pub(crate) const BAR: usize = 16;
 const BEAT: usize = 4;
-/// 1つの節の小節数と、AABB の1曲の小節数
 pub(crate) const PART: usize = 8;
 const TUNE: usize = PART * 4;
 
-/// 動きの合図がこの秒数途切れたら、終了の合図を取りこぼしたとみなして筆を上げる
+/// 動きの合図がこの秒数途切れたら、終了の合図を取りこぼしたとみなす
 const LOST_SECS: f64 = 0.5;
-/// これより遅い筆は止まっているとみなす
 const STILL_SPEED: f32 = 0.02;
-/// 曲が消えるのにかける小節数
 const SILENCE_FADE_BARS: f64 = 8.0;
 
-/// 描く勢いが追いつく秒数と、描くのをやめて冷める秒数
 const ENERGY_RISE_SECS: f64 = 4.0;
 const ENERGY_FALL_SECS: f64 = 8.0;
-/// 場面を下がるときの敷居の割合。境目の近くで行き来させない
+/// 場面の境目の近くで行き来させない
 const SCENE_OUT: f32 = 0.7;
 
-/// 分散和音の強さ(拍2つぶん)と、筆が速いときの裏の強さ
+/// 拍2つぶん
 const ACCENT: [f32; 8] = [1.0, 0.55, 0.7, 0.8, 0.6, 0.5, 0.95, 0.5];
 const EVEN_ACCENT: f32 = 0.85;
-/// 電子ピアノの和音を下から順にずらす秒数
 const ROLL_SECS: f64 = 0.016;
 
-/// 譜面の 9 で打ったときの大きさ
 const KICK: f32 = 0.42;
 const SNARE: f32 = 0.24;
 const HAT: f32 = 0.16;
-/// 裏の16分のハイハットを鳴らす確率
 const HAT_GHOST: f32 = 0.6;
 const SNARE_LATE_SECS: f64 = 0.01;
 
-/// 続けて下ろした筆の音は、この間隔までは小さく短くし、もっと詰まれば鳴らさない
 const CROWDED_SECS: f64 = 0.4;
 const TOO_CLOSE_SECS: f64 = 0.08;
-/// 乾かしたときの上行を続けて鳴らさない小節数
 const FLOURISH_REST_BARS: u64 = 4;
-/// 全体を濡らした後、残響が深いままの小節数と深さ
 const SOAK_BARS: f64 = 2.0;
 const SOAK: f32 = 0.25;
 
-/// 描いていない間、層の声はこの割合まで小さくなる
 const WEAVE_QUIET: f32 = 0.7;
-/// 声が増えたときに1声を控える度合い。0.5 で全体の大きさが変わらず、小さいほど層の数だけ厚くなる
+/// 0.5 で全体の大きさが変わらず、小さいほど層の数だけ厚くなる
 const CROWD_EASE: f32 = 0.25;
 
 /// 耳に痛くなる高さを避け、これより上はオクターブ下げる
 const TOP_PITCH: f32 = 91.0;
 
-/// 描く勢いで選ぶ場面。後ろほど音が多い
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Scene {
     Quiet,
@@ -106,7 +92,6 @@ impl Scene {
     }
 }
 
-/// 音の奥行き。奥ほど残響が深い
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Front,
@@ -127,15 +112,13 @@ pub struct Note {
     pub place: Place,
 }
 
-/// 鳴り続ける音の目標値。synth がなめらかに追う
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mix {
     pub volume: f32,
-    /// 鳴り続ける和音(MIDI ノート番号)
+    /// MIDI ノート番号
     pub chord: [f32; 4],
     pub bed: f32,
     pub bed_cutoff: f32,
-    /// バスドラムのたびに、ほかの音を沈ませる割合
     pub pump: f32,
     pub reverb: f32,
     pub echo: f32,
@@ -163,20 +146,17 @@ struct Hand {
     tool: CueTool,
     x: f32,
     y: f32,
-    /// 筆圧をならしたもの。触れた瞬間と離す瞬間は 0 に近い
     pressure: f32,
     speed: f32,
 }
 
-/// 8分音符で並べる、和音の梯子の3段
 struct Flourish {
     rungs: [i32; 3],
     next: usize,
-    /// 拍の頭まで待つ
     on_beat: bool,
 }
 
-/// 乱数の種は固定で、同じ合図からは同じ音楽になる
+/// 種を固定し、同じ合図からは同じ音楽になるようにする
 struct Rng(u32);
 
 impl Rng {
@@ -184,7 +164,6 @@ impl Rng {
         Self(seed.max(1))
     }
 
-    /// 0..1
     fn unit(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
@@ -196,35 +175,26 @@ impl Rng {
 pub struct Band {
     settings: MusicSettings,
     sample_rate: f64,
-    /// 次の16分音符までのサンプル数
     until_step: f64,
     step: u64,
-    /// 今の小節
     bar: u64,
-    /// 今の曲が始まった小節。節を飛ばすと 0 より前にもなる
+    /// 節を飛ばすと 0 より前にもなる
     origin: i64,
     next_part: bool,
     rng: Rng,
     scene: Scene,
     hand: Hand,
     down: bool,
-    /// 最後の動きの合図からのサンプル数
     silent: f64,
-    /// 最後に筆を下ろした音からのサンプル数
     since_touch: f64,
-    /// 筆を下ろして最後に鳴らした高さ
     last_touch: f32,
-    /// 描いていないサンプル数
     idle: f64,
-    /// 残響が深いサンプル数の残り
     soak: f64,
-    /// 描く勢い。0..1
     energy: f32,
     flourish: Option<Flourish>,
     last_flourish: Option<u64>,
     weave: Weave,
     tone: BrushTone,
-    /// 16分を待っている、筆を下ろした音
     waiting: Option<Note>,
     /// (あと何サンプルで鳴らすか, 音)
     later: Vec<(f64, Note)>,
@@ -336,7 +306,6 @@ impl Band {
             self.touch_note(chord.bass + 12.0, 0.8, touch.secs)
         } else {
             let height = touch.low + (1.0 - y) * touch.range;
-            // 続けざまなら、直前と同じ音を避ける
             let avoid = crowded.then_some(self.last_touch);
             self.last_touch = chord.rung(chord.nearest(height, avoid));
             if crowded {
@@ -357,7 +326,6 @@ impl Band {
         self.mix_dirty = true;
     }
 
-    /// 曲が消えていたら、今の小節から始め直す
     fn wake(&mut self) {
         if self.gone() >= 1.0 {
             self.origin = self.bar as i64;
@@ -367,7 +335,6 @@ impl Band {
         self.mix_dirty = true;
     }
 
-    /// すぐに1音で応え、拍に合わせて句を続ける
     fn dry(&mut self, action: DryAction) {
         self.wake();
         self.next_part |= action == DryAction::Bake;
@@ -399,7 +366,6 @@ impl Band {
         }
     }
 
-    /// `frames` サンプル進め、その間に鳴らす音を時刻順に `out` へ足す
     pub fn advance(&mut self, frames: u32, out: &mut Vec<Event>) {
         let frames = f64::from(frames);
         if self.down {
@@ -469,12 +435,10 @@ impl Band {
         self.step_len() * BAR as f64
     }
 
-    /// 曲の中の何小節目か
     fn tune_bar(&self) -> usize {
         (self.bar as i64 - self.origin).rem_euclid(TUNE as i64) as usize
     }
 
-    /// (A なら 0、B なら 1, 節の中の小節)
     fn part(&self) -> (usize, usize) {
         let bar = self.tune_bar();
         (bar / (PART * 2), bar % PART)
@@ -532,7 +496,6 @@ impl Band {
     fn start_bar(&mut self) {
         self.bar = self.step / BAR as u64;
         if std::mem::take(&mut self.next_part) {
-            // 直前の小節がいた節の、次の節の頭をここに合わせる
             let before = (self.bar as i64 - 1 - self.origin).rem_euclid(TUNE as i64) as usize;
             let head = if before < PART * 2 { PART * 2 } else { 0 };
             self.origin = self.bar as i64 - head as i64;
@@ -582,7 +545,6 @@ impl Band {
         let bar = (self.bar as i64 - self.origin) as u64;
         let phrase = bar / PHRASE_BARS as u64;
         let eighth = (bar as usize % PHRASE_BARS * BAR + step) / 2;
-        // 曲が消えた後は1声だけ残す
         let together = if self.gone() > 0.0 {
             1
         } else {
@@ -603,7 +565,6 @@ impl Band {
         let (instrument, level) = w.instrument(layer.color);
         let crowd = self.weave.singing(w.together).max(1) as f32;
         let quiet = self.scene.pick([WEAVE_QUIET, 0.85, 1.0, 1.0]);
-        // 下から左右へ交互に広げる
         let side = if index.is_multiple_of(2) { -1.0 } else { 1.0 };
         Note {
             pitch: under_top(pitch),
@@ -616,7 +577,6 @@ impl Band {
         }
     }
 
-    /// 和音をそっと置く。下地があれば、いちばん下に低い音を足す
     fn keys(&mut self, at: f64, step: usize) {
         let k = &self.settings.keys;
         let hit = hit_at(&k.hits, self.tune_bar(), step);
@@ -693,7 +653,6 @@ impl Band {
         }
     }
 
-    /// 筆の高さで音域が、速さで裏の細かさが変わる
     fn arp(&mut self, at: f64, step: usize) {
         let a = &self.settings.arp;
         let bar = self.tune_bar();
@@ -810,7 +769,6 @@ impl Band {
         }
     }
 
-    /// 曲が消えた度合い。0..1
     fn gone(&self) -> f32 {
         let wait = f64::from(self.settings.bed.silence_secs) * self.sample_rate;
         ((self.idle - wait) / (SILENCE_FADE_BARS * self.bar_len())).clamp(0.0, 1.0) as f32
@@ -873,7 +831,6 @@ mod tests {
         Band::new(s, SR)
     }
 
-    /// 筆を下ろした音だけ
     fn touch_only(s: &mut MusicSettings) {
         s.melody.on = false;
         s.keys.on = false;
@@ -909,7 +866,6 @@ mod tests {
         action: DryAction::Bake,
     };
 
-    /// (通しのサンプル位置, 音)。`cue` はブロックごとに渡す合図
     fn play(band: &mut Band, blocks: u32, cue: Option<Cue>) -> Vec<(u32, Sound)> {
         let mut all = Vec::new();
         for b in 0..blocks {
@@ -1084,13 +1040,11 @@ mod tests {
         let n = notes(&ev);
         assert_eq!(n.len(), 4, "{n:?}");
         assert_eq!(n[0].0, 0);
-        // 拍の頭(1 秒)から8分音符で上がる
         assert_eq!(n[1].0, SR / 2);
         assert_eq!(n[2].0, SR);
         assert!(n.is_sorted_by(|a, b| a.1.pitch < b.1.pitch));
         let next = MusicSettings::default().chord(1, 0).upper;
         assert_eq!(mixes(&ev).last().unwrap().1.chord, next);
-        // 続けて乾かしても、上行は繰り返さない
         b.cue(&BAKE);
         assert_eq!(notes(&play(&mut b, 200, None)).len(), 1);
     }

@@ -1,23 +1,18 @@
 use bytemuck::{Pod, Zeroable};
 
-/// WGSL 側の Splat と同レイアウト(32 バイト)。
+/// WGSL 側の Splat と同レイアウト(32 バイト)
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct Splat {
-    /// テクセル座標
     pub pos: [f32; 2],
-    /// ストローク方向の単位ベクトル(初速の向き。ストローク始点は 0)
+    /// ストローク方向の単位ベクトル(初速の向き。始点は 0)
     pub vel: [f32; 2],
-    /// 筆圧(マウスは 1.0。ペンは egui Touch の force)
     pub pressure: f32,
-    /// 置いたまま(feed)フラグ: 1 = 塗る筆を置いたまま動かない間に毎フレーム積む splat。
-    /// 筆と紙の受け渡しは同じ式で、初速は与えず、色の溶かし戻しを弱める(splat.wgsl)
+    /// 1 = 塗る筆を置いたまま動かない間に毎フレーム積む splat
     pub feed: f32,
-    /// 塗る筆の中身のうち、この splat を置く時点で残っている割合の予測(受け渡しの塊の頭の中身に対する比)。
-    /// 乾いた紙に置いた場合 = 最も減った場合で見積もる(load::BrushFrame::drag)。塗る筆以外は使わない
+    /// この splat を置く時点で穂先に残っている割合の予測(BrushFrame::drag が付ける)
     pub scale: f32,
-    /// 受け渡しの塊の頭の印: 1 = この splat から新しい塊(GPU はその前までの受け渡しを穂先へ集計してから置く。
-    /// BrushFrame::drag が付け、GpuCanvas::encode_frame が読む)。シェーダーは読まない
+    /// 1 = この splat から新しい受け渡しの塊(GpuCanvas::encode_frame が読む)
     pub chunk: f32,
 }
 
