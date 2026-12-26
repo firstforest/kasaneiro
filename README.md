@@ -31,7 +31,7 @@ Windows で、ペンタブレット(Windows Ink 対応)での利用を想定し�
 
 ### ブラウザ版(試作)
 
-[https://firstforest.github.io/kasaneiro/](https://firstforest.github.io/kasaneiro/) を WebGPU 対応のブラウザ(Chrome / Edge 113 以降)で開くと、インストールせずに試せます。描いた絵は、作品ファイルや PNG としてダウンロードできます。作品ファイルは開き直して続きを描けます。スポイト・設定の保存・自動バックアップは使えません。
+[https://firstforest.github.io/kasaneiro/](https://firstforest.github.io/kasaneiro/) を WebGPU 対応のブラウザ(Chrome / Edge 113 以降)で開くと、インストールせずに試せます。描いた絵は、作品ファイルや PNG としてダウンロードできます。作品ファイルは開き直して続きを描けます。スポイト、名前を付けた設定プリセット・パレット・色の保存、自動バックアップは使えません。
 
 ## ライセンス
 
