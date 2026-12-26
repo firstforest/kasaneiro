@@ -456,7 +456,7 @@ paint:
 | [tests/e2e_journal.rs](../tests/e2e_journal.rs) | 同じストロークを流した2枚の `HeadlessCanvas` が、湿レイヤー・乾いた層・筆の中身までビット単位で一致することを確かめる(制作過程の記録の流し直しの前提。アプリの記録を流し直して実際のキャンバスと比べる検査は e2e_ui にある) |
 | [tests/e2e_ui.rs](../tests/e2e_ui.rs) | egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧付き Touch)・ツールボタン・モーダル・乾かすを実入力で送って描画結果と UI 状態を判定 |
 | [tests/ui_gallery.rs](../tests/ui_gallery.rs)(ignore) | 主な画面(レイヤーごとのパネル・モーダル・メニュー・明暗のテーマ・小さい窓)を `target/tmp/ui-gallery/` に PNG と部品表(名前・寸法・コントラストの概算)で書き出す。合否は判定せず、[ui-reviewer](../.claude/agents/ui-reviewer.md) が読む |
-| [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。キャンバスの作り直しの時間を、パイプラインを引き継ぐときとコンパイルし直すときで比べる(`perf_new_canvas`)。`cargo test --test perf_bench -- --ignored --nocapture` |
+| [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。キャンバスの作り直しの時間を、パイプラインを引き継ぐときとコンパイルし直すときで比べる(`perf_new_canvas`)。`cargo test --workspace --test perf_bench -- --ignored --nocapture` |
 
 - e2e の結果画像は `target/tmp/e2e/*.png`。落ちたらまず画像を見て、体験として正しければ閾値側を直す
 - UI 要素は AccessKit の名前(キャンバス・「塗る色 N: 顔料名」・ボタン文字)で引く。step_dt は実機と同じ 1/60 秒

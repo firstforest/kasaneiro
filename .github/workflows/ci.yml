@@ -52,6 +52,8 @@ jobs:
       - uses: jdx/mise-action@v5
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: workspace
 
       # 無いと動画の e2e が何もせずに通ってしまう
       - name: ffmpeg を入れる
@@ -63,7 +65,7 @@ jobs:
         run: system_profiler SPDisplaysDataType
 
       - name: e2e のビルド
-        run: mise exec -- cargo test --no-run --test e2e_watercolor --test e2e_ui --test e2e_video --test e2e_journal
+        run: mise exec -- cargo test --no-run --workspace --test e2e_watercolor --test e2e_ui --test e2e_video --test e2e_journal
 
       # shell を書くと pipefail が付き、テストの失敗が perl の成功で隠れない
       - name: e2e
