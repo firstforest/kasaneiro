@@ -4,7 +4,7 @@
 
 ## エントリ
 
-**UI の e2e のコメントを整理する(2026-12-26)**: コメントの整理で後回しにしていた tests/e2e_ui.rs の分。約120行のうち 14 行を残し、色のボタン・判定する位置・テストの意味は名前に移した。`pen_pressure_changes_stroke` は `pen_pressure_changes_line_width` に、`wet_layer_clear_and_undo` は `clearing_wet_layer_twice_still_undoes` に改名した
+**UI の e2e のコメントを整理する(2026-12-26)**: コメントの整理で後回しにしていた tests/e2e_ui.rs の分。143行のうち 10 行を残し、色のボタン・判定する位置・テストの意味は名前に移した。`pen_pressure_changes_stroke` は `pen_pressure_changes_line_width` に、`wet_layer_clear_and_undo` は `clearing_wet_layer_twice_still_undoes` に改名した
 
 **UI の e2e の重なりを減らす(2026-12-26)**: 水彩の e2e と単体テストに続く、テストの整理の2回目。studio への切り出しが main に入ったので、6本を消した。4本は正方形と A6 縦の両方で回していた清書ペンの弱い筆圧・Undo/Redo と範囲選択の移動・回転の片方、2本は起動直後の白紙と名前のない作品の Ctrl+S で、どれもほかのテストが同じ壊れ方に気づく。レンダ格子 1.5 倍での線の太さ・引き直し・変形は e2e_watercolor が見る。範囲選択の回転は A6 縦のほうを残した。枠を画面に置くときの縦横の取り違えには、縦長で範囲選択を操作するテストしか気づかない。清書ペンの重ねの A6 縦も、下地の読み違えに UI の側で気づくので残した。
 

@@ -224,7 +224,6 @@ fn shortcuts_help_opens_from_menu_and_f1() {
         .unwrap()
         .save("target/tmp/e2e/ui-shortcuts.png")
         .unwrap();
-    // モーダルは閉じてもしばらくフェードアウトで残る
     harness.get_by_label("閉じる").click();
     frames(&mut harness, 30);
     assert!(!open(&harness), "閉じない");
@@ -526,8 +525,6 @@ fn pen_lift_without_force_does_not_fatten_tail() {
         harness.event(touch(u, egui::TouchPhase::Move, Some(0.15)));
         frame(&mut harness);
     }
-    // 実機では1フレームにまとめて届くが、kittest は1フレームに積んだイベントを別々のパスで処理し、
-    // 描かれないパスの splat が捨てられるので、1つずつ送る
     for u in [0.65, 0.7, 0.75, 0.8] {
         harness.event(touch(u, egui::TouchPhase::Move, None));
         frame(&mut harness);
@@ -1439,7 +1436,6 @@ fn usage_log_button_names_match_screen() {
     assert!(unseen.is_empty(), "画面にない名前: {unseen:?}");
 }
 
-/// テストの描画では UI スクショが届かないので、待ちきれずに閉じる経路を通る
 #[test]
 fn capture_writes_session_on_close() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("e2e-capture");
