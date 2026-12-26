@@ -1000,6 +1000,12 @@ impl GpuCanvas {
         self.dried_cache_dirty.store(true, Ordering::Relaxed);
     }
 
+    /// テスト用: 表示のパイプライン(wgpu のハンドルは同じ実体どうしだけが等しい)
+    #[doc(hidden)]
+    pub fn debug_display_pipeline(&self) -> Option<wgpu::RenderPipeline> {
+        self.pipelines.as_ref().map(|p| p.display.clone())
+    }
+
     /// 失敗したら Err(表示用メッセージ) を返し、直前の正常なパイプラインを保持する。
     pub fn rebuild_pipelines(&mut self) -> Result<(), String> {
         // 読込失敗で早期 return してもエラースコープを pop し損ねないよう、

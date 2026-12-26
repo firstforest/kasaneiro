@@ -169,6 +169,31 @@ mod tests {
         assert!(diff > 0.05, "2枚がほぼ同じ斑です: 平均差 {diff}");
     }
 
+    /// 勾配の表を引いた結果は、画素ごとに勾配を求めたときとビット単位で同じ
+    #[test]
+    fn gradient_table_matches_direct_evaluation() {
+        let direct = |x: f32, y: f32, seed: u32| {
+            let (x0, y0) = (x.floor(), y.floor());
+            let (fx, fy) = (x - x0, y - y0);
+            let corner = |i: i32, j: i32| {
+                let a = hash(x0 as i32 + i, y0 as i32 + j, seed) * std::f32::consts::TAU;
+                a.cos() * (fx - i as f32) + a.sin() * (fy - j as f32)
+            };
+            let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+            let a = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * fade(fx);
+            let b = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * fade(fx);
+            a + (b - a) * fade(fy)
+        };
+        let noise = GradientNoise::covering([-7.3, -2.0], [5.0, 9.6], 11);
+        for j in 0..=40 {
+            for i in 0..=40 {
+                let (x, y) = (-7.3 + 12.3 * i as f32 / 40.0, -2.0 + 11.6 * j as f32 / 40.0);
+                let (x, y) = (x.min(5.0), y.min(9.6));
+                assert_eq!(noise.at(x, y).to_bits(), direct(x, y, 11).to_bits());
+            }
+        }
+    }
+
     /// ノイズはテクセル座標基準なので、正方形と共通する左上の範囲は同じ紙になる
     #[test]
     fn rectangular_matches_square_prefix() {

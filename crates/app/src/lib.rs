@@ -1673,6 +1673,16 @@ impl PaintApp {
         })
     }
 
+    /// テスト用: 本体のキャンバスと混色皿の表示のパイプライン
+    #[doc(hidden)]
+    pub fn debug_display_pipelines(&self) -> [Option<egui_wgpu::wgpu::RenderPipeline>; 2] {
+        let renderer = self.render_state.renderer.read();
+        [Surface::Canvas, Surface::MixPad].map(|surface| {
+            surface_canvas(&renderer.callback_resources, surface)
+                .and_then(GpuCanvas::debug_display_pipeline)
+        })
+    }
+
     /// 絵が変わった(保存・バックアップの対象ができた)
     pub(crate) fn mark_changed(&mut self) {
         self.unsaved = true;
