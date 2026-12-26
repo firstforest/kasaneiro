@@ -34,7 +34,7 @@
 ## コマンド
 
 - Rust は mise で管理(`mise.toml`、rust 1.96.0)
-- ビルド・実行は mise タスク: `mise run run` / `test` / `test:quick` / `test:e2e` / `bench` / `lint` / `release` / `web` / `web:build`(定義は `mise.toml`)
+- ビルド・実行は mise タスク: `mise run run` / `test` / `test:quick` / `test:unit` / `test:e2e` / `bench` / `lint` / `release` / `web` / `web:build`(定義は `mise.toml`)
 - 直接なら `mise exec -- cargo run` / `cargo test --workspace` / `cargo clippy --workspace`。ルートが同時に package なので、下位 crate のテストまで回すには `--workspace` を付ける
 - workspace 構成(crate の一覧と依存の向き)は [docs/architecture.md](docs/architecture.md) §2
 - **Web 版(試作)**: `mise run web` で wasm にビルドして 0.0.0.0 の https(自己署名証明書)で配信し、LAN の IP の URL を表示する。`mise run web:build` はリリースビルド(`target/web-dist-release/` に静的ファイル一式)で、main への push で GitHub Pages に公開される(`.github/workflows/pages.yml`)。作品と PNG はダウンロードで保存し、作品はファイルを選んで開く([crates/app/src/web_files.rs](crates/app/src/web_files.rs))。GPU の読み戻しは同期で待てないので `gpu::Readback` の `poll` で受け取る。スポイトは同期の読み戻しのままなので失敗し、動画・ホットリロードも無い。詰まった点と残課題は [docs/memo/2026-12-21-web-prototype.md](docs/memo/2026-12-21-web-prototype.md)
@@ -48,6 +48,12 @@
 - **解析用キャプチャ**: 不具合の報告は `mise run run:capture`(= `cargo run -- --capture`)で起動して再現し、閉じてもらう。起動した checkout の `target/capture/<日時>/` に `log.txt`(ストローク・ツール・パラメータ・乾燥操作・表示の変化を刻み番号付きで)・`strokes.json`(起動直後からの全ストローク)・`params_start/end.json`・`session.json`・終了時の `ui.png` / `canvas.png` / `work.kasane`(湿レイヤーを含む全状態)が残る。`mise run replay:capture` でいちばん新しいキャプチャを headless 再生して `replay.png` を書く(別のものは `KASANEIRO_CAPTURE=<dir>`)([crates/app/src/capture.rs](crates/app/src/capture.rs))
 - **使い方のログ**: 通常の起動では UI の操作が `usage/<日時>.jsonl` に、F2 の印の画面が `usage/shots/` に残る(git 管理外、`KASANEIRO_USAGE=0` で取らない)。UI の使いにくさを調べるときは `mise run ui:usage` で集計するか、エージェント `usage-analyst` に頼む。キーでもできる操作のボタンを足したら `crates/usage/src/name.rs` の `BUTTONS` にも足す
 - **e2e**(GPU 必須): [tests/e2e_watercolor.rs](tests/e2e_watercolor.rs) = headless でストローク再生 → 3要件を色相・明度の帯で判定 / [tests/e2e_ui.rs](tests/e2e_ui.rs) = egui_kittest で PaintApp を実入力で操作。流体シェーダーの数値は固定せず「体験が壊れていないか」だけを見る回帰検知なので、調整で指標が外れたら `target/tmp/e2e/*.png` を見て、体験として正しければ閾値側を直す。UI 要素は AccessKit の名前で引くので、文字のないウィジェットを足すときは `widget_info` で名前を付ける
+
+## PR の出し方
+
+- **実装の前に完了条件を書く**([.github/pull_request_template.md](.github/pull_request_template.md))。「何をしたら、どうなる」を1行ずつ書き、変更前に失敗し変更後に通るテストを条件ごとに付ける。テストにできない条件は「実機」と書く
+- **コミットし終えたら `acceptance-reviewer` エージェントに照らし合わせてもらい**、報告を PR の「照らし合わせ」に貼る。渡すのは完了条件とベースのコミットだけで、実装の説明や結論は渡さない。コミットを足したら取り直す
+- CI の後に「自動マージ可」か「要確認」のラベルが付く(試用中。マージは手で行う)。「自動マージ可」にするためにテストの期待値や振り分けの規則を緩めない
 
 ## 作業の効率化(この環境で詰まりやすい所)
 

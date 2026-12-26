@@ -1,14 +1,11 @@
 name: pages
 
-# Web 版を GitHub Pages(https://firstforest.github.io/kasaneiro/)へ公開する。PR ではビルドの確認だけ行う。
+# Web 版を GitHub Pages(https://firstforest.github.io/kasaneiro/)へ公開する。ビルドしたものが起動して描けることを
+# 確かめてから公開する。PR では公開の手前まで行う。
 on:
   push:
     branches: [main]
   pull_request:
-    paths:
-      - ".github/workflows/pages.yml"
-      - "web/**"
-      - "mise.toml"
   workflow_dispatch:
 
 permissions:
@@ -27,6 +24,20 @@ jobs:
 
       - name: Web 版のリリースビルド
         run: mise run web:build
+
+      - name: 起動して1本描けるか
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node web/smoke.mjs target/web-dist-release target/web-smoke
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-smoke
+          path: target/web-smoke
+          if-no-files-found: ignore
+          retention-days: 14
 
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request'
