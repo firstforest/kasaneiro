@@ -1,6 +1,7 @@
 //! 見た目の読み戻し: 書き出し(レンダ格子)とスナップショット(シミュ格子)、スポイト。
 
 use super::{GpuCanvas, ViewUniform};
+use crate::readback::Readback;
 use std::sync::atomic::Ordering;
 
 #[derive(Clone, Copy, Debug)]
@@ -37,12 +38,22 @@ impl GpuCanvas {
             self.extent(),
         );
         self.queue.submit([encoder.finish()]);
-        read_mapped(&self.device, &self.snapshot_buffer)
+        Readback::begin(
+            &self.device,
+            vec![self.snapshot_buffer.clone()],
+            |mut blobs| blobs.swap_remove(0),
+        )
+        .wait()
     }
 
     /// RGBA8(行連続、レンダ格子の幅×高さ)。`view` が全体・無回転ならレンダ格子の画素と 1:1。
     /// view_buffer の扱いと同期待ちは [`Self::snapshot`] と同じ
     pub fn export_image(&self, view: &ViewUniform) -> Result<Vec<u8>, String> {
+        self.begin_export_image(view)?.wait()
+    }
+
+    /// 待たずに要求だけ出す [`Self::export_image`]
+    pub fn begin_export_image(&self, view: &ViewUniform) -> Result<Readback<Vec<u8>>, String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let extent = self.render_extent();
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -86,7 +97,9 @@ impl GpuCanvas {
             extent,
         );
         self.queue.submit([encoder.finish()]);
-        read_mapped(&self.device, &buffer)
+        Ok(Readback::begin(&self.device, vec![buffer], |mut blobs| {
+            blobs.swap_remove(0)
+        }))
     }
 
     /// キャンバステクセル (x, y) を中心とする (2·radius+1)² の窓の平均。窓はキャンバス内に切り詰める。
@@ -236,22 +249,4 @@ impl GpuCanvas {
         pass.set_bind_group(0, &self.display_bind_groups[self.current], &[]);
         pass.draw(0..3, 0..1);
     }
-}
-
-fn read_mapped(device: &wgpu::Device, buffer: &wgpu::Buffer) -> Result<Vec<u8>, String> {
-    let slice = buffer.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        let _ = tx.send(result);
-    });
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        })
-        .map_err(|e| format!("GPU の完了待ちに失敗: {e:?}"))?;
-    crate::recv_mapped(&rx)?.map_err(|e| format!("読み戻しバッファの map に失敗: {e:?}"))?;
-    let data = slice.get_mapped_range().to_vec();
-    buffer.unmap();
-    Ok(data)
 }

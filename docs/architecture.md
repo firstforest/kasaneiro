@@ -86,6 +86,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     │                render_offscreen(表示の計測用)
 │  │     ├─ persist.rs    export_state / import_state(作品の GPU 読み戻し / 書き戻し)/
 │  │     │                pingpong_mismatch(ping-pong の2枚の食い違いを数える検査用)
+│  │     ├─ readback.rs   Readback(読み戻しの要求と受け取りを分ける。待つ wait / 後のフレームで受け取る poll)
 │  │     ├─ journal_replay.rs  制作過程の記録を HeadlessCanvas へ流し直す Replay
 │  │     ├─ prelude.rs    Rust と WGSL で共有する定数と、それを WGSL の const にする shader_prelude
 │  │     ├─ shader_error.rs  WGSL の連結(ShaderSource)と、コンパイルエラーの行を元のファイルへ戻す規則
@@ -106,6 +107,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │        ├─ keys.rs       keymap の割り当てを egui の入力と照らす(pressed / pressed_once / held / held_chord / mouse_mods)
 │        ├─ capture.rs    解析用キャプチャ(--capture): 保存先・ログの二重出力・起動直後からの記録・終了時の書き出し
 │        ├─ mixpad_store.rs  混色皿の中身 ⇄ eframe の保存先の mixpad.bin
+│        ├─ web_files.rs     Web 版の作品と PNG のダウンロード・作品のファイル選択
 │        ├─ lineselect.rs 線画の範囲選択の画面側(枠と取っ手のヒットテスト・カーソル・描画・ボタン)
 │        └─ ui/           パネルごとに impl PaintApp を分割
 │           ├─ mod.rs     UI 状態(PresetUi / WorkUi / PaletteUi / ReplayUi)+ 共通部品(NamedStore・confirm_modal・ツール/色見本/危険な操作のボタン)
@@ -391,7 +393,7 @@ paint:
   - decode はキャンバスの寸法(`CanvasSpec::validate`。選択肢とは照合しない)・メタの layer_palettes と層数の一致・レイヤー構成・ブロブの長さ・末尾の余分なバイトを検査する(`layer_palettes` の不変条件の入口)。現行形式だけを読む
   - 読込時に寸法が現在と違えば、その寸法でキャンバスを作り直してから復元する
   - 湿レイヤーだけの読み戻し / 書き戻しは `export_wet` / `import_wet`(`import_state` も湿レイヤーはこれを通す。混色皿の保存が使う)
-  - GPU ⇄ f32 配列は `export_state` / `import_state`([crates/gpu/src/persist.rs](../crates/gpu/src/persist.rs))。読み戻しは全テクスチャのコピーを1回の submit にまとめる。parity は保存せず、読込時に `current=0` へ正規化する
+  - GPU ⇄ f32 配列は `export_state` / `import_state`([crates/gpu/src/persist.rs](../crates/gpu/src/persist.rs))。`export_state` は要求(`begin_export_state`)と完了待ちを続けて行うもので、待てない Web 版は要求だけ出して後のフレームで受け取る([crates/gpu/src/readback.rs](../crates/gpu/src/readback.rs))。読み戻しは全テクスチャのコピーを1回の submit にまとめる。parity は保存せず、読込時に `current=0` へ正規化する
   - 線画の Undo 履歴は保存しない(読込直後の Undo と水彩の undo は効かない)。読み込んだ線画は、そのあとの線画の引き直しの起点として CPU にも持つ(空でないレイヤーだけ。A4 縦で1枚 約 35MB)
 - **自動バックアップ**(`works/backup/<作品名>.kasane`、[crates/store/src/backup.rs](../crates/store/src/backup.rs)): 作品ファイルと同じバイト列。`PaintApp::poll_backup` が毎フレーム条件(`Document::backup_due` = 描き足しがあり `BACKUP_INTERVAL` を過ぎた・ストローク中でない・ポインタを押していない)を見て、`export_work` で読み戻した `WorkFile` を別スレッドへ渡し、`backup::write` がエンコードしてアトミックに書いてから同じディレクトリの他の `.kasane` を消す。終了時(`on_exit`)は同期で書く。`backup::latest` は更新時刻がいちばん新しい1件を返し、復元は `backup::read` → `PaintApp::apply_work`(作品の読込と同じ差し替え)。eframe の保存先があるときだけ動く(`auto_backup`)
 - **制作過程の記録**(`works/rec/<作品名>.rec`、[crates/journal/src/lib.rs](../crates/journal/src/lib.rs) / [crates/store/src/journals.rs](../crates/store/src/journals.rs)): `GpuCanvas` が `journal: Mutex<Option<Journal>>` を持ち、Some の間、絵を変える命令を受けるたびに足す
@@ -419,9 +421,9 @@ paint:
   2. 既定 JSON(pigments / palettes / presets / strokes / music)も埋め込み、初回起動時に `assets::seed_default_assets()` が exe 隣へ書き出す(ディレクトリ単位で「無ければ書く」— ユーザーの編集・削除を復活させない)
   3. パス基準が exe のディレクトリになる
 - **Web 版**(`wasm32-unknown-unknown`、試作): 埋め込みは配布ビルドと同じ `include_dir!` で、シェーダーと既定 JSON は feature なしで常に埋め込む。プラットフォーム依存の切り分けは `cfg(target_arch = "wasm32")` で、次の所だけにある
-  - store: `read_named` / `list_names` は埋め込みから読み、`write_atomic` は Err(保存できない)
-  - gpu: ファイル監視(`ShaderWatcher` / `ScreenshotWatcher`)は何もしないスタブ。`rebuild_pipelines` はエラースコープを待たずログへ出す。同期の読み戻し(`recv_mapped`)は待たずに Err、筆の `sync` は届いている最新の読み戻しを返す。notify / pollster はリンクしない
-  - app: 混色皿は保存しない。筆圧は `web_pen` が canvas の Pointer Events から拾い、`MouseSource` が使う。`raw_input_hook` でタブが隠れていても見えている扱いにする(裏のタブで開いたときの panic を避ける)。chrono は `wasmbind`
+  - store: `read_named` / `list_names` は埋め込みから読み、`write_atomic` は Err(プリセット・パレット・色は保存できない)
+  - gpu: ファイル監視(`ShaderWatcher` / `ScreenshotWatcher`)は何もしないスタブ。`rebuild_pipelines` はエラースコープを待たずログへ出す。読み戻しは `Readback` の `poll` で後のフレームに受け取り、同期で待つ読み戻し(`Readback::wait`・`recv_mapped`)は待たずに Err、筆の `sync` は届いている最新の読み戻しを返す。notify / pollster はリンクしない
+  - app: 作品と PNG は `web_files` が出し入れする(`begin_export_work` / `begin_export_image` で要求 → `poll_web_files` が毎フレーム見て、届いたら Blob のダウンロードで渡す。開くのは `<input type="file">` → `store::works::parse`)。混色皿は保存しない。筆圧は `web_pen` が canvas の Pointer Events から拾い、`MouseSource` が使う。`raw_input_hook` でタブが隠れていても見えている扱いにする(裏のタブで開いたときの panic を避ける)。chrono は `wasmbind`
   - ルート: `main` が WebGPU だけ(`Backends::BROWSER_WEBGPU`)の `WebRunner` を `canvas#kasaneiro` へ起動する
   - ビルドと配信は `mise run web`([web/serve.sh](../web/serve.sh): `trunk watch` で `target/web-dist/` を作り直しつつ、LAN の IP を SAN に入れた自己署名証明書で 0.0.0.0 の https 配信)。リリースビルドは `mise run web:build`(`target/web-dist-release/`)
 - **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で次を回す
@@ -429,7 +431,7 @@ paint:
   - `e2e`(macos-26。仮想の GPU を Metal で使う): `mise run test:e2e`、`mise run ui:gallery`。書いた画像を artifact `images` に残し、PR では main 側の親コミットの `images` と [compare_images.py](../.github/scripts/compare_images.py) で比べて `visual-diff` に置く
   - `scripts`(ubuntu-latest): `.github/scripts/` のテスト
 - **マージの振り分け**: [.github/workflows/gate.yml](../.github/workflows/gate.yml)。PR の ci / pages が終わったときと、PR に push したとき・本文を直したとき([pr-changed.yml](../.github/workflows/pr-changed.yml) を経由)に main にある版が動き、差分・検査の結果・`visual-diff`・PR の本文から [merge_gate.py](../.github/scripts/merge_gate.py) が「自動マージ可」か「要確認」を決め、ラベルと理由のコメントを付ける。マージはしない。PR のファイルは読むだけで実行しない(理由は [design.md](design.md) §3.12)
-- **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、[web/smoke.mjs](../web/smoke.mjs) がそれをソフトウェア描画の Chromium で開いて、起動して青い線を1本描けることを確かめてから、`target/web-dist-release/` を GitHub Pages へ置く。PR では公開の手前まで回す。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
+- **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、[web/smoke.mjs](../web/smoke.mjs) がそれをソフトウェア描画の Chromium で開いて、起動して青い線を1本描けること、PNG を書き出せること、保存した作品を開き直すと線が戻ることを確かめてから、`target/web-dist-release/` を GitHub Pages へ置く。PR では公開の手前まで回す。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
 - **リリース**: [.github/workflows/release.yml](../.github/workflows/release.yml)。`v*` タグの push で windows-latest 上の mise(`mise.toml` の rust)から `mise run release` を回し、`target/release/kasaneiro.exe`・`kasaneoto.exe` と `assets/licenses/third-party.txt` を `kasaneiro-<タグ>/` フォルダごと `kasaneiro-<タグ>-windows-x64.zip` にまとめて Release に添付する(本文は `--generate-notes`)。exe を直接添付しないのは、Chrome が署名のない実行ファイルのダウンロードを止めるため。`workflow_dispatch` は artifact のアップロードまでで Release は作らない
 
 ## 12. テスト

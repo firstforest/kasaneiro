@@ -58,6 +58,11 @@ impl Document {
         self.backup_taken();
     }
 
+    /// 保存した扱いにした後で、ファイルに出せなかったと分かった(Web 版は結果が後のフレームで届く)
+    pub fn save_failed(&mut self) {
+        self.unsaved = true;
+    }
+
     pub fn opened(&mut self, name: &str) {
         self.painted = true;
         self.saved_as(name);
@@ -134,6 +139,16 @@ mod tests {
         assert!(!d.is_unsaved() && !d.needs_backup());
         d.changed();
         assert!(!d.backup_due());
+    }
+
+    #[test]
+    fn failed_save_is_unsaved_again() {
+        let mut d = Document::default();
+        d.stroke_started();
+        d.saved_as("a");
+        d.save_failed();
+        assert_eq!(d.name(), Some("a"));
+        assert!(d.is_unsaved());
     }
 
     #[test]

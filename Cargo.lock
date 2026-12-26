@@ -280,6 +280,7 @@ dependencies = [
  "history",
  "image",
  "journal",
+ "js-sys",
  "keymap",
  "layers",
  "lineart",
@@ -298,6 +299,8 @@ dependencies = [
  "tool",
  "usage",
  "video",
+ "wasm-bindgen-futures",
+ "web-sys",
  "work",
 ]
 
