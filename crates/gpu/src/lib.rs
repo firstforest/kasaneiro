@@ -135,7 +135,6 @@ fn wet_writes(name: &str) -> WetWrites {
         .unwrap_or_else(|| panic!("compute シェーダー {name} が未登録です(COMPUTE_SHADERS を確認)"))
 }
 
-/// キャンバスの寸法に依らないので、寸法の違うキャンバスとも使い回せる(中身は wgpu のハンドル)
 #[derive(Clone)]
 struct Pipelines {
     compute: HashMap<&'static str, wgpu::ComputePipeline>,
@@ -990,19 +989,15 @@ impl GpuCanvas {
             .ok_or_else(|| format!("埋め込みシェーダー {name} がありません"))
     }
 
-    /// `from` のコンパイル済みのパイプラインを使う。コンパイルは OS のキャッシュに無いと数秒かかるので、
-    /// 同じデバイスに別のキャンバスがあれば [`Self::rebuild_pipelines`] の代わりにこちらで済ませる。
-    /// `from` のシェーダーがまだ一度も通っていなければ、こちらも未ビルドのままになる
-    pub fn share_pipelines(&mut self, from: &GpuCanvas) {
+    pub fn reuse_pipelines_from(&mut self, other: &GpuCanvas) {
         assert_eq!(
-            self.target_format, from.target_format,
+            self.target_format, other.target_format,
             "表示先フォーマットの違うキャンバスのパイプラインは使えません"
         );
-        self.pipelines.clone_from(&from.pipelines);
+        self.pipelines.clone_from(&other.pipelines);
         self.dried_cache_dirty.store(true, Ordering::Relaxed);
     }
 
-    /// テスト用: 表示のパイプライン(wgpu のハンドルは同じ実体どうしだけが等しい)
     #[doc(hidden)]
     pub fn debug_display_pipeline(&self) -> Option<wgpu::RenderPipeline> {
         self.pipelines.as_ref().map(|p| p.display.clone())

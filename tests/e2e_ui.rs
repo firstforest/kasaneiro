@@ -1429,12 +1429,11 @@ fn luma(c: [f32; 3]) -> f32 {
 /// 新規キャンバスで `preset`(選択肢の表示名)を作った直後のアプリ
 fn app_with_canvas(preset: &str) -> Harness<'static, PaintApp> {
     let mut harness = app();
-    create_canvas(&mut harness, preset);
+    replace_default_canvas(&mut harness, preset);
     harness
 }
 
-/// 起動直後(正方形 512)のアプリで、新規キャンバスから `preset` を作る
-fn create_canvas(harness: &mut Harness<'_, PaintApp>, preset: &str) {
+fn replace_default_canvas(harness: &mut Harness<'_, PaintApp>, preset: &str) {
     harness.get_by_label("ファイル").click();
     frames(harness, 2);
     harness.get_by_label("新規キャンバス…").click();
@@ -1447,8 +1446,6 @@ fn create_canvas(harness: &mut Harness<'_, PaintApp>, preset: &str) {
     frames(harness, 3);
 }
 
-/// シェーダーのコンパイルは画面を数秒止めうるので、寸法の違うキャンバスを作っても、起動時に
-/// コンパイルしたものを使い続ける
 #[test]
 fn new_canvas_reuses_compiled_shaders() {
     let started = app().state().debug_display_pipelines();
@@ -1458,7 +1455,7 @@ fn new_canvas_reuses_compiled_shaders() {
     let mut harness = app();
     let before = harness.state().debug_display_pipelines();
     assert_ne!(started, before, "別々にコンパイルしたものを見分けられない");
-    create_canvas(&mut harness, A6);
+    replace_default_canvas(&mut harness, A6);
     let rect = canvas_rect(&harness);
     assert!(rect.height() > rect.width(), "A6 縦になっていない");
     assert_eq!(before, harness.state().debug_display_pipelines());

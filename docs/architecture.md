@@ -174,7 +174,7 @@ usage ─→ keymap
 - アプリ側の座標(`screen_to_texel`・ストローク記録の生ポインタ点・線画の履歴・`Splat` の位置と半径・スポイト)はすべてシミュ格子のテクセル単位。レンダ格子への換算はシェーダーの中だけ(§7)
 - 選択肢は `CANVAS_PRESETS`(名前つき): 正方形 512 / 1024 / 2048、A6 縦 768×1088 → レンダ 1152×1632、A4 縦 1664×2352(タイル 104×147)→ レンダ 2496×3528(この2つが比 1.5。正方形はレンダ格子 = シミュ格子)。A6 縦・A4 縦は紙の横幅(`paper_width_mm`)を持ち、書き出しの解像度をそこから決める(`print_pixels_per_meter`。A4 縦は約 302dpi)。既定 `DEFAULT_CANVAS` = 正方形 512。実行時の値は `GpuCanvas.spec` が正典で、全テクスチャ・dispatch・読み戻しの寸法がここから決まる
 - `CanvasSpec::validate`: シミュ幅は 64 の倍数・高さは 16 の倍数、レンダ幅は 64 の倍数、レンダ格子はシミュ格子を両軸同じ比(1 以上)で拡大したもの、どの辺も 8192 以下。`GpuCanvas::new` / `HeadlessCanvas::new` / 作品の decode が通す
-- 寸法の変更 = `PaintApp::recreate_canvas` で GpuCanvas を作り直す(旧インスタンスは callback_resources の差し替えで drop)。コンパイル済みのパイプラインは旧キャンバスから引き継ぐ(`GpuCanvas::share_pipelines`、§11)。UI はファイルメニューの「新規キャンバス…」(`CANVAS_PRESETS` から選ぶ)
+- 寸法の変更 = `PaintApp::recreate_canvas` で GpuCanvas を作り直す(旧インスタンスは callback_resources の差し替えで drop)。コンパイル済みのパイプラインは旧キャンバスから引き継ぐ(`GpuCanvas::reuse_pipelines_from`、§11)。UI はファイルメニューの「新規キャンバス…」(`CANVAS_PRESETS` から選ぶ)
 - 混色皿(`MixCanvas`)は `MIX_CANVAS` = 正方形 256(比 1)の別インスタンス(本体の寸法変更では作り直さない)
 - 幅が 64 の倍数なので、rgba8 / r32float / rgba16float / rgba32float の読み戻しの行バイト数は常に 256B 整列(パディング不要)
 - compute の dispatch は軸ごと(シミュ格子 = `width/8 × height/8`、タイル = `width/16/8 × height/16/8`(切り上げ)、線画 = splat の足跡を覆うレンダ格子の範囲。§7)
@@ -413,7 +413,7 @@ paint:
 - WGSL は `assets/shaders/` から実行時ロード。notify で監視し、保存で `rebuild_pipelines()`。コンパイルエラー時は描画をスキップしてエラーオーバーレイを出し、直前の正常なパイプラインで続行する
 - **シェーダーの連結**: `shader_prelude()`(Rust と共有する const: タイルの大きさ・レイヤー数・混色の枠・筆の定数など。一覧は [prelude.rs](../crates/gpu/src/prelude.rs))+ common.wgsl + 本体。display.wgsl だけは本体の前に混色エンジンのファイル(`mix::SHADER`)が入る(`prelude::shared_shaders`)。エラーの行番号は `ShaderSource` が覚えた境目で元のファイル名と行へ戻して表示する
 - compute パイプラインは `COMPUTE_SHADERS` の表(WGSL ファイル名 → レイアウト種別・湿レイヤーのどのテクスチャを書くか)から作る。書くテクスチャの列とシェーダーの `textureStore` の一致は単体テスト `wet_writes_match_shaders` が検査する。参照は名前引き `Pipelines::compute("splat.wgsl")`、実行順は `encode_frame()` のハードコード
-- **パイプラインの共有**: 連結した WGSL はキャンバスの寸法に依らないので、コンパイルは起動時の本体キャンバスとホットリロードの1回ずつだけ。混色皿と作り直したキャンバスは `share_pipelines` で同じパイプラインを使う(表示先フォーマットは同じであること)。動画の書き出しは別スレッドの `HeadlessCanvas` が自分でコンパイルする
+- **パイプラインの共有**: 連結した WGSL はキャンバスの寸法に依らないので、コンパイルは起動時の本体キャンバスとホットリロードの1回ずつだけ。混色皿と作り直したキャンバスは `reuse_pipelines_from` で同じパイプラインを使う(表示先フォーマットは同じであること)。動画の書き出しは別スレッドの `HeadlessCanvas` が自分でコンパイルする
 - `SimParams` は毎フレーム uniform へ書く(スライダー即時反映)。WGSL の uniform 規則(16 バイト整列)に合わせ、サイズと足すときの手順は [parameters.md](parameters.md) §11
 - **配布ビルド**(`cargo build --release --features embed-assets`):
   1. `assets/shaders/` を `include_dir!` で埋め込む(取得元の分岐は `GpuCanvas::shader_source` の1か所。ファイル監視は無効)

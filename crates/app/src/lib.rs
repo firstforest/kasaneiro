@@ -415,7 +415,7 @@ impl PaintApp {
             Some(canvas.brush_buffer()),
             false,
         );
-        mix.share_pipelines(&canvas);
+        mix.reuse_pipelines_from(&canvas);
         mix.set_palette(&palette);
         // 保存先を持たない起動(e2e の egui_kittest)では読まず、書きもしない。Web 版は GPU の
         // 読み戻しを同期で待てない(待つとタブが固まる)ので保存しない
@@ -564,10 +564,8 @@ impl PaintApp {
                 old.map(GpuCanvas::brush_buffer),
                 true,
             );
-            // シェーダーのコンパイルは画面を数秒止めうるので、旧キャンバスのものを引き継ぐ
-            // (shader_error もそのまま。コンパイルし直すのは起動時とホットリロードだけ)
             if let Some(old) = old {
-                canvas.share_pipelines(old);
+                canvas.reuse_pipelines_from(old);
             }
             // 新キャンバスは既定パレットで生成される
             canvas.set_palette(&self.palette);
@@ -650,7 +648,7 @@ impl PaintApp {
             return;
         };
         if let Some(canvas) = resources.get::<GpuCanvas>() {
-            mix.share_pipelines(canvas);
+            mix.reuse_pipelines_from(canvas);
         }
         resources.insert(MixCanvas(mix));
     }
@@ -1702,7 +1700,6 @@ impl PaintApp {
         })
     }
 
-    /// テスト用: 本体のキャンバスと混色皿の表示のパイプライン
     #[doc(hidden)]
     pub fn debug_display_pipelines(&self) -> [Option<egui_wgpu::wgpu::RenderPipeline>; 2] {
         let renderer = self.render_state.renderer.read();

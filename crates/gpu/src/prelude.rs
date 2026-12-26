@@ -36,8 +36,7 @@ pub fn tile_counts(spec: &CanvasSpec) -> [u32; 2] {
     [spec.width / TILE_SIZE, spec.height / TILE_SIZE]
 }
 
-/// common.wgsl より前に連結する。キャンバスの寸法に依る値は入れない(入れると寸法ごとにパイプラインの
-/// コンパイルが要り、[`crate::GpuCanvas::share_pipelines`] で使い回せなくなる)
+/// common.wgsl より前に連結する
 pub fn shader_prelude() -> String {
     format!(
         "const TILE_SIZE: u32 = {TILE_SIZE}u;\n\

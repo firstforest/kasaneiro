@@ -260,9 +260,6 @@ fn perf_bench() {
     }
 }
 
-/// キャンバスの作り直し(新規キャンバス)で画面が止まる時間。「引き継ぎ」はアプリの経路で、
-/// コンパイル済みのパイプラインを旧キャンバスから使う。「コンパイル」は作り直すたびにコンパイルしたとき
-/// (OS のシェーダーキャッシュに載っていると短く出る)
 #[test]
 #[ignore = "計測用。--ignored --nocapture で回す"]
 fn perf_new_canvas() {
@@ -276,22 +273,22 @@ fn perf_new_canvas() {
             spec,
         )
     };
-    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let ms_since = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
     let mut old = create(CanvasSpec::square(512));
     old.rebuild_pipelines().unwrap();
-    println!("| キャンバス | 引き継ぎ | コンパイル |");
+    println!("| キャンバス | パイプラインを引き継ぐ | コンパイルし直す |");
     println!("|---|---|---|");
     for preset in CANVAS_PRESETS {
         let t = Instant::now();
-        create(preset.spec).share_pipelines(&old);
-        let shared = ms(t);
+        create(preset.spec).reuse_pipelines_from(&old);
+        let reused = ms_since(t);
         let t = Instant::now();
         create(preset.spec).rebuild_pipelines().unwrap();
         println!(
-            "| {}({}) | {shared:.0} ms | {:.0} ms |",
+            "| {}({}) | {reused:.0} ms | {:.0} ms |",
             preset.name,
             preset.spec.label(),
-            ms(t)
+            ms_since(t)
         );
     }
 }

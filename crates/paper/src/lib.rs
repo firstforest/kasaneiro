@@ -47,23 +47,18 @@ pub fn generate(width: u32, height: u32, seed: u32) -> Vec<f32> {
     heights
 }
 
-/// Perlin 型、おおよそ [-0.5, 0.5]。値ノイズより格子の四角い形が出にくいので、強めて使う混ざりムラに使う。
-/// 格子点の勾配は画素ごとに求めると三角関数が大半を占めて遅い(2048² で秒単位)ので、先に表にしておく
-struct GradientNoise {
-    /// 表の左上の格子点
-    origin: [i32; 2],
+/// Perlin 型、おおよそ [-0.5, 0.5]。値ノイズより格子の四角い形が出にくいので、強めて使う混ざりムラに使う
+struct GradientNoiseTable {
+    top_left_cell: [i32; 2],
     columns: usize,
-    /// 行優先の (cos, sin)
-    gradients: Vec<[f32; 2]>,
+    cos_sin_by_row: Vec<[f32; 2]>,
 }
 
-impl GradientNoise {
-    /// [min, max] の座標を引ける表を作る
-    fn covering(min: [f32; 2], max: [f32; 2], seed: u32) -> Self {
-        let [x0, y0] = min.map(|v| v.floor() as i32);
-        // 右下の格子点は floor + 1
-        let [x1, y1] = max.map(|v| v.floor() as i32 + 1);
-        let gradients = (y0..=y1)
+impl GradientNoiseTable {
+    fn covering(min_pos: [f32; 2], max_pos: [f32; 2], seed: u32) -> Self {
+        let [x0, y0] = min_pos.map(|v| v.floor() as i32);
+        let [x1, y1] = max_pos.map(|v| v.floor() as i32 + 1);
+        let cos_sin_by_row = (y0..=y1)
             .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
             .map(|(x, y)| {
                 let a = hash(x, y, seed) * std::f32::consts::TAU;
@@ -71,9 +66,9 @@ impl GradientNoise {
             })
             .collect();
         Self {
-            origin: [x0, y0],
+            top_left_cell: [x0, y0],
             columns: (x1 - x0 + 1) as usize,
-            gradients,
+            cos_sin_by_row,
         }
     }
 
@@ -82,10 +77,10 @@ impl GradientNoise {
         let y0 = y.floor();
         let fx = x - x0;
         let fy = y - y0;
-        let i = (y0 as i32 - self.origin[1]) as usize * self.columns
-            + (x0 as i32 - self.origin[0]) as usize;
+        let i = (y0 as i32 - self.top_left_cell[1]) as usize * self.columns
+            + (x0 as i32 - self.top_left_cell[0]) as usize;
         let dot = |i: usize, dx: f32, dy: f32| {
-            let [cos, sin] = self.gradients[i];
+            let [cos, sin] = self.cos_sin_by_row[i];
             cos * dx + sin * dy
         };
         let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
@@ -116,7 +111,7 @@ pub fn generate_mottle(width: u32, height: u32, seed: u32) -> Vec<[f32; 2]> {
         };
         let noises = [10, 20].map(|field: u32| {
             let seed = seed.wrapping_add(field).wrapping_add(k as u32);
-            GradientNoise::covering(bound(f32::min), bound(f32::max), seed)
+            GradientNoiseTable::covering(bound(f32::min), bound(f32::max), seed)
         });
         (weight, rotate, noises)
     });
@@ -169,7 +164,6 @@ mod tests {
         assert!(diff > 0.05, "2枚がほぼ同じ斑です: 平均差 {diff}");
     }
 
-    /// 勾配の表を引いた結果は、画素ごとに勾配を求めたときとビット単位で同じ
     #[test]
     fn gradient_table_matches_direct_evaluation() {
         let direct = |x: f32, y: f32, seed: u32| {
@@ -184,7 +178,7 @@ mod tests {
             let b = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * fade(fx);
             a + (b - a) * fade(fy)
         };
-        let noise = GradientNoise::covering([-7.3, -2.0], [5.0, 9.6], 11);
+        let noise = GradientNoiseTable::covering([-7.3, -2.0], [5.0, 9.6], 11);
         for j in 0..=40 {
             for i in 0..=40 {
                 let (x, y) = (-7.3 + 12.3 * i as f32 / 40.0, -2.0 + 11.6 * j as f32 / 40.0);

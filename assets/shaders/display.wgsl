@@ -101,14 +101,13 @@ fn render_paper(water: f32, conc: vec4f) -> vec3f {
     return color;
 }
 
-// シミュ座標 → レンダ格子(乾いた層のキャッシュ・線画)の座標
-fn to_render(p: vec2f) -> vec2f {
-    return p * render_scale(textureDimensions(dried_cache), textureDimensions(water_tex));
+fn sim_to_render(sim_pos: vec2f) -> vec2f {
+    return sim_pos * render_scale(textureDimensions(dried_cache), textureDimensions(water_tex));
 }
 
 // p はシミュ座標。キャッシュはレンダ格子
 fn dried_factor(p: vec2f) -> vec3f {
-    return load_bilinear(dried_cache, to_render(p)).rgb;
+    return load_bilinear(dried_cache, sim_to_render(p)).rgb;
 }
 
 fn srgb_to_linear(c: vec3f) -> vec3f {
@@ -137,7 +136,7 @@ fn km_over_conc(conc: vec4f, r_below: vec3f, pal: u32) -> vec3f {
 
 // 紙+乾燥レイヤーまでの反射率はキャッシュから読み、湿レイヤーを最上に重ねる
 fn km_composite(water: f32, conc: vec4f, p: vec2f) -> vec3f {
-    var r = load_bilinear(dried_cache, to_render(p)).rgb;
+    var r = load_bilinear(dried_cache, sim_to_render(p)).rgb;
     r = km_over_conc(conc, r, LIVE_PALETTE);
     var color = linear_to_srgb(r);
     color *= 1.0 - 0.12 * clamp(water, 0.0, 1.0);
@@ -201,7 +200,7 @@ fn wet_conc_aa(p: vec2f) -> vec4f {
 // 合成順は 紙→乾燥→湿→鉛筆→ペン→ハイライト。インク濃度 r がアルファ
 fn apply_lines(color_in: vec3f, p: vec2f) -> vec3f {
     var color = color_in;
-    let q = to_render(p);
+    let q = sim_to_render(p);
     let pencil = load_bilinear(pencil_tex, q).r;
     let pen = load_bilinear(pen_tex, q).r;
     color = mix(color, vec3f(0.42, 0.42, 0.44), pencil * f32(params.show_pencil));

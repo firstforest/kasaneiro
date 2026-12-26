@@ -1,5 +1,4 @@
-//! GpuCanvas の初期化(リソース生成)。`pipelines: None` で始め、WGSL の実行時ロード
-//! (`rebuild_pipelines`)か、別のキャンバスからの使い回し(`share_pipelines`)で入れる。
+//! GpuCanvas の初期化(リソース生成)。パイプラインは WGSL の実行時ロードに委ね、`pipelines: None` で始める。
 
 use super::{
     BASE_SLICES, DRIED_CACHE_FORMAT, GpuCanvas, MAX_LAYERS, PAPER_SEED, SIM_FORMAT, TEX_KINDS,
@@ -644,7 +643,6 @@ impl GpuCanvas {
                     wgpu::ShaderStages::COMPUTE,
                     wgpu::BufferBindingType::Storage { read_only: false },
                 ),
-                // タイル数を求めるために紙の寸法だけを読む
                 sampled_entry(4, wgpu::ShaderStages::COMPUTE),
             ],
         });

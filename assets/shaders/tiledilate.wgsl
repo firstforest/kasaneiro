@@ -11,7 +11,6 @@
 // common.wgsl の pressure_curve が参照するため束ねる(このパスでは使わない)
 @group(0) @binding(2) var<uniform> params: SimParams;
 @group(0) @binding(3) var<storage, read_write> dirty: array<u32>;
-// タイル数を求めるために寸法だけを読む(シミュ格子)
 @group(0) @binding(4) var paper_tex: texture_2d<f32>;
 
 @compute @workgroup_size(8, 8)

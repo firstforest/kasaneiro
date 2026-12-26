@@ -27,10 +27,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let ip = vec2i(px);
-    let sim = textureDimensions(paper_tex);
-    let scale = render_scale(dims, sim);
+    let sim_size = textureDimensions(paper_tex);
+    let scale = render_scale(dims, sim_size);
     let p = (vec2f(px) + 0.5) / scale;
-    let paper_last = vec2i(sim) - 1;
+    let paper_last = vec2i(sim_size) - 1;
     let h = textureLoad(paper_tex, clamp(vec2i(floor(p)), vec2i(0), paper_last), 0).r;
     var ink = textureLoad(line_tex, ip).r;
     let under = textureLoad(pen_base, ip, 0).r;
