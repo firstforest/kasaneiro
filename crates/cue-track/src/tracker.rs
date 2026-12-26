@@ -110,7 +110,7 @@ impl CueTracker {
     }
 
     pub fn set_stack(&mut self, stack: &LayerStack) {
-        self.ink.forget_if_layers_shrank(stack);
+        self.ink.sync_to_stack(stack);
         self.stack.clear();
         self.stack.push(Cue::Stack {
             count: stack.len() as u8,

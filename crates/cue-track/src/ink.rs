@@ -58,7 +58,7 @@ impl LayerInk {
         })
     }
 
-    pub fn forget_if_layers_shrank(&mut self, stack: &LayerStack) {
+    pub fn sync_to_stack(&mut self, stack: &LayerStack) {
         if self.color_by_slot.len() > stack.len() {
             self.color_by_slot.clear();
         }
@@ -118,7 +118,7 @@ mod tests {
     fn unknown_layers_borrow_a_color_from_their_palette() {
         let mut ink = LayerInk::default();
         let s = stack(2);
-        ink.forget_if_layers_shrank(&s);
+        ink.sync_to_stack(&s);
         assert!(ink.color(&s, 1).is_some());
         assert_eq!(ink.color(&s, 2), None);
     }
