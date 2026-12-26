@@ -200,7 +200,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 | `pencil_eraser_radius` | 16.0 | 1〜64 px | 鉛筆レイヤーの消しゴムの半径。描く太さ(`pencil_radius`)とは別に持つ。消しゴム中は「太さ」スライダーが「消しゴムの太さ」になってこれを動かす(Ctrl+Alt+ドラッグも同じ) |
 | `pencil_strength` | 0.7 | 0〜1 | 鉛筆のインク濃度の基準(筆圧で変調) |
 | `pencil_gran` | 0.5 | 0〜1 | 鉛筆の粒状感: 紙ハイトでインク濃度を変調する度合い(0=一様 / 1=山に強く乗る) |
-| `pen_radius` | 4.0 | 1〜64 px | ペンの半径(シミュのテクセル単位)。水ブラシ(`brush_radius`)とは独立。実効半径 = `pen_radius × mix(1, 筆圧^γ, pressure_radius)`。縁の遷移帯は線画の1画素で、実効半径が線画の 0.7 画素(= 0.7 / `RENDER_SCALE` テクセル)を下回る分は太さの代わりに濃さを落とす |
+| `pen_radius` | 4.0 | 1〜64 px | ペンの半径(シミュのテクセル単位)。水ブラシ(`brush_radius`)とは独立。実効半径 = `pen_radius × mix(1, 筆圧^γ, pressure_radius)`。縁の遷移帯は線画の1画素で、実効半径が線画の 0.7 画素(= 0.7 / `render_scale` テクセル)を下回る分は太さの代わりに濃さを落とす |
 | `pen_eraser_radius` | 10.0 | 1〜64 px | 清書ペンレイヤーの消しゴムの半径。描く太さ(`pen_radius`)とは別に持つ。消しゴムの形はペンと同じ(筆圧→太さ・縁は線画の1画素) |
 | `pen_strength` | 0.75 | 0〜1 | ペン1本の濃さ。別のストロークを重ねた所は `下地 + pen_strength×(1 − 下地)` で濃くなる(2本で 0.94)。1本の中の往復では濃くならない |
 | `pen_smooth` | 0.5 | 0〜1 | 清書ペンの手ぶれ補正(ゆっくり描くときの強さ)。速度 0 では、入力点ごとに平滑化した位置と筆圧が入力へ `a₀ = 1 − 0.9×pen_smooth` の割合で近づく(0 = 平滑化なし。入力点の間の曲線補間は常に掛かる)。離すと終点まで追いつく。CPU 側(`LineSmoother`)だけが使い、シェーダーは読まない |
@@ -224,7 +224,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 |---|---|---|---|
 | `active_tiles` | 1 | チェックボックス | **アクティブタイル最適化**。0=全面計算 / 1=動きうる濡れたセルを含むタイル+ブラシ近傍のタイルだけシミュレーションを走らせる。シミュコストを「紙の広さ」比例から「濡れ面積」比例へ。0 で全面計算(A/B・不具合時の退避)。診断表示(H4)の「アクティブタイル」モードで計算中の範囲を目視できる |
 
-`tilescan.wgsl` がタイル(16×16 テクセル)ごとに濡れマスクとブラシ位置(流体へ流す splat)を走査して生の有効フラグを作り、`tiledilate.wgsl` が1タイル分ふくらませて `active` を確定する(にじみ前線の余裕)。各シミュパス(splat/velocity/relax/flowout/advect/diffuse/transfer)は共通レイアウトの binding 11 で `active` を読み、計算しないタイルは書くテクスチャを素通しするか何もせずに戻る(3状態と ping-pong の揃え方は [architecture.md](architecture.md) §8)。タイルサイズ・タイル数の WGSL 定数(`TILE_SIZE`/`TILES_X`/`TILES_Y`)はキャンバスの寸法に依存するため、[crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs) の `shader_prelude` が生成して各シェーダーの先頭に連結する(Rust 側定義が唯一の正典)。**view(パン/ズーム)と同じく最適化トグルは SimParams だが、これは表示でなく計算範囲を絞るノブ**。
+`tilescan.wgsl` がタイル(16×16 テクセル)ごとに濡れマスクとブラシ位置(流体へ流す splat)を走査して生の有効フラグを作り、`tiledilate.wgsl` が1タイル分ふくらませて `active` を確定する(にじみ前線の余裕)。各シミュパス(splat/velocity/relax/flowout/advect/diffuse/transfer)は共通レイアウトの binding 11 で `active` を読み、計算しないタイルは書くテクスチャを素通しするか何もせずに戻る(3状態と ping-pong の揃え方は [architecture.md](architecture.md) §8)。タイルサイズ `TILE_SIZE` は [crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs) の `shader_prelude` が生成して各シェーダーの先頭に連結し(Rust 側定義が唯一の正典)、タイル数はシェーダーがテクスチャの寸法から求める。**view(パン/ズーム)と同じく最適化トグルは SimParams だが、これは表示でなく計算範囲を絞るノブ**。
 
 ## 11. パラメータを追加するときの手順(H2 の定型作業)
 
