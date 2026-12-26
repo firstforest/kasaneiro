@@ -4,7 +4,7 @@ use super::{
     GpuCanvas, LINE_REDRAW_CHUNK, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, ViewUniform, wet_writes,
 };
 use ::brush::Splat;
-use ::brush::load::{BrushFrame, MAX_BRUSH_CHUNKS};
+use ::brush::load::{BrushFrame, MAX_BRUSH_CHUNKS, count_chunks, merge_chunks_to_limit};
 use ::tool::WetTool;
 use gpu_wire::MAX_SPLATS;
 use gpu_wire::SplatHeader;
@@ -30,22 +30,38 @@ impl Frame {
         }
     }
 
-    fn split_to_fit_splat_buffer(&self) -> Vec<Frame> {
+    fn paints_with_brush(&self) -> bool {
+        self.line_target.is_none() && self.params.tool == WetTool::Paint.gpu_id()
+    }
+
+    fn fits_one_submit(&self) -> bool {
+        self.splats.len() <= self.max_splats_per_submit()
+            && (!self.paints_with_brush()
+                || count_chunks(&self.splats) <= MAX_BRUSH_CHUNKS as usize)
+    }
+
+    fn split_to_fit_one_submit(&self) -> Vec<Frame> {
         let pieces = self.splats.chunks(self.max_splats_per_submit());
         let last = pieces.len() - 1;
         pieces
             .enumerate()
-            .map(|(i, piece)| Frame {
-                params: self.params,
-                splats: piece.to_vec(),
-                sim_steps: if i == last { self.sim_steps } else { 0 },
-                line_target: self.line_target,
-                view: self.view,
-                brush: BrushFrame {
-                    set: self.brush.set.filter(|_| i == 0),
-                    dt: self.brush.dt * piece.len() as f32 / self.splats.len() as f32,
-                    ..self.brush
-                },
+            .map(|(i, piece)| {
+                let mut splats = piece.to_vec();
+                if self.paints_with_brush() {
+                    merge_chunks_to_limit(&mut splats, &self.params);
+                }
+                Frame {
+                    params: self.params,
+                    splats,
+                    sim_steps: if i == last { self.sim_steps } else { 0 },
+                    line_target: self.line_target,
+                    view: self.view,
+                    brush: BrushFrame {
+                        set: self.brush.set.filter(|_| i == 0),
+                        dt: self.brush.dt * piece.len() as f32 / self.splats.len() as f32,
+                        ..self.brush
+                    },
+                }
             })
             .collect()
     }
@@ -53,11 +69,11 @@ impl Frame {
 
 impl GpuCanvas {
     pub fn step(&mut self, frame: &Frame) -> bool {
-        if frame.splats.len() <= frame.max_splats_per_submit() {
+        if frame.fits_one_submit() {
             return self.submit_frame(frame);
         }
         let mut brush_ran = false;
-        for piece in frame.split_to_fit_splat_buffer() {
+        for piece in frame.split_to_fit_one_submit() {
             brush_ran |= self.submit_frame(&piece);
         }
         brush_ran
@@ -260,12 +276,10 @@ impl GpuCanvas {
 
 impl GpuCanvas {
     /// 塊が1つなら何も書かず空を返す(フレーム全体のヘッダのまま1回で置く)。
-    /// MAX_BRUSH_CHUNKS を超える印は前の塊に含める
     fn write_brush_chunks(&self, splats: &[Splat], brush_dt: f32) -> Vec<(u64, u64)> {
-        let mut starts: Vec<usize> = std::iter::once(0)
-            .chain((1..splats.len()).filter(|&i| splats[i].chunk > 0.5))
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain((1..splats.len()).filter(|&i| splats[i].starts_chunk()))
             .collect();
-        starts.truncate(MAX_BRUSH_CHUNKS as usize);
         if starts.len() < 2 {
             return Vec::new();
         }
@@ -319,7 +333,7 @@ mod tests {
     fn split_frame_keeps_every_splat_and_the_elapsed_time() {
         for line_target in [None, Some(LineLayer::Pen)] {
             let frame = frame_with(MAX_SPLATS * 2 + 5, line_target);
-            let pieces = frame.split_to_fit_splat_buffer();
+            let pieces = frame.split_to_fit_one_submit();
             assert!(pieces.iter().all(|p| p.splats.len() <= MAX_SPLATS));
             let positions = |splats: &[Splat]| splats.iter().map(|s| s.pos).collect::<Vec<_>>();
             let joined: Vec<_> = pieces.iter().flat_map(|p| positions(&p.splats)).collect();

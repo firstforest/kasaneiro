@@ -1,7 +1,7 @@
 mod common;
 
 use brush::WetStroke;
-use brush::load::{BrushFrame, TAKE_DOSE};
+use brush::load::{BrushFrame, BrushLoad, TAKE_DOSE};
 use cue::DryAction;
 use kasaneiro::gpu::{Frame, MAX_SPLATS, ViewUniform};
 use lineart::{LineLayer, LineStroke};
@@ -185,6 +185,69 @@ fn depleted_brush_does_not_regain_colour_within_one_frame() {
     let rows = colour_per_row_of_wet_scribble_in_one_frame(default_hold);
     assert!(rows[0] > 0, "{rows:?}");
     assert!(rows.is_sorted_by(|a, b| a >= b), "{rows:?}");
+}
+
+const LONG_CANVAS: canvas::CanvasSpec = canvas::CanvasSpec::same_grid(2048, 128);
+const LONG_STROKE: std::ops::Range<usize> = 100..1900;
+const TEXELS_PER_FRAME: f32 = 600.0;
+
+fn colour_along_fast_wet_stroke(brush_radius: f32, steps_per_frame: usize) -> Vec<f32> {
+    let mut studio = studio();
+    studio.recreate_canvas(LONG_CANVAS);
+    studio.params_mut().brush_radius = brush_radius;
+    let blank = picture(&studio);
+    let mut stroke = WetStroke::default();
+    let y = LONG_CANVAS.height as f32 / 2.0;
+    let frames = LONG_STROKE.len() as f32 / TEXELS_PER_FRAME;
+    let steps = frames as usize * steps_per_frame;
+    for i in 0..=steps {
+        let (mut splats, mut brush) = (Vec::new(), BrushFrame::default());
+        if i == 0 {
+            brush.set_load(BrushLoad::standard(0));
+        }
+        let x = LONG_STROKE.start as f32 + LONG_STROKE.len() as f32 * i as f32 / steps as f32;
+        stroke.push([x, y], 1.0, studio.params(), Some(&mut brush), &mut splats);
+        brush.dt = 4.0 / 60.0 / steps_per_frame as f32;
+        step(&mut studio, splats, brush);
+    }
+    let painted = picture(&studio);
+    let colour_at = |x: usize| {
+        let pixel = (y as usize * LONG_CANVAS.width as usize + x) * 4;
+        let channels = pixel..pixel + 3;
+        channels
+            .map(|c| f32::from(painted[c].abs_diff(blank[c])))
+            .sum::<f32>()
+    };
+    LONG_STROKE.map(colour_at).collect()
+}
+
+fn mean(colours: &[f32]) -> f32 {
+    colours.iter().sum::<f32>() / colours.len() as f32
+}
+
+fn ripple(colours: &[f32]) -> f32 {
+    let highest = colours.iter().copied().fold(f32::MIN, f32::max);
+    let lowest = colours.iter().copied().fold(f32::MAX, f32::min);
+    (highest - lowest) / mean(colours)
+}
+
+#[test]
+fn fast_wet_stroke_in_heavy_frames_keeps_even_colour() {
+    for brush_radius in [6.0, 16.0, 40.0] {
+        let smooth = colour_along_fast_wet_stroke(brush_radius, 40);
+        let heavy = colour_along_fast_wet_stroke(brush_radius, 1);
+        for (smooth, heavy) in smooth.chunks(150).zip(heavy.chunks(150)) {
+            let (smooth, heavy) = (mean(smooth), mean(heavy));
+            assert!(
+                (0.7..1.5).contains(&(heavy / smooth)),
+                "太さ {brush_radius}: なめらかな画面 {smooth:.1} / 重い画面 {heavy:.1}"
+            );
+        }
+        let settled = LONG_STROKE.len() - 600..LONG_STROKE.len() - 300;
+        let ripple = ripple(&heavy[settled]);
+        println!("太さ {brush_radius}: うねり {ripple:.2}");
+        assert!(ripple < 0.3, "太さ {brush_radius}: 濃淡が並ぶ {ripple:.2}");
+    }
 }
 
 #[test]
