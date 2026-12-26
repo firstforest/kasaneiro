@@ -84,8 +84,8 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     │                シミュ格子)/ read_wet_sample(筆へのスポイト用に湿レイヤーの水位と浮遊+沈着を小さな窓で読み戻す)/
 │  │     │                render_offscreen(表示の計測用)
 │  │     ├─ persist.rs    export_state / import_state(作品の GPU 読み戻し / 書き戻し)/
-│  │     ├─ readback.rs   Readback(読み戻しの要求と受け取りを分ける。待つ wait / 後のフレームで受け取る poll)
 │  │     │                pingpong_mismatch(ping-pong の2枚の食い違いを数える検査用)
+│  │     ├─ readback.rs   Readback(読み戻しの要求と受け取りを分ける。待つ wait / 後のフレームで受け取る poll)
 │  │     ├─ journal_replay.rs  制作過程の記録を HeadlessCanvas へ流し直す Replay
 │  │     ├─ prelude.rs    Rust と WGSL で共有する定数と、それを WGSL の const にする shader_prelude
 │  │     ├─ shader_error.rs  WGSL の連結(ShaderSource)と、コンパイルエラーの行を元のファイルへ戻す規則

@@ -75,8 +75,8 @@ async function click(page, { x, y }) {
   await frames(page, 2);
 }
 
-/** まだ名前のない絵では、Ctrl+S で作品モーダルが開く */
-async function openWorkModal(page) {
+/** まだ名前のない絵では作品モーダルが開き、名前があればその名前で保存する */
+async function pressSave(page) {
   await page.keyboard.down("Control");
   await page.keyboard.down("s");
   await frames(page, 2);
@@ -95,7 +95,7 @@ async function download(page, action, name) {
   const [file] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), action()]);
   const path = join(out, name);
   await file.saveAs(path);
-  return { path, bytes: await readFile(path) };
+  return { path, name: file.suggestedFilename(), bytes: await readFile(path) };
 }
 
 const server = createServer(async (req, res) => {
@@ -152,7 +152,7 @@ try {
   const png = await download(page, () => click(page, EXPORT_PNG), "export.png");
   if (png.bytes.toString("latin1", 1, 4) !== "PNG") errors.push("書き出した画像が PNG でない");
 
-  await openWorkModal(page);
+  await pressSave(page);
   await click(page, WORK.name);
   await page.keyboard.insertText("smoke");
   await frames(page, 2);
@@ -163,7 +163,7 @@ try {
   await open(page);
   const reopened = await shoot(page, "reopened.png");
   await click(page, { x: 420, y: 450 }); // キーを受け取れるように、何もない所を押す
-  await openWorkModal(page);
+  await pressSave(page);
   const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 60_000 }), click(page, WORK.open)]);
   await chooser.setFiles(work.path);
   await page.waitForTimeout(1000);
@@ -173,6 +173,9 @@ try {
   const loaded = await shoot(page, "loaded.png");
   console.log(`青い画素: 開き直した白紙 ${reopened} → 作品 ${loaded}`);
   if (reopened !== 0 || loaded < MIN_BLUE) errors.push("保存した作品を開いても、描いた線が戻らない");
+
+  const again = await download(page, () => pressSave(page), "again.kasane");
+  if (again.name !== "smoke.kasane") errors.push(`Ctrl+S で保存した名前が違う: ${again.name}`);
 } catch (e) {
   errors.push(String(e));
   if (page) await shoot(page, "failed.png").catch(() => {});

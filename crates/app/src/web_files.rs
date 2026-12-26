@@ -13,12 +13,14 @@ use work::WorkFile;
 /// ブラウザがダウンロードを読み終えるまで Blob を残しておく時間
 const REVOKE_AFTER_MS: i32 = 60_000;
 
-struct Opened {
-    file_name: String,
-    bytes: Vec<u8>,
+/// 選んだファイル
+enum Picking {
+    Reading { file_name: String },
+    Read { file_name: String, bytes: Vec<u8> },
+    Failed(String),
 }
 
-type Picked = Rc<RefCell<Option<Result<Opened, String>>>>;
+type Picked = Rc<RefCell<Option<Picking>>>;
 
 #[derive(Default)]
 pub(crate) struct WebFiles {
@@ -29,7 +31,7 @@ pub(crate) struct WebFiles {
     /// 最後に開いたファイル選択が、読み終えたファイルをここへ置く
     picked: Picked,
     /// 選んだ作品(開く確認を待っている)
-    opened: Option<Opened>,
+    opened: Option<WorkFile>,
 }
 
 impl WebFiles {
@@ -50,8 +52,9 @@ impl WebFiles {
     }
 
     pub(crate) fn take_opened(&mut self) -> Result<WorkFile, String> {
-        let opened = self.opened.take().ok_or("ファイルを選んでいません")?;
-        store::works::parse(&opened.file_name, &opened.bytes)
+        self.opened
+            .take()
+            .ok_or_else(|| "ファイルを選んでいません".to_owned())
     }
 
     pub(crate) fn forget_opened(&mut self) {
@@ -109,10 +112,24 @@ impl PaintApp {
             self.status_msg = Some(result.unwrap_or_else(|e| format!("PNG の書き出しに失敗: {e}")));
         }
         let picked = self.web_files.picked.borrow_mut().take();
-        match picked {
-            Some(Ok(opened)) => {
-                let name = work_name(&opened.file_name).to_owned();
-                self.web_files.opened = Some(opened);
+        let read = match picked {
+            None => return,
+            Some(Picking::Reading { file_name }) => {
+                self.status_msg = Some(format!("読込中: {file_name}"));
+                return;
+            }
+            Some(Picking::Read { file_name, bytes }) => store::works::parse(&file_name, &bytes)
+                .map(|work| (work_name(&file_name).to_owned(), work)),
+            Some(Picking::Failed(e)) => Err(e),
+        };
+        self.status_msg = None;
+        // 読んでいる間に作品モーダルを閉じたら、開くのをやめたとみなす
+        if self.file_modal != Some(FileModal::Work) {
+            return;
+        }
+        match read {
+            Ok((name, work)) => {
+                self.web_files.opened = Some(work);
                 if self.canvas_has_content() {
                     self.work_ui.pending = Some(name);
                     self.file_modal = Some(FileModal::WorkLoad);
@@ -121,8 +138,7 @@ impl PaintApp {
                     self.file_modal = None;
                 }
             }
-            Some(Err(e)) => self.work_ui.store.error = Some(e),
-            None => {}
+            Err(e) => self.work_ui.store.error = Some(e),
         }
     }
 }
@@ -160,7 +176,7 @@ fn try_download(file_name: &str, mime: &str, bytes: &[u8]) -> Result<(), JsValue
 }
 
 /// 選ばずに閉じたら何も届かない。種類は絞らない(iPadOS は知らない拡張子を指定すると、その
-/// ファイルも選べなくなることがある)。違うファイルは作品として読むときに断る
+/// ファイルも選べなくなることがある)。違うファイルは読んだ後に断る
 fn open_picker(picked: Picked) -> Result<(), JsValue> {
     let input: web_sys::HtmlInputElement = document()?.create_element("input")?.dyn_into()?;
     input.set_type("file");
@@ -170,14 +186,17 @@ fn open_picker(picked: Picked) -> Result<(), JsValue> {
             return;
         };
         let picked = picked.clone();
+        let file_name = file.name();
+        *picked.borrow_mut() = Some(Picking::Reading {
+            file_name: file_name.clone(),
+        });
         spawn_local(async move {
-            let file_name = file.name();
             let result = match JsFuture::from(file.array_buffer()).await {
-                Ok(buffer) => Ok(Opened {
+                Ok(buffer) => Picking::Read {
                     bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
                     file_name,
-                }),
-                Err(e) => Err(format!("{file_name} を読めません: {e:?}")),
+                },
+                Err(e) => Picking::Failed(format!("{file_name} を読めません: {e:?}")),
             };
             *picked.borrow_mut() = Some(result);
         });
