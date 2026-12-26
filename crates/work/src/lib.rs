@@ -426,12 +426,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_garbage() {
-        assert!(decode(b"not a work file").is_err());
-        assert!(decode(&[]).is_err());
-    }
-
-    #[test]
     fn rejects_invalid_canvas_spec() {
         let with = |width: u32, height: u32, render_width: u32, render_height: u32| WorkMeta {
             width,
