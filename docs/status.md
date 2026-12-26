@@ -61,6 +61,8 @@
 | パレット(4色一式) | `assets/palettes/*.json`(git 管理) | `pigment::Palette`。同梱 4件(`default` は `default_palette()` と同値=テストで検査) |
 | 色ライブラリ | `assets/pigments/*.json`(git 管理) | `pigment::Pigment` 1個 = 1ファイル、保存名 = 顔料名。同梱 24色 |
 | ストローク記録 | `assets/strokes/*.json`(git 管理) | 生ポインタ入力+記録時パレット(`StoredRecording`)。同梱 [two-color-adjacent.json](../assets/strokes/two-color-adjacent.json)・[washed-brush-over-dense.json](../assets/strokes/washed-brush-over-dense.json)・[dark-pool-notches.json](../assets/strokes/dark-pool-notches.json)(e2e の再現用) |
+| 台本 | `assets/scripts/*.json`(git 管理。別の場所のファイルも指定できる) | キャンバスの名前と手順の列。書き方は [script.md](script.md)。同梱 `evening-sky` |
+| 台本の画像 | `snapshots/draw/<台本の名前>/*.png`(git 管理外) | 途中経過と `完成.png`。寸法と形式は PNG 書き出しと同じ。描き直すと上書き |
 | 演奏の設定 | `assets/music/*.json`(git 管理) | `music::MusicSettings`。省いた欄は既定値、知らない欄はエラー、範囲の外の値は収める。同梱 `default`(コードの既定値と同値=テストで検査) |
 | PNG 書き出し | `snapshots/`(git 管理外) | キャンバス全体・無回転をレンダ格子の解像度で焼く(A4 縦は 2496×3528。切り抜かない)。A6 縦・A4 縦は印刷の解像度(pHYs。A4 縦は約 302dpi)を書く。ファイル名はタイムスタンプ+プリセット名 |
 | 制作過程の動画 | `videos/`(git 管理外) | 制作過程の記録を裏で流し直した早回しの MP4(H.264・30fps・キャンバス全体・無回転・長辺 1920px まで)。ファイル名はタイムスタンプ+作品名+`_制作過程`。外部の ffmpeg を使う([crates/video/src/lib.rs](../crates/video/src/lib.rs)) |
@@ -95,7 +97,7 @@
 - **乾き方**: `evap_rate` 既定 0.0003 = 水量 0.5 の塗りが約1分濡れたまま
 - **パラメータ**: `SimParams` の一覧とサイズは [parameters.md](parameters.md)
 - **キャンバスの作り直し**(新規キャンバス・寸法の違う作品を開く): シェーダーはキャンバスの寸法に依らず、コンパイルは起動時とホットリロードだけ。作り直したキャンバスと混色皿は同じパイプラインを使う。作り直しで残る時間の大半は紙の模様の計算(CPU、面積に比例)
-- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_studio / e2e_video / e2e_journal)+ `#[ignore]` の5件(perf_bench・perf_lines・perf_new_canvas・capture_replay・ui_gallery)。e2e は GPU 必須
+- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_studio / e2e_draw / e2e_video / e2e_journal)+ `#[ignore]` の5件(perf_bench・perf_lines・perf_new_canvas・capture_replay・ui_gallery)。e2e は GPU 必須
 
 ### 1.5 既知の課題・制約
 
@@ -117,6 +119,11 @@
 ### 1.6 要目視確認
 
 変更で目視確認が要るものが出たら、ここに日付つきのまとまりで足し、確かめたら消す。
+
+**台本から描く(2026-12-26)**
+
+- 実機の GPU で `mise run draw -- assets/scripts/evening-sky.json` を走らせ、待てる時間で終わるか
+- 描いた作品をアプリの「作品…」から開き、続きを描けるか。「制作過程の動画を書き出す (MP4)…」で早回しになるか
 
 **新規キャンバスの待ち時間(2026-12-25)**
 
@@ -397,6 +404,7 @@
 
 - crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆・混色など。wgpu / egui なし)と gpu-wire / work / store / gpu(描画エンジン。egui なし)/ video / studio(キャンバス2枚と操作。egui なし)/ app(画面と入力)。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さと、コードの規則(ドメインの状態は非公開・キー判定の置き場・シェーダー表の一致)は [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
 - かさねおと([crates/kasaneoto](../crates/kasaneoto/src/main.rs)): かさねいろの合図を同じ PC の UDP で受け、音を合成して鳴らす別の実行ファイル(画面なし)。既定はエレクトロニカ(4/4、84 BPM。電子ピアノ・硝子の旋律・のこぎり波の和音・低音・打ち込みのビート)。描く勢いで4つの場面(静か → 分散和音 → 低音とビート → 旋律が前に出て全部)を行き来し、筆を置くと静かに戻って、1分で遠い音だけになる。筆を下ろすと鳴る音は筆の高さと色で変わり、乾いた層は1枚が1つの声を持つ(下ほど低く、上ほど高く細かい。色が楽器を決め、隠すと黙る)。乾燥3操作にはそれぞれ短い句で返す(「乾かす」は次の節へ移る)。人に見せるときは筆の音が大きい `--settings live`。演奏の設定は保存すると鳴らしたまま反映する。`--play` で記録を繰り返し流し(1回ごとに層が1枚増える。`--layers` で始めの枚数を選ぶ)、`--render` で WAV に書き出す。キャンバス全体の色・濡れた面積はまだ送っていない(仕組みは [architecture.md](architecture.md) §13、判断は [design.md](design.md) §3.11)
+- 台本から描く([crates/draw](../crates/draw/src/main.rs)、`mise run draw`): 筆の動きを並べた JSON([script.md](script.md))のとおりに `Studio` を画面なしで動かし、途中経過と完成の PNG・作品・制作過程の記録を書く。`--draft` は半分の大きさで画像だけ。乾いた層の統合・範囲の変形・パラメータの変更は台本に書けない。アプリの画面からは呼べない
 - 日本語フォント: M PLUS 1p(OFL、[assets/fonts/](../assets/fonts/))を埋め込み、Windows のシステム日本語フォントをフォールバックに足す([crates/app/src/lib.rs](../crates/app/src/lib.rs) `install_japanese_font`)
 - アセットの基準ディレクトリと保存の共通化: [crates/store/src/assets.rs](../crates/store/src/assets.rs) の `base_dir`(通常 = リポジトリ直下 / 配布 = exe 隣)、保存名の正規化・アトミック書き込み・JSON ストア共通関数
 - WGSL 共通定義の連結ロード: SimParams / Splat の struct を [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) に1箇所化し、各シェーダーの先頭に連結してコンパイルする。さらに前に Rust と共有する定数のプレリュード([crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs))を足す

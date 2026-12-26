@@ -1044,6 +1044,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
+name = "draw"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "canvas",
+ "cue",
+ "env_logger",
+ "gpu",
+ "lineart",
+ "pigment",
+ "pollster",
+ "script",
+ "serde_json",
+ "store",
+ "studio",
+ "tool",
+ "work",
+]
+
+[[package]]
 name = "ecolor"
 version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2086,6 +2106,7 @@ dependencies = [
  "canvas",
  "cue",
  "cue-link",
+ "draw",
  "eframe",
  "egui_kittest",
  "gpu",
@@ -2098,6 +2119,7 @@ dependencies = [
  "pigment",
  "png",
  "replay",
+ "script",
  "serde_json",
  "store",
  "studio",
@@ -2106,6 +2128,7 @@ dependencies = [
  "video",
  "wasm-bindgen-futures",
  "web-sys",
+ "work",
 ]
 
 [[package]]
@@ -3405,6 +3428,16 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "script"
+version = "0.1.0"
+dependencies = [
+ "canvas",
+ "layers",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "self_cell"
