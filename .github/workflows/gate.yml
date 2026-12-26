@@ -1,15 +1,14 @@
 name: gate
 
 # CI が終わった PR を「自動マージ可」「要確認」に振り分け、理由をコメントとラベルで付ける。マージはしない。
-# CI の後のほか、push した時点で古い「自動マージ可」を外し、本文を直したときに判定をやり直す。
-# どちらのイベントも main にある版で動くので、PR の側でこのファイルや判定のスクリプトを変えても効かない。
+# CI の後のほか、push した時点で古い「自動マージ可」を外し、本文を直したときに判定をやり直す(pr-changed.yml を
+# 経由する。公開リポジトリでは pull_request_target が既定で止められていて、直接は受けられない)。
+# workflow_run は main にある版で動くので、PR の側でこのファイルや判定のスクリプトを変えても効かない。
 # 書き込みの権限を持つので、PR のファイルは文字として読むだけにし、実行しない。
 on:
   workflow_run:
-    workflows: [ci, pages]
+    workflows: [ci, pages, pr-changed]
     types: [completed]
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited]
 
 permissions:
   actions: read
@@ -20,12 +19,10 @@ permissions:
 
 jobs:
   triage:
-    if: >-
-      github.event_name == 'pull_request_target' ||
-      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0])
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0]
     runs-on: ubuntu-latest
     concurrency:
-      group: gate-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+      group: gate-${{ github.event.workflow_run.pull_requests[0].number }}
     defaults:
       run:
         # pipefail を付けて、途中で切れた一覧のまま判定しないようにする
@@ -33,7 +30,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      PR: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+      PR: ${{ github.event.workflow_run.pull_requests[0].number }}
     steps:
       - uses: actions/checkout@v4
 
