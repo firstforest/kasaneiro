@@ -287,3 +287,31 @@ fn opened_work_looks_the_same() {
         "開いた作品が違って見える",
     );
 }
+
+#[test]
+fn selection_stays_inside_portrait_canvas() {
+    let mut studio = studio();
+    studio.recreate_canvas(common::PORTRAIT);
+    let (width, height) = (256.0, 384.0);
+    let drags = [
+        (
+            [100.0, 300.0],
+            [900.0, 900.0],
+            [100.0, 300.0, width, height],
+        ),
+        (
+            [900.0, 900.0],
+            [100.0, 300.0],
+            [100.0, 300.0, width, height],
+        ),
+        ([100.0, 300.0], [-50.0, -50.0], [0.0, 0.0, 100.0, 300.0]),
+        ([-50.0, -50.0], [100.0, 300.0], [0.0, 0.0, 100.0, 300.0]),
+    ];
+    for (from, to, expected) in drags {
+        studio.press_selection(LineLayer::Pencil, None, from.into());
+        studio.drag_selection(to.into(), false);
+        studio.release_selection(1.0);
+        let selected = studio.selection().expect("範囲").src();
+        assert_eq!(selected.to_array(), expected, "{from:?} → {to:?}");
+    }
+}

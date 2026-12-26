@@ -145,6 +145,25 @@ mod tests {
     }
 
     #[test]
+    fn rotated_portrait_view_keeps_shapes() {
+        let size = vec2(1664.0, 2352.0);
+        let mut view = View::new(&CanvasSpec::same_grid(1664, 2352));
+        for angle in [0.4, std::f32::consts::FRAC_PI_2] {
+            view.set_angle(angle);
+            for moved in [vec2(300.0, 0.0), vec2(0.0, 300.0)] {
+                let from = view.screen_to_texel(vec2(0.5, 0.5));
+                let to = view.screen_to_texel(vec2(0.5, 0.5) + moved / size);
+                let want = moved.rotated(angle);
+                assert!(
+                    (to - from).distance(want) < 0.1,
+                    "角度 {angle}: {moved:?} → {:?}(期待 {want:?})",
+                    to - from
+                );
+            }
+        }
+    }
+
+    #[test]
     fn screen_and_texel_round_trip() {
         let spec = CanvasSpec::same_grid(1664, 2352);
         let mut view = View::new(&spec);
