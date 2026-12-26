@@ -3,7 +3,7 @@
 
 use crate::assets::{asset_dir, json_delete, json_list, json_load, json_save};
 use pigment::Palette;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn palettes_dir() -> PathBuf {
     asset_dir("palettes")
@@ -14,7 +14,11 @@ pub fn list() -> Vec<String> {
 }
 
 pub fn save(name: &str, palette: &Palette) -> Result<PathBuf, String> {
-    json_save(&palettes_dir(), name, palette, true)
+    save_in(&palettes_dir(), name, palette)
+}
+
+fn save_in(dir: &Path, name: &str, palette: &Palette) -> Result<PathBuf, String> {
+    json_save(dir, name, palette, true)
 }
 
 pub fn delete(name: &str) -> Result<(), String> {
@@ -36,6 +40,17 @@ pub fn load_all() -> Vec<(String, Palette)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_palette_loads_back_unchanged() {
+        let dir = std::env::temp_dir().join(format!("kasaneiro-palettes-{}", std::process::id()));
+        let mut palette = Palette::default_palette();
+        palette.pigments.reverse();
+        save_in(&dir, "夕焼け", &palette).unwrap();
+        let loaded: Palette = json_load(&dir, "夕焼け").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(loaded, palette);
+    }
 
     /// default.json と `Palette::default_palette()` の二重管理の検査(serde default を持つフィールドの書き漏れも検出する)
     #[test]
