@@ -842,6 +842,57 @@ fn layer_click_during_stroke_is_ignored() {
     );
 }
 
+/// ペンで線を引いている途中にマウスで「範囲選択」を押しても、線は最後まで続いて1回の「元に戻す」で消え、
+/// 離した後はレイヤーを切り替えられる
+#[test]
+fn select_click_during_stroke_is_ignored() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let rect = canvas_rect(&harness);
+    let touch = |u: f32, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
+        force: Some(1.0),
+    };
+    harness.event(touch(0.2, egui::TouchPhase::Start));
+    frame(&mut harness);
+    for i in 1..=30 {
+        if i == 15 {
+            harness.get_by_label("範囲選択").click();
+            frames(&mut harness, 2);
+        }
+        harness.event(touch(0.2 + 0.02 * i as f32, egui::TouchPhase::Move));
+        frame(&mut harness);
+    }
+    harness.event(touch(0.8, egui::TouchPhase::End));
+    frames(&mut harness, 3);
+    let at = [(0.35, 0.5), (0.7, 0.5), (0.5, 0.2)];
+    let inked = |c: &[[f32; 3]], i: usize| luma(c[2]) - luma(c[i]) > 0.05;
+    let drawn = canvas_color(&mut harness, "select-click-stroke", &at);
+    assert!(
+        inked(&drawn, 0) && inked(&drawn, 1),
+        "線が途切れた: {drawn:?}"
+    );
+
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    let undone = canvas_color(&mut harness, "select-click-undo", &at);
+    assert!(
+        !inked(&undone, 0) && !inked(&undone, 1),
+        "1回で戻らない: {undone:?}"
+    );
+
+    click_in_panel(&mut harness, "水彩(乾く前)");
+    frames(&mut harness, 2);
+    assert!(
+        harness.query_by_label("範囲選択").is_none(),
+        "離した後にレイヤーが切り替わらない"
+    );
+}
+
 /// 乾いた層の「この層を削除…」→「削除する」で、その層が消えて紙の白に戻る
 #[test]
 fn dried_layer_delete() {
