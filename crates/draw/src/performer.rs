@@ -111,15 +111,15 @@ impl Performer {
     }
 
     /// 1フレームで筆から出せる量には上限があり、超えた分は薄れるので、時間を進めないフレームに分けて塗る。
-    /// 穂先への補充を進んだ距離に合わせて分けないと、刻みの頭や半端な最後の刻みで濃く戻る
+    /// 穂先への補充を進んだ距離に合わせて配らないと、短いフレームや刻みの所だけ濃くなる
     fn paint_tick(&mut self, splats: Vec<Splat>, progress: f32) {
         if splats.is_empty() {
             return self.tick(splats, BrushFrame::default());
         }
+        let refill_per_splat = progress / TICKS_PER_SEC / splats.len() as f32;
         let mut frames = brush_frames(splats, self.studio.params());
-        let refill = progress / TICKS_PER_SEC / frames.len() as f32;
-        for (_, brush) in &mut frames {
-            brush.dt = refill;
+        for (splats, brush) in &mut frames {
+            brush.dt = refill_per_splat * splats.len() as f32;
         }
         frames[0].1.dt += self.brush_clock.take();
         let (splats, brush) = frames.pop().unwrap_or_default();

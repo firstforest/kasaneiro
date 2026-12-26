@@ -104,22 +104,29 @@ fn pen_line_reaches_the_corner() {
 
 #[test]
 fn fast_thin_brush_fades_without_steps() {
-    let line = r#"{"palette": ["ハンザイエロー", "キナクリドンマゼンタ", "ウルトラマリンブルー", "インディゴ"]},
-        {"paint": {"radius": 8, "speed": 12000, "colors": {"ウルトラマリンブルー": 3},
-            "path": [[56, 256], [480, 256]]}}"#;
-    let (mut performer, performed) = draw_half_size(line);
-    performed.unwrap();
-    let picture = performer.picture().unwrap();
-    let paper = color(&picture, UNTOUCHED);
-    let depths: Vec<i32> = (30..238)
-        .map(|x| difference(color(&picture, [x, 128]), paper))
-        .collect();
-    let mut faintest = i32::MAX;
-    for &depth in &depths {
-        faintest = faintest.min(depth);
-        assert!(depth < faintest + 60, "薄れたあとで濃く戻る: {depths:?}");
+    for (radius, speed) in [(4, 6000), (6, 3000), (8, 12000)] {
+        let line = format!(
+            r#"{{"palette": ["ハンザイエロー", "キナクリドンマゼンタ", "ウルトラマリンブルー", "インディゴ"]}},
+            {{"paint": {{"radius": {radius}, "speed": {speed}, "colors": {{"ウルトラマリンブルー": 3}},
+                "path": [[56, 256], [480, 256]]}}}}"#
+        );
+        let (mut performer, performed) = draw_half_size(&line);
+        performed.unwrap();
+        let picture = performer.picture().unwrap();
+        let paper = color(&picture, UNTOUCHED);
+        let depths: Vec<i32> = (30..238)
+            .map(|x| difference(color(&picture, [x, 128]), paper))
+            .collect();
+        let mut faintest = i32::MAX;
+        for &depth in &depths {
+            faintest = faintest.min(depth);
+            assert!(
+                depth * 100 < faintest * 115 + 500,
+                "半径 {radius}・速さ {speed} で、薄れたあとに濃く戻る: {depths:?}"
+            );
+        }
+        assert!(faintest > 20, "線が途切れる: {depths:?}");
     }
-    assert!(faintest > 20, "線が途切れる: {depths:?}");
 }
 
 #[test]
