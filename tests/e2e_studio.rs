@@ -147,11 +147,10 @@ fn thin_pen_scribble_in_one_frame_is_not_cut() {
     assert_same_picture(&live, &picture(&studio), "描いた線がやり直した線と違う");
 }
 
-#[test]
-fn thin_wet_scribble_in_one_frame_is_not_cut() {
+fn colour_per_row_of_wet_scribble_in_one_frame(brush_hold: f32) -> Vec<u32> {
     let mut studio = studio();
     studio.params_mut().brush_radius = 1.0;
-    studio.params_mut().brush_hold = 0.0;
+    studio.params_mut().brush_hold = brush_hold;
     studio.prepare_brush(|b| b.take_pigment(1, TAKE_DOSE));
     let blank = picture(&studio);
     let mut stroke = WetStroke::default();
@@ -162,15 +161,32 @@ fn thin_wet_scribble_in_one_frame_is_not_cut() {
         stroke.push(pos, 1.0, studio.params(), Some(&mut brush), &mut splats);
     }
     assert!(splats.len() > MAX_SPLATS, "{}", splats.len());
+    brush.dt = 1.0 / 60.0;
     step(&mut studio, splats, brush);
     studio.end_stroke();
 
     let painted = picture(&studio);
     let row_bytes = 512 * 4;
-    for y in SCRIBBLE_ROWS {
+    let colour_in = |y: f32| {
         let row = y as usize * row_bytes..(y as usize + 1) * row_bytes;
-        assert!(painted[row.clone()] != blank[row], "{y} 行目の線が無い");
-    }
+        let pairs = painted[row.clone()].iter().zip(&blank[row]);
+        pairs.map(|(a, b)| u32::from(a.abs_diff(*b))).sum()
+    };
+    SCRIBBLE_ROWS.map(colour_in).to_vec()
+}
+
+#[test]
+fn thin_wet_scribble_in_one_frame_is_not_cut() {
+    let rows = colour_per_row_of_wet_scribble_in_one_frame(0.0);
+    assert!(rows.iter().all(|&colour| colour > 0), "{rows:?}");
+}
+
+#[test]
+fn depleted_brush_does_not_regain_colour_within_one_frame() {
+    let default_hold = params::SimParams::default().brush_hold;
+    let rows = colour_per_row_of_wet_scribble_in_one_frame(default_hold);
+    assert!(rows[0] > 0, "{rows:?}");
+    assert!(rows.is_sorted_by(|a, b| a >= b), "{rows:?}");
 }
 
 #[test]

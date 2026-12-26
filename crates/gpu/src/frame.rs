@@ -4,7 +4,7 @@ use super::{
     GpuCanvas, LINE_REDRAW_CHUNK, MAX_DIFFUSE_ITERS, MAX_RELAX_ITERS, ViewUniform, wet_writes,
 };
 use ::brush::Splat;
-use ::brush::load::{BrushFrame, MAX_BRUSH_CHUNKS, restart_chunk_from_current_tip};
+use ::brush::load::{BrushFrame, MAX_BRUSH_CHUNKS};
 use ::tool::WetTool;
 use gpu_wire::MAX_SPLATS;
 use gpu_wire::SplatHeader;
@@ -39,23 +39,17 @@ impl Frame {
         let last = pieces.len() - 1;
         pieces
             .enumerate()
-            .map(|(i, piece)| {
-                let mut splats = piece.to_vec();
-                if i > 0 {
-                    restart_chunk_from_current_tip(&mut splats);
-                }
-                Frame {
-                    params: self.params,
-                    splats,
-                    sim_steps: if i == last { self.sim_steps } else { 0 },
-                    line_target: self.line_target,
-                    view: self.view,
-                    brush: BrushFrame {
-                        set: self.brush.set.filter(|_| i == 0),
-                        dt: self.brush.dt * piece.len() as f32 / self.splats.len() as f32,
-                        ..self.brush
-                    },
-                }
+            .map(|(i, piece)| Frame {
+                params: self.params,
+                splats: piece.to_vec(),
+                sim_steps: if i == last { self.sim_steps } else { 0 },
+                line_target: self.line_target,
+                view: self.view,
+                brush: BrushFrame {
+                    set: self.brush.set.filter(|_| i == 0),
+                    dt: self.brush.dt * piece.len() as f32 / self.splats.len() as f32,
+                    ..self.brush
+                },
             })
             .collect()
     }
