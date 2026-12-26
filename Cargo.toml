@@ -44,15 +44,18 @@ brush = { path = "crates/brush" }
 canvas = { path = "crates/canvas" }
 cue = { path = "crates/cue" }
 cue-link = { path = "crates/cue-link" }
+draw = { path = "crates/draw" }
 journal = { path = "crates/journal" }
 keymap = { path = "crates/keymap" }
 lineart = { path = "crates/lineart" }
 params = { path = "crates/params" }
 pigment = { path = "crates/pigment" }
 replay = { path = "crates/replay" }
+script = { path = "crates/script" }
 studio = { path = "crates/studio" }
 tool = { path = "crates/tool" }
 usage = { path = "crates/usage" }
+work = { path = "crates/work" }
 
 # 作品 PNG の pHYs の検査と、記録・パラメータ JSON の読み戻し
 png = "0.18"

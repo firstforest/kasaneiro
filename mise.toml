@@ -11,6 +11,10 @@ run = "cargo run"
 description = "かさねおと(かさねいろの合図で音を鳴らすツール)を起動する。`mise run oto -- --help` で使い方"
 run = "cargo run -p kasaneoto --"
 
+[tasks.draw]
+description = "台本(JSON)のとおりに画面なしで絵を描く。`mise run draw -- assets/scripts/evening-sky.json --draft`(書き方は docs/script.md)"
+run = "cargo run -p draw --"
+
 [tasks."run:capture"]
 description = "解析用キャプチャ付きで起動する(target/capture/<日時>/ にログ・ストローク・終了時の画面と全状態)"
 run = "cargo run -- --capture"
@@ -30,7 +34,7 @@ run = "cargo test --workspace"
 [tasks."test:quick"]
 description = "GPU 不要のテストだけ(純関数クレート + シェーダー検証 + SimParams レイアウト)"
 run = [
-  "cargo test -p km -p pigment -p mix -p canvas -p params -p tool -p brush -p paper -p clock -p keymap -p document -p usage -p replay -p lineart -p geom -p layers -p history -p gpu-wire -p work -p journal -p store -p cue -p cue-track -p cue-link -p music -p synth -p kasaneoto -p arch-check",
+  "cargo test -p km -p pigment -p mix -p canvas -p params -p tool -p brush -p paper -p clock -p keymap -p document -p usage -p replay -p script -p lineart -p geom -p layers -p history -p gpu-wire -p work -p journal -p store -p cue -p cue-track -p cue-link -p music -p synth -p kasaneoto -p arch-check",
   "cargo test --workspace --test shader_compile --test sim_params_layout",
 ]
 
@@ -43,7 +47,7 @@ run = [
 
 [tasks."test:e2e"]
 description = "e2e テスト(GPU 必須。失敗時は target/tmp/e2e/*.png を確認)"
-run = "cargo test --workspace --test e2e_watercolor --test e2e_ui --test e2e_studio --test e2e_video --test e2e_journal"
+run = "cargo test --workspace --test e2e_watercolor --test e2e_ui --test e2e_studio --test e2e_draw --test e2e_video --test e2e_journal"
 
 [tasks."ui:gallery"]
 description = "主な画面の PNG と部品表を target/tmp/ui-gallery/ に書き出す(UI レビュー用。GPU 必須)"

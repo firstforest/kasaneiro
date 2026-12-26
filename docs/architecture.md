@@ -56,6 +56,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ history/            History(水彩1段・線画多段を1本の操作順で持つ統一 Undo)
 │  ├─ document/           Document(開いている作品の名前・未保存の印・自動バックアップの要否)
 │  ├─ replay/             ストローク記録・再生(Recorder / Player / Recording、記録時パレット同梱の StoredRecording)
+│  ├─ script/             台本(筆の動きを並べた JSON)の形 Script / Step・書き間違いの検査・下描きの縮小・通る点 → 1刻みごとの点
 │  ├─ cue/                かさねおとへ送る合図の型 Cue(語彙だけ。描く側のドメインを知らない)
 │  ├─ cue-track/          描く操作を追って、いつ何を送るかを決める CueTracker(間引き・速さ・位置の正規化)と LayerInk
 │  ├─ music/              演奏: Band(合図 → 和音と拍に乗った音の列)・譜面の読み方 phrase・層の声 weave・設定 MusicSettings
@@ -108,6 +109,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     ├─ stroke.rs     ストロークの始め・途中・終わりに履歴と合図へ伝えること
 │  │     ├─ cues.rs       CueOut(描く操作を合図にして送る)
 │  │     └─ files.rs      作品・画像・制作過程の記録・混色皿の出し入れ(ファイルには触れない)
+│  ├─ draw/               台本どおりに Studio を動かす(lib + bin。mise run draw): Performer・GPU の用意・画像と作品の書き出し
 │  └─ app/                PaintApp と egui UI
 │     └─ src/
 │        ├─ lib.rs        PaintApp の状態・ライフサイクル・ポインタ → splat・App::ui / save
@@ -137,6 +139,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ e2e_video.rs          記録を MP4 に書き出す・取り消しで書きかけを消す(ffmpeg が無ければ飛ばす)
 │  ├─ e2e_journal.rs        同じ入力を流した2枚のキャンバスがビット単位で一致する(流体の計算が決定的)
 │  ├─ e2e_studio.rs         画面なしで Studio を操作 → 描く・乾かす・層・元に戻す・描いている途中の操作を判定
+│  ├─ e2e_draw.rs           台本を描く → 塗る・消す・線画の色と、作品・制作過程の記録が同じ絵になることを判定
 │  ├─ e2e_ui.rs             egui_kittest で PaintApp を実入力で操作 → 画面と UI 状態を判定
 │  ├─ ui_gallery.rs         主な画面の PNG と部品表の書き出し(#[ignore])
 │  ├─ capture_replay.rs     解析用キャプチャの headless 再生(#[ignore])
@@ -147,6 +150,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
    ├─ shaders/*.wgsl      実行時ロード(配布ビルドのみ埋め込み)
    ├─ presets/*.json      SimParams プリセット(git 管理)
    ├─ strokes/*.json      テストストローク(git 管理。記録時パレット同梱)
+   ├─ scripts/*.json      draw コマンドの台本(git 管理)
    ├─ palettes/*.json     パレット = 4色一式(git 管理。default は default_palette() と同値)
    ├─ pigments/*.json     色単体ライブラリ(顔料1個 = 1ファイル。git 管理)
    ├─ music/*.json        かさねおとの演奏の設定(git 管理。default は既定値と同値)
@@ -160,6 +164,7 @@ crate の依存の向き(上は下に依存しない)。正典は [crates/arch-c
 ```
 kasaneoto ─→ cue-link, cue-track, cue, music, synth, store, replay, brush, params, pigment
 synth ─→ music ─→ cue      cue-link ─→ cue      cue-track ─→ cue, brush, layers, lineart, mix, pigment, replay, tool
+draw ─→ studio, gpu, store, script, cue, tool, lineart, brush, canvas, pigment, work      script ─→ canvas, layers
 app ─→ studio, gpu, mix, video, store, cue, tool, layers, lineart, brush, canvas, …
 studio ─→ gpu, cue-link, cue-track, cue, journal, work, document, history, replay, tool, layers, lineart, brush, canvas, …
 video ─→ gpu, store, journal, replay, brush, canvas, params, pigment
@@ -176,7 +181,7 @@ usage ─→ keymap
 - 仕様の概念(ツール・レイヤー・線画・Undo・表示・作品・記録)は各ドメイン crate の型が状態と規則を持ち、studio はその型と GPU をどの順で呼ぶかだけを持ち、app は studio の操作を1つ呼んで画面に出すだけ。GPU に送る形への変換は gpu-wire の `From` / コンストラクタに置く
 - 時々刻々の状態(ツール・筆の中身の割当て)のうち shader が分岐に使う値は、`SimParams` の該当欄へ `ToolState::write_params` で写してから uniform にする(フレームの頭と、ツールを変えた直後)
 - パスの基準は `store::assets::base_dir()` の1か所: 通常ビルドはリポジトリ直下(store crate の `CARGO_MANIFEST_DIR` の2つ上。どこから起動しても効く)、配布ビルドは exe のあるディレクトリ。assets/ works/ snapshots/ videos/ screenshots/ usage/ はすべてこの直下。works/ snapshots/ videos/ screenshots/ usage/ は git 管理外
-- 層は4つ: Domain(仕様の概念のモデル)・Format(gpu-wire / work / journal)・Infra(store / cue-link / kasaneoto / gpu / video / studio / app)・Entry(ルート)。Domain と Format はファイル・環境・時刻・プロセスに触れず、直接の外部依存は serde / bytemuck(Format はさらに serde_json と flate2、Domain は mix だけ mixbox)、推移的にも wgpu / egui / eframe / winit をリンクしない。studio は Infra だが egui / eframe / winit をリンクしない。ファイルの読み書きは Infra が持つ(gpu の WGSL 読み込み・app のフォントなども含む)
+- 層は4つ: Domain(仕様の概念のモデル)・Format(gpu-wire / work / journal)・Infra(store / cue-link / kasaneoto / gpu / video / studio / draw / app)・Entry(ルート)。Domain と Format はファイル・環境・時刻・プロセスに触れず、直接の外部依存は serde / bytemuck(Format はさらに serde_json と flate2、Domain は mix だけ mixbox)、推移的にも wgpu / egui / eframe / winit をリンクしない。studio は Infra だが egui / eframe / winit をリンクしない。ファイルの読み書きは Infra が持つ(gpu の WGSL 読み込み・app のフォントなども含む)
 - これらは `cargo test -p arch-check`(`mise run lint` と `test:quick` に含む)が `cargo metadata` の依存グラフと、構文解析したソースのパスで検査する。crate を足したら `CRATES` 表に層と依存してよい crate を1行足す
 - 配布ビルドの埋め込みは、WGSL が gpu の `embed-assets`、既定 JSON が store の `embed-assets` で、ルートの `embed-assets` が両方を有効にする
 
@@ -444,7 +449,7 @@ paint:
   - ビルドと配信は `mise run web`([web/serve.sh](../web/serve.sh): `trunk watch` で `target/web-dist/` を作り直しつつ、LAN の IP を SAN に入れた自己署名証明書で 0.0.0.0 の https 配信)。リリースビルドは `mise run web:build`(`target/web-dist-release/`)
 - **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で次を回す
   - `check`(windows-latest): `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:unit`(e2e 以外の全テスト)。Linux でないのは eframe を wayland / x11 なしで使っていて Linux ではビルドできないため
-  - `e2e-part`(macos-26 で2つ並列。仮想の GPU を Metal で使う): `ui` = e2e_ui と `mise run ui:gallery`、`canvas` = e2e_watercolor・e2e_studio・e2e_video・e2e_journal
+  - `e2e-part`(macos-26 で2つ並列。仮想の GPU を Metal で使う): `ui` = e2e_ui と `mise run ui:gallery`、`canvas` = e2e_watercolor・e2e_studio・e2e_draw・e2e_video・e2e_journal
   - `e2e`(ubuntu-latest。`e2e-part` が2つとも通ったら動く): 書いた画像を artifact `images` にまとめ、PR では main 側の親コミットの `images` と [compare_images.py](../.github/scripts/compare_images.py) で比べて `visual-diff` に置く
   - `scripts`(ubuntu-latest): `.github/scripts/` のテスト
 - **マージの振り分け**: [.github/workflows/gate.yml](../.github/workflows/gate.yml)。PR の ci / pages が終わったときと、PR に push したとき・本文を直したとき([pr-changed.yml](../.github/workflows/pr-changed.yml) を経由)に main にある版が動き、差分・検査の結果・`visual-diff`・PR の本文から [merge_gate.py](../.github/scripts/merge_gate.py) が「自動マージ可」か「要確認」を決め、ラベルと理由のコメントを付ける。マージはしない。PR のファイルは読むだけで実行しない(理由は [design.md](design.md) §3.12)
@@ -464,6 +469,7 @@ paint:
 | document crate | 保存・読込・復元・白紙に戻したときの作品名と未保存の印、自動バックアップの時機 |
 | lineart / layers / tool / history crate | 線画の履歴の引き直し規則と範囲の変形、乾いた層の統合・削除の詰め直しと不変条件、レイヤー切替とツール・一時消しゴムの規則、統一 Undo の順序規則 |
 | replay crate | 記録 → 再生の往復、記録時のツール・筆の中身の再現、記録時パレット同梱の JSON |
+| script / draw crate | 台本の全手順の読み取り、書き間違いを手順の番号付きで断る、下描きの縮小、曲線と速さ、コマンドの指定、同梱の台本が使う色 |
 | cue / cue-track / cue-link / music / synth / kasaneoto crate | 合図の間引き・速さ・順序、JSON と UDP の往復と版違いの拒否、拍・和音・場面・譜面の規則、波形の時刻・左右・範囲、同梱の記録が合図になること・同梱の設定とコードの既定値の一致 |
 | gpu-wire / work / journal / store crate | GPU に送る Pod の配置と dispatch 範囲、作品ファイルの往復と破損の拒否、制作過程の記録の往復と書きかけの扱い、保存名の正規化・JSON ストア往復、同梱アセットの読込とコード既定値の一致 |
 | gpu / app crate | 各パスが書くテクスチャと WGSL の一致、シェーダーエラー行番号補正、混色皿の保存形式、筆圧の補間、キャプチャのパラメータ差分 |
@@ -474,6 +480,7 @@ paint:
 | [tests/e2e_video.rs](../tests/e2e_video.rs) | 記録を MP4 に書き出し、フレーム数と最後のフレームに絵があることを確かめる / 取り消しで書きかけが残らない。ffmpeg が起動できなければ何もせず通す |
 | [tests/e2e_journal.rs](../tests/e2e_journal.rs) | 同じストロークを流した2枚の `HeadlessCanvas` が、湿レイヤー・乾いた層・筆の中身までビット単位で一致することを確かめる(制作過程の記録の流し直しの前提。アプリの記録を流し直して実際のキャンバスと比べる検査は e2e_ui にある) |
 | [tests/e2e_studio.rs](../tests/e2e_studio.rs) | `Studio` をウィンドウも egui のコンテキストもなしで操作し、描く・乾かす・層の並べ替えと統合・元に戻す・作品の往復と、描いている途中の操作が効かないこと、失敗が結果に残ること、範囲選択が縦長のキャンバスの中に収まることを確かめる |
+| [tests/e2e_draw.rs](../tests/e2e_draw.rs) | 台本を半分の大きさで描き、塗る・消す・線画の色、続きの筆の減り、途中の画像、作品を開き直した絵と制作過程の記録を流し直した絵の一致、描けない手順で番号を出して止まることを確かめる |
 | [tests/e2e_ui.rs](../tests/e2e_ui.rs) | egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧付き Touch)・ツールボタン・モーダル・乾かすを実入力で送って描画結果と UI 状態を判定 |
 | [tests/ui_gallery.rs](../tests/ui_gallery.rs)(ignore) | 主な画面(レイヤーごとのパネル・モーダル・メニュー・明暗のテーマ・小さい窓)を `target/tmp/ui-gallery/` に PNG と部品表(名前・寸法・コントラストの概算)で書き出す。合否は判定せず、[ui-reviewer](../.claude/agents/ui-reviewer.md) が読む |
 | [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。キャンバスの作り直しの時間を、パイプラインを引き継ぐときとコンパイルし直すときで比べる(`perf_new_canvas`)。`cargo test --workspace --test perf_bench -- --ignored --nocapture` |
