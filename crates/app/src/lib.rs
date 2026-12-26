@@ -40,7 +40,7 @@ use gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, ViewUniform};
 use history::{History, UndoKind};
 use journal::Journal;
 use keymap::Action;
-use lineart::{LineLayer, LineOp, LineStroke, stroke_splats};
+use lineart::{LineLayer, LineOp, LineSegment, LineStroke, stroke_splats};
 
 use ::usage::{Refusal, Undone};
 use params::SimParams;
@@ -830,19 +830,19 @@ impl PaintApp {
             return false;
         };
         let base = self.history.redraw_base(target);
-        let ops: Vec<(LineOp, SimParams, Vec<Splat>)> = self
+        let ops: Vec<(LineOp, Vec<LineSegment>)> = self
             .history
             .live_strokes(target)
-            .map(|s| (s.op, s.params, stroke_splats(s)))
+            .map(|s| (s.op, stroke_splats(s)))
             .collect();
         self.run_canvas_action(move |c| {
             match &base {
                 Some(lines) => c.write_line(target, lines)?,
                 None => c.clear_line(target),
             }
-            for (op, params, splats) in &ops {
+            for (op, segments) in &ops {
                 match op {
-                    LineOp::Stroke => c.rasterize_line(target, params, splats)?,
+                    LineOp::Stroke => c.redraw_stroke(target, segments)?,
                     LineOp::Transform(transform) => c.transform_line(target, transform)?,
                     // live_strokes は最後のクリアより後だけを返す
                     LineOp::Clear => {}
@@ -869,9 +869,8 @@ impl PaintApp {
                 self.run_canvas_action(move |c| c.transform_line(target, &transform));
             }
             LineOp::Stroke => {
-                let params = stroke.params;
-                let splats = stroke_splats(&stroke);
-                self.run_canvas_action(move |c| c.rasterize_line(target, &params, &splats));
+                let segments = stroke_splats(&stroke);
+                self.run_canvas_action(move |c| c.redraw_stroke(target, &segments));
             }
         }
         true
@@ -1137,7 +1136,7 @@ impl PaintApp {
                             }
                         }
                         if line_target.is_some() {
-                            self.history.line_stroke_finished();
+                            self.history.line_stroke_finished(&self.params);
                         } else {
                             self.history.wet_stroke_finished();
                         }
@@ -1167,7 +1166,7 @@ impl PaintApp {
                 }
             }
             if line_target.is_some() {
-                self.history.push_line_point([px.x, px.y], ev.pressure);
+                self.history.push_line_point(pos, ev.pressure, &self.params);
             }
         }
     }
@@ -2057,7 +2056,7 @@ impl PaintApp {
     fn side_panels(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("tools")
             // どのレイヤーのツール欄も収まる幅。足りないとレイヤーを替えたときにパネルが広がり、キャンバスがずれる
-            .default_size(280.0)
+            .min_size(300.0)
             .show(ui, |ui| {
                 // 下端の帯はスクロール域より先に確保しないと、スクロール域が残りの高さを
                 // 取り切って下端の帯に重なる

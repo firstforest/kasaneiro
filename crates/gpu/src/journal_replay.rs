@@ -91,9 +91,14 @@ impl<'a> Replay<'a> {
                     target,
                     params,
                     splats,
+                    continued,
                 } => {
                     let gpu = canvas.gpu();
-                    gpu.rasterize_line(target, &params, &splats)?;
+                    if continued {
+                        gpu.continue_line(target, &params, &splats)?;
+                    } else {
+                        gpu.rasterize_line(target, &params, &splats)?;
+                    }
                 }
                 Event::Blob(data) => self.blobs.push(data),
                 Event::WriteLine { target, blob } => {

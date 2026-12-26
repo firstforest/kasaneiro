@@ -614,6 +614,22 @@ impl GpuCanvas {
         Ok(())
     }
 
+    /// 1ストロークを、同じパラメータで引く区間ごとに引き直す
+    pub fn redraw_stroke(
+        &self,
+        target: LineLayer,
+        segments: &[lineart::LineSegment],
+    ) -> Result<(), String> {
+        for (i, (params, splats)) in segments.iter().enumerate() {
+            if i == 0 {
+                self.rasterize_line(target, params, splats)?;
+            } else {
+                self.continue_line(target, params, splats)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 1ストロークを線画テクスチャへ引き直す(Undo/Redo)。保存済みの実効パラメータで回すので、
     /// 現在のスライダー値に依らず過去の線の形が保たれる。塊([`LINE_REDRAW_CHUNK`] 個)ごとに
     /// 足跡を覆う範囲だけ dispatch する。
@@ -624,12 +640,32 @@ impl GpuCanvas {
         params: &SimParams,
         splats: &[Splat],
     ) -> Result<(), String> {
-        let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         self.rec(|j| j.rasterize_line(target, params, splats));
-        self.write_params(params);
         if target == LineLayer::Pen {
             self.snapshot_line_base_quiet(LineLayer::Pen);
         }
+        self.rasterize_line_quiet(target, params, splats)
+    }
+
+    /// 直前の [`Self::rasterize_line`] と同じストロークの続き。ペンの下地は描き始めのまま使う
+    pub fn continue_line(
+        &self,
+        target: LineLayer,
+        params: &SimParams,
+        splats: &[Splat],
+    ) -> Result<(), String> {
+        self.rec(|j| j.continue_line(target, params, splats));
+        self.rasterize_line_quiet(target, params, splats)
+    }
+
+    fn rasterize_line_quiet(
+        &self,
+        target: LineLayer,
+        params: &SimParams,
+        splats: &[Splat],
+    ) -> Result<(), String> {
+        let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
+        self.write_params(params);
         // 足跡がキャンバスの外の塊は回さない
         let mut bytes = Vec::new();
         let mut segments = Vec::new();
