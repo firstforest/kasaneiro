@@ -19,8 +19,7 @@ use std::sync::{Arc, OnceLock};
 /// 別テストのスレッド終了」が重なったとき NVIDIA の Vulkan ドライバの中でデッドロックし、
 /// テストのプロセスが止まる(ドライバのロックと OS のローダーロックを逆順で取り合う)。
 pub(crate) fn render_state() -> egui_wgpu::RenderState {
-    static SHARED: OnceLock<egui_wgpu::RenderState> = OnceLock::new();
-    let shared = SHARED.get_or_init(create_render_state);
+    let shared = shared_render_state();
     let renderer = egui_wgpu::Renderer::new(
         &shared.device,
         shared.target_format,
@@ -30,6 +29,18 @@ pub(crate) fn render_state() -> egui_wgpu::RenderState {
         renderer: Arc::new(RwLock::new(renderer)),
         ..shared.clone()
     }
+}
+
+fn shared_render_state() -> &'static egui_wgpu::RenderState {
+    static SHARED: OnceLock<egui_wgpu::RenderState> = OnceLock::new();
+    SHARED.get_or_init(create_render_state)
+}
+
+pub(crate) fn wait_for_gpu() {
+    shared_render_state()
+        .device
+        .poll(egui_wgpu::wgpu::PollType::wait_indefinitely())
+        .expect("GPU の完了待ち");
 }
 
 /// egui_kittest の既定セットアップは CPU アダプタ(Windows では DX12 WARP)を優先するが、
