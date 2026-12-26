@@ -237,7 +237,7 @@ impl BrushFrame {
         for s in splats {
             if self.chunks == 0 {
                 self.chunks = 1;
-            } else if self.scale < CHUNK_MIN_SCALE && self.chunks < MAX_BRUSH_CHUNKS {
+            } else if self.scale < CHUNK_MIN_SCALE {
                 self.chunks += 1;
                 self.scale = 1.0;
                 s.chunk = 1.0;
@@ -245,6 +245,38 @@ impl BrushFrame {
             s.scale = self.scale;
             self.scale *= 1.0 - params.brush_release_max(s.pressure);
         }
+    }
+}
+
+pub fn count_chunks(splats: &[Splat]) -> usize {
+    1 + splats.iter().skip(1).filter(|s| s.starts_chunk()).count()
+}
+
+/// まとめた塊は長いので、splat ごとに減らすと塊の間隔で濃淡が並ぶ。塊で出る合計を変えずに均等に割り振る
+pub fn merge_chunks_to_limit(splats: &mut [Splat], params: &SimParams) {
+    let before = count_chunks(splats);
+    let after = before.min(MAX_BRUSH_CHUNKS as usize);
+    let merged_into = |chunk: usize| chunk * after / before;
+    let mut chunk = 0;
+    for s in splats.iter_mut().skip(1).filter(|s| s.starts_chunk()) {
+        chunk += 1;
+        if merged_into(chunk) == merged_into(chunk - 1) {
+            s.chunk = 0.0;
+        }
+    }
+    for chunk in splats.chunk_by_mut(|_, next| !next.starts_chunk()) {
+        spread_release_evenly(chunk, params);
+    }
+}
+
+fn spread_release_evenly(chunk: &mut [Splat], params: &SimParams) {
+    let releases = chunk.iter().map(|s| params.brush_release_max(s.pressure));
+    let (sum, left) = releases.fold((0.0, 1.0), |(sum, left), release| {
+        (sum + release, left * (1.0 - release))
+    });
+    let scale = if sum > 0.0 { (1.0 - left) / sum } else { 1.0 };
+    for s in chunk {
+        s.scale = scale;
     }
 }
 
@@ -447,16 +479,53 @@ mod tests {
         let mut frame = BrushFrame::default();
         frame.drag(&mut splats[..3], &params);
         frame.drag(&mut splats[3..], &params);
-        let n = MAX_BRUSH_CHUNKS as usize;
-        assert_eq!(frame.chunks, MAX_BRUSH_CHUNKS);
-        for (i, s) in splats.iter().enumerate() {
-            let head = (1..n).contains(&i);
-            assert_eq!(s.chunk == 1.0, head, "{i}");
-            if i < n {
-                assert_eq!(s.scale, 1.0, "{i}");
-            }
+        assert_eq!(frame.chunks, 40);
+        assert_eq!(count_chunks(&splats), 40);
+        assert!(splats.iter().all(|s| s.scale == 1.0));
+        assert!(!splats[0].starts_chunk());
+    }
+
+    fn dragged(splat_count: usize, params: &SimParams) -> Vec<Splat> {
+        let mut splats = vec![Splat::new([0.0, 0.0], [0.0, 0.0], 1.0); splat_count];
+        BrushFrame::default().drag(&mut splats, params);
+        splats
+    }
+
+    #[test]
+    fn merged_chunks_share_a_long_frame_evenly() {
+        let params = SimParams::default();
+        let mut splats = dragged(1000, &params);
+        assert!(count_chunks(&splats) > MAX_BRUSH_CHUNKS as usize);
+        merge_chunks_to_limit(&mut splats, &params);
+        assert_eq!(count_chunks(&splats), MAX_BRUSH_CHUNKS as usize);
+
+        let heads = (0..splats.len()).filter(|&i| i == 0 || splats[i].starts_chunk());
+        let heads: Vec<usize> = heads.chain([splats.len()]).collect();
+        let longest_even = splats.len().div_ceil(MAX_BRUSH_CHUNKS as usize) + 2;
+        for pair in heads.windows(2) {
+            assert!(pair[1] - pair[0] <= longest_even, "{pair:?}");
         }
-        assert!(splats[n].scale < 1.0 && splats[39].scale < splats[n].scale);
+    }
+
+    #[test]
+    fn merged_chunk_releases_the_same_amount_evenly() {
+        let params = SimParams::default();
+        let release = params.brush_release_max(1.0);
+        let mut splats = dragged(1000, &params);
+        merge_chunks_to_limit(&mut splats, &params);
+        for chunk in splats.chunk_by(|_, next| !next.starts_chunk()) {
+            assert!(chunk.iter().all(|s| s.scale == chunk[0].scale));
+            let released: f32 = chunk.iter().map(|s| s.scale * release).sum();
+            let left = (1.0 - release).powi(chunk.len() as i32);
+            assert!((released - (1.0 - left)).abs() < 1e-4, "{released}");
+        }
+
+        let endless = SimParams {
+            brush_hold: 0.0,
+            ..params
+        };
+        merge_chunks_to_limit(&mut splats, &endless);
+        assert!(splats.iter().all(|s| s.scale == 1.0));
     }
 
     #[test]
