@@ -200,7 +200,6 @@ impl BrushLoad {
 
 pub const CHUNK_MIN_SCALE: f32 = 0.9;
 
-/// 使い切ったら残りの splat は最後の塊に入れる(予測はそのまま減っていく)
 pub const MAX_BRUSH_CHUNKS: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -184,11 +184,7 @@ fn depleted_brush_does_not_regain_colour_within_one_frame() {
     let default_hold = params::SimParams::default().brush_hold;
     let rows = colour_per_row_of_wet_scribble_in_one_frame(default_hold);
     assert!(rows[0] > 0, "{rows:?}");
-    let invisible = rows[0] / 50;
-    assert!(
-        rows.is_sorted_by(|above, below| *below <= above + invisible),
-        "{rows:?}"
-    );
+    assert!(rows.is_sorted_by(|a, b| a >= b), "{rows:?}");
 }
 
 const LONG_CANVAS: canvas::CanvasSpec = canvas::CanvasSpec::same_grid(2048, 128);
