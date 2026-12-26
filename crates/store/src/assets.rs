@@ -316,6 +316,7 @@ mod tests {
             .count();
         assert_eq!(leftovers, 0, ".tmp が残っています");
         json_delete(&dir, "a_b").unwrap();
+        assert!(json_delete(&dir, "a_b").is_err());
         assert!(json_list(&dir).is_empty());
         assert!(json_save(&dir, " .. ", &0u32, true).is_err());
         let _ = std::fs::remove_dir_all(&dir);

@@ -43,34 +43,8 @@ pub fn load_all() -> Vec<(String, Pigment)> {
 mod tests {
     use super::*;
 
-    /// assets/pigments/ を実際に触るテストの直列化(一時色の save/delete と同梱一覧の
-    /// 検査が並列に走ると、一覧と読込の間で件数が食い違う)
-    static DIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    #[test]
-    fn roundtrip() {
-        let p = pigment::Palette::default_palette().pigments[0].clone();
-        let json = serde_json::to_string(&p).unwrap();
-        let back: Pigment = serde_json::from_str(&json).unwrap();
-        assert_eq!(p, back);
-    }
-
-    /// 一時名は同梱色と衝突させない
-    #[test]
-    fn save_then_delete() {
-        let _guard = DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let name = "テスト用一時色(自動テスト)";
-        let p = pigment::Palette::default_palette().pigments[0].clone();
-        save(name, &p).unwrap();
-        assert!(list().contains(&name.to_owned()));
-        delete(name).unwrap();
-        assert!(!list().contains(&name.to_owned()));
-        assert!(delete(name).is_err(), "二重削除はエラーを返すはず");
-    }
-
     #[test]
     fn bundled_pigments_load() {
-        let _guard = DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let all = load_all();
         assert!(
             !all.is_empty(),
