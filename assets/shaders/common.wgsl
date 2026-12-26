@@ -95,21 +95,30 @@ struct SimParams {
 
 // アクティブタイル: tilescan + tiledilate がタイルの状態(binding 11。TILE_COLD / TILE_COPY / TILE_ACTIVE)を作る。
 // 各シミュパスは ACTIVE だけ計算し、COPY は自分が書くテクスチャを素通しでコピー、COLD は何も書かない。
-// TILE_SIZE / TILES_X / TILES_Y / RENDER_SCALE など Rust と共有する定数は crates/gpu/src/prelude.rs の
-// shader_prelude が生成し、このファイルの前に連結する
+// TILE_SIZE など Rust と共有する定数は crates/gpu/src/prelude.rs の shader_prelude が生成し、このファイルの前に連結する
 
-fn tile_index_of(p: vec2u) -> u32 {
-    return (p.y / TILE_SIZE) * TILES_X + (p.x / TILE_SIZE);
+fn tile_counts(sim_size: vec2u) -> vec2u {
+    return sim_size / TILE_SIZE;
 }
 
-// レンダ格子の線画テクスチャ t を、シミュのテクセル ip の足跡 [ip, ip+1) × RENDER_SCALE で面積平均した値。
+fn tile_index_of(p: vec2u, sim_size: vec2u) -> u32 {
+    return (p.y / TILE_SIZE) * tile_counts(sim_size).x + (p.x / TILE_SIZE);
+}
+
+fn render_scale(render_size: vec2u, sim_size: vec2u) -> f32 {
+    return f32(render_size.x) / f32(sim_size.x);
+}
+
+// レンダ格子の線画テクスチャ t を、シミュのテクセル ip の足跡 [ip, ip+1) × render_scale で面積平均した値。
 // 比が整数でなければ足跡の端の画素は重なった割合だけ効く
-fn line_coverage(t: texture_2d<f32>, ip: vec2i) -> f32 {
-    let lo = vec2f(ip) * RENDER_SCALE;
-    let hi = lo + vec2f(RENDER_SCALE);
+fn line_coverage(t: texture_2d<f32>, ip: vec2i, sim_size: vec2u) -> f32 {
+    let render_size = textureDimensions(t);
+    let scale = render_scale(render_size, sim_size);
+    let lo = vec2f(ip) * scale;
+    let hi = lo + vec2f(scale);
     let i0 = vec2i(floor(lo));
     let i1 = vec2i(ceil(hi)) - 1;
-    let last = vec2i(textureDimensions(t)) - 1;
+    let last = vec2i(render_size) - 1;
     var sum = 0.0;
     for (var y = i0.y; y <= i1.y; y++) {
         let wy = min(hi.y, f32(y + 1)) - max(lo.y, f32(y));
@@ -118,7 +127,7 @@ fn line_coverage(t: texture_2d<f32>, ip: vec2i) -> f32 {
             sum += wx * wy * textureLoad(t, clamp(vec2i(x, y), vec2i(0), last), 0).r;
         }
     }
-    return sum / (RENDER_SCALE * RENDER_SCALE);
+    return sum / (scale * scale);
 }
 
 // 実効値 = 基準値 × mix(1, pressure_curve(筆圧), 効き)。マウス(筆圧 1.0)は常に 1

@@ -135,6 +135,7 @@ fn wet_writes(name: &str) -> WetWrites {
         .unwrap_or_else(|| panic!("compute シェーダー {name} が未登録です(COMPUTE_SHADERS を確認)"))
 }
 
+#[derive(Clone)]
 struct Pipelines {
     compute: HashMap<&'static str, wgpu::ComputePipeline>,
     display: wgpu::RenderPipeline,
@@ -185,7 +186,7 @@ pub struct GpuCanvas {
     target_format: wgpu::TextureFormat,
     /// 寸法の変更はキャンバスの作り直し(app::recreate_canvas)
     spec: CanvasSpec,
-    /// WGSL 側の TILES_X / TILES_Y(shader_prelude が生成)と一致する
+    /// common.wgsl の tile_counts と一致する
     tiles: [u32; 2],
     textures: [[wgpu::Texture; 2]; TEX_KINDS],
     /// bake の bind group をボタン押下時に組むため保持
@@ -988,11 +989,25 @@ impl GpuCanvas {
             .ok_or_else(|| format!("埋め込みシェーダー {name} がありません"))
     }
 
+    pub fn reuse_pipelines_from(&mut self, other: &GpuCanvas) {
+        assert_eq!(
+            self.target_format, other.target_format,
+            "表示先フォーマットの違うキャンバスのパイプラインは使えません"
+        );
+        self.pipelines.clone_from(&other.pipelines);
+        self.dried_cache_dirty.store(true, Ordering::Relaxed);
+    }
+
+    #[doc(hidden)]
+    pub fn debug_display_pipeline(&self) -> Option<wgpu::RenderPipeline> {
+        self.pipelines.as_ref().map(|p| p.display.clone())
+    }
+
     /// 失敗したら Err(表示用メッセージ) を返し、直前の正常なパイプラインを保持する。
     pub fn rebuild_pipelines(&mut self) -> Result<(), String> {
         // 読込失敗で早期 return してもエラースコープを pop し損ねないよう、
         // スコープを push する前に全シェーダーを読み切る
-        let prelude = shader_prelude(&self.spec);
+        let prelude = shader_prelude();
         let sources = COMPUTE_SHADERS
             .iter()
             .map(|&(name, ..)| name)

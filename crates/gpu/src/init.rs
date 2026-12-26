@@ -643,6 +643,7 @@ impl GpuCanvas {
                     wgpu::ShaderStages::COMPUTE,
                     wgpu::BufferBindingType::Storage { read_only: false },
                 ),
+                sampled_entry(4, wgpu::ShaderStages::COMPUTE),
             ],
         });
 
@@ -872,6 +873,10 @@ impl GpuCanvas {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: tile_dirty_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&paper_view),
                 },
             ],
         });

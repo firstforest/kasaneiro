@@ -1,9 +1,6 @@
 //! assets/shaders/ の WGSL がコンパイル可能かの検査(実行時ロードのため cargo build では捕まらない)。
-//! 連結ルールは crates/gpu の rebuild_pipelines() と同じ。プレリュードはキャンバスの仕様に依存する
-//! 定数(タイル数・RENDER_SCALE)を持つので、全選択肢(CANVAS_PRESETS)とレンダ格子が比 1 でない仕様で検証する。
+//! 連結ルールは crates/gpu の rebuild_pipelines() と同じ。
 
-use canvas::CANVAS_PRESETS;
-use canvas::CanvasSpec;
 use gpu::prelude;
 use std::path::Path;
 
@@ -30,32 +27,19 @@ fn all_shaders_compile() {
         "シェーダーが見つかりません"
     );
 
-    let specs = CANVAS_PRESETS.iter().map(|p| p.spec).chain([CanvasSpec {
-        width: 768,
-        height: 1088,
-        render_width: 1152,
-        render_height: 1632,
-    }]);
-    for spec in specs {
-        let size = spec.label();
-        for name in &names {
-            let mut full = prelude::shader_prelude(&spec);
-            for file in prelude::shared_shaders(name).iter().chain([&name.as_str()]) {
-                full += &read(file);
-                full.push('\n');
-            }
-            let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| {
-                panic!(
-                    "{name}(size={size}): パースエラー:\n{}",
-                    e.emit_to_string(&full)
-                )
-            });
-            naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::all(),
-            )
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{name}(size={size}): 検証エラー: {e:?}"));
+    for name in &names {
+        let mut full = prelude::shader_prelude();
+        for file in prelude::shared_shaders(name).iter().chain([&name.as_str()]) {
+            full += &read(file);
+            full.push('\n');
         }
+        let module = naga::front::wgsl::parse_str(&full)
+            .unwrap_or_else(|e| panic!("{name}: パースエラー:\n{}", e.emit_to_string(&full)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{name}: 検証エラー: {e:?}"));
     }
 }

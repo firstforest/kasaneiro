@@ -1429,17 +1429,36 @@ fn luma(c: [f32; 3]) -> f32 {
 /// 新規キャンバスで `preset`(選択肢の表示名)を作った直後のアプリ
 fn app_with_canvas(preset: &str) -> Harness<'static, PaintApp> {
     let mut harness = app();
-    harness.get_by_label("ファイル").click();
-    frames(&mut harness, 2);
-    harness.get_by_label("新規キャンバス…").click();
-    frames(&mut harness, 2);
-    harness.get_by_value("正方形 512(512×512)").click();
-    frames(&mut harness, 2);
-    harness.get_by_label(preset).click();
-    frames(&mut harness, 2);
-    harness.get_by_label("作成する").click();
-    frames(&mut harness, 3);
+    replace_default_canvas(&mut harness, preset);
     harness
+}
+
+fn replace_default_canvas(harness: &mut Harness<'_, PaintApp>, preset: &str) {
+    harness.get_by_label("ファイル").click();
+    frames(harness, 2);
+    harness.get_by_label("新規キャンバス…").click();
+    frames(harness, 2);
+    harness.get_by_value("正方形 512(512×512)").click();
+    frames(harness, 2);
+    harness.get_by_label(preset).click();
+    frames(harness, 2);
+    harness.get_by_label("作成する").click();
+    frames(harness, 3);
+}
+
+#[test]
+fn new_canvas_reuses_compiled_shaders() {
+    let started = app().state().debug_display_pipelines();
+    assert!(started[0].is_some(), "シェーダーが未ビルド");
+    assert_eq!(started[0], started[1], "混色皿が別にコンパイルした");
+
+    let mut harness = app();
+    let before = harness.state().debug_display_pipelines();
+    assert_ne!(started, before, "別々にコンパイルしたものを見分けられない");
+    replace_default_canvas(&mut harness, A6);
+    let rect = canvas_rect(&harness);
+    assert!(rect.height() > rect.width(), "A6 縦になっていない");
+    assert_eq!(before, harness.state().debug_display_pipelines());
 }
 
 /// 線画をレンダ格子 1.5 倍で持つキャンバス(A6 縦)

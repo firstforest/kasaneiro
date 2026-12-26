@@ -101,9 +101,13 @@ fn render_paper(water: f32, conc: vec4f) -> vec3f {
     return color;
 }
 
+fn sim_to_render(sim_pos: vec2f) -> vec2f {
+    return sim_pos * render_scale(textureDimensions(dried_cache), textureDimensions(water_tex));
+}
+
 // p はシミュ座標。キャッシュはレンダ格子
 fn dried_factor(p: vec2f) -> vec3f {
-    return load_bilinear(dried_cache, p * RENDER_SCALE).rgb;
+    return load_bilinear(dried_cache, sim_to_render(p)).rgb;
 }
 
 fn srgb_to_linear(c: vec3f) -> vec3f {
@@ -132,7 +136,7 @@ fn km_over_conc(conc: vec4f, r_below: vec3f, pal: u32) -> vec3f {
 
 // 紙+乾燥レイヤーまでの反射率はキャッシュから読み、湿レイヤーを最上に重ねる
 fn km_composite(water: f32, conc: vec4f, p: vec2f) -> vec3f {
-    var r = load_bilinear(dried_cache, p * RENDER_SCALE).rgb;
+    var r = load_bilinear(dried_cache, sim_to_render(p)).rgb;
     r = km_over_conc(conc, r, LIVE_PALETTE);
     var color = linear_to_srgb(r);
     color *= 1.0 - 0.12 * clamp(water, 0.0, 1.0);
@@ -196,7 +200,7 @@ fn wet_conc_aa(p: vec2f) -> vec4f {
 // 合成順は 紙→乾燥→湿→鉛筆→ペン→ハイライト。インク濃度 r がアルファ
 fn apply_lines(color_in: vec3f, p: vec2f) -> vec3f {
     var color = color_in;
-    let q = p * RENDER_SCALE;
+    let q = sim_to_render(p);
     let pencil = load_bilinear(pencil_tex, q).r;
     let pen = load_bilinear(pen_tex, q).r;
     color = mix(color, vec3f(0.42, 0.42, 0.44), pencil * f32(params.show_pencil));
@@ -251,7 +255,7 @@ fn dried_cache_main(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     let ip = vec2i(gid.xy);
-    let q = (vec2f(gid.xy) + 0.5) / RENDER_SCALE - 0.5;
+    let q = (vec2f(gid.xy) + 0.5) / render_scale(dims, textureDimensions(dried_tex)) - 0.5;
     let cell = vec2i(floor(q));
     let f = q - floor(q);
     let km = select(params.compose_mode == 1u, layers.force_mode == 2u, layers.force_mode != 0u);
@@ -322,7 +326,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
             // 計算中のタイル=緑 / コピーだけのタイル=青 / 何もしないタイル=暗く + タイル格子
             color = apply_lines(compose(water, wet_conc_aa(p), p), p);
             let tp = vec2u(clamp(p, vec2f(0.0), dims - 1.0));
-            let tile = tile_active[tile_index_of(tp)];
+            let tile = tile_active[tile_index_of(tp, textureDimensions(water_tex))];
             if (tile == TILE_ACTIVE) {
                 color = mix(color, vec3f(0.15, 0.95, 0.30), 0.22);
             } else if (tile == TILE_COPY) {

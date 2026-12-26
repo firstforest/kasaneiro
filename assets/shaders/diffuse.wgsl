@@ -20,7 +20,8 @@ fn edge_perm(here: f32, at: vec2i) -> f32 {
     if (params.line_block <= 0.0) {
         return 1.0;
     }
-    let there = line_coverage(pen_line_tex, clamp(at, vec2i(0), vec2i(textureDimensions(src_water)) - 1));
+    let dims = textureDimensions(src_water);
+    let there = line_coverage(pen_line_tex, clamp(at, vec2i(0), vec2i(dims) - 1), dims);
     return clamp(1.0 - params.line_block * max(here, there), 0.0, 1.0);
 }
 
@@ -80,7 +81,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
-    let tile = tile_active[tile_index_of(gid.xy)];
+    let tile = tile_active[tile_index_of(gid.xy, dims)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
             let cp = vec2i(gid.xy);
@@ -106,7 +107,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let n_d = load_clamped(src_water, ip + vec2i(0, 1));
     var pen_c = 0.0;
     if (params.line_block > 0.0) {
-        pen_c = line_coverage(pen_line_tex, ip);
+        pen_c = line_coverage(pen_line_tex, ip, dims);
     }
     let gran = vec4f(pigment[0].z, pigment[1].z, pigment[2].z, pigment[3].z);
     let phi_c = potential(ip, gran);

@@ -32,7 +32,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
-    let tile = tile_active[tile_index_of(gid.xy)];
+    let tile = tile_active[tile_index_of(gid.xy, dims)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
             let cp = vec2i(gid.xy);

@@ -86,7 +86,7 @@
 - **流れ**: 移流は MacCormack 補正つきのセミラグランジアン(`advect_sharp` 1)
 - **紙**: 紙テクスチャ(r = 紙ハイト、g, b = 混ざりムラの場)。濡れている間、浮遊顔料は紙の谷(`paper_drift` × γ、粒状感)と数十 px 規模の斑(`mix_mottle`、全顔料で顔料ごとに別の場)へ寄るので、混ぜた色に色むらが残る。それ以外のシミュ側の紙の質感(`paper_amp` / `paper_gran` / `paper_wet`)は既定 0。鉛筆の粒状感(`pencil_gran`)とリフトの紙凸部変調は紙ハイトを使う
 - **計算範囲**: アクティブタイル(16×16 テクセル単位)で、まだ動きうる濡れたセル(水・速度・浮遊顔料のどれかが残る)があるタイルと流体 splat の近傍だけを計算する(`active_tiles`=0 で全面計算)。蒸発で水が尽きたタイルは、浮遊顔料が沈み切った数秒後に計算から外れる(濡れマスクは残るが、そのセルは全パスで不動点なので結果は全面計算と同じ)。計算しないタイルは ping-pong の2枚が揃っていれば書き込みも省く(タイルの3状態 COLD / COPY / ACTIVE と dirty フラグ)。計算するタイルでも、各パスは自分が変えるテクスチャだけを書く(ping-pong の反転はテクスチャごと。relax は水だけ、diffuse / advect は水と浮遊顔料)。キャンバスは選択肢 `CANVAS_PRESETS`(正方形 512 / 1024 / 2048・A6 縦 768×1088・A4 縦 1664×2352。タイルは横・縦で別に数える)
-- **レンダ格子と書き出し**: 線画3枚・清書ペンの下地・乾燥レイヤーの合成キャッシュ・下地はレンダ格子(シミュ格子 × `RENDER_SCALE`)で持つ。レンダ格子がシミュ格子より細かいのは A4 縦(2496×3528)と A6 縦(1152×1632、確認用)で、どちらも比 1.5。合成キャッシュはレンダ画素の中心で乾燥スライスの縁を再構成して焼き、湿レイヤーは画面の画素ごとに直接評価する(縁の再構成はどちらも、近傍テクセルごとの縁のアンチエイリアスをバイリニア補間したもの)。PNG 書き出しは表示と同じ fs_main をレンダ格子へ 1:1 で描いて読み戻す(`export_image`)。動画・スポイト・解析用キャプチャの canvas.png はシミュ格子の解像度のまま(`snapshot`)。座標・半径・線画の履歴はシミュのテクセル単位のままで、linesplat.wgsl が画素中心をシミュ座標に直して描く(ペンの縁の遷移帯と最小半径は線画の画素の単位)。流体の透水率はシミュのテクセルの足跡の面積平均で読む(`line_block` > 0 のときだけ)。線画のパスは splat の足跡を覆う範囲だけ dispatch する(引き直しは 256 splat の塊ごと)
+- **レンダ格子と書き出し**: 線画3枚・清書ペンの下地・乾燥レイヤーの合成キャッシュ・下地はレンダ格子(シミュ格子 × `render_scale`)で持つ。レンダ格子がシミュ格子より細かいのは A4 縦(2496×3528)と A6 縦(1152×1632、確認用)で、どちらも比 1.5。合成キャッシュはレンダ画素の中心で乾燥スライスの縁を再構成して焼き、湿レイヤーは画面の画素ごとに直接評価する(縁の再構成はどちらも、近傍テクセルごとの縁のアンチエイリアスをバイリニア補間したもの)。PNG 書き出しは表示と同じ fs_main をレンダ格子へ 1:1 で描いて読み戻す(`export_image`)。動画・スポイト・解析用キャプチャの canvas.png はシミュ格子の解像度のまま(`snapshot`)。座標・半径・線画の履歴はシミュのテクセル単位のままで、linesplat.wgsl が画素中心をシミュ座標に直して描く(ペンの縁の遷移帯と最小半径は線画の画素の単位)。流体の透水率はシミュのテクセルの足跡の面積平均で読む(`line_block` > 0 のときだけ)。線画のパスは splat の足跡を覆う範囲だけ dispatch する(引き直しは 256 splat の塊ごと)
 - **表示**: 乾燥レイヤーの合成(multiply / KM)はキャッシュ(rgba16float 1枚、レンダ格子)に焼いておき、毎フレームは湿レイヤーだけを発色して重ねる。焼き直すのは乾燥レイヤー・並び・可視性・濃度倍率・`pigment_density`・`compose_mode`・`edge_aa` が変わったときだけ
 - **色の縁のアンチエイリアス**: 濡れマスクが二値なので顔料の縁は1テクセルの階段になる。縁のテクセルに覆いの割合を入れてなめらかにする(`edge_aa`、既定 1。式は common.wgsl の `edge_aa_conc`)。湿レイヤーは表示で毎フレーム、乾いた層は合成キャッシュを焼くときに層ごとに掛ける(乾いた層のデータは縁を階段のまま持つ)。シミュレーションの水と顔料には触れない。縁はシミュのテクセル単位でなめらかにするだけなので、拡大表示や A4 の書き出しでは1テクセル幅(A4 の書き出しで 1.5 画素)のぼけが残る(サブテクセルで描き直す方式は試し刷りを見て判断。design.md §4)
 - **性能**(Apple Silicon / Metal、headless 計測 [tests/perf_bench.rs](../tests/perf_bench.rs)、1フレーム): 2048² で乾いた紙 2.4ms・一部濡れ(320²)2.7ms・全面計算 14.8ms・全面を濡らして蒸発し切った後 2.8ms・表示 2.8ms。A4 縦(シミュ 1664×2352、2048² の 93% の面積)で乾いた紙 2.3ms・一部濡れ 2.5ms・全面計算 13.7ms・蒸発後 2.6ms・表示 2.7ms(表示はシミュ格子の解像度で計測。乾燥レイヤーの枚数によらない)。乾燥レイヤーの合成キャッシュの焼き直し(8層、乾かす・層の操作・`pigment_density` / `compose_mode` / `edge_aa` の変更のときだけ)は 2048² で 9.0ms・1024² で 2.4ms・A6 縦で 8.7ms・A4 縦(レンダ格子 2496×3528)で 41ms(層ごとに 4×4 テクセルを読む縁の再構成込み。濃度倍率のスライダーを動かしている間は毎フレーム焼き直す)。PNG 書き出しの画像づくり(8層、レンダ格子へ描いて読み戻すまで)は A4 縦で 10ms・2048² で 6ms。色の縁のアンチエイリアスで表示が読むテクセルは 8 → 32 になり、RTX 4070 Ti(Vulkan)の表示時間は 2048² で 0.34 → 1.76ms、1024² で 0.08 → 0.47ms(`edge_aa` 0 で前者に戻る)。残る乾いた紙のコストは、何もせずに戻るワークグループを全面に起動する分。**全面が濡れている間**(全タイルが計算中)は1刻みが重く、Windows の開発機(Vulkan)で A4 縦 20ms・2048² 22ms・1024² 5ms 前後(内訳は A4 縦で relax 16 回が約 6ms・diffuse 12 回が約 10ms・残り約 4ms)。1刻みが 1/60 秒を超えるので、その間は毎フレーム1刻みに絞られ、にじみと乾きが実時間より遅く進む(「時間」の項)。清書ペンの Undo(40本を引き直す)は、線画のパスを足跡の範囲に絞って 2048² で 15.4ms(全面なら 769ms)・A4 縦で 15.3ms(1332ms)・A6 縦で 9.6ms(135ms)・512² で 6.9ms(14.4ms)。ライブ描画の1フレームはどれも 0.14〜0.16ms(全面なら A4 縦で 1.7ms)
@@ -94,7 +94,8 @@
 - **時間**: シミュは 1/60 秒の固定刻みで進む(`clock::SimClock` がフレームの経過時間を刻み数に変え、1フレーム最大4刻み)。シミュが重くて実時間に追いつけない間(1刻みが 1/60 秒より重い。全面を濡らした A4 縦・2048² など)は、刻みを増やさず毎フレーム1刻みに絞って時間の進みを遅らせ、描画の滑らかさを保つ(軽くなれば上限を上げて試し、実時間の速さに戻る)。1刻みのステップ数が速度倍率。早送り(F キー)は時計に積む経過時間を4倍にする(`FAST_FORWARD_SPEED`)ので、60Hz では毎フレーム上限の4刻みになり、重いときはふだんと同じく刻みが絞られて実際の倍率が下がる。早送りした分も刻みとして記録されるので、再生すると等速で同じ結果になる。ストローク記録の時刻も刻み単位なので、乾く速さ・再生のテンポはモニタのリフレッシュレートに依らない。headless は1フレーム=1刻み
 - **乾き方**: `evap_rate` 既定 0.0003 = 水量 0.5 の塗りが約1分濡れたまま
 - **パラメータ**: `SimParams` の一覧とサイズは [parameters.md](parameters.md)
-- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_video / e2e_journal)+ `#[ignore]` の4件(perf_bench・perf_lines・capture_replay・ui_gallery)。e2e は GPU 必須
+- **キャンバスの作り直し**(新規キャンバス・寸法の違う作品を開く): シェーダーはキャンバスの寸法に依らず、コンパイルは起動時とホットリロードだけ。作り直したキャンバスと混色皿は同じパイプラインを使う。作り直しで残る時間の大半は紙の模様の計算(CPU、面積に比例)
+- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_video / e2e_journal)+ `#[ignore]` の5件(perf_bench・perf_lines・perf_new_canvas・capture_replay・ui_gallery)。e2e は GPU 必須
 
 ### 1.5 既知の課題・制約
 
@@ -116,6 +117,11 @@
 ### 1.6 要目視確認
 
 変更で目視確認が要るものが出たら、ここに日付つきのまとまりで足し、確かめたら消す。
+
+**新規キャンバスの待ち時間(2026-12-25)**
+
+- Mac の実機で、起動してからまだ使っていない寸法(1024・2048・A4 縦)の新規キャンバスを作ったとき、画面が目立って止まらないか。数字は `cargo test --test perf_bench perf_new_canvas -- --ignored --nocapture`
+- 描いている間の速さが前と変わらないか(寸法を定数からテクスチャの寸法に変えたので、`perf_bench` の表を前後で比べる)
 
 **使い方のログと印(2026-12-25)**
 
@@ -394,10 +400,10 @@
 - 日本語フォント: M PLUS 1p(OFL、[assets/fonts/](../assets/fonts/))を埋め込み、Windows のシステム日本語フォントをフォールバックに足す([crates/app/src/lib.rs](../crates/app/src/lib.rs) `install_japanese_font`)
 - アセットの基準ディレクトリと保存の共通化: [crates/store/src/assets.rs](../crates/store/src/assets.rs) の `base_dir`(通常 = リポジトリ直下 / 配布 = exe 隣)、保存名の正規化・アトミック書き込み・JSON ストア共通関数
 - WGSL 共通定義の連結ロード: SimParams / Splat の struct を [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) に1箇所化し、各シェーダーの先頭に連結してコンパイルする。さらに前に Rust と共有する定数のプレリュード([crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs))を足す
-- WGSL コンパイル可能性テスト: naga でパース+検証する [tests/shader_compile.rs](../tests/shader_compile.rs)(assets/shaders を走査し、キャンバスの全選択肢とレンダ格子が比 1 でない仕様のプレリュードで検証)
+- WGSL コンパイル可能性テスト: naga でパース+検証する [tests/shader_compile.rs](../tests/shader_compile.rs)(assets/shaders を走査し、プレリュード付きで検証)
 - SimParams のレイアウト検査: [tests/sim_params_layout.rs](../tests/sim_params_layout.rs)(Rust 定義と common.wgsl の struct の名前・順序・型の一致)
 - UI のレビュー: [.claude/agents/ui-reviewer.md](../.claude/agents/ui-reviewer.md)(Claude Code のエージェント。`mise run ui:gallery` で撮った画面と部品表・コードを、[note/06-ui-review.md](note/06-ui-review.md) の観点で見て指摘だけを返す)
-- 性能の計測: [tests/perf_bench.rs](../tests/perf_bench.rs)(`#[ignore]`。`cargo test --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢のフレーム時間と表示時間、線画のライブ描画と Undo の引き直しの時間を表で出す)
+- 性能の計測: [tests/perf_bench.rs](../tests/perf_bench.rs)(`#[ignore]`。`cargo test --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢のフレーム時間と表示時間、線画のライブ描画と Undo の引き直しの時間、キャンバスの作り直しの時間を表で出す)
 - e2e テスト(体験の回帰検知): [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) = ウィンドウなしの `HeadlessCanvas`([crates/gpu/src/headless.rs](../crates/gpu/src/headless.rs)。H5 の再生と同じ `Player` → `GpuCanvas::encode_frame` 経路)でストロークを再生し、wet-on-wet・グレージング・消去・削り・ステイニング差・同梱ストローク・縦長キャンバス(アクティブタイルの一致・指した位置への描画)を色相/明度の帯で判定し、線画をレンダ格子 1.5 倍で持ったときのインク量・透水率と、dispatch を足跡の範囲に絞っても全面と同じ線になることを確かめる / [tests/e2e_ui.rs](../tests/e2e_ui.rs) = egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧)・ボタン・「色をつくる」の入口(ボタン・右クリック。スウォッチの連打では開かない)・乾かす・新規キャンバス(A4 縦)と表示回転を実入力で判定。清書ペンの3本(重ね・弱い筆圧・Undo/Redo)は正方形 512 と A6 縦の両方で回す。要素はキャンバスと色スウォッチに付けた AccessKit 名(「キャンバス」「塗る色 N: 顔料名」)とボタン文字で引く。結果画像は `target/tmp/e2e/*.png`
 - 通常/開発モードの二層化: 通常は描くための UI だけを出し、味付け・診断・記録再生・シェーダー状態は開発モードのトグルの裏に置く
 - 配布ビルド(feature `embed-assets`): WGSL と既定 JSON を埋め込んだ exe の配布(かさねいろとかさねおと)。「かさねいろについて」でライセンス一覧([assets/licenses/third-party.txt](../assets/licenses/third-party.txt))を表示する

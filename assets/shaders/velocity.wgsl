@@ -22,7 +22,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         return;
     }
     // COPY のタイルは書くテクスチャを素通しで揃え、COLD は何も書かない
-    let tile = tile_active[tile_index_of(gid.xy)];
+    let tile = tile_active[tile_index_of(gid.xy, dims)];
     if (tile != TILE_ACTIVE) {
         if (tile == TILE_COPY) {
             let cp = vec2i(gid.xy);
@@ -35,7 +35,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // 透水率 perm = 1 − line_block×ペン濃度。ペン線は水の境界になる
     var perm = 1.0;
     if (params.line_block > 0.0) {
-        perm = clamp(1.0 - params.line_block * line_coverage(pen_line_tex, ip), 0.0, 1.0);
+        perm = clamp(1.0 - params.line_block * line_coverage(pen_line_tex, ip, dims), 0.0, 1.0);
     }
 
     // にじみ拡張: 乾いたセルは濡れた隣の水量に比例してマスク値を蓄積し、0.5 を超えたら濡れに昇格する。
