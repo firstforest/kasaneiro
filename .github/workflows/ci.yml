@@ -41,6 +41,7 @@ jobs:
 
   # 描画と UI の e2e。GitHub の macOS(arm64)ランナーは仮想の GPU を Metal から使える
   e2e-part:
+    name: e2e-part (${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
