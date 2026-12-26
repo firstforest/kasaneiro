@@ -98,6 +98,12 @@ async function download(page, action, name) {
   return { path, name: file.suggestedFilename(), bytes: await readFile(path) };
 }
 
+// 名前の付いた作品では、Ctrl+S が作品モーダルを出さずに同じ名前で保存する
+async function resave(page, when) {
+  const { name } = await download(page, () => pressSave(page), "again.kasane");
+  if (name !== "smoke.kasane") errors.push(`${when}の Ctrl+S で保存した名前が違う: ${name}`);
+}
+
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   const file = join(root, path === "/" ? "index.html" : path);
@@ -158,6 +164,7 @@ try {
   await frames(page, 2);
   const work = await download(page, () => click(page, WORK.save), "smoke.kasane");
   console.log(`保存した作品: ${work.bytes.length} バイト`);
+  await resave(page, "保存した直後");
 
   // 開き直した白紙で、保存したファイルを開く
   await open(page);
@@ -174,8 +181,7 @@ try {
   console.log(`青い画素: 開き直した白紙 ${reopened} → 作品 ${loaded}`);
   if (reopened !== 0 || loaded < MIN_BLUE) errors.push("保存した作品を開いても、描いた線が戻らない");
 
-  const again = await download(page, () => pressSave(page), "again.kasane");
-  if (again.name !== "smoke.kasane") errors.push(`Ctrl+S で保存した名前が違う: ${again.name}`);
+  await resave(page, "開いた後");
 } catch (e) {
   errors.push(String(e));
   if (page) await shoot(page, "failed.png").catch(() => {});
