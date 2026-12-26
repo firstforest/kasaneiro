@@ -52,33 +52,15 @@ impl HeadlessCanvas {
         spec.validate()?;
         let mut canvas = GpuCanvas::new(device, queue, format, shader_dir, spec);
         canvas.rebuild_pipelines()?;
-        Ok(Self::from_canvas(canvas))
-    }
-
-    /// `compiled` と同じシェーダーのまま、寸法 `spec` の白紙を作る
-    pub fn new_reusing_pipelines(
-        device: wgpu::Device,
-        queue: wgpu::Queue,
-        shader_dir: PathBuf,
-        spec: CanvasSpec,
-        compiled: &Self,
-    ) -> Result<Self, String> {
-        spec.validate()?;
-        let mut canvas = GpuCanvas::new(device, queue, TARGET_FORMAT, shader_dir, spec);
-        canvas.reuse_pipelines_from(&compiled.canvas);
-        Ok(Self::from_canvas(canvas))
-    }
-
-    fn from_canvas(mut canvas: GpuCanvas) -> Self {
         let palette = Palette::default_palette();
         canvas.set_palette(&palette);
-        Self {
+        Ok(Self {
             canvas,
             palette,
             params: SimParams::default(),
             steps_per_frame: 1,
             brush_clock: BrushClock::default(),
-        }
+        })
     }
 
     pub fn spec(&self) -> CanvasSpec {

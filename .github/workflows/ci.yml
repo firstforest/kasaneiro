@@ -52,6 +52,8 @@ jobs:
       - uses: jdx/mise-action@v5
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: workspace
 
       # 無いと動画の e2e が何もせずに通ってしまう
       - name: ffmpeg を入れる

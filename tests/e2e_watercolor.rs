@@ -13,7 +13,6 @@ use ::brush::load::BrushLoad;
 use ::replay::RecordedStroke;
 use ::tool::WetTool;
 use canvas::CanvasSpec;
-use clock::MAX_TICKS_PER_FRAME;
 use common::*;
 use kasaneiro::headless::{HeadlessCanvas, Image};
 use lineart::LineLayer;
@@ -979,7 +978,7 @@ fn dark_pool_notches_do_not_glow() {
     c.set_palette(stored.palette.clone());
     let played = c.play(stored.recording.clone());
     // 記録した人が閉じるまでの時間(キャプチャの session.json の frames = 11537)まで進める
-    idle_at_app_max_steps(&mut c, 11537u32.saturating_sub(played));
+    c.idle(11537u32.saturating_sub(played));
     let img = c.snapshot().unwrap();
     let png = save(&img, "dark_pool_notches");
 
@@ -1023,13 +1022,6 @@ fn dark_pool_notches_do_not_glow() {
         "塗りの内側に光る点がある: ({x}, {y}) で周りより {g:.3} 明るい\n{}",
         png.display()
     );
-}
-
-fn idle_at_app_max_steps(c: &mut HeadlessCanvas, steps: u32) {
-    c.idle(steps % MAX_TICKS_PER_FRAME);
-    c.steps_per_frame = MAX_TICKS_PER_FRAME;
-    c.idle(steps / MAX_TICKS_PER_FRAME);
-    c.steps_per_frame = 1;
 }
 
 /// 洗った筆で濃い濡れ色をなぞった筋が、なぞった方向に段々(粒の列)にならない。
