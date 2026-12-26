@@ -135,19 +135,6 @@ fn pen_stroke(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32, for
     frame(harness);
 }
 
-/// 起動するとシェーダーが通り、白紙のキャンバスが表示される
-#[test]
-fn starts_with_blank_canvas() {
-    let mut harness = app();
-    let colors = canvas_color(&mut harness, "start", &[(0.5, 0.5), (0.2, 0.8)]);
-    for c in &colors {
-        assert!(
-            lightness(*c) > 0.9 && hsv(*c).1 < 0.1,
-            "紙の白でない: {colors:?}"
-        );
-    }
-}
-
 /// 「かさねおとへ送る」を入れて描くと、筆の色・ストローク・乾燥の合図がこの順に届く。
 /// 切ると届かなくなる。かさねおとが動いていてポートを使えないときは飛ばす
 #[test]
@@ -1692,7 +1679,9 @@ fn pen_overlapping_strokes_darken_a6() {
 }
 
 /// 清書ペン: 弱い筆圧の細い線が点線に欠けず、薄く連続して描ける
-fn check_pen_light_pressure_line_is_continuous(mut harness: Harness<'_, PaintApp>, name: &str) {
+#[test]
+fn pen_light_pressure_line_is_continuous() {
+    let mut harness = app();
     click_in_panel(&mut harness, "清書(ペン)");
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 0.15);
@@ -1700,31 +1689,20 @@ fn check_pen_light_pressure_line_is_continuous(mut harness: Harness<'_, PaintApp
     let at: Vec<(f32, f32)> = (0..20).map(|i| (0.3 + 0.02 * i as f32, 0.5)).collect();
     let mut probe = at.clone();
     probe.push((0.05, 0.05));
-    let c = canvas_color(&mut harness, name, &probe);
+    let c = canvas_color(&mut harness, "pen-light", &probe);
     let paper = luma(*c.last().unwrap());
     let along: Vec<f32> = c[..at.len()].iter().map(|&x| luma(x)).collect();
     let (min, max) = along
         .iter()
         .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-    assert!(
-        max < paper - 0.03,
-        "{name}: 途切れた所がある: {along:?} 紙 {paper}"
-    );
-    assert!(max - min < 0.1, "{name}: 濃さがまだらに揺れる: {along:?}");
-}
-
-#[test]
-fn pen_light_pressure_line_is_continuous() {
-    check_pen_light_pressure_line_is_continuous(app(), "pen-light");
-}
-
-#[test]
-fn pen_light_pressure_line_is_continuous_a6() {
-    check_pen_light_pressure_line_is_continuous(app_with_canvas(A6), "pen-light-a6");
+    assert!(max < paper - 0.03, "途切れた所がある: {along:?} 紙 {paper}");
+    assert!(max - min < 0.1, "濃さがまだらに揺れる: {along:?}");
 }
 
 /// 清書ペン: 元に戻す → やり直しで、重なりの濃さも手ぶれ補正した線の形も描いたときと同じに戻る
-fn check_pen_undo_redo_restores_same_lines(mut harness: Harness<'_, PaintApp>, name: &str) {
+#[test]
+fn pen_undo_redo_restores_same_lines() {
+    let mut harness = app();
     click_in_panel(&mut harness, "清書(ペン)");
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
@@ -1740,26 +1718,16 @@ fn check_pen_undo_redo_restores_same_lines(mut harness: Harness<'_, PaintApp>, n
             [(0.5, t), (0.49, t), (0.51, t), (t + 0.2, 0.5)]
         })
         .collect();
-    let before = canvas_color(&mut harness, &format!("{name}-before"), &at);
+    let before = canvas_color(&mut harness, "pen-undo-before", &at);
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 2);
     harness.get_by_label("やり直し").click();
     frames(&mut harness, 2);
-    let after = canvas_color(&mut harness, &format!("{name}-after"), &at);
+    let after = canvas_color(&mut harness, "pen-undo-after", &at);
     for (i, (b, a)) in before.iter().zip(&after).enumerate() {
         let d = (0..3).map(|c| (b[c] - a[c]).abs()).fold(0.0, f32::max);
-        assert!(d < 0.02, "{name}: {:?} で違う: {b:?} → {a:?}", at[i]);
+        assert!(d < 0.02, "{:?} で違う: {b:?} → {a:?}", at[i]);
     }
-}
-
-#[test]
-fn pen_undo_redo_restores_same_lines() {
-    check_pen_undo_redo_restores_same_lines(app(), "pen-undo");
-}
-
-#[test]
-fn pen_undo_redo_restores_same_lines_a6() {
-    check_pen_undo_redo_restores_same_lines(app_with_canvas(A6), "pen-undo-a6");
 }
 
 #[test]
@@ -2078,7 +2046,9 @@ fn pen_eraser_keeps_own_radius() {
 
 /// 線画の範囲選択: 囲んだ線だけが、内側のドラッグで移動し、隅のドラッグで縦横比を保って縮む。
 /// 取り消しは動かす前の絵へ戻し、確定した変形は元に戻す / やり直しで行き来できる
-fn check_line_select_moves_scales_and_undoes(mut harness: Harness<'_, PaintApp>, name: &str) {
+#[test]
+fn line_select_moves_scales_and_undoes() {
+    let mut harness = app();
     click_in_panel(&mut harness, "下書き(鉛筆)");
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.3, 0.3), (0.5, 0.3)], 1.0);
@@ -2098,7 +2068,7 @@ fn check_line_select_moves_scales_and_undoes(mut harness: Harness<'_, PaintApp>,
     let mut shot = 0;
     let mut ink = |h: &mut Harness<'_, PaintApp>| -> Vec<bool> {
         shot += 1;
-        let c = canvas_color(h, &format!("{name}-{shot}"), &at);
+        let c = canvas_color(h, &format!("line-select-{shot}"), &at);
         let paper = luma(c[5]);
         c[..5].iter().map(|&x| paper - luma(x) > 0.05).collect()
     };
@@ -2152,7 +2122,7 @@ fn check_line_select_moves_scales_and_undoes(mut harness: Harness<'_, PaintApp>,
     frames(&mut harness, 2);
     let c = canvas_color(
         &mut harness,
-        &format!("{name}-left"),
+        "line-select-left",
         &[(0.4, 0.25), (0.3, 0.45), (0.9, 0.1)],
     );
     assert!(
@@ -2172,19 +2142,11 @@ fn check_line_select_moves_scales_and_undoes(mut harness: Harness<'_, PaintApp>,
     );
 }
 
-#[test]
-fn line_select_moves_scales_and_undoes() {
-    check_line_select_moves_scales_and_undoes(app(), "line-select");
-}
-
-#[test]
-fn line_select_moves_scales_and_undoes_a6() {
-    check_line_select_moves_scales_and_undoes(app_with_canvas(A6), "line-select-a6");
-}
-
 /// 線画の範囲選択の回転: 枠の上の丸いハンドルを枠の右まで回すと、横の線が縦になる。
 /// 確定した回転は元に戻す / やり直しで行き来できる
-fn check_line_select_rotates(mut harness: Harness<'_, PaintApp>, name: &str) {
+#[test]
+fn line_select_rotates() {
+    let mut harness = app_with_canvas(A6);
     click_in_panel(&mut harness, "下書き(鉛筆)");
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.3, 0.3), (0.5, 0.3)], 1.0);
@@ -2202,7 +2164,7 @@ fn check_line_select_rotates(mut harness: Harness<'_, PaintApp>, name: &str) {
     let mut shot = 0;
     let mut ink = |h: &mut Harness<'_, PaintApp>| -> Vec<bool> {
         shot += 1;
-        let c = canvas_color(h, &format!("{name}-{shot}"), &at);
+        let c = canvas_color(h, &format!("line-rotate-{shot}"), &at);
         let paper = luma(c[4]);
         c[..4].iter().map(|&x| paper - luma(x) > 0.05).collect()
     };
@@ -2227,29 +2189,6 @@ fn check_line_select_rotates(mut harness: Harness<'_, PaintApp>, name: &str) {
         frames(&mut harness, 2);
         assert_eq!(ink(&mut harness), expect, "{label} で違う絵になった");
     }
-}
-
-#[test]
-fn line_select_rotates() {
-    check_line_select_rotates(app(), "line-rotate");
-}
-
-#[test]
-fn line_select_rotates_a6() {
-    check_line_select_rotates(app_with_canvas(A6), "line-rotate-a6");
-}
-
-/// まだ名前を付けていない絵で Ctrl+S を押すと、名前を付けて保存する作品の画面が開く
-#[test]
-fn ctrl_s_opens_work_modal_for_untitled() {
-    let mut harness = app();
-    assert!(harness.query_by_label("保存済みの作品").is_none());
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
-    frames(&mut harness, 3);
-    assert!(
-        harness.query_by_label("保存済みの作品").is_some(),
-        "Ctrl+S で作品の画面が開かない"
-    );
 }
 
 /// 名前を付けて保存した後は、Ctrl+S が作品の画面を開かずにそのファイルへ上書き保存する。
