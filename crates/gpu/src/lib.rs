@@ -640,6 +640,7 @@ impl GpuCanvas {
         params: &SimParams,
         splats: &[Splat],
     ) -> Result<(), String> {
+        self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         self.rec(|j| j.rasterize_line(target, params, splats));
         if target == LineLayer::Pen {
             self.snapshot_line_base_quiet(LineLayer::Pen);
@@ -654,6 +655,7 @@ impl GpuCanvas {
         params: &SimParams,
         splats: &[Splat],
     ) -> Result<(), String> {
+        self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         self.rec(|j| j.continue_line(target, params, splats));
         self.rasterize_line_quiet(target, params, splats)
     }

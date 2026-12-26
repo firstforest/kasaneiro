@@ -48,3 +48,32 @@ fn same_input_gives_identical_state() {
     // 何も描かれていない比較になっていないこと
     assert!(a.wet[2].iter().any(|&x| x > 0.0), "沈着顔料がない");
 }
+
+#[test]
+fn failed_line_redraw_is_not_recorded() {
+    let rs = render_state();
+    let mut gpu = gpu::GpuCanvas::new(
+        rs.device,
+        rs.queue,
+        rs.target_format,
+        store::assets::shader_dir(),
+        canvas::CanvasSpec::square(512),
+    );
+    gpu.start_journal(
+        &pigment::Palette::default_palette(),
+        brush::load::BrushLoad::default(),
+        false,
+    );
+    let before = gpu.journal_bytes();
+    let params = params::SimParams::default();
+    for redraw in [
+        gpu::GpuCanvas::rasterize_line,
+        gpu::GpuCanvas::continue_line,
+    ] {
+        assert!(redraw(&gpu, lineart::LineLayer::Pen, &params, &[]).is_err());
+        assert!(
+            gpu.journal_bytes() == before,
+            "失敗した引き直しが記録に残る"
+        );
+    }
+}
