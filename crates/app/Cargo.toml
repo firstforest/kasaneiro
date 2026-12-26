@@ -18,6 +18,7 @@ clock = { path = "../clock" }
 cue = { path = "../cue" }
 cue-link = { path = "../cue-link" }
 cue-track = { path = "../cue-track" }
+document = { path = "../document" }
 keymap = { path = "../keymap" }
 geom = { path = "../geom" }
 gpu = { path = "../gpu" }

@@ -12,3 +12,4 @@
 /screenshots
 # Claude Code のワークツリー。未追跡の .rs として rustfmt の hook に拾われないよう除外する
 /.claude/worktrees/
+__pycache__/

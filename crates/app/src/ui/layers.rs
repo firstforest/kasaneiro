@@ -203,8 +203,7 @@ impl PaintApp {
             }
             has_base = canvas.layers().has_base();
             if changed {
-                self.unsaved = true;
-                self.backup_stale = true;
+                self.document.picture_changed();
             }
         }
         if sanitize_to_wet {

@@ -24,14 +24,15 @@ use crate::capture::{Capture, Closing};
 use crate::input::{MouseSource, PenSource, PointerEvent, PointerPhase};
 use crate::mixpad_store::MixpadState;
 use ::brush::Splat;
+use ::brush::WetStroke;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
-use ::brush::{LineSmoother, StrokeState};
 use ::clock::{FAST_FORWARD_SPEED, SimClock};
 use ::replay::{Player, Recording};
 use ::tool::{ActiveLayer, Tool, ToolState, WetTool};
 use callback::MixCanvas;
 use canvas::CanvasSpec;
 use canvas::DEFAULT_CANVAS;
+use document::Document;
 use eframe::egui;
 use eframe::egui_wgpu;
 use gpu::hot_reload::ShaderWatcher;
@@ -39,7 +40,7 @@ use gpu::{GpuCanvas, MIX_CANVAS, MIX_CANVAS_SIZE, ViewUniform};
 use history::{History, UndoKind};
 use journal::Journal;
 use keymap::Action;
-use lineart::{LineLayer, LineOp, line_smoother, stroke_splats};
+use lineart::{LineLayer, LineOp, LineStroke, stroke_splats};
 
 use ::usage::{Refusal, Undone};
 use params::SimParams;
@@ -160,9 +161,8 @@ pub struct PaintApp {
     usage: Option<usage_log::UsageLog>,
     /// I キーを押している間 true(UI のトグルとは独立に動く)
     eyedropper_hold: bool,
-    stroke: StrokeState,
-    /// 清書ペンのときだけ Some
-    line_smoother: Option<LineSmoother>,
+    wet_stroke: WetStroke,
+    line_stroke: Option<LineStroke>,
     /// 正典は GPU の筆バッファで、ここはフレーム頭に読み戻した値(描いている間は数フレーム遅れる)。
     /// ツールバーの色・水・洗うは edit_brush で最新の値を待ってから変え、GPU へその場で書き戻す
     brush_load: BrushLoad,
@@ -179,8 +179,6 @@ pub struct PaintApp {
     swatch_held: Option<usize>,
     /// キーで取っている色・水・拭う(番号は同じ)
     swatch_key: Option<usize>,
-    /// テクセル座標と筆圧。置いたまま動かないフレームの splat をここに積む。Up でクリア
-    feed_pos: Option<([f32; 2], f32)>,
     /// 接地中はマウスより優先される
     pen: PenSource,
     mouse: MouseSource,
@@ -237,20 +235,9 @@ pub struct PaintApp {
     main_frame: Option<gpu::Frame>,
     /// 皿を折りたたんでいる間は None
     mixpad_frame: Option<gpu::Frame>,
-    /// いまのキャンバスに描いたか(絵を破棄する操作の確認を出す条件)。最初の一筆・作品の読込で true。
-    /// 記録の再生だけでできた絵は、もう一度再生すれば出るので数えない
-    has_painted: bool,
-    /// いま開いている作品の名前(最後に保存・読込した作品)。Some なら Ctrl+S で確認なしに上書き保存する。
-    /// 新規キャンバス・全部消す・バックアップからの復元で None に戻る
-    current_work: Option<String>,
-    /// 最後の保存・読込から絵を変えたか(ウィンドウタイトルの印)
-    unsaved: bool,
-    /// 最後のバックアップ・保存・読込から絵を変えたか(自動バックアップを取る条件)
-    backup_stale: bool,
+    document: Document,
     /// 自動バックアップを取るか(eframe の保存先があるときだけ。e2e では false)
     auto_backup: bool,
-    /// 最後のバックアップ・保存・読込からの経過秒(次の自動バックアップまでの間隔を数える)
-    since_backup: f32,
     /// 裏スレッドで書いている最中のバックアップ
     backup_job: Option<std::thread::JoinHandle<Result<PathBuf, String>>>,
     /// 復元の確認モーダルに出しているバックアップ
@@ -284,9 +271,8 @@ pub struct JournalDebug {
 /// 本体のキャンバスとは別に持つ(記録・Undo・線画は通さない)
 #[derive(Default)]
 struct MixPad {
-    stroke: StrokeState,
+    stroke: WetStroke,
     painting: bool,
-    feed_pos: Option<([f32; 2], f32)>,
     pen: PenSource,
     mouse: MouseSource,
 }
@@ -435,8 +421,8 @@ impl PaintApp {
             tools: ToolState::default(),
             usage: None,
             eyedropper_hold: false,
-            stroke: StrokeState::default(),
-            line_smoother: None,
+            wet_stroke: WetStroke::default(),
+            line_stroke: None,
             brush_load: brush_refill,
             brush_frame: BrushFrame::default(),
             replay_saved_brush: None,
@@ -445,7 +431,6 @@ impl PaintApp {
             auto_refill,
             swatch_held: None,
             swatch_key: None,
-            feed_pos: None,
             pen: PenSource::default(),
             mouse: MouseSource,
             painting: false,
@@ -512,12 +497,8 @@ impl PaintApp {
             frame_sim_steps: 0,
             main_frame: None,
             mixpad_frame: None,
-            has_painted: false,
-            current_work: None,
-            unsaved: false,
-            backup_stale: false,
+            document: Document::default(),
             auto_backup: mixpad_persist,
-            since_backup: 0.0,
             backup_job: None,
             backup_found: None,
             window_title: String::new(),
@@ -573,18 +554,22 @@ impl PaintApp {
             resources.insert(canvas);
         }
         self.canvas = spec;
-        self.has_painted = false;
         self.cues.set_canvas(spec);
         self.pending_canvas = spec;
         self.history.clear();
         self.drop_line_select();
-        self.stroke.end();
-        self.painting = false;
+        self.abort_stroke();
         self.view = canvas::View::new(&spec);
         if self.tools.drawing_locked() {
             self.select_layer(ActiveLayer::Wet);
         }
-        self.forget_work();
+        self.reset_document();
+    }
+
+    fn abort_stroke(&mut self) {
+        self.painting = false;
+        self.wet_stroke.end();
+        self.line_stroke = None;
     }
 
     fn view_uniform(&self) -> ViewUniform {
@@ -603,6 +588,9 @@ impl PaintApp {
     }
 
     fn select_layer(&mut self, layer: ActiveLayer) {
+        if self.painting {
+            return;
+        }
         // 待機の表示とスポイトのボタンは水彩レイヤーにしか出ないので、離れたら待機を解く
         if layer != ActiveLayer::Wet {
             self.stop_replay();
@@ -613,7 +601,11 @@ impl PaintApp {
 
     /// ツールを変えたら、splat の分岐に要る値を同じフレームのうちに params へ写す
     fn edit_tools(&mut self, edit: impl FnOnce(&mut ToolState)) {
-        edit(&mut self.tools);
+        if self.painting {
+            self.tools.edit_unless_destination_changes(edit);
+        } else {
+            edit(&mut self.tools);
+        }
         self.sync_tool_params();
     }
 
@@ -688,11 +680,10 @@ impl PaintApp {
                 canvas.clear();
             }
         }
-        self.has_painted = false;
         // 退避テクスチャは次の水彩ストロークで上書きされるので消さなくてよい
         self.history.clear();
         self.drop_line_select();
-        self.forget_work();
+        self.reset_document();
     }
 
     /// 乾いた層はクリアせず [`Self::delete_dried_layer`] で層ごと消す
@@ -997,7 +988,7 @@ impl PaintApp {
     ) -> bool {
         let ok = self.with_canvas(action);
         if ok {
-            self.mark_changed();
+            self.document.picture_changed();
         }
         ok
     }
@@ -1024,8 +1015,7 @@ impl PaintApp {
     /// 同一入力での A/B 比較のため、必ず白紙から再生する。パレットは記録時のものへ切り替える
     fn start_replay(&mut self, recording: Recording, palette: pigment::Palette) {
         self.clear_canvas();
-        self.stroke.end();
-        self.painting = false;
+        self.abort_stroke();
         self.cues.release();
         // 線画レイヤー選択中だと line_target が立ち、splat が線画へ流れる
         if self.tools.active() != ActiveLayer::Wet {
@@ -1068,9 +1058,6 @@ impl PaintApp {
         }
     }
 
-    /// マウスとペンの共通経路。座標はウィンドウ論理ピクセル → キャンバステクセルに変換。
-    /// 線画の点 → splat の変換は `lineart::stroke_splats`(Undo の引き直し)と揃える
-    #[expect(clippy::too_many_lines)]
     fn apply_pointer_events(
         &mut self,
         events: &[PointerEvent],
@@ -1087,15 +1074,14 @@ impl PaintApp {
                         continue;
                     }
                     self.painting = true;
-                    self.has_painted = true;
+                    self.document.stroke_started();
                     self.dismiss_status_overlay();
-                    self.mark_changed();
                     // 混色皿で変わった筆の中身を、本体の命令として書き直す(自動補充はこの後で書く)
                     if std::mem::take(&mut self.brush_external) && JOURNALING && !self.auto_refill {
                         self.sync_brush();
                         self.set_brush(self.brush_load);
                     }
-                    self.stroke.begin();
+                    self.wet_stroke.begin();
                     if self.auto_refill {
                         self.set_brush(self.brush_refill);
                     }
@@ -1118,7 +1104,7 @@ impl PaintApp {
                             c.stroke_begin(&name, channel, Some(&load));
                         }
                     }
-                    self.line_smoother = line_target.and_then(|t| line_smoother(t, &self.params));
+                    self.line_stroke = line_target.map(|t| LineStroke::new(t, &self.params));
                     if let Some(target) = line_target {
                         self.show_line_layer(target);
                         self.history.line_stroke_started(target, self.params);
@@ -1138,23 +1124,10 @@ impl PaintApp {
                     if self.painting {
                         self.painting = false;
                         self.cues.release();
-                        // 手ぶれ補正で遅れているペン先を終点まで描き切る
-                        if let Some(mut smoother) = self.line_smoother.take() {
-                            let mut points = Vec::new();
-                            smoother.finish(&mut points);
-                            let base = self.active_base_radius();
-                            let params = &self.params;
-                            for (pos, pressure) in points {
-                                self.stroke.add_motion(
-                                    pos,
-                                    pressure,
-                                    |p| params.splat_spacing(base, p),
-                                    splats,
-                                );
-                            }
+                        if let Some(line) = self.line_stroke.take() {
+                            line.finish(&self.params, splats);
                         }
-                        self.stroke.end();
-                        self.feed_pos = None;
+                        self.wet_stroke.end();
                         if recordable {
                             for recorder in self.recorders() {
                                 recorder.end_stroke();
@@ -1177,25 +1150,15 @@ impl PaintApp {
             }
             let px = self.screen_to_texel(ev.pos, rect);
             self.cues.moved([px.x, px.y], ev.pressure);
-            // サンプル間隔は筆圧を反映した実効半径から(細い筆入れでも隙間を作らない)
-            let base = self.active_base_radius();
-            let params = &self.params;
-            let start = splats.len();
-            let spacing = |p| params.splat_spacing(base, p);
-            if let Some(smoother) = &mut self.line_smoother {
-                let mut points = Vec::new();
-                smoother.push([px.x, px.y], ev.pressure, &mut points);
-                for (pos, pressure) in points {
-                    self.stroke.add_motion(pos, pressure, spacing, splats);
-                }
+            let pos = [px.x, px.y];
+            if let Some(line) = &mut self.line_stroke {
+                line.push(pos, ev.pressure, &self.params, splats);
             } else {
-                self.stroke
-                    .add_motion([px.x, px.y], ev.pressure, spacing, splats);
+                let paint = self.tools.tool() == Tool::Wet(WetTool::Paint);
+                let brush = paint.then_some(&mut self.brush_frame);
+                self.wet_stroke
+                    .push(pos, ev.pressure, &self.params, brush, splats);
             }
-            if self.tools.tool() == Tool::Wet(WetTool::Paint) {
-                self.brush_frame.drag(&mut splats[start..], &self.params);
-            }
-            self.feed_pos = Some(([px.x, px.y], ev.pressure));
             // 補間前の生の点を記録する(再生時に補間し直すため、ブラシ半径や筆圧マッピングを
             // 変えても同じストロークを引ける)
             if recordable {
@@ -1209,18 +1172,12 @@ impl PaintApp {
         }
     }
 
-    /// 塗る筆を置いたまま動かさないフレームでも splat を1つ積む(`Splat.feed` = 1。初速なし)。
-    /// 筆と紙の受け渡しは動いているときと同じ式なので、紙と釣り合うまで色水が出続ける
     pub(crate) fn hold_still(&mut self, splats: &mut Vec<Splat>) {
         if !self.painting || self.tools.tool() != Tool::Wet(WetTool::Paint) || !splats.is_empty() {
             return;
         }
-        let Some((pos, pressure)) = self.feed_pos else {
-            return;
-        };
-        let start = splats.len();
-        splats.push(Splat::feed_at(pos, pressure));
-        self.brush_frame.drag(&mut splats[start..], &self.params);
+        self.wet_stroke
+            .hold_still(&self.params, &mut self.brush_frame, splats);
     }
 
     /// 筆圧前の基準値(テクセル)
@@ -1558,8 +1515,7 @@ impl PaintApp {
         {
             log::warn!("制作過程の記録を保存できません: {e}");
         }
-        self.current_work = Some(name.to_owned());
-        self.mark_saved();
+        self.document.saved_as(name);
         Ok(format!("保存: {}", path.display()))
     }
 
@@ -1666,10 +1622,7 @@ impl PaintApp {
             self.status_msg = Some("制作過程の記録がありません".to_owned());
             return;
         };
-        let name = self
-            .current_work
-            .clone()
-            .unwrap_or_else(|| backup::UNTITLED.to_owned());
+        let name = self.backup_name();
         let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
         let path = video::videos_dir().join(format!("{stamp}_{name}_制作過程.mp4"));
         self.replay_ui.video = Some(video::VideoJob::spawn_journal(
@@ -1709,30 +1662,15 @@ impl PaintApp {
         })
     }
 
-    /// 絵が変わった(保存・バックアップの対象ができた)
-    pub(crate) fn mark_changed(&mut self) {
-        self.unsaved = true;
-        self.backup_stale = true;
-    }
-
-    /// いまの絵がファイルにある状態になった(保存・読込の直後)。次の自動バックアップはここから数える
-    fn mark_saved(&mut self) {
-        self.unsaved = false;
-        self.backup_stale = false;
-        self.since_backup = 0.0;
-    }
-
-    /// 開いている作品との結び付きを外す(キャンバスを作り直した・全部消した)
-    fn forget_work(&mut self) {
-        self.current_work = None;
-        self.mark_saved();
+    fn reset_document(&mut self) {
+        self.document.reset();
         self.begin_journal(None);
     }
 
     /// 上書き保存(Ctrl+S・メニュー): 開いている作品があれば確認なしで上書きし、
     /// まだ名前がなければ作品モーダルを開いて名前を付けてもらう
     pub(crate) fn save_current(&mut self) {
-        match self.current_work.clone() {
+        match self.document.work_name().map(str::to_owned) {
             Some(name) => {
                 self.save_work_with_status(&name);
             }
@@ -1751,18 +1689,12 @@ impl PaintApp {
         self.save_current();
     }
 
-    /// 自動バックアップ(毎フレーム呼ぶ): 書き終えたバックアップの結果を拾い、前回から
-    /// [`backup::INTERVAL`] 経っていて描き足しがあれば、手を止めている間に次を取る
     fn poll_backup(&mut self, ctx: &egui::Context) {
         if self.backup_job.as_ref().is_some_and(|j| j.is_finished()) {
             self.finish_backup();
         }
-        self.since_backup += ctx.input(|i| i.unstable_dt);
-        if !self.auto_backup
-            || !self.backup_stale
-            || self.backup_job.is_some()
-            || self.since_backup < backup::INTERVAL.as_secs_f32()
-        {
+        self.document.tick(ctx.input(|i| i.unstable_dt));
+        if !self.auto_backup || self.backup_job.is_some() || !self.document.backup_due() {
             return;
         }
         // GPU からの読み戻しで一瞬止まるので、描いている・何かを押している・再生している間は待つ
@@ -1773,8 +1705,7 @@ impl PaintApp {
         if busy {
             return;
         }
-        self.backup_stale = false;
-        self.since_backup = 0.0;
+        self.document.backup_started();
         match self.export_work() {
             Ok(work) => {
                 let name = self.backup_name();
@@ -1786,9 +1717,10 @@ impl PaintApp {
 
     /// バックアップに付ける名前(開いている作品の名前。まだなければ「無題」)
     fn backup_name(&self) -> String {
-        self.current_work
-            .clone()
-            .unwrap_or_else(|| backup::UNTITLED.to_owned())
+        self.document
+            .work_name()
+            .unwrap_or(backup::UNTITLED)
+            .to_owned()
     }
 
     /// 裏で書いていたバックアップの終わりを待って結果を残す。失敗だけステータスに出す
@@ -1810,7 +1742,7 @@ impl PaintApp {
     /// 最後にもう一度取る(保存し忘れて閉じても次の起動で戻せる)
     fn backup_on_exit(&mut self) {
         self.finish_backup();
-        if !self.auto_backup || !self.backup_stale || !self.canvas_has_content() {
+        if !self.auto_backup || !self.document.needs_backup() || !self.canvas_has_content() {
             return;
         }
         let name = self.backup_name();
@@ -1835,14 +1767,12 @@ impl PaintApp {
             return;
         }
         self.begin_journal_from(&info.path);
-        self.current_work = None;
+        self.document.restored_from_backup();
         if info.is_untitled() {
             self.work_ui.store.name.clear();
         } else {
             self.work_ui.store.name = info.name.clone();
         }
-        // 復元した絵はまだ作品として保存されていない(バックアップにはあるので取り直しはしない)
-        self.unsaved = true;
         self.status_msg = Some(format!(
             "バックアップから復元:「{}」({})",
             info.name,
@@ -1852,8 +1782,8 @@ impl PaintApp {
 
     /// ウィンドウのタイトルに開いている作品名と未保存の印(*)を出す
     fn update_window_title(&mut self, ctx: &egui::Context) {
-        let mark = if self.unsaved { " *" } else { "" };
-        let title = match &self.current_work {
+        let mark = if self.document.is_unsaved() { " *" } else { "" };
+        let title = match self.document.work_name() {
             Some(name) => format!("かさねいろ — {name}{mark}"),
             None => format!("かさねいろ{mark}"),
         };
@@ -1907,11 +1837,10 @@ impl PaintApp {
         }
         self.resume_journal(name);
         self.work_ui.store.name = name.to_owned();
-        self.current_work = Some(name.to_owned());
+        self.document.opened(name);
         self.status_msg = Some(format!("読込: {name}"));
     }
 
-    /// 作品の中身でキャンバス全体を差し替える。失敗したらステータスに出して false
     fn apply_work(&mut self, file: work::WorkFile) -> bool {
         self.stop_replay();
         // テクスチャ寸法が一致しないと書き戻せない(仕様は decode で validate 済み)
@@ -1950,15 +1879,12 @@ impl PaintApp {
         // このあと引いた線を元に戻しても、読み込んだ線は残る
         self.history.reset_with_base(file.textures.lines);
         self.drop_line_select();
-        self.stroke.end();
-        self.painting = false;
-        self.has_painted = true;
-        self.mark_saved();
+        self.abort_stroke();
         true
     }
 
     fn canvas_has_content(&self) -> bool {
-        if self.has_painted {
+        if self.document.is_painted() {
             return true;
         }
         let renderer = self.render_state.renderer.read();

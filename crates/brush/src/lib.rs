@@ -5,4 +5,4 @@ mod splat;
 mod stroke;
 
 pub use splat::Splat;
-pub use stroke::{LineSmoother, StrokeState};
+pub use stroke::{LineSmoother, StrokeState, WetStroke};

@@ -6,11 +6,8 @@
 
 use crate::works;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 use work::WorkFile;
-
-/// 自動バックアップの間隔(前回のバックアップ・保存から描き足したときだけ書く)
-pub const INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// まだ名前を付けて保存していない作品のバックアップ名
 pub const UNTITLED: &str = "無題";
