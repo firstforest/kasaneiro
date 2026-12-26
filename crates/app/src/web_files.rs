@@ -76,8 +76,7 @@ impl PaintApp {
         }
         let work = self.begin_export_work()?;
         self.web_files.work = Some((name.to_owned(), work));
-        self.current_work = Some(name.to_owned());
-        self.mark_saved();
+        self.document.saved_as(name);
         Ok(format!("保存中: {name}"))
     }
 
@@ -93,7 +92,7 @@ impl PaintApp {
             self.status_msg = Some(match result {
                 Ok(()) => format!("保存: {file_name}"),
                 Err(e) => {
-                    self.unsaved = true;
+                    self.document.save_failed();
                     // 保存できていない絵を、選んであったファイルで置き換えない
                     self.web_files.picked = Picked::default();
                     let error = format!("保存に失敗: {e}");

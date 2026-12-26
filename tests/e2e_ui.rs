@@ -787,6 +787,140 @@ fn wet_layer_clear_and_undo() {
     );
 }
 
+#[test]
+fn layer_click_during_stroke_is_ignored() {
+    let mut harness = app();
+    harness.get_by_label_contains("塗る色 2:").click();
+    click_in_panel(&mut harness, "清書(ペン)");
+    click_in_panel(&mut harness, "水彩(乾く前)");
+    frames(&mut harness, 2);
+    let rect = canvas_rect(&harness);
+    let touch = |u: f32, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
+        force: Some(1.0),
+    };
+    harness.event(touch(0.2, egui::TouchPhase::Start));
+    frame(&mut harness);
+    for i in 1..=30 {
+        if i == 15 {
+            harness.get_by_label("清書(ペン)").click();
+            frames(&mut harness, 2);
+        }
+        harness.event(touch(0.2 + 0.02 * i as f32, egui::TouchPhase::Move));
+        frame(&mut harness);
+    }
+    harness.event(touch(0.8, egui::TouchPhase::End));
+    frames(&mut harness, 10);
+    let ends = [(0.35, 0.5), (0.7, 0.5)];
+    let drawn = canvas_color(&mut harness, "layer-click-stroke", &ends);
+    assert!(
+        drawn.iter().all(|&c| lightness(c) < 0.9),
+        "描けていない: {drawn:?}"
+    );
+
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    let undone = canvas_color(&mut harness, "layer-click-undo", &ends);
+    assert!(
+        undone.iter().all(|&c| lightness(c) > 0.9),
+        "1回で戻らない: {undone:?}"
+    );
+
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    pen_stroke(&mut harness, 0.2, 0.8, 0.5, 1.0);
+    frames(&mut harness, 2);
+    let pen = canvas_color(&mut harness, "layer-click-pen", &[(0.5, 0.5), (0.5, 0.2)]);
+    assert!(
+        luma(pen[1]) - luma(pen[0]) > 0.05,
+        "離した後に切り替わらない: {pen:?}"
+    );
+}
+
+#[test]
+fn releasing_erase_key_during_stroke_does_not_block_layers() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 2);
+    harness.key_down(egui::Key::E);
+    frames(&mut harness, 2);
+    harness.get_by_label("描く").click();
+    frames(&mut harness, 2);
+    let rect = canvas_rect(&harness);
+    let touch = |u: f32, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
+        force: Some(1.0),
+    };
+    harness.event(touch(0.2, egui::TouchPhase::Start));
+    frames(&mut harness, 2);
+    harness.key_up(egui::Key::E);
+    frames(&mut harness, 2);
+    harness.event(touch(0.6, egui::TouchPhase::Move));
+    frame(&mut harness);
+    harness.event(touch(0.8, egui::TouchPhase::End));
+    frames(&mut harness, 3);
+    click_in_panel(&mut harness, "水彩(乾く前)");
+    frames(&mut harness, 2);
+    assert!(harness.query_by_label("範囲選択").is_none());
+}
+
+#[test]
+fn select_click_during_stroke_is_ignored() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let rect = canvas_rect(&harness);
+    let touch = |u: f32, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
+        force: Some(1.0),
+    };
+    harness.event(touch(0.2, egui::TouchPhase::Start));
+    frame(&mut harness);
+    for i in 1..=30 {
+        if i == 15 {
+            harness.get_by_label("範囲選択").click();
+            frames(&mut harness, 2);
+        }
+        harness.event(touch(0.2 + 0.02 * i as f32, egui::TouchPhase::Move));
+        frame(&mut harness);
+    }
+    harness.event(touch(0.8, egui::TouchPhase::End));
+    frames(&mut harness, 3);
+    let at = [(0.35, 0.5), (0.7, 0.5), (0.5, 0.2)];
+    let inked = |c: &[[f32; 3]], i: usize| luma(c[2]) - luma(c[i]) > 0.05;
+    let drawn = canvas_color(&mut harness, "select-click-stroke", &at);
+    assert!(
+        inked(&drawn, 0) && inked(&drawn, 1),
+        "線が途切れた: {drawn:?}"
+    );
+
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    let undone = canvas_color(&mut harness, "select-click-undo", &at);
+    assert!(
+        !inked(&undone, 0) && !inked(&undone, 1),
+        "1回で戻らない: {undone:?}"
+    );
+
+    click_in_panel(&mut harness, "水彩(乾く前)");
+    frames(&mut harness, 2);
+    assert!(
+        harness.query_by_label("範囲選択").is_none(),
+        "離した後にレイヤーが切り替わらない"
+    );
+}
+
 /// 乾いた層の「この層を削除…」→「削除する」で、その層が消えて紙の白に戻る
 #[test]
 fn dried_layer_delete() {

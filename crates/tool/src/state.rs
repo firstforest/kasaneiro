@@ -91,6 +91,15 @@ impl ToolState {
         }
     }
 
+    pub fn edit_unless_destination_changes(&mut self, edit: impl FnOnce(&mut Self)) {
+        let mut edited = self.clone();
+        edit(&mut edited);
+        let destination = |s: &Self| (s.active, s.select_target());
+        if destination(&edited) == destination(self) {
+            *self = edited;
+        }
+    }
+
     /// 描画先を選ぶ。水彩は最後に使っていたツールへ戻し、消しゴムは線画レイヤー間で引き継ぐ。
     /// E キーの一時消しゴムは元ツールへ戻してから切り替える
     pub fn select_layer(&mut self, layer: ActiveLayer) {
@@ -200,6 +209,38 @@ impl ToolState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_that_changes_destination_is_dropped() {
+        let mut s = ToolState::default();
+        s.edit_unless_destination_changes(|t| t.select_layer(ActiveLayer::Pen));
+        s.edit_unless_destination_changes(|t| t.select_layer(ActiveLayer::Dried(0)));
+        assert_eq!(s, ToolState::default());
+        s.edit_unless_destination_changes(|t| t.select_wet(WetTool::Lift));
+        assert_eq!(s.tool(), Tool::Wet(WetTool::Lift));
+        s.edit_unless_destination_changes(|t| t.hold_erase(true));
+        assert_eq!(s.tool(), Tool::Wet(WetTool::Erase));
+
+        s.select_layer(ActiveLayer::Pen);
+        let drawing = s.clone();
+        s.edit_unless_destination_changes(|t| t.select_line_mode(LineLayer::Pen, false, true));
+        assert_eq!(s, drawing);
+        s.edit_unless_destination_changes(|t| t.select_line_mode(LineLayer::Pen, true, false));
+        assert!(s.eraser());
+    }
+
+    #[test]
+    fn dropped_erase_release_applies_later() {
+        let mut s = ToolState::default();
+        s.select_layer(ActiveLayer::Pen);
+        s.select_line_mode(LineLayer::Pen, false, true);
+        s.hold_erase(true);
+        s.select_line_mode(LineLayer::Pen, false, false);
+        s.edit_unless_destination_changes(|t| t.hold_erase(false));
+        assert_eq!(s.line_target(), Some(LineLayer::Pen));
+        s.hold_erase(false);
+        assert_eq!(s.select_target(), Some(LineLayer::Pen));
+    }
 
     #[test]
     fn layer_switch_restores_wet_tool_and_keeps_eraser() {

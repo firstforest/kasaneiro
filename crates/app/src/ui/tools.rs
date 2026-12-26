@@ -507,8 +507,7 @@ impl PaintApp {
         });
         if changed {
             canvas.set_layer_density(index, density);
-            self.unsaved = true;
-            self.backup_stale = true;
+            self.document.picture_changed();
         }
     }
 

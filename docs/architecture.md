@@ -41,7 +41,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ geom/               Vec2 / Rect(画面とキャンバスの座標計算)
 │  ├─ params/             SimParams(調整パラメータの唯一の置き場)と、筆の幾何の定数(SPLAT_SPACING / CHORD_MAX / SAT_RATIO など)
 │  ├─ canvas/             CanvasSpec / CANVAS_PRESETS(シミュ格子とレンダ格子)・View(拡大・パン・回転と画面⇄テクセルの写像)
-│  ├─ brush/              Splat・ストローク → splat 列(StrokeState)・清書ペンの手ぶれ補正(LineSmoother)・
+│  ├─ brush/              Splat・ストローク → splat 列(StrokeState。水彩の1ストローク WetStroke)・清書ペンの手ぶれ補正(LineSmoother)・
 │  │                      筆の中身 load::BrushLoad(穂先と腹の2室。取る・浸す・拭う・洗う)・BrushFrame / BrushClock
 │  ├─ paper/              紙テクスチャの CPU 生成(紙ハイト = 値ノイズ4成分、混ざりムラの場2枚 = グラディエントノイズ)
 │  ├─ clock/              SimClock(フレームの経過時間 → 固定刻みの数)
@@ -49,11 +49,12 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ usage/              使い方のログ: 出来事の型 Event / Entry・続きものを1件にまとめる Recorder・部品の名前から
 │  │                      ユーザーの付けた名前を落とす op_name(キーと同じ操作のボタンは Action の名前にそろえる)・集計 report
 │  ├─ lineart/            LineLayer(鉛筆・ペン・ハイライト)・LineTransform(範囲の変形)・
-│  │                      history(線画の多段 Undo/Redo と再ラスタライズの splat 列 stroke_splats)・select(範囲選択の状態機械)
+│  │                      history(線画の多段 Undo/Redo・線画の1ストローク LineStroke・引き直しの splat 列 stroke_splats)・select(範囲選択の状態機械)
 │  ├─ layers/             LayerStack(乾いた層の重ね順・表示・濃度倍率・層ごとパレット・下地。統合と削除の詰め直し SlotMoves)
 │  ├─ tool/               Tool = Wet / Raster / Select の階層 enum・ToolState(描画先レイヤーと選択中ツール、E の一時消しゴム、
 │  │                      SimParams のツール欄への写し)
 │  ├─ history/            History(水彩1段・線画多段を1本の操作順で持つ統一 Undo)
+│  ├─ document/           Document(開いている作品の名前・未保存の印・自動バックアップの要否)
 │  ├─ replay/             ストローク記録・再生(Recorder / Player / Recording、記録時パレット同梱の StoredRecording)
 │  ├─ cue/                かさねおとへ送る合図の型 Cue(語彙だけ。描く側のドメインを知らない)
 │  ├─ cue-track/          描く操作を追って、いつ何を送るかを決める CueTracker(間引き・速さ・位置の正規化)と LayerInk
@@ -147,7 +148,7 @@ crate の依存の向き(上は下に依存しない)。正典は [crates/arch-c
 ```
 kasaneoto ─→ cue-link, cue-track, cue, music, synth, store, replay, brush, params, pigment
 synth ─→ music ─→ cue      cue-link ─→ cue      cue-track ─→ cue, brush, layers, lineart, mix, pigment, replay, tool
-app ─→ cue, cue-track, cue-link, gpu, mix, video, store, history, tool, layers, lineart, brush, canvas, …
+app ─→ cue, cue-track, cue-link, gpu, mix, video, store, document, history, tool, layers, lineart, brush, canvas, …
 video ─→ gpu, store, journal, replay, brush, canvas, params, pigment
 gpu ─→ gpu-wire, work, journal, layers, lineart, mix, tool, paper, brush, canvas, params, pigment
 store ─→ work, journal, replay, usage, params, pigment          work ─→ gpu-wire, layers, canvas, params, pigment
@@ -155,7 +156,7 @@ journal ─→ layers, lineart, brush, canvas, params, pigment
 gpu-wire ─→ lineart, layers, brush, canvas, params, pigment
 history ─→ lineart, params      tool ─→ lineart, params      replay ─→ tool, brush, params, pigment
 lineart ─→ brush, canvas, geom, params      layers ─→ pigment      brush ─→ params      canvas ─→ geom
-km, pigment, geom, params, paper, clock, keymap, cue      (ドメインの葉)      mix ─→ pigment      (mix だけが mixbox に依存する)
+km, pigment, geom, params, paper, clock, keymap, document, cue      (ドメインの葉)      mix ─→ pigment      (mix だけが mixbox に依存する)
 usage ─→ keymap
 ```
 
@@ -336,7 +337,7 @@ paint:
 下書き鉛筆・清書ペン・白ハイライトのラスタツール(`Tool::Raster`)。
 
 - **描画経路**: 選択中ツールが `Tool::Raster` のとき `ToolState::line_target()` が `Some(LineLayer)` を返し、`encode_frame` がブラシ入力を `linesplat.wgsl` へ回す。`line_mode` が見た目を分岐(鉛筆 = 柔エッジ・紙目粒状・筆圧→濃さ / ペン = 硬エッジ・筆圧→太さ / ハイライト = 硬めエッジの不透明白・筆圧→不透明度)
-- **入力点 → splat**: 清書ペンだけ、生ポインタ点を `LineSmoother`([crates/brush/src/stroke.rs](../crates/brush/src/stroke.rs))に通す。入力1点を1刻みとする 1€ フィルタで位置と筆圧を均し(速度 0 での強さ `pen_smooth`、遮断周波数が速度に比例して上がる割合 `pen_smooth_speed`。速度は生の移動ベクトルを低域通過した大きさ)、0.5px 以上離れた点を centripetal Catmull-Rom で 1px ごとに刻む。次の点が来てから前の区間を確定し、離したとき平滑化した位置を終点まで追わせ、その区間の筆圧に残りの距離に応じた `1 − pen_tail×(1 − 残り/最初の遅れ)` を掛ける。出た点は他の線種と同じく `StrokeState::add_motion` で等間隔にする。ライブ描画と引き直し(`linehist::stroke_splats`)は同じ `linehist::line_smoother` で作る
+- **入力点 → splat**: 清書ペンだけ、生ポインタ点を `LineSmoother`([crates/brush/src/stroke.rs](../crates/brush/src/stroke.rs))に通す。入力1点を1刻みとする 1€ フィルタで位置と筆圧を均し(速度 0 での強さ `pen_smooth`、遮断周波数が速度に比例して上がる割合 `pen_smooth_speed`。速度は生の移動ベクトルを低域通過した大きさ)、0.5px 以上離れた点を centripetal Catmull-Rom で 1px ごとに刻む。次の点が来てから前の区間を確定し、離したとき平滑化した位置を終点まで追わせ、その区間の筆圧に残りの距離に応じた `1 − pen_tail×(1 − 残り/最初の遅れ)` を掛ける。出た点は他の線種と同じく `StrokeState::add_motion` で等間隔にする。ライブ描画と引き直し(`lineart::stroke_splats`)は同じ `lineart::LineStroke` で作る
 - **蓄積**: 目標濃度への `max`(1フレーム内で密にサンプルしても一定の濃度へ収束)。清書ペンは目標を `下地 + 量×(1 − 下地)` にする。下地はストローク開始時(ライブは Down、引き直しは `rasterize_line` の頭)に `snapshot_pen_base` でペン層を `pen_base` へ複製したもの
 - **格子と単位**: 線画3枚と `pen_base` はレンダ格子(シミュ格子 × `render_scale`)。splat の位置・半径・履歴はシミュのテクセル単位のままで、換算は linesplat.wgsl の中だけ: 画素中心をシミュ座標 `(画素 + 0.5) / render_scale` に直して splat との距離を測り、ペンの縁の遷移帯と `PEN_MIN_RADIUS`・ハイライトの縁は線画の画素の単位、鉛筆の紙目はシミュ格子の紙ハイトをシミュ座標で引く
 - **dispatch の範囲**: splat の足跡(位置 ± `SimParams::line_reach` = 基準半径 + 1)を覆うレンダ格子の範囲だけ回す(`LineDispatch::covering`。8×8 の workgroup に丸め、1画素の余白を足す)。原点は `SplatHeader.line_origin`(workgroup 単位の x / y を 16bit ずつ)で渡し、linesplat.wgsl が `global_invocation_id` に足す。足跡の外の画素は値が変わらないので全面を回したのと同じ線になる(`GpuCanvas.line_full_dispatch` で全面に切り替えて検査・計測する)。ライブ描画はフレームの splat 全体で1つの範囲
@@ -364,6 +365,7 @@ paint:
 ```
 ペン → Windows Ink(WM_POINTER)→ winit(GetPointerPenInfo で筆圧)→ egui::Event::Touch{force}
   → input.rs PenSource → PointerEvent(論理ピクセル+筆圧 0..1)
+  → 水彩は brush::WetStroke(本体・混色皿・記録の再生で共通)/ 線画は lineart::LineStroke(ライブ描画と引き直しで共通)
   → brush::StrokeState(ストローク補間。サンプル間隔は区間内の各地点の筆圧を反映した実効半径から SimParams::splat_spacing)
   → 塗る筆なら brush::load::BrushFrame::drag(各 splat に置く時点の穂先の残りの予測を載せる。乾いた紙に置いた場合 = 最も減る場合。
     予測が CHUNK_MIN_SCALE を下回る splat に Splat.chunk = 1 を付けて受け渡しの塊を切り、予測を 1 に戻す)
@@ -393,12 +395,12 @@ paint:
   - 湿レイヤーだけの読み戻し / 書き戻しは `export_wet` / `import_wet`(`import_state` も湿レイヤーはこれを通す。混色皿の保存が使う)
   - GPU ⇄ f32 配列は `export_state` / `import_state`([crates/gpu/src/persist.rs](../crates/gpu/src/persist.rs))。`export_state` は要求(`begin_export_state`)と完了待ちを続けて行うもので、待てない Web 版は要求だけ出して後のフレームで受け取る([crates/gpu/src/readback.rs](../crates/gpu/src/readback.rs))。読み戻しは全テクスチャのコピーを1回の submit にまとめる。parity は保存せず、読込時に `current=0` へ正規化する
   - 線画の Undo 履歴は保存しない(読込直後の Undo と水彩の undo は効かない)。読み込んだ線画は、そのあとの線画の引き直しの起点として CPU にも持つ(空でないレイヤーだけ。A4 縦で1枚 約 35MB)
-- **自動バックアップ**(`works/backup/<作品名>.kasane`、[crates/store/src/backup.rs](../crates/store/src/backup.rs)): 作品ファイルと同じバイト列。`PaintApp::poll_backup` が毎フレーム条件(`backup_stale`・`backup::INTERVAL` の経過・ストローク中でない・ポインタを押していない)を見て、`export_work` で読み戻した `WorkFile` を別スレッドへ渡し、`backup::write` がエンコードしてアトミックに書いてから同じディレクトリの他の `.kasane` を消す。終了時(`on_exit`)は同期で書く。`backup::latest` は更新時刻がいちばん新しい1件を返し、復元は `backup::read` → `PaintApp::apply_work`(作品の読込と同じ差し替え)。eframe の保存先があるときだけ動く(`auto_backup`)
+- **自動バックアップ**(`works/backup/<作品名>.kasane`、[crates/store/src/backup.rs](../crates/store/src/backup.rs)): 作品ファイルと同じバイト列。`PaintApp::poll_backup` が毎フレーム条件(`Document::backup_due` = 描き足しがあり `BACKUP_INTERVAL` を過ぎた・ストローク中でない・ポインタを押していない)を見て、`export_work` で読み戻した `WorkFile` を別スレッドへ渡し、`backup::write` がエンコードしてアトミックに書いてから同じディレクトリの他の `.kasane` を消す。終了時(`on_exit`)は同期で書く。`backup::latest` は更新時刻がいちばん新しい1件を返し、復元は `backup::read` → `PaintApp::apply_work`(作品の読込と同じ差し替え)。eframe の保存先があるときだけ動く(`auto_backup`)
 - **制作過程の記録**(`works/rec/<作品名>.rec`、[crates/journal/src/lib.rs](../crates/journal/src/lib.rs) / [crates/store/src/journals.rs](../crates/store/src/journals.rs)): `GpuCanvas` が `journal: Mutex<Option<Journal>>` を持ち、Some の間、絵を変える命令を受けるたびに足す
   - 足す所: `encode_frame`(フレーム = パラメータ・上限で切った splat 列・ステップ数・線画の描画先・筆への指示)と、`clear` / `clear_wet` / `backup_wet` / `restore_wet` / `clear_line` / `snapshot_line_base` / `restore_line_base` / `apply_line_transform` / `transform_line` / `rasterize_line` / `write_line` / `set_brush` / `sync_layers`(レイヤーの並び・可視性・濃度倍率の全体)/ `merge_into_base` / `delete_dried_layer` / `set_palette` / `bake_dry` / `fast_dry` / `rewet`。失敗して何も変えなかった呼び出しは足さない。別の操作の内側から呼ぶ分は `_quiet` 版(`sync_layers_quiet` など)を通り、足さない。`import_state` / `import_wet` は足さない(作品の読込は記録の起点を替える)
   - params バッファへ最後に書いた値を `params_written` に覚え、記録の起点(ヘッダ)に残す(フレームの外の操作はその値で走る)
   - 形式: `MAGIC "KSJ1"` + ヘッダ長(u32 LE)+ ヘッダ JSON(`JournalHeader`)+ レコード列(種別 u8 + 長さ u32 LE + 本体)。種別 = フレーム(SimParams は前のフレームから変わったときだけ)/ 入力のないフレームの連なり(ステップ数・回数)/ 操作(`Op` の JSON)/ 線画の引き直し / 線画の絵(deflate 圧縮。番号は出てきた順)/ 線画の書き戻し(絵の番号。同じ絵を続けて書くときは絵を残さない)
-  - `PaintApp` の扱い: 起動時・`forget_work`(新規キャンバス・全部消す)で白紙を起点に始める。作品の保存で `journals::save`(作品ファイルの後に書く)、読込で `journals::load` が返した記録を `Journal::resume` して続きへ追記する(記録が作品ファイルより古い・寸法が違う・起点が無いときは使わない)。記録がなければ、開いた作品ファイルを起点(`journals::keep_session_base`)に新しく始める。起点は保存のとき作品の名前へ移す(`journals::keep_base`。作品ファイルを上書きする前に呼ぶ)
+  - `PaintApp` の扱い: 起動時・`reset_document`(新規キャンバス・全部消す)で白紙を起点に始める。作品の保存で `journals::save`(作品ファイルの後に書く)、読込で `journals::load` が返した記録を `Journal::resume` して続きへ追記する(記録が作品ファイルより古い・寸法が違う・起点が無いときは使わない)。記録がなければ、開いた作品ファイルを起点(`journals::keep_session_base`)に新しく始める。起点は保存のとき作品の名前へ移す(`journals::keep_base`。作品ファイルを上書きする前に呼ぶ)
   - 流し直し: `journal_replay::Replay::start`([crates/gpu/src/journal_replay.rs](../crates/gpu/src/journal_replay.rs)) がヘッダの寸法で `HeadlessCanvas` を作り(起点が作品ならそれを読み込み)、パレット・筆・params を起点の値にして、`Replay::step` がレコードを順に同じメソッドへ流す
   - Web 版では記録しない(`JOURNALING`。起点の筆の中身を GPU から同期で読み戻せず、動画にも書き出せない)
 - **制作過程の動画**(`videos/<日時>_<作品名>_制作過程.mp4`、`video::encode_journal`): 別スレッドで記録を流し直し、`timelapse_stride`(記録のステップ数 ÷ (動画の秒数 × 30fps)、最小 1)ステップごとに `snapshot` を ffmpeg へ流す。最後に仕上がりを 2 秒分重ねる。`HeadlessCanvas::with_format` にアプリの表示先フォーマットを渡すので、画面と同じ色で焼かれる。ffmpeg の scale フィルタで長辺を 1920px に収める
@@ -443,6 +445,7 @@ paint:
 | pigment / mix crate | 物性の範囲とクランプ、古い JSON の既定値 / 黄+青=緑、地の色と顔料の色の往復 |
 | params / brush / paper / clock crate | SimParams 整列・筆圧式、splat 補間と間隔、清書ペンの手ぶれ補正、筆の中身(取る・浸す・拭う・洗う・受け渡しの予測)、紙の生成、固定刻みの時計 |
 | canvas / geom crate | キャンバスの判の検証・印刷解像度、View の拡大・パン・回転と画面⇄テクセルの往復 |
+| document crate | 保存・読込・復元・白紙に戻したときの作品名と未保存の印、自動バックアップの時機 |
 | lineart / layers / tool / history crate | 線画の履歴の引き直し規則と範囲の変形、乾いた層の統合・削除の詰め直しと不変条件、レイヤー切替とツール・一時消しゴムの規則、統一 Undo の順序規則 |
 | replay crate | 記録 → 再生の往復、記録時のツール・筆の中身の再現、記録時パレット同梱の JSON |
 | cue / cue-track / cue-link / music / synth / kasaneoto crate | 合図の間引き・速さ・順序、JSON と UDP の往復と版違いの拒否、拍・和音・場面・譜面の規則、波形の時刻・左右・範囲、同梱の記録が合図になること・同梱の設定とコードの既定値の一致 |

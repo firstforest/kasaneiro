@@ -164,42 +164,56 @@ impl LineHistory {
     }
 }
 
-/// 線画ストロークの手ぶれ補正。清書ペンだけに掛ける(下書き鉛筆・ハイライトは入力点をそのまま使う)。
-/// ライブ描画と引き直しの両方がこれで作るので、同じ生ポインタ点から同じ線になる
-pub fn line_smoother(target: LineLayer, params: &SimParams) -> Option<LineSmoother> {
-    (target == LineLayer::Pen)
-        .then(|| LineSmoother::new(params.pen_smooth, params.pen_smooth_speed, params.pen_tail))
+pub struct LineStroke {
+    state: StrokeState,
+    smoother: Option<LineSmoother>,
 }
 
-/// ストロークの生ポインタ点を保存済みパラメータで補間し、linesplat へ渡す splat 列にする。
-/// ライブ描画(app::apply_pointer_events)と同じ手ぶれ補正・間隔(実効半径×0.25)で引き直すので、
-/// max 蓄積の描画は完全一致、減算(消しゴム)も概ね一致する。
+impl LineStroke {
+    pub fn new(target: LineLayer, params: &SimParams) -> Self {
+        Self {
+            state: StrokeState::default(),
+            smoother: (target == LineLayer::Pen).then(|| {
+                LineSmoother::new(params.pen_smooth, params.pen_smooth_speed, params.pen_tail)
+            }),
+        }
+    }
+
+    pub fn push(&mut self, pos: [f32; 2], pressure: f32, params: &SimParams, out: &mut Vec<Splat>) {
+        match &mut self.smoother {
+            Some(smoother) => {
+                let mut points = Vec::new();
+                smoother.push(pos, pressure, &mut points);
+                self.add(points, params, out);
+            }
+            None => self.add(vec![(pos, pressure)], params, out),
+        }
+    }
+
+    pub fn finish(mut self, params: &SimParams, out: &mut Vec<Splat>) {
+        if let Some(mut smoother) = self.smoother.take() {
+            let mut points = Vec::new();
+            smoother.finish(&mut points);
+            self.add(points, params, out);
+        }
+    }
+
+    fn add(&mut self, points: Vec<([f32; 2], f32)>, params: &SimParams, out: &mut Vec<Splat>) {
+        let base = params.line_radius(params.line_mode, params.line_eraser == 1);
+        for (pos, pressure) in points {
+            self.state
+                .add_motion(pos, pressure, |p| params.splat_spacing(base, p), out);
+        }
+    }
+}
+
 pub fn stroke_splats(stroke: &RasterStroke) -> Vec<Splat> {
-    let base = stroke
-        .params
-        .line_radius(stroke.params.line_mode, stroke.params.line_eraser == 1);
-    let spacing = |p| stroke.params.splat_spacing(base, p);
-    let mut smoother = line_smoother(stroke.target, &stroke.params);
-    let mut state = StrokeState::default();
-    state.begin();
+    let mut line = LineStroke::new(stroke.target, &stroke.params);
     let mut out = Vec::new();
-    let mut points = Vec::new();
     for &(pos, pressure) in &stroke.points {
-        // ライブ描画と同じ補間。GPU へ流すときは rasterize_line が連続する splat の塊ごとに分けて dispatch する
-        match &mut smoother {
-            Some(smoother) => smoother.push(pos, pressure, &mut points),
-            None => points.push((pos, pressure)),
-        }
-        for (pos, pressure) in points.drain(..) {
-            state.add_motion(pos, pressure, spacing, &mut out);
-        }
+        line.push(pos, pressure, &stroke.params, &mut out);
     }
-    if let Some(smoother) = &mut smoother {
-        smoother.finish(&mut points);
-        for (pos, pressure) in points.drain(..) {
-            state.add_motion(pos, pressure, spacing, &mut out);
-        }
-    }
+    line.finish(&stroke.params, &mut out);
     out
 }
 
