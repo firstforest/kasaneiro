@@ -90,7 +90,8 @@ impl Performer {
         self.studio.edit_tools(|t| t.select_wet(tool));
         self.studio.params_mut().brush_radius = stroke.radius();
         let mut wet = WetStroke::default();
-        for (i, points) in stroke.turns_per_tick().into_iter().enumerate() {
+        let ticks = stroke.turns_per_tick().into_iter();
+        for (i, (points, progress)) in ticks.zip(stroke.progress_per_tick()).enumerate() {
             let mut splats = Vec::new();
             for point in points {
                 let (pos, pressure) = (point.pos(), point.pressure());
@@ -101,7 +102,7 @@ impl Performer {
                 wet.push(pos, pressure, self.studio.params(), None, &mut splats);
             }
             if tool == WetTool::Paint {
-                self.paint_tick(splats);
+                self.paint_tick(splats, progress);
             } else {
                 self.tick(splats, BrushFrame::default());
             }
@@ -110,13 +111,13 @@ impl Performer {
     }
 
     /// 1フレームで筆から出せる量には上限があり、超えた分は薄れるので、時間を進めないフレームに分けて塗る。
-    /// 穂先への補充も分けて渡さないと、刻みごとに薄れてから濃く戻る
-    fn paint_tick(&mut self, splats: Vec<Splat>) {
+    /// 穂先への補充を進んだ距離に合わせて分けないと、刻みの頭や半端な最後の刻みで濃く戻る
+    fn paint_tick(&mut self, splats: Vec<Splat>, progress: f32) {
         if splats.is_empty() {
             return self.tick(splats, BrushFrame::default());
         }
         let mut frames = brush_frames(splats, self.studio.params());
-        let refill = 1.0 / TICKS_PER_SEC / frames.len() as f32;
+        let refill = progress / TICKS_PER_SEC / frames.len() as f32;
         for (_, brush) in &mut frames {
             brush.dt = refill;
         }

@@ -70,6 +70,11 @@ impl Stroke {
         motion::points_per_tick(&self.path, self.speed)
     }
 
+    /// 刻みごとに、1刻みで進むはずの距離のうち進んだ割合。角の手前と終わりの刻みは半端になる
+    pub fn progress_per_tick(&self) -> Vec<f32> {
+        motion::progress_per_tick(&self.points_per_tick(), self.speed)
+    }
+
     pub fn turns_per_tick(&self) -> Vec<Vec<Point>> {
         motion::only_turns(self.points_per_tick())
     }

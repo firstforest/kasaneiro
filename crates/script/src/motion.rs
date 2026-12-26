@@ -28,6 +28,23 @@ pub(crate) fn points_per_tick(path: &[Point], speed: f32) -> Vec<Vec<Point>> {
     ticks
 }
 
+pub(crate) fn progress_per_tick(ticks: &[Vec<Point>], speed: f32) -> Vec<f32> {
+    let mut last: Option<Point> = None;
+    ticks
+        .iter()
+        .map(|tick| {
+            let points = || last.iter().chain(tick);
+            let length: f32 = points()
+                .zip(points().skip(1))
+                .map(|(a, b)| distance(*a, *b))
+                .sum();
+            let progress = last.map_or(1.0, |_| (length * TICKS_PER_SEC / speed).min(1.0));
+            last = tick.last().copied();
+            progress
+        })
+        .collect()
+}
+
 /// 水彩の筆は、点を細かく渡すほど濃く塗り、早く使い切る。動きを保つのに要る点だけを残す
 pub(crate) fn only_turns(ticks: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
     let mut last = None;
@@ -219,7 +236,20 @@ mod tests {
     }
 
     #[test]
-    fn straight_stroke_advances_advances_at_speed() {
+    fn last_tick_goes_only_the_remaining_way() {
+        let ticks = points_per_tick(&path(&[[0.0, 0.0, 1.0], [250.0, 0.0, 1.0]]), 6000.0);
+        let progress = progress_per_tick(&ticks, 6000.0);
+        for (progress, expected) in progress.iter().zip([1.0, 1.0, 1.0, 0.5]) {
+            assert!(
+                (progress - expected).abs() < 0.01,
+                "{progress} / {expected}"
+            );
+        }
+        assert_eq!(progress.len(), 4);
+    }
+
+    #[test]
+    fn straight_stroke_advances_at_speed() {
         let points = point_per_tick(&path(&[[0.0, 5.0, 0.0], [100.0, 5.0, 1.0]]), 600.0);
         assert_eq!(points.len(), 11);
         for (i, p) in points.iter().enumerate() {

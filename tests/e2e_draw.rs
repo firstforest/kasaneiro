@@ -103,15 +103,15 @@ fn pen_line_reaches_the_corner() {
 }
 
 #[test]
-fn fast_thin_brush_leaves_no_gaps() {
+fn fast_thin_brush_fades_without_steps() {
     let line = r#"{"palette": ["ハンザイエロー", "キナクリドンマゼンタ", "ウルトラマリンブルー", "インディゴ"]},
         {"paint": {"radius": 8, "speed": 12000, "colors": {"ウルトラマリンブルー": 3},
-            "path": [[56, 256], [456, 256]]}}"#;
+            "path": [[56, 256], [480, 256]]}}"#;
     let (mut performer, performed) = draw_half_size(line);
     performed.unwrap();
     let picture = performer.picture().unwrap();
     let paper = color(&picture, UNTOUCHED);
-    let depths: Vec<i32> = (30..226)
+    let depths: Vec<i32> = (30..238)
         .map(|x| difference(color(&picture, [x, 128]), paper))
         .collect();
     let mut faintest = i32::MAX;
