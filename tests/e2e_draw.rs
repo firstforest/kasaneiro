@@ -109,20 +109,22 @@ fn next_stroke_continues_with_used_brush() {
         r#"{{"palette": ["ハンザイエロー", "キナクリドンマゼンタ", "ウルトラマリンブルー", "インディゴ"]}},
         {{"paint": {{"colors": {{"ウルトラマリンブルー": 2}}, {}}}}},
         {{"paint": {{{}}}}},
+        {{"paint": {{"colors": {{"ウルトラマリンブルー": 2}}, {}}}}},
         {{"paint": {{"water": 1, {}}}}}"#,
-        path(100),
-        path(256),
-        path(412)
+        path(80),
+        path(200),
+        path(320),
+        path(440)
     );
     let (mut performer, performed) = draw_half_size(&steps);
     performed.unwrap();
     let picture = performer.picture().unwrap();
     let paper = color(&picture, [128, 5]);
     let depth = |y| difference(color(&picture, [60, y]), paper);
-    let (fresh, used, water) = (depth(50), depth(128), depth(206));
+    let (fresh, used, dipped_again, water) = (depth(40), depth(100), depth(160), depth(220));
     assert!(
-        fresh > used && used > water + 10,
-        "色を取った筆 {fresh}・続きの筆 {used}・水だけの筆 {water}"
+        fresh.min(dipped_again) > used + 30 && used > water + 30,
+        "色を取った筆 {fresh}・続きの筆 {used}・取り直した筆 {dipped_again}・水だけの筆 {water}"
     );
 }
 

@@ -70,8 +70,8 @@ impl Stroke {
         motion::points_per_tick(&self.path, self.speed)
     }
 
-    pub fn bends_per_tick(&self) -> Vec<Vec<Point>> {
-        motion::only_bends(self.points_per_tick())
+    pub fn turns_per_tick(&self) -> Vec<Vec<Point>> {
+        motion::only_turns(self.points_per_tick())
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {

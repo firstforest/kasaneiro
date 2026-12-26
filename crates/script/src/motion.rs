@@ -7,8 +7,9 @@ const CURVE_SEGMENTS: usize = 16;
 /// 刻みの間に進む分も曲線の上から取る。刻みごとに1点だと、速いストロークの曲線が角ばる
 const POINT_GAP: f32 = 1.0;
 
-/// 曲線からこれだけ外れるまでは、直線で進む
-const STRAIGHT_TOLERANCE: f32 = 0.25;
+/// 直線で進んだときの位置と筆圧が、これより外れない間は点を省く
+const POS_TOLERANCE: f32 = 0.25;
+const PRESSURE_TOLERANCE: f32 = 0.02;
 
 pub(crate) fn points_per_tick(path: &[Point], speed: f32) -> Vec<Vec<Point>> {
     let step = speed / TICKS_PER_SEC;
@@ -27,39 +28,44 @@ pub(crate) fn points_per_tick(path: &[Point], speed: f32) -> Vec<Vec<Point>> {
     ticks
 }
 
-/// 水彩の筆は、点を細かく渡すほど濃く塗り、早く使い切る。曲がりを保つのに要る点だけを残す
-pub(crate) fn only_bends(ticks: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
-    let mut from = None;
-    let mut bends_in = |tick: Vec<Point>| {
-        let mut kept: Vec<Point> = Vec::new();
-        let mut skipped = 0;
-        for i in 0..tick.len() {
-            let start = kept.last().copied().or(from);
-            let strays = start.is_some_and(|start| {
-                tick[skipped..i]
-                    .iter()
-                    .any(|p| distance_from_line(*p, start, tick[i]) > STRAIGHT_TOLERANCE)
-            });
-            if strays {
-                kept.push(tick[i - 1]);
-                skipped = i;
-            }
-        }
-        kept.extend(tick.last());
-        from = kept.last().copied();
-        kept
-    };
-    ticks.into_iter().map(&mut bends_in).collect()
+/// 水彩の筆は、点を細かく渡すほど濃く塗り、早く使い切る。動きを保つのに要る点だけを残す
+pub(crate) fn only_turns(ticks: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
+    let mut last = None;
+    ticks
+        .into_iter()
+        .map(|tick| {
+            let from = last;
+            last = tick.last().copied();
+            without_steady_points(from, &tick)
+        })
+        .collect()
 }
 
-fn distance_from_line(p: Point, a: Point, b: Point) -> f32 {
-    let ([px, py], [ax, ay], [bx, by]) = (p.pos(), a.pos(), b.pos());
-    let (dx, dy) = (bx - ax, by - ay);
-    let length = dx.hypot(dy);
-    if length < 1e-3 {
-        return distance(p, a);
+fn without_steady_points(from: Option<Point>, tick: &[Point]) -> Vec<Point> {
+    let points: Vec<Point> = from.into_iter().chain(tick.iter().copied()).collect();
+    let mut kept = Vec::new();
+    let mut start = 0;
+    for end in 1..points.len() {
+        if !is_steady(&points[start..=end]) {
+            start = end - 1;
+            kept.push(points[start]);
+        }
     }
-    ((px - ax) * dy - (py - ay) * dx).abs() / length
+    kept.extend(points.last());
+    kept
+}
+
+fn is_steady(points: &[Point]) -> bool {
+    let (first, last) = (points[0], points[points.len() - 1]);
+    let steps = || points.windows(2).map(|pair| distance(pair[0], pair[1]));
+    let length = steps().sum::<f32>().max(f32::MIN_POSITIVE);
+    let mut travelled = 0.0;
+    steps().zip(&points[1..]).all(|(step, point)| {
+        travelled += step;
+        let straight = between(first, last, travelled / length);
+        distance(*point, straight) <= POS_TOLERANCE
+            && (point.pressure() - straight.pressure()).abs() <= PRESSURE_TOLERANCE
+    })
 }
 
 fn evenly_spaced(curve: &[Point], step: f32) -> Vec<Point> {
@@ -181,7 +187,35 @@ mod tests {
     fn straight_stroke_needs_one_point_per_tick() {
         let ticks = points_per_tick(&path(&[[0.0, 5.0, 0.0], [700.0, 90.0, 1.0]]), 6000.0);
         assert!(ticks.iter().skip(1).all(|t| t.len() > 1));
-        assert!(only_bends(ticks).iter().all(|t| t.len() == 1));
+        assert!(only_turns(ticks).iter().all(|t| t.len() == 1));
+    }
+
+    #[test]
+    fn fast_stroke_keeps_its_turn_and_pressure_peak() {
+        let there_and_back = [
+            [100.0, 100.0, 1.0],
+            [430.0, 100.0, 1.0],
+            [100.0, 100.0, 1.0],
+        ];
+        let thick_middle = [
+            [100.0, 400.0, 0.0],
+            [150.0, 400.0, 1.0],
+            [200.0, 400.0, 0.0],
+        ];
+        for speed in [1500.0, 6000.0, 20000.0] {
+            let turns = |points| only_turns(points_per_tick(&path(points), speed));
+            let peak = |points, value: fn(&Point) -> f32| {
+                turns(points)
+                    .iter()
+                    .flatten()
+                    .map(value)
+                    .fold(0.0, f32::max)
+            };
+            let farthest = peak(&there_and_back, |p| p.pos()[0]);
+            assert!(farthest > 428.0, "速さ {speed}: {farthest}");
+            let thickest = peak(&thick_middle, |p| p.pressure());
+            assert!(thickest > 0.95, "速さ {speed}: {thickest}");
+        }
     }
 
     #[test]

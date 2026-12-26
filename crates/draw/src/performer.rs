@@ -89,7 +89,7 @@ impl Performer {
         self.studio.edit_tools(|t| t.select_wet(tool));
         self.studio.params_mut().brush_radius = stroke.radius();
         let mut wet = WetStroke::default();
-        for (i, points) in stroke.bends_per_tick().into_iter().enumerate() {
+        for (i, points) in stroke.turns_per_tick().into_iter().enumerate() {
             let (mut splats, mut brush) = (Vec::new(), BrushFrame::default());
             for point in points {
                 let (pos, pressure) = (point.pos(), point.pressure());
@@ -232,7 +232,7 @@ mod tests {
             };
             let (mut brush, mut pen) = (Vec::new(), Vec::new());
             let mut wet = WetStroke::default();
-            for point in stroke.bends_per_tick().into_iter().flatten() {
+            for point in stroke.turns_per_tick().into_iter().flatten() {
                 wet.push(point.pos(), point.pressure(), &params, None, &mut brush);
             }
             let mut line = LineStroke::new(LineLayer::Pen, &params);
