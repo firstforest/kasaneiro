@@ -601,7 +601,9 @@ impl PaintApp {
 
     /// ツールを変えたら、splat の分岐に要る値を同じフレームのうちに params へ写す
     fn edit_tools(&mut self, edit: impl FnOnce(&mut ToolState)) {
-        if !self.painting {
+        if self.painting {
+            self.tools.edit_unless_destination_changes(edit);
+        } else {
             edit(&mut self.tools);
         }
         self.sync_tool_params();
