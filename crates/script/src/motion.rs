@@ -94,12 +94,12 @@ fn centripetal([p0, p1, p2, p3]: [[f32; 2]; 4], t: f32) -> [f32; 2] {
     mix(b1, b2, t1, t2)
 }
 
-fn distance(a: Point, b: Point) -> f32 {
+pub(crate) fn distance(a: Point, b: Point) -> f32 {
     let ([ax, ay], [bx, by]) = (a.pos(), b.pos());
     (bx - ax).hypot(by - ay)
 }
 
-fn between(a: Point, b: Point, t: f32) -> Point {
+pub(crate) fn between(a: Point, b: Point, t: f32) -> Point {
     let lerp = |from: f32, to: f32| from + (to - from) * t;
     let ([ax, ay], [bx, by]) = (a.pos(), b.pos());
     Point::new(

@@ -1053,6 +1053,7 @@ dependencies = [
  "env_logger",
  "gpu",
  "lineart",
+ "params",
  "pigment",
  "pollster",
  "script",

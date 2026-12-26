@@ -19,5 +19,8 @@ studio = { path = "../studio" }
 tool = { path = "../tool" }
 work = { path = "../work" }
 
+[dev-dependencies]
+params = { path = "../params" }
+
 [lints]
 workspace = true

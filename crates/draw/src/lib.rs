@@ -5,7 +5,7 @@ pub use device::open_gpu;
 pub use performer::Performer;
 
 use canvas::CanvasSpec;
-use pigment::Palette;
+use pigment::{Palette, Pigment};
 use script::{Script, Step};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -50,10 +50,19 @@ fn check_picture_files(steps: &[Step]) -> Result<(), String> {
 
 pub(crate) fn load_palette(names: &[String; 4]) -> Result<Palette, String> {
     let [a, b, c, d] = names;
-    let load = |name: &String| store::pigments::load(name);
+    let load =
+        |name: &String| Ok::<_, String>(named_as_in_script(name, store::pigments::load(name)?));
     Ok(Palette {
         pigments: [load(a)?, load(b)?, load(c)?, load(d)?],
     })
+}
+
+/// 複製した色のファイルは中の名前が元のままで、台本の `colors` から引けない
+fn named_as_in_script(name: &str, pigment: Pigment) -> Pigment {
+    Pigment {
+        name: name.to_owned(),
+        ..pigment
+    }
 }
 
 pub fn perform(
@@ -97,6 +106,16 @@ mod tests {
         let script = read_script(&path);
         std::fs::remove_file(&path).unwrap();
         script
+    }
+
+    #[test]
+    fn copied_color_is_found_by_its_file_name() {
+        let [original, ..] = Palette::default_palette().pigments;
+        let copied = named_as_in_script("わたしの青", original.clone());
+        assert_eq!(
+            (copied.name.as_str(), copied.rgb),
+            ("わたしの青", original.rgb)
+        );
     }
 
     #[test]

@@ -49,6 +49,12 @@ impl Point {
     pub fn pressure(&self) -> f32 {
         self.pressure
     }
+
+    /// 自分は含まず、`next` で終わる
+    pub fn steps_to(self, next: Self, max_gap: f32) -> impl Iterator<Item = Self> {
+        let count = (motion::distance(self, next) / max_gap).ceil().max(1.0) as u32;
+        (1..=count).map(move |i| motion::between(self, next, i as f32 / count as f32))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
