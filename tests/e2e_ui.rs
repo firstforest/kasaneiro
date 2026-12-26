@@ -1766,6 +1766,32 @@ fn undo_redo_restores_line_erased_midway() {
     assert_journal_reproduces_canvas(&harness, "erase-midway");
 }
 
+/// Ctrl+Alt を押したまま、キャンバスの幅の `du` 倍だけ右へドラッグして太さを変える
+fn resize_drag(harness: &mut Harness<'_, PaintApp>, du: f32) {
+    let rect = canvas_rect(harness);
+    let modifiers = egui::Modifiers::CTRL | egui::Modifiers::ALT | egui::Modifiers::COMMAND;
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    let from = rect.lerp_inside(egui::vec2(0.5, 0.5));
+    let to = rect.lerp_inside(egui::vec2(0.5 + du, 0.5));
+    harness.input_mut().modifiers = modifiers;
+    harness.event(egui::Event::PointerMoved(from));
+    harness.event(button(from, true));
+    frame(harness);
+    harness.input_mut().modifiers = modifiers;
+    harness.event(egui::Event::PointerMoved(to));
+    frame(harness);
+    harness.input_mut().modifiers = modifiers;
+    harness.event(button(to, false));
+    frame(harness);
+    harness.input_mut().modifiers = egui::Modifiers::NONE;
+    frames(harness, 3);
+}
+
 #[test]
 fn canvas_stays_put_when_tools_change() {
     let mut harness = app();
@@ -1795,8 +1821,13 @@ fn canvas_stays_put_when_tools_change() {
         harness.key_down(egui::Key::E);
         frames(&mut harness, 3);
         check(&harness, format!("{layer} + E"));
+        resize_drag(&mut harness, 0.0137);
+        check(&harness, format!("{layer} + E で太さを変える"));
         harness.key_up(egui::Key::E);
         frames(&mut harness, 3);
+        check(&harness, format!("{layer} E を離す"));
+        resize_drag(&mut harness, 0.0137);
+        check(&harness, format!("{layer} で太さを変える"));
         if harness.query_by_label("範囲選択").is_some() {
             harness.get_by_label("範囲選択").click();
             frames(&mut harness, 3);

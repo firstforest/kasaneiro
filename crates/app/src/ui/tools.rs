@@ -385,6 +385,8 @@ impl PaintApp {
                 self.params.line_radius_mut(kind.line_mode(), eraser),
                 1.0..=params::LINE_RADIUS_MAX,
             )
+            // 桁が増えると行がパネルの幅を越え、キャンバスがずれる
+            .max_decimals(1)
             .text(label)
             .suffix(" px"),
         );
