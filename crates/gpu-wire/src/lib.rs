@@ -14,7 +14,6 @@ pub const LIVE_PALETTE: usize = MAX_LAYERS;
 /// 0 = 乗算の透過率の積 / 1 = KM 反射率
 pub const BASE_SLICES: usize = 2;
 
-/// 超えた分は crates/gpu/src/frame.rs が捨てる
 pub const MAX_SPLATS: usize = 8192;
 
 /// common.wgsl の SplatBuffer の先頭 16 バイト
