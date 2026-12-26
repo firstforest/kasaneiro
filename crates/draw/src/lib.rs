@@ -7,7 +7,10 @@ pub use performer::Performer;
 use canvas::CanvasSpec;
 use pigment::Palette;
 use script::{Script, Step};
+use std::collections::BTreeSet;
 use std::path::Path;
+
+pub const FINISHED_PICTURE: &str = "完成";
 
 pub struct Picture {
     pub spec: CanvasSpec,
@@ -24,7 +27,25 @@ pub fn read_script(path: &Path) -> Result<Script, String> {
             load_palette(names)?;
         }
     }
+    check_picture_files(script.steps())?;
     Ok(script)
+}
+
+/// 大文字と小文字を区別しない環境でも重ならないようにする
+fn check_picture_files(steps: &[Step]) -> Result<(), String> {
+    let mut used = BTreeSet::from([FINISHED_PICTURE.to_owned()]);
+    for (number, step) in (1..).zip(steps) {
+        if let Step::Picture(name) = step {
+            let file = store::assets::sanitize_name(name)
+                .map_err(|e| format!("{number}番目の手順: {e}"))?;
+            if !used.insert(file.to_lowercase()) {
+                return Err(format!(
+                    "{number}番目の手順: 画像「{file}.png」がほかの画像と重なります"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn load_palette(names: &[String; 4]) -> Result<Palette, String> {
@@ -69,13 +90,29 @@ mod tests {
         }
     }
 
+    fn read(name: &str, steps: &str) -> Result<Script, String> {
+        let path = std::env::temp_dir().join(format!("draw-{name}-{}.json", std::process::id()));
+        let json = format!(r#"{{"canvas": "A6 縦", "steps": [{steps}]}}"#);
+        std::fs::write(&path, json).unwrap();
+        let script = read_script(&path);
+        std::fs::remove_file(&path).unwrap();
+        script
+    }
+
     #[test]
     fn color_missing_from_library_is_refused_before_drawing() {
-        let path = std::env::temp_dir().join(format!("draw-script-{}.json", std::process::id()));
-        let json = r#"{"canvas": "A6 縦", "steps": [{"palette": ["ない色", "あ", "い", "う"]}]}"#;
-        std::fs::write(&path, json).unwrap();
-        let read = read_script(&path);
-        std::fs::remove_file(&path).unwrap();
-        assert!(read.unwrap_err().contains("ない色"));
+        let error = read("color", r#"{"palette": ["ない色", "あ", "い", "う"]}"#).unwrap_err();
+        assert!(error.contains("ない色"), "{error}");
+    }
+
+    #[test]
+    fn pictures_that_would_overwrite_each_other_are_refused_before_drawing() {
+        let picture = |name: &str| format!(r#"{{"picture": "{name}"}}"#);
+        assert!(read("distinct", &[picture("空"), picture("月")].join(",")).is_ok());
+        for second in ["a_b", "a/b", "A_B", "完成", ""] {
+            let steps = [picture("a_b"), picture(second)].join(",");
+            let error = read("picture", &steps).expect_err(second);
+            assert!(error.contains("2番目"), "{second}: {error}");
+        }
     }
 }

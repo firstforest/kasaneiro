@@ -45,7 +45,7 @@ mise run draw -- assets/scripts/evening-sky.json --overwrite  同じ名前の作
 | `line` | ストローク + `kind`・`eraser` | 線画。`kind` は `pencil`・`pen`・`highlight`、`eraser` を `true` にすると消しゴム |
 | `wait` | 秒(0〜600) | にじみが進むのを待つ |
 | `dry` | `bake`・`stop`・`rewet` | 乾かす(固定)・にじみを止める・全体を濡らす。`bake` は 8 回まで |
-| `picture` | 名前 | そこまでの絵を画像に残す |
+| `picture` | 名前 | そこまでの絵を画像に残す。同じ名前は2回使えず、`完成` も使えない |
 
 ストロークの欄:
 

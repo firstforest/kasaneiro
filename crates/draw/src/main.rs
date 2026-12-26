@@ -1,12 +1,10 @@
 mod args;
 
 use args::Args;
-use draw::{Performer, Picture, open_gpu, perform, read_script};
+use draw::{FINISHED_PICTURE, Performer, Picture, open_gpu, perform, read_script};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
-
-const FINISHED: &str = "完成";
 
 fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
@@ -52,7 +50,7 @@ fn draw(args: &Args) -> Result<(), String> {
         |picture_name, picture| save_picture(&pictures, picture_name, &picture),
         |done| println!("{done}/{total}  {:.0}秒", started.elapsed().as_secs_f32()),
     )?;
-    save_picture(&pictures, FINISHED, &performer.picture()?)?;
+    save_picture(&pictures, FINISHED_PICTURE, &performer.picture()?)?;
     if !args.draft {
         save_work(&name, &performer)?;
     }

@@ -51,6 +51,7 @@ mod tests {
         let args = run("a.json --draft").unwrap().unwrap();
         assert_eq!(args.script, PathBuf::from("a.json"));
         assert!(args.draft && !args.overwrite);
+        assert!(run("--overwrite a.json").unwrap().unwrap().overwrite);
         assert_eq!(run("--help"), Ok(None));
     }
 

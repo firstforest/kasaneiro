@@ -65,7 +65,6 @@ impl Script {
         self.canvas()?;
         let mut palette: Option<&[String; 4]> = None;
         let mut baked_layers = 0;
-        let mut pictures = BTreeSet::new();
         for (number, step) in (1..).zip(&self.steps) {
             let checked = match step {
                 Step::Palette(names) => {
@@ -80,13 +79,7 @@ impl Script {
                     baked_layers += usize::from(*drying == Drying::Bake);
                     check_layers(baked_layers)
                 }
-                Step::Picture(name) => {
-                    if pictures.insert(name) {
-                        Ok(())
-                    } else {
-                        Err(format!("画像の名前「{name}」が2回出てきます"))
-                    }
-                }
+                Step::Picture(_) => Ok(()),
             };
             checked.map_err(|e| format!("{number}番目の手順: {e}"))?;
         }
@@ -196,7 +189,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_reported_with_step_number() {
-        let bakes = vec![r#"{"dry": "bake"}"#; MAX_LAYERS + 1].join(",");
+        let bakes = [r#"{"dry": "bake"}"#; MAX_LAYERS + 1].join(",");
         let mistakes = [
             (r#"{"wait": 1}, {"wait": -1}"#, "2番目"),
             (
@@ -214,7 +207,6 @@ mod tests {
                 "パレット",
             ),
             (r#"{"palette": ["黄", "黄", "青", "黒"]}"#, "同じ色"),
-            (r#"{"picture": "空"}, {"picture": "空"}"#, "2番目"),
             (&bakes, "9番目"),
         ];
         for (steps, expected) in mistakes {
