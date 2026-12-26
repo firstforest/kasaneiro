@@ -77,6 +77,10 @@ impl Document {
         self.changed_since_backup = false;
         self.secs_since_backup = 0.0;
     }
+
+    pub fn backup_failed(&mut self) {
+        self.changed_since_backup = self.changed_since_save;
+    }
 }
 
 #[cfg(test)]
@@ -98,6 +102,28 @@ mod tests {
         assert!(d.needs_backup() && !d.backup_due());
         d.tick(LONGER_THAN_INTERVAL);
         assert!(d.backup_due());
+    }
+
+    #[test]
+    fn failed_backup_is_retried_after_interval() {
+        let mut d = Document::default();
+        d.stroke_started();
+        d.tick(LONGER_THAN_INTERVAL);
+        d.backup_started();
+        d.backup_failed();
+        assert!(d.needs_backup() && !d.backup_due());
+        d.tick(LONGER_THAN_INTERVAL);
+        assert!(d.backup_due());
+    }
+
+    #[test]
+    fn failed_backup_is_not_retried_for_saved_work() {
+        let mut d = Document::default();
+        d.stroke_started();
+        d.backup_started();
+        d.saved_as("a");
+        d.backup_failed();
+        assert!(!d.needs_backup());
     }
 
     #[test]

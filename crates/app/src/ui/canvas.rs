@@ -1,24 +1,27 @@
 //! 中央のキャンバス描画とシェーダーエラーのオーバーレイ。
 
+use crate::PaintApp;
 use crate::callback::DrawCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
 use crate::keys;
-use crate::{PaintApp, Surface};
 use ::brush::Splat;
 use ::tool::WetTool;
 use eframe::egui;
 use eframe::egui_wgpu;
 use keymap::Action;
+use studio::Surface;
 
 impl PaintApp {
     #[expect(clippy::too_many_lines)]
     pub(crate) fn canvas_ui(&mut self, ui: &mut egui::Ui) {
         let available = ui.available_size();
-        let canvas = egui::vec2(self.canvas.width as f32, self.canvas.height as f32);
+        let canvas = egui::vec2(
+            self.studio.canvas_spec().width as f32,
+            self.studio.canvas_spec().height as f32,
+        );
         let fit = (available / canvas).min_elem();
         let size = canvas * fit.max(64.0 / canvas.min_elem());
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::drag());
-        self.sync_line_select();
         self.line_select_keys(ui.ctx());
         let select_target = self.select_target();
         // e2e テストもこの名前でキャンバスの位置を引く
@@ -91,7 +94,7 @@ impl PaintApp {
         // ぴたり追従し、拡大率やキャンバスの寸法に依らず一定の手応えになる
         let resizing = resize_mods && primary_down && over_canvas && select_target.is_none();
         if resizing && ptr_delta.x != 0.0 {
-            let scale = rect.width() / self.canvas.width as f32 * self.view.zoom();
+            let scale = rect.width() / self.studio.canvas_spec().width as f32 * self.view.zoom();
             self.adjust_active_radius(ptr_delta.x / scale.max(1e-3));
         }
 
@@ -100,7 +103,7 @@ impl PaintApp {
         }
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
-            DrawCallback(Surface::Canvas),
+            DrawCallback(self.studio.surface(Surface::Canvas).clone()),
         ));
         ui.painter().rect_stroke(
             rect,
@@ -124,10 +127,12 @@ impl PaintApp {
         let show_cursor = over_canvas
             && select_target.is_none()
             && (resizing
-                || (!panning && self.palette_ui.eyedropper.is_none() && !self.drawing_locked()));
+                || (!panning
+                    && self.palette_ui.eyedropper.is_none()
+                    && !self.studio.tools().drawing_locked()));
         if show_cursor && let Some(pos) = hover {
             let base = self.active_base_radius();
-            let scale = rect.width() / self.canvas.width as f32 * self.view.zoom();
+            let scale = rect.width() / self.studio.canvas_spec().width as f32 * self.view.zoom();
             let r = (base * scale).max(1.5);
             let painter = ui.painter();
             painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));
@@ -195,9 +200,11 @@ impl PaintApp {
         // ストローク中にスポイト待機・乾燥レイヤー・パン・半径調整へ入ったらその場で Up 扱いにして
         // 確定する(Up を取りこぼすと painting が立ちっぱなしになり、置いたままの色水が出続け、
         // 線画は履歴に載らない)
-        let drawing =
-            self.palette_ui.eyedropper.is_none() && !self.drawing_locked() && !panning && !resizing;
-        if !drawing && self.painting {
+        let drawing = self.palette_ui.eyedropper.is_none()
+            && !self.studio.tools().drawing_locked()
+            && !panning
+            && !resizing;
+        if !drawing && self.studio.is_painting() {
             let up = PointerEvent {
                 phase: PointerPhase::Up,
                 pos: hover.unwrap_or(rect.center()),
@@ -215,7 +222,7 @@ impl PaintApp {
                 let switch = ui.input(|i| keys::mouse_mods(i.modifiers, Action::SwitchColor));
                 self.pick(target, Surface::Canvas, pos, rect, switch);
             }
-        } else if self.drawing_locked() {
+        } else if self.studio.tools().drawing_locked() {
             let pressed = ui.input(|i| i.pointer.primary_pressed());
             if pressed && response.hover_pos().is_some_and(|p| rect.contains(p)) {
                 self.usage_refused(usage::Refusal::DriedLayer);
@@ -250,14 +257,14 @@ impl PaintApp {
             let mut more = true;
             let before = splats.len();
             for _ in 0..ticks {
-                more = player.advance(&mut self.params, &mut splats, &mut self.brush_frame);
-                self.cues.follow(player, &self.palette);
+                more = player.advance(self.studio.params_mut(), &mut splats, &mut self.brush_frame);
+                self.studio.follow_replay(player);
                 if !more {
                     break;
                 }
             }
             if splats.len() > before {
-                self.history.wet_painted_elsewhere();
+                self.studio.replay_painted();
             }
             if !more {
                 self.stop_replay();
@@ -265,27 +272,17 @@ impl PaintApp {
         }
 
         // 腹から穂先へ補充する時間は、brush パスが走るフレームで前回からの経過をまとめて渡す
-        if self.params.tool == WetTool::Paint.gpu_id()
+        if self.studio.params().tool == WetTool::Paint.gpu_id()
             && self.line_target().is_none()
             && !splats.is_empty()
         {
             self.brush_frame.dt = self.brush_clock.take();
         }
 
-        self.cues.tone(&self.brush_load, &self.palette);
-        if let Some(canvas) = self
-            .render_state
-            .renderer
-            .read()
-            .callback_resources
-            .get::<gpu::GpuCanvas>()
-        {
-            self.cues.layers(canvas.layers());
-        }
-        self.cues.send(ui.input(|i| i.stable_dt));
+        self.studio.send_cues(ui.input(|i| i.stable_dt));
 
         self.main_frame = Some(gpu::Frame {
-            params: self.params,
+            params: *self.studio.params(),
             splats,
             sim_steps: self.frame_sim_steps,
             line_target: self.line_target(),
@@ -295,7 +292,7 @@ impl PaintApp {
     }
 
     pub(crate) fn error_overlay(&self, ui: &mut egui::Ui) {
-        let Some(error) = &self.shader_error else {
+        let Some(error) = self.studio.shader_error() else {
             return;
         };
         egui::Panel::bottom("shader_error")

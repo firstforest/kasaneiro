@@ -1,0 +1,28 @@
+[package]
+name = "studio"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+log = "0.4.33"
+brush = { path = "../brush" }
+canvas = { path = "../canvas" }
+cue = { path = "../cue" }
+cue-link = { path = "../cue-link" }
+cue-track = { path = "../cue-track" }
+document = { path = "../document" }
+geom = { path = "../geom" }
+gpu = { path = "../gpu" }
+history = { path = "../history" }
+journal = { path = "../journal" }
+layers = { path = "../layers" }
+lineart = { path = "../lineart" }
+params = { path = "../params" }
+pigment = { path = "../pigment" }
+replay = { path = "../replay" }
+tool = { path = "../tool" }
+usage = { path = "../usage" }
+work = { path = "../work" }
+
+[lints]
+workspace = true

@@ -1,4 +1,4 @@
-//! 混色皿: 右パネルの小さな湿レイヤー([`crate::callback::MixCanvas`])。筆の中身のバッファは本体と
+//! 混色皿: 右パネルの小さな湿レイヤー([`Surface::MixPad`])。筆の中身のバッファは本体と
 //! 共有しているので、皿で塗れば筆が減り、皿の色水を吸えば筆にその色が入る。
 //!
 //! 本体のキャンバスと違い、ストロークは記録(ストローク記録・解析用キャプチャ)にも Undo にも載せない。
@@ -6,13 +6,14 @@
 
 use crate::callback::DrawCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
-use crate::{PaintApp, Surface, mixpad_texel};
+use crate::{PaintApp, mixpad_texel};
 use ::brush::Splat;
 use ::brush::load::BrushFrame;
 use ::tool::{Tool, WetTool};
 use eframe::egui;
 use eframe::egui_wgpu;
 use gpu::{Frame, MIX_CANVAS_SIZE, ViewUniform};
+use studio::Surface;
 
 impl PaintApp {
     /// 折りたたむと皿は描かれず、皿の時間(乾き・にじみ)も止まる
@@ -28,7 +29,7 @@ impl PaintApp {
     fn mixpad_body(&mut self, ui: &mut egui::Ui) {
         if ui.small_button("皿を洗う").clicked() {
             self.end_mixpad_stroke();
-            self.clear_mixpad();
+            self.studio.clear_mixpad();
         }
         let side = ui.available_width().clamp(64.0, MIX_CANVAS_SIZE as f32);
         let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::drag());
@@ -41,7 +42,7 @@ impl PaintApp {
         }
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(
             rect,
-            DrawCallback(Surface::MixPad),
+            DrawCallback(self.studio.surface(Surface::MixPad).clone()),
         ));
         ui.painter().rect_stroke(
             rect,
@@ -53,10 +54,10 @@ impl PaintApp {
         let hover = response.hover_pos().filter(|p| rect.contains(*p));
         if let Some(pos) = hover
             && self.palette_ui.eyedropper.is_none()
-            && self.tools.tool().wet().is_some()
+            && self.studio.tools().tool().wet().is_some()
         {
             let scale = rect.width() / MIX_CANVAS_SIZE as f32;
-            let r = (self.params.brush_radius * scale).max(1.5);
+            let r = (self.studio.params().brush_radius * scale).max(1.5);
             let painter = ui.painter().with_clip_rect(rect);
             painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));
             painter.circle_stroke(pos, r, (1.0, egui::Color32::from_white_alpha(210)));
@@ -73,7 +74,7 @@ impl PaintApp {
         };
         let hover = response.hover_pos().filter(|p| rect.contains(*p));
 
-        let paint = self.tools.tool() == Tool::Wet(WetTool::Paint);
+        let paint = self.studio.tools().tool() == Tool::Wet(WetTool::Paint);
         let mut splats: Vec<Splat> = Vec::new();
         let mut brush = BrushFrame::default();
         if let Some(target) = self.palette_ui.eyedropper {
@@ -86,13 +87,13 @@ impl PaintApp {
                     ui.input(|i| crate::keys::mouse_mods(i.modifiers, keymap::Action::SwitchColor));
                 self.pick(target, Surface::MixPad, pos, rect, switch);
             }
-        } else if self.tools.tool().wet().is_some() && !self.painting {
+        } else if self.studio.tools().tool().wet().is_some() && !self.studio.is_painting() {
             self.mixpad_pointer_events(&events, rect, &mut splats, &mut brush);
             // 本体の hold_still と同じ
             if self.mixpad.painting && paint && splats.is_empty() {
                 self.mixpad
                     .stroke
-                    .hold_still(&self.params, &mut brush, &mut splats);
+                    .hold_still(self.studio.params(), &mut brush, &mut splats);
             }
         } else {
             self.end_mixpad_stroke();
@@ -100,10 +101,9 @@ impl PaintApp {
 
         if paint && !splats.is_empty() {
             brush.dt = self.brush_clock.take();
-            self.brush_external = true;
         }
         self.mixpad_frame = Some(Frame {
-            params: self.params,
+            params: *self.studio.params(),
             splats,
             sim_steps: self.frame_sim_steps,
             line_target: None,
@@ -127,10 +127,8 @@ impl PaintApp {
                     }
                     self.mixpad.painting = true;
                     self.mixpad.stroke.begin();
-                    if self.auto_refill {
-                        self.set_brush(self.brush_refill);
-                    }
-                    log::debug!("混色皿: ストローク開始 {:?}", self.tools.tool());
+                    self.studio.begin_mixpad_stroke();
+                    log::debug!("混色皿: ストローク開始 {:?}", self.studio.tools().tool());
                 }
                 PointerPhase::Move => {}
                 PointerPhase::Up => {
@@ -142,11 +140,11 @@ impl PaintApp {
                 continue;
             }
             let px = mixpad_texel(ev.pos, rect);
-            let paint = self.tools.tool() == Tool::Wet(WetTool::Paint);
+            let paint = self.studio.tools().tool() == Tool::Wet(WetTool::Paint);
             self.mixpad.stroke.push(
                 [px.x, px.y],
                 ev.pressure,
-                &self.params,
+                self.studio.params(),
                 paint.then_some(&mut *brush),
                 splats,
             );

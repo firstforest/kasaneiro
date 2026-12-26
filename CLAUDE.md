@@ -47,7 +47,7 @@
 - **性能の計測**(GPU 必須): `cargo test --workspace --test perf_bench -- --ignored --nocapture` でキャンバスの全選択肢のフレーム時間・表示時間と、線画のライブ描画1フレーム・Undo の引き直し・キャンバスの作り直しの時間を表で出す([tests/perf_bench.rs](tests/perf_bench.rs))。性能に効く変更の前後で回す
 - **解析用キャプチャ**: 不具合の報告は `mise run run:capture`(= `cargo run -- --capture`)で起動して再現し、閉じてもらう。起動した checkout の `target/capture/<日時>/` に `log.txt`(ストローク・ツール・パラメータ・乾燥操作・表示の変化を刻み番号付きで)・`strokes.json`(起動直後からの全ストローク)・`params_start/end.json`・`session.json`・終了時の `ui.png` / `canvas.png` / `work.kasane`(湿レイヤーを含む全状態)が残る。`mise run replay:capture` でいちばん新しいキャプチャを headless 再生して `replay.png` を書く(別のものは `KASANEIRO_CAPTURE=<dir>`)([crates/app/src/capture.rs](crates/app/src/capture.rs))
 - **使い方のログ**: 通常の起動では UI の操作が `usage/<日時>.jsonl` に、F2 の印の画面が `usage/shots/` に残る(git 管理外、`KASANEIRO_USAGE=0` で取らない)。UI の使いにくさを調べるときは `mise run ui:usage` で集計するか、エージェント `usage-analyst` に頼む。キーでもできる操作のボタンを足したら `crates/usage/src/name.rs` の `BUTTONS` にも足す
-- **e2e**(GPU 必須): [tests/e2e_watercolor.rs](tests/e2e_watercolor.rs) = headless でストローク再生 → 3要件を色相・明度の帯で判定 / [tests/e2e_ui.rs](tests/e2e_ui.rs) = egui_kittest で PaintApp を実入力で操作。流体シェーダーの数値は固定せず「体験が壊れていないか」だけを見る回帰検知なので、調整で指標が外れたら `target/tmp/e2e/*.png` を見て、体験として正しければ閾値側を直す。UI 要素は AccessKit の名前で引くので、文字のないウィジェットを足すときは `widget_info` で名前を付ける
+- **e2e**(GPU 必須): [tests/e2e_watercolor.rs](tests/e2e_watercolor.rs) = headless でストローク再生 → 3要件を色相・明度の帯で判定 / [tests/e2e_ui.rs](tests/e2e_ui.rs) = egui_kittest で PaintApp を実入力で操作。[tests/e2e_studio.rs](tests/e2e_studio.rs) = 画面なしで `Studio` の操作を判定。流体シェーダーの数値は固定せず「体験が壊れていないか」だけを見る回帰検知なので、調整で指標が外れたら `target/tmp/e2e/*.png` を見て、体験として正しければ閾値側を直す。UI 要素は AccessKit の名前で引くので、文字のないウィジェットを足すときは `widget_info` で名前を付ける
 
 ## PR の出し方
 
@@ -69,7 +69,7 @@
 
 品質はアルゴリズム選択ではなく**パラメータ調整の反復回数**で決まる。これを支える構造を壊さないこと:
 
-- **仕様に関わるものはすべてドメインモデルの型で扱い、crate を概念ごとに細かく分ける**(design.md §3.1)。ツール・レイヤー・線画・Undo・表示・作品・記録などの状態と規則は各ドメイン crate の型のメソッドに置き、app(egui)と gpu(wgpu)はそれを呼ぶだけにする。ドメイン crate は wgpu / egui / ファイルに依存させない(GPU に送る形は gpu-wire、ファイル形式は work、置き場所は store)。この制約は `cargo test -p arch-check`([crates/arch-check/tests/architecture.rs](crates/arch-check/tests/architecture.rs))が検査し、crate を足したらその `CRATES` 表に1行足し、`Cargo.toml` に `[lints] workspace = true` を書く。ドメイン crate の構造体は全フィールド非公開が基本で、不変条件のない値だけ `DATA_TYPES` 表に足して公開する。新しい仕様は、まず該当するドメイン crate(なければ新しい crate)に型と単体テストを足してから UI と GPU につなぐ
+- **仕様に関わるものはすべてドメインモデルの型で扱い、crate を概念ごとに細かく分ける**(design.md §3.1)。ツール・レイヤー・線画・Undo・表示・作品・記録などの状態と規則は各ドメイン crate の型のメソッドに置き、studio(操作の手順)・app(egui)・gpu(wgpu)はそれを呼ぶだけにする。ドメイン crate は wgpu / egui / ファイルに依存させない(GPU に送る形は gpu-wire、ファイル形式は work、置き場所は store)。この制約は `cargo test -p arch-check`([crates/arch-check/tests/architecture.rs](crates/arch-check/tests/architecture.rs))が検査し、crate を足したらその `CRATES` 表に1行足し、`Cargo.toml` に `[lints] workspace = true` を書く。ドメイン crate の構造体は全フィールド非公開が基本で、不変条件のない値だけ `DATA_TYPES` 表に足して公開する。絵・筆・パレットを変える操作は `studio` のメソッドに置き、画面からは1つ呼ぶだけにする(描いている途中の確認は `unless_painting`、絵を変える命令は `change_picture` を通す)。新しい仕様は、まず該当するドメイン crate(なければ新しい crate)に型と単体テストを足してから UI と GPU につなぐ
 - **UI に言葉の説明を足さない**。分かりやすさはラベル・並び・色・状態表示・その場の見た目で作り、使い方の案内やおすすめの手順は書かない。文字で出すのは requirements.md §6 に挙げたものだけ
 - **WGSL はビルドに埋め込まず `assets/shaders/` から実行時ロード**(ホットリロード H1)。シェーダーのコンパイルエラーでクラッシュさせず、オーバーレイ表示して直前の正常なパイプラインで続行する
 - 全シミュレーションパラメータは単一の `SimParams` 構造体に集約し uniform buffer 化。**パラメータ追加 = フィールド1行 + スライダー1行 + WGSL 1行**の定型作業を維持する(手順と 16 バイト整列の保ち方は parameters.md §11)

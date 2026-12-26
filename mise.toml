@@ -43,7 +43,7 @@ run = [
 
 [tasks."test:e2e"]
 description = "e2e テスト(GPU 必須。失敗時は target/tmp/e2e/*.png を確認)"
-run = "cargo test --workspace --test e2e_watercolor --test e2e_ui --test e2e_video --test e2e_journal"
+run = "cargo test --workspace --test e2e_watercolor --test e2e_ui --test e2e_studio --test e2e_video --test e2e_journal"
 
 [tasks."ui:gallery"]
 description = "主な画面の PNG と部品表を target/tmp/ui-gallery/ に書き出す(UI レビュー用。GPU 必須)"

@@ -788,6 +788,33 @@ fn wet_layer_clear_and_undo() {
 }
 
 #[test]
+fn dry_click_during_stroke_is_ignored() {
+    let mut harness = app();
+    harness.get_by_label_contains("塗る色 2:").click();
+    frames(&mut harness, 2);
+    pen_stroke(&mut harness, 0.2, 0.8, 0.3, 1.0);
+    let rect = canvas_rect(&harness);
+    let touch = |u: f32, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
+        force: Some(1.0),
+    };
+    let dried = |h: &Harness<'_, PaintApp>| h.query_all_by_label("乾いた層 1").count() > 0;
+    harness.event(touch(0.2, egui::TouchPhase::Start));
+    frames(&mut harness, 2);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 2);
+    assert!(!dried(&harness), "描いている途中で乾いた");
+    harness.event(touch(0.8, egui::TouchPhase::End));
+    frames(&mut harness, 2);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 2);
+    assert!(dried(&harness), "描き終えても乾かない");
+}
+
+#[test]
 fn layer_click_during_stroke_is_ignored() {
     let mut harness = app();
     harness.get_by_label_contains("塗る色 2:").click();

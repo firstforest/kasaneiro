@@ -74,9 +74,9 @@ impl PaintApp {
         if self.web_files.work.is_some() {
             return Err("前の保存がまだ終わっていません".to_owned());
         }
-        let work = self.begin_export_work()?;
+        let work = self.studio.begin_export_work();
         self.web_files.work = Some((name.to_owned(), work));
-        self.document.saved_as(name);
+        self.studio.document_mut().saved_as(name);
         Ok(format!("保存中: {name}"))
     }
 
@@ -92,7 +92,7 @@ impl PaintApp {
             self.status_msg = Some(match result {
                 Ok(()) => format!("保存: {file_name}"),
                 Err(e) => {
-                    self.document.save_failed();
+                    self.studio.document_mut().save_failed();
                     // 保存できていない絵を、選んであったファイルで置き換えない
                     self.web_files.picked = Picked::default();
                     let error = format!("保存に失敗: {e}");
@@ -150,7 +150,7 @@ impl PaintApp {
         match read {
             Ok((name, work)) => {
                 self.web_files.opened = Some(work);
-                if self.canvas_has_content() {
+                if self.studio.has_picture() {
                     self.work_ui.pending = Some(name);
                     self.file_modal = Some(FileModal::WorkLoad);
                 } else {

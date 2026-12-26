@@ -16,14 +16,10 @@ brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 clock = { path = "../clock" }
 cue = { path = "../cue" }
-cue-link = { path = "../cue-link" }
-cue-track = { path = "../cue-track" }
-document = { path = "../document" }
 keymap = { path = "../keymap" }
 geom = { path = "../geom" }
 gpu = { path = "../gpu" }
 gpu-wire = { path = "../gpu-wire" }
-history = { path = "../history" }
 journal = { path = "../journal" }
 layers = { path = "../layers" }
 lineart = { path = "../lineart" }
@@ -32,6 +28,7 @@ params = { path = "../params" }
 pigment = { path = "../pigment" }
 replay = { path = "../replay" }
 store = { path = "../store" }
+studio = { path = "../studio" }
 tool = { path = "../tool" }
 usage = { path = "../usage" }
 video = { path = "../video" }

@@ -49,6 +49,7 @@ pub fn init_logging(dir: Option<&Path>) {
             .filter_module("wgpu_hal", log::LevelFilter::Error)
             .filter_module("wgpu_core", log::LevelFilter::Error)
             .filter_module("app", log::LevelFilter::Debug)
+            .filter_module("studio", log::LevelFilter::Debug)
             .filter_module("gpu", log::LevelFilter::Debug)
             .filter_module("video", log::LevelFilter::Debug)
             .filter_module("brush", log::LevelFilter::Debug);

@@ -113,6 +113,30 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
             "pigment",
         ],
     ),
+    (
+        "studio",
+        Infra,
+        &[
+            "gpu",
+            "cue-link",
+            "cue-track",
+            "cue",
+            "journal",
+            "work",
+            "document",
+            "history",
+            "replay",
+            "tool",
+            "layers",
+            "lineart",
+            "brush",
+            "canvas",
+            "geom",
+            "params",
+            "pigment",
+            "usage",
+        ],
+    ),
     ("usage-report", Entry, &["store", "usage"]),
     ("app", Infra, ANY),
     ("kasaneiro", Entry, ANY),
@@ -124,6 +148,8 @@ const DOMAIN_EXTERNAL: &[&str] = &["serde", "bytemuck", "mixbox"];
 const FORMAT_EXTERNAL: &[&str] = &["serde", "bytemuck", "serde_json", "flate2"];
 /// ドメイン層・形式層が推移的にもリンクしてはいけない外部 crate
 const NEVER_BELOW_INFRA: &[&str] = &["wgpu", "egui", "eframe", "winit"];
+
+const UI_FRAMEWORKS: &[&str] = &["egui", "eframe", "winit"];
 
 /// 直接依存してよい crate を名指しで絞る外部 crate
 const ONLY_FROM: &[(&str, &[&str])] = &[
@@ -247,17 +273,15 @@ fn strs(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().expect("配列").iter()
 }
 
-#[test]
-fn crate_dependencies_follow_layers() {
-    let m = metadata();
-    let members: BTreeSet<&str> = strs(&m["workspace_members"])
-        .map(|v| v.as_str().unwrap())
-        .collect();
-    let name: BTreeMap<&str, &str> = strs(&m["packages"])
+fn package_names(metadata: &Value) -> BTreeMap<&str, &str> {
+    strs(&metadata["packages"])
         .map(|p| (p["id"].as_str().unwrap(), p["name"].as_str().unwrap()))
-        .collect();
-    // 通常の依存だけ(dev / build は見ない)
-    let graph: BTreeMap<&str, Vec<&str>> = strs(&m["resolve"]["nodes"])
+        .collect()
+}
+
+/// 通常の依存だけ(dev / build は見ない)
+fn dependency_graph(metadata: &Value) -> BTreeMap<&str, Vec<&str>> {
+    strs(&metadata["resolve"]["nodes"])
         .map(|n| {
             let deps = strs(&n["deps"])
                 .filter(|d| strs(&d["dep_kinds"]).any(|k| k["kind"].is_null()))
@@ -265,7 +289,41 @@ fn crate_dependencies_follow_layers() {
                 .collect();
             (n["id"].as_str().unwrap(), deps)
         })
+        .collect()
+}
+
+fn linked_packages<'a>(graph: &BTreeMap<&'a str, Vec<&'a str>>, from: &str) -> BTreeSet<&'a str> {
+    let mut reach = BTreeSet::new();
+    let mut stack: Vec<&str> = graph[from].clone();
+    while let Some(id) = stack.pop() {
+        if reach.insert(id) {
+            stack.extend(&graph[id]);
+        }
+    }
+    reach
+}
+
+#[test]
+fn studio_does_not_link_ui_frameworks() {
+    let m = metadata();
+    let name = package_names(&m);
+    let studio = name.iter().find(|(_, n)| **n == "studio").unwrap().0;
+    let linked: Vec<&str> = linked_packages(&dependency_graph(&m), studio)
+        .iter()
+        .map(|id| name[id])
+        .filter(|n| UI_FRAMEWORKS.contains(n))
         .collect();
+    assert!(linked.is_empty(), "studio ⇒ {linked:?}");
+}
+
+#[test]
+fn crate_dependencies_follow_layers() {
+    let m = metadata();
+    let members: BTreeSet<&str> = strs(&m["workspace_members"])
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let name = package_names(&m);
+    let graph = dependency_graph(&m);
 
     let mut errors = Vec::new();
     for id in &members {
@@ -306,16 +364,7 @@ fn crate_dependencies_follow_layers() {
                 ));
             }
         }
-        let mut reach = BTreeSet::new();
-        let mut stack = vec![*id];
-        while let Some(x) = stack.pop() {
-            for y in &graph[x] {
-                if reach.insert(*y) {
-                    stack.push(*y);
-                }
-            }
-        }
-        for d in reach
+        for d in linked_packages(&graph, id)
             .iter()
             .map(|x| name[x])
             .filter(|d| NEVER_BELOW_INFRA.contains(d))
