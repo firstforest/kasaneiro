@@ -20,7 +20,7 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
 @group(0) @binding(3) var<uniform> params: SimParams;
 @group(0) @binding(5) var paper_tex: texture_2d<f32>;
 @group(0) @binding(6) var dried_tex: texture_2d_array<f32>;
-// crates/gpu/src/lib.rs の LayerUniform と同レイアウト。添字は下から k 番目のレイヤー。
+// crates/gpu-wire/src/lib.rs の LayerUniform と同レイアウト。添字は下から k 番目のレイヤー。
 // force_mode = 0 は params.compose_mode に従い、1 / 2 は乗算 / KM で焼く
 struct LayerUniform {
     count: u32,
@@ -38,7 +38,7 @@ struct LayerUniform {
 @group(0) @binding(8) var pencil_tex: texture_2d<f32>;
 @group(0) @binding(9) var pen_tex: texture_2d<f32>;
 @group(0) @binding(10) var highlight_tex: texture_2d<f32>;
-// canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span、S = diag(aspect, 1)。crates/canvas の CanvasView と同じ式
+// canvas_uv = center + S⁻¹·R(θ)·S·(uv − 0.5)·span、S = diag(aspect, 1)。crates/canvas の View と同じ式
 struct ViewUniform {
     center: vec2f,
     span: f32,

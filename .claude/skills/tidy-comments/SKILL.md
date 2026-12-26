@@ -35,7 +35,8 @@ description: かさねいろのソースコード(.rs / .wgsl)のコメントを
 
 1. 名前を変えず消しただけのファイルは、`python3 .claude/skills/tidy-comments/code_unchanged.py <ベース>` でコードが変わっていないことを確かめる。名前を変えたファイルは「変わった」に出るので、差分を読む
 2. `mise run test:unit` と `mise run lint` を最後に1回通す
-3. 文書がコードの名前を引いていれば直す(`git grep <古い名前>`)
+3. 残した・書き直したコメントが引いている名前とファイルが、いまもあるかを `git grep` で確かめる
+4. 文書がコードの名前を引いていれば直す(`git grep <古い名前>`)
 
 ## 出し方
 

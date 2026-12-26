@@ -139,7 +139,7 @@ pub struct PaintApp {
     brush_frame: BrushFrame,
     replay_saved_brush: Option<BrushLoad>,
     brush_clock: BrushClock,
-    /// 番号は ui/tools.rs の swatch_press
+    /// 番号は ui/tools.rs の take_from_swatch
     swatch_held: Option<usize>,
     swatch_key: Option<usize>,
     pen: PenSource,
