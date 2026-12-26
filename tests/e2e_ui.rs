@@ -40,7 +40,7 @@ fn canvas_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
 
 fn click_in_panel(harness: &mut Harness<'_, PaintApp>, name: &str) {
     harness.get_by_label(name).scroll_to_me();
-    // スクロールはアニメーションするので、止まってから位置を引き直す
+    // スクロールは次のフレームで効くので、進めてから位置を引き直す
     frames(harness, 30);
     harness.get_by_label(name).click();
 }
