@@ -423,8 +423,12 @@ paint:
   - app: 混色皿は保存しない。筆圧は `web_pen` が canvas の Pointer Events から拾い、`MouseSource` が使う。`raw_input_hook` でタブが隠れていても見えている扱いにする(裏のタブで開いたときの panic を避ける)。chrono は `wasmbind`
   - ルート: `main` が WebGPU だけ(`Backends::BROWSER_WEBGPU`)の `WebRunner` を `canvas#kasaneiro` へ起動する
   - ビルドと配信は `mise run web`([web/serve.sh](../web/serve.sh): `trunk watch` で `target/web-dist/` を作り直しつつ、LAN の IP を SAN に入れた自己署名証明書で 0.0.0.0 の https 配信)。リリースビルドは `mise run web:build`(`target/web-dist-release/`)
-- **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で windows-latest 上の mise から `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:quick` を回す。e2e は GPU が要るので手元で回す。Linux でないのは eframe を wayland / x11 なしで使っていて Linux ではビルドできないため
-- **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、`target/web-dist-release/` を GitHub Pages へ置く。Web 版の設定に触る PR ではビルドだけ行う。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
+- **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で次を回す
+  - `check`(windows-latest): `mise run lint`(crate 構成の検査 + clippy の警告をエラー扱い)と `mise run test:unit`(e2e 以外の全テスト)。Linux でないのは eframe を wayland / x11 なしで使っていて Linux ではビルドできないため
+  - `e2e`(macos-26。仮想の GPU を Metal で使う): `mise run test:e2e`、`mise run ui:gallery`。書いた画像を artifact `images` に残し、PR では main 側の親コミットの `images` と [compare_images.py](../.github/scripts/compare_images.py) で比べて `visual-diff` に置く
+  - `scripts`(ubuntu-latest): `.github/scripts/` のテスト
+- **マージの振り分け**: [.github/workflows/gate.yml](../.github/workflows/gate.yml)。PR の ci / pages が終わったときと、PR に push したとき・本文を直したときに main にある版が動き、差分・検査の結果・`visual-diff`・PR の本文から [merge_gate.py](../.github/scripts/merge_gate.py) が「自動マージ可」か「要確認」を決め、ラベルと理由のコメントを付ける。マージはしない。PR のファイルは読むだけで実行しない(理由は [design.md](design.md) §3.12)
+- **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、[web/smoke.mjs](../web/smoke.mjs) がそれをソフトウェア描画の Chromium で開いて、起動して青い線を1本描けることを確かめてから、`target/web-dist-release/` を GitHub Pages へ置く。PR では公開の手前まで回す。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
 - **リリース**: [.github/workflows/release.yml](../.github/workflows/release.yml)。`v*` タグの push で windows-latest 上の mise(`mise.toml` の rust)から `mise run release` を回し、`target/release/kasaneiro.exe`・`kasaneoto.exe` と `assets/licenses/third-party.txt` を `kasaneiro-<タグ>/` フォルダごと `kasaneiro-<タグ>-windows-x64.zip` にまとめて Release に添付する(本文は `--generate-notes`)。exe を直接添付しないのは、Chrome が署名のない実行ファイルのダウンロードを止めるため。`workflow_dispatch` は artifact のアップロードまでで Release は作らない
 
 ## 12. テスト
