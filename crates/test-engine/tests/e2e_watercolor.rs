@@ -2223,7 +2223,7 @@ fn a4_export_has_print_size_and_resolution() {
 fn thickest_richest_brush_still_runs_down() {
     let mut c = canvas_with(CanvasSpec::square(1024));
     c.params.brush_radius = params::BRUSH_RADIUS_MAX;
-    c.params.brush_pigment = 0.2;
+    c.params.brush_pigment = 1.0;
     let mut load = BrushLoad::water_only();
     load.take_pigment(BLUE, PIGMENT_MAX);
     let mut s = hstroke(WetTool::Paint, BLUE, 200.0, 800.0, 512.0, 0);
