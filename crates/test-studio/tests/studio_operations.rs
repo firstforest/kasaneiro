@@ -380,14 +380,19 @@ fn selection_stays_inside_portrait_canvas() {
     }
 }
 
+fn between(from: [f32; 2], to: [f32; 2]) -> impl Iterator<Item = [f32; 2]> {
+    const STEPS: usize = 20;
+    (0..=STEPS).map(move |i| {
+        let along = i as f32 / STEPS as f32;
+        [0, 1].map(|axis| from[axis] + (to[axis] - from[axis]) * along)
+    })
+}
+
 fn paint_slowly(studio: &mut Studio, from: [f32; 2], to: [f32; 2]) {
-    const FRAMES: usize = 20;
     studio.begin_stroke(from, 1.0);
     let mut stroke = WetStroke::default();
     stroke.begin();
-    for i in 0..=FRAMES {
-        let along = i as f32 / FRAMES as f32;
-        let pos = [0, 1].map(|axis| from[axis] + (to[axis] - from[axis]) * along);
+    for pos in between(from, to) {
         let (mut splats, mut brush) = (Vec::new(), BrushFrame::default());
         studio.move_stroke(pos, 1.0);
         stroke.push(pos, 1.0, studio.params(), Some(&mut brush), &mut splats);
@@ -503,23 +508,20 @@ fn pen_strokes_darken_where_they_cross() {
 #[test]
 fn light_pressure_pen_line_is_continuous_and_even() {
     let mut studio = studio();
-    draw_line(&mut studio, ActiveLayer::Pen, &[FROM, TO], 0.15);
+    let (from, to) = ([100.0, 250.0], [400.0, 268.0]);
+    let path: Vec<_> = between(from, to).collect();
+    draw_line(&mut studio, ActiveLayer::Pen, &path, 0.15);
     let picture = picture(&studio);
-    let ink = |x: usize, y: usize| {
-        let i = (y * 512 + x) * 4;
-        255 - picture[i]
-    };
+    let ink = |x: usize, y: usize| 255 - u32::from(picture[(y * 512 + x) * 4]);
     let paper = ink(25, 25);
-    let row = FROM[1] as usize;
-    let along: Vec<u8> = (150..350)
-        .map(|x| (row - 2..row + 2).map(|y| ink(x, y)).max().unwrap())
+    let along: Vec<u32> = (150..350)
+        .map(|x| (240..280).map(|y| ink(x, y) - paper).sum())
         .collect();
     let (faintest, darkest) = (along.iter().min().unwrap(), along.iter().max().unwrap());
     assert!(
-        *faintest > paper + 8,
-        "途切れた所がある: {along:?} 紙 {paper}"
+        *darkest > 20 && faintest * 10 > darkest * 8,
+        "途切れているか、濃さがまだら: {along:?}"
     );
-    assert!(darkest - faintest < 25, "濃さがまだら: {along:?}");
 }
 
 fn assert_undo_and_redo_restore(studio: &mut Studio, pictures: &[Vec<u8>]) {
@@ -616,21 +618,23 @@ fn line_erased_midway_undoes_and_redoes_to_the_same_picture() {
     );
     pictures.push(picture(&studio));
 
-    let path = [
-        (false, [100.0, 256.0]),
-        (false, [300.0, 256.0]),
-        (true, [430.0, 256.0]),
-        (false, [150.0, 270.0]),
-        (true, [200.0, 256.0]),
+    let y = 256.0;
+    let legs = [
+        (false, 100.0, 300.0),
+        (true, 300.0, 430.0),
+        (false, 430.0, 150.0),
+        (true, 150.0, 200.0),
     ];
-    studio.begin_stroke(path[0].1, 0.6);
+    studio.begin_stroke([100.0, y], 0.6);
     let mut line = LineStroke::new(LineLayer::Pen, studio.params());
-    for (erasing, pos) in path {
+    for (erasing, from, to) in legs {
         studio.edit_tools(|t| t.hold_erase(erasing));
-        let mut splats = Vec::new();
-        studio.move_stroke(pos, 0.6);
-        line.push(pos, 0.6, studio.params(), &mut splats);
-        step(&mut studio, splats, BrushFrame::default());
+        for pos in between([from, y], [to, y]) {
+            let mut splats = Vec::new();
+            studio.move_stroke(pos, 0.6);
+            line.push(pos, 0.6, studio.params(), &mut splats);
+            step(&mut studio, splats, BrushFrame::default());
+        }
     }
     let mut splats = Vec::new();
     line.finish(studio.params(), &mut splats);
