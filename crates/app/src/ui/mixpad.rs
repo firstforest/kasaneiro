@@ -29,7 +29,7 @@ impl PaintApp {
         }
         let side = ui.available_width().clamp(64.0, MIX_CANVAS_SIZE as f32);
         let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::drag());
-        // e2e テストもこの名前で皿の位置を引く
+        // 画面のテストもこの名前で皿の位置を引く
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "混色皿の紙"));
 
