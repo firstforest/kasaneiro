@@ -668,6 +668,43 @@ fn clearing_and_deleting_paint_change_only_that_paint() {
     assert_same_picture(&picture(&studio), &blank, "削除しても残った");
 }
 
+fn let_paint_settle(studio: &mut Studio) {
+    for _ in 0..15 {
+        let frame = Frame {
+            params: *studio.params(),
+            splats: Vec::new(),
+            sim_steps: 4,
+            line_target: None,
+            view: ViewUniform::default(),
+            brush: BrushFrame::default(),
+        };
+        studio.step(Some(&frame), None);
+    }
+}
+
+#[test]
+fn settled_paint_is_undone_and_cleared() {
+    let mut studio = studio();
+    let blank = picture(&studio);
+    paint(&mut studio);
+    let_paint_settle(&mut studio);
+    let first = picture(&studio);
+    paint_slowly(&mut studio, [250.0, 100.0], [250.0, 400.0]);
+    let_paint_settle(&mut studio);
+    let both = picture(&studio);
+    assert!(first != blank && both != first, "描けていない");
+
+    studio.undo();
+    assert_same_picture(&picture(&studio), &first, "元に戻しても残った");
+    studio.clear_active_layer();
+    assert_same_picture(&picture(&studio), &blank, "クリアしても残った");
+    studio.undo();
+    assert_same_picture(&picture(&studio), &first, "クリアが戻らない");
+    studio.clear();
+    step(&mut studio, Vec::new(), BrushFrame::default());
+    assert_same_picture(&picture(&studio), &blank, "全部消しても残った");
+}
+
 #[test]
 fn clearing_everything_leaves_blank_paper() {
     let mut studio = studio();
