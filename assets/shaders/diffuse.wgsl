@@ -55,9 +55,32 @@ const PATH_CONTRAST: f32 = 5.0;
 const PATH_MIN: f32 = 0.05;
 const PATH_MAX: f32 = 2.2;
 
-fn path_ease(here: vec4f, there: vec4f) -> f32 {
+// 色が出会う所を探す距離。TILE_SIZE 以上にすると、計算していないタイルの古い値を読む
+const MEET_REACH: i32 = 12;
+const MEET_AMOUNT: f32 = 0.03;
+const MEET_HUE_MIN: f32 = 0.01;
+const MEET_HUE_MAX: f32 = 0.12;
+
+fn meeting(a: vec4f, b: vec4f) -> f32 {
+    let amount_a = dot(a, vec4f(1.0));
+    let amount_b = dot(b, vec4f(1.0));
+    let thinner = min(amount_a, amount_b);
+    if (thinner <= 1e-4) {
+        return 0.0;
+    }
+    let hue_gap = 0.5 * dot(abs(a / amount_a - b / amount_b), vec4f(1.0));
+    return smoothstep(0.0, MEET_AMOUNT, thinner) * smoothstep(MEET_HUE_MIN, MEET_HUE_MAX, hue_gap);
+}
+
+fn path_ease(here: vec4f, there: vec4f, ip: vec2i, step: vec2i) -> f32 {
+    if (params.wet_paths <= 0.0) {
+        return 1.0;
+    }
+    let behind = load_clamped(src_susp, ip - step * MEET_REACH);
+    let ahead = load_clamped(src_susp, ip + step * (MEET_REACH + 1));
     let mottle = 0.5 * (here.g + there.g) - 0.5;
-    return clamp(exp(params.wet_paths * PATH_CONTRAST * mottle), PATH_MIN, PATH_MAX);
+    let ease = clamp(exp(params.wet_paths * PATH_CONTRAST * mottle), PATH_MIN, PATH_MAX);
+    return mix(1.0, ease, meeting(behind, ahead));
 }
 
 // 陽解法の安定条件で、1反復の係数の上限
@@ -125,7 +148,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         let at = ip + offsets[i];
         let perm = edge_perm(pen_c, at);
         let paper_n = load_clamped(paper_tex, at);
-        let ease = path_ease(paper_c, paper_n);
+        let ease = path_ease(paper_c, paper_n, ip, offsets[i]);
         flux += pigment_flux(wet_weight(cell.r, n.r) * perm * min(vec4f(ease), ease_max),
             load_clamped(src_susp, at), susp, potential(paper_n, gran) - phi_c);
         wflux += cap_weight(cell.r, n.r) * perm * min(ease, water_ease_max) * (n.r - cell.r);

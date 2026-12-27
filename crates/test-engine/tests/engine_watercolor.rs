@@ -1161,6 +1161,45 @@ fn wet_colors_meet_at_uneven_border() {
     );
 }
 
+#[test]
+fn mixed_color_spreads_evenly_into_water() {
+    let run = |wet_paths: Option<f32>, name: &str| {
+        let mut c = canvas();
+        if let Some(v) = wet_paths {
+            c.params.wet_paths = v;
+        }
+        c.params.brush_radius = 60.0;
+        let wash = [(200.0, 0), (290.0, 60)].map(|(y, start)| {
+            let mut s = hstroke(WetTool::Paint, BLUE, 80.0, 430.0, y, start);
+            s.load = Some(BrushLoad::water_only());
+            s
+        });
+        c.play(recording(wash.into()));
+        c.params.brush_radius = 24.0;
+        let mut green = BrushLoad::standard(BLUE);
+        green.take_pigment(YELLOW, 1.0);
+        let mut s = hstroke(WetTool::Paint, BLUE, 200.0, 312.0, 245.0, 0);
+        s.load = Some(green);
+        c.play(recording(vec![s]));
+        c.idle(300);
+        let img = c.snapshot().unwrap();
+        save(&img, name);
+        img
+    };
+    let uneven = run(None, "water_spread_default");
+    let even = run(Some(0.0), "water_spread_even");
+    let gap = (150..340)
+        .step_by(4)
+        .flat_map(|y| (120..392).step_by(4).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let (a, b) = (uneven.mean_rgb(x, y, x + 4, y + 4), even.mean_rgb(x, y, x + 4, y + 4));
+            (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max)
+        })
+        .fold(0.0, f32::max);
+    eprintln!("ふぞろいなしとの色の差の最大: {gap:.4}");
+    assert!(gap < 0.004, "水だけの所への広がりがふぞろいになっている: 色の差 {gap:.4}");
+}
+
 /// 往復は x = 200 / 230 / 260。半径 16 なので縁が 2px 重なる
 #[test]
 fn wiped_brush_zigzag_has_no_white_seams() {
