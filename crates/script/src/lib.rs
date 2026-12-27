@@ -6,6 +6,7 @@ pub use stroke::{Dip, Line, LineKind, Paint, Point, Stroke};
 
 use canvas::{CANVAS_PRESETS, CanvasSpec};
 use layers::MAX_LAYERS;
+use params::BRUSH_RADIUS_MAX;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -62,7 +63,7 @@ impl Script {
     }
 
     pub fn check(&self) -> Result<(), String> {
-        self.canvas()?;
+        let canvas = self.canvas()?;
         let mut palette: Option<&[String; 4]> = None;
         let mut baked_layers = 0;
         for (number, step) in (1..).zip(&self.steps) {
@@ -71,9 +72,11 @@ impl Script {
                     palette = Some(names);
                     check_palette(names)
                 }
-                Step::Paint(paint) => paint.check(palette),
-                Step::Lift(stroke) | Step::Erase(stroke) | Step::Absorb(stroke) => stroke.check(),
-                Step::Line(line) => line.check(),
+                Step::Paint(paint) => paint.check(canvas, palette),
+                Step::Lift(stroke) | Step::Erase(stroke) | Step::Absorb(stroke) => {
+                    stroke.check(canvas, BRUSH_RADIUS_MAX)
+                }
+                Step::Line(line) => line.check(canvas),
                 Step::Wait(secs) => check_wait(*secs),
                 Step::Dry(drying) => {
                     baked_layers += usize::from(*drying == Drying::Bake);
@@ -218,6 +221,21 @@ mod tests {
                 r#"{"palette": ["黄", "赤", "青", "黒"]}, {"paint": {"radius": 4, "colors": {"黄": 5}, "path": [[0, 0]]}}"#,
                 "2番目の手順",
             ),
+            (
+                r#"{"line": {"kind": "pen", "radius": 65, "path": [[0, 0]]}}"#,
+                "1〜64",
+            ),
+            (r#"{"lift": {"radius": 257, "path": [[0, 0]]}}"#, "1〜256"),
+            (r#"{"lift": {"radius": 0.5, "path": [[0, 0]]}}"#, "1〜256"),
+            (r#"{"paint": {"radius": 257, "path": [[0, 0]]}}"#, "1〜256"),
+            (
+                r#"{"erase": {"radius": 4, "path": [[-1, 5], [9, 5]]}}"#,
+                "紙は 768 × 1088",
+            ),
+            (
+                r#"{"line": {"kind": "pen", "radius": 4, "path": [[5, 1089], [9, 5]]}}"#,
+                "紙は 768 × 1088",
+            ),
             (r#"{"palette": ["黄", "黄", "青", "黒"]}"#, "同じ色"),
             (&bakes, "9番目"),
         ];
@@ -232,6 +250,13 @@ mod tests {
         assert!(script("A7", "").unwrap_err().contains("A6 縦"));
         let misspelled = r#"{"lift": {"radius": 4, "path": [[0, 0]], "sped": 1}}"#;
         assert!(script("A6 縦", misspelled).unwrap_err().contains("sped"));
+    }
+
+    #[test]
+    fn strokes_can_leave_the_paper_and_be_as_thick_as_in_the_app() {
+        let steps = r#"{"lift": {"radius": 256, "path": [[768, 1088], [-300, 1500], [5, 5]]}},
+            {"line": {"kind": "pen", "radius": 64, "path": [[0, 0], [900, 5]]}}"#;
+        script("A6 縦", steps).unwrap();
     }
 
     #[test]

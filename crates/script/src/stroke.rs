@@ -1,9 +1,11 @@
 use crate::motion;
+use canvas::CanvasSpec;
+use params::{BRUSH_RADIUS_MAX, LINE_RADIUS_MAX};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
-const MAX_RADIUS: f32 = 256.0;
+const MIN_RADIUS: f32 = 1.0;
 const MAX_WATER: f32 = 1.0;
 const MAX_COLOR: f32 = 4.0;
 const DEFAULT_SPEED: f32 = 600.0;
@@ -49,6 +51,11 @@ impl Point {
     pub fn pressure(&self) -> f32 {
         self.pressure
     }
+
+    fn is_on(&self, canvas: CanvasSpec) -> bool {
+        let [x, y] = self.pos;
+        (0.0..=canvas.width as f32).contains(&x) && (0.0..=canvas.height as f32).contains(&y)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -79,10 +86,10 @@ impl Stroke {
         motion::only_turns(self.points_per_tick())
     }
 
-    pub(crate) fn check(&self) -> Result<(), String> {
-        if !(self.radius > 0.0 && self.radius <= MAX_RADIUS) {
+    pub(crate) fn check(&self, canvas: CanvasSpec, max_radius: f32) -> Result<(), String> {
+        if !(MIN_RADIUS..=max_radius).contains(&self.radius) {
             return Err(format!(
-                "太さ(radius)は 0 より大きく {MAX_RADIUS} までです({})",
+                "太さ(radius)は {MIN_RADIUS}〜{max_radius} です({})",
                 self.radius
             ));
         }
@@ -101,6 +108,15 @@ impl Stroke {
                 "点の位置は {}〜{} です",
                 COORDINATES.start(),
                 COORDINATES.end()
+            ));
+        }
+        if let Some(start) = self.path.first()
+            && !start.is_on(canvas)
+        {
+            let [x, y] = start.pos;
+            return Err(format!(
+                "描き始め({x}, {y})が紙の外です。紙は {} × {} です",
+                canvas.width, canvas.height
             ));
         }
         if !SPEEDS.contains(&self.speed) {
@@ -167,8 +183,12 @@ impl Paint {
         })
     }
 
-    pub(crate) fn check(&self, palette: Option<&[String; 4]>) -> Result<(), String> {
-        self.stroke().check()?;
+    pub(crate) fn check(
+        &self,
+        canvas: CanvasSpec,
+        palette: Option<&[String; 4]>,
+    ) -> Result<(), String> {
+        self.stroke().check(canvas, BRUSH_RADIUS_MAX)?;
         if let Some(water) = self.water
             && !(0.0..=MAX_WATER).contains(&water)
         {
@@ -241,8 +261,8 @@ impl Line {
         }
     }
 
-    pub(crate) fn check(&self) -> Result<(), String> {
-        self.stroke().check()
+    pub(crate) fn check(&self, canvas: CanvasSpec) -> Result<(), String> {
+        self.stroke().check(canvas, LINE_RADIUS_MAX)
     }
 
     pub(crate) fn scaled(&self, scale: f32) -> Self {
