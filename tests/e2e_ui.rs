@@ -641,14 +641,25 @@ fn palette_list_opens_from_heading() {
         ["パレット名", "読込: default", "既定のパレットに戻す"]
             .map(|name| h.query_by_label(name).is_some())
     };
+    let canvas = canvas_rect(&harness);
     assert_eq!(shown(&harness), [false; 3]);
     assert!(harness.query_by_label("前の4色に戻す").is_some());
     click_in_panel(&mut harness, PALETTE_LIST);
-    frames(&mut harness, 30);
+    frames(&mut harness, 60);
     assert_eq!(shown(&harness), [true; 3]);
+    assert_eq!(canvas_rect(&harness), canvas, "開くとキャンバスが動く");
+    let ppp = harness.ctx.pixels_per_point();
+    let view_panel = harness.get_by_label("全体表示に戻す").rect().top();
+    let first = harness.get_by_label("読込: default").rect();
+    assert!(
+        first.bottom() < view_panel,
+        "開いた中身が見えない: {:?}",
+        first / ppp
+    );
     click_in_panel(&mut harness, PALETTE_LIST);
     frames(&mut harness, 30);
     assert_eq!(shown(&harness), [false; 3]);
+    assert_eq!(canvas_rect(&harness), canvas, "畳むとキャンバスが動く");
 }
 
 const PALETTE_LIST: &str = "パレット(4色一式)";
