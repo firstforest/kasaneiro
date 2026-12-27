@@ -9,7 +9,7 @@ pub const TAKE_DOSE: f32 = 1.0;
 pub const TAKE_DOSE_PER_SEC: f32 = 1.0;
 /// 水 0 の筆は乾いた紙に色を出せない
 pub const TAKE_MIN_WATER: f32 = WIPE_MIN_WATER;
-pub const PIGMENT_MAX: f32 = 4.0;
+pub const PIGMENT_MAX: f32 = 32.0;
 pub const DIP_PIGMENT_KEEP: f32 = 0.5;
 pub const DIP_TAU_SECS: f32 = 0.25;
 pub const WIPE_WATER_KEEP: f32 = 0.5;

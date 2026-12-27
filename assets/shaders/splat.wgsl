@@ -122,7 +122,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
                 let f = rate * (s_b - s_p) * w_sat;
                 if (f > 0.0) {
                     let conc = brush.tip_pigment * (params.brush_pigment / (params.brush_water * brush.tip_water));
-                    let out_pigment = f * max(conc, vec4f(0.0)) * mix(1.0, press, params.pressure_pigment);
+                    let out_pigment = f * max(conc, vec4f(0.0)) * mix(1.0, press, params.pressure_pigment) * mix(params.display_gain, 1.0, clamp(s_b, 0.0, 1.0));
                     // 足し込むと splat 数で勢いが変わるので、紙の水と運動量で混ぜる。
                     // 穂先の濡れ具合の3乗にするのは、少ない水が勢いを持つと前縁に粒の列が残るため
                     let v_brush = params.brush_velocity * s_b * s_b * s_b * s.vel;
