@@ -1,0 +1,23 @@
+[package]
+name = "test-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pollster = "0.4.0"
+brush = { path = "../brush" }
+canvas = { path = "../canvas" }
+gpu = { path = "../gpu" }
+replay = { path = "../replay" }
+store = { path = "../store" }
+tool = { path = "../tool" }
+
+[dev-dependencies]
+png = "0.18"
+lineart = { path = "../lineart" }
+params = { path = "../params" }
+pigment = { path = "../pigment" }
+
+[lints]
+workspace = true

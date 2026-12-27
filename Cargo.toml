@@ -53,6 +53,7 @@ pigment = { path = "crates/pigment" }
 replay = { path = "crates/replay" }
 script = { path = "crates/script" }
 studio = { path = "crates/studio" }
+test-engine = { path = "crates/test-engine" }
 tool = { path = "crates/tool" }
 usage = { path = "crates/usage" }
 work = { path = "crates/work" }

@@ -133,6 +133,15 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
         ],
     ),
     ("usage-report", Entry, &["store", "usage"]),
+    (
+        "test-engine",
+        Infra,
+        &[
+            "gpu", "store", "replay", "tool", "lineart", "brush", "canvas", "params", "pigment",
+        ],
+    ),
+    ("test-studio", Infra, &[]),
+    ("test-changed", Entry, &[]),
     ("app", Infra, ANY),
     ("kasaneiro", Entry, ANY),
     ("arch-check", Entry, &[]),
