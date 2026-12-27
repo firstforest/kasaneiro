@@ -100,9 +100,8 @@ pub struct SimParams {
     pub pen_tail: f32,
     pub brush_contact: f32,
     pub brush_size_hold: f32,
-    /// uniform を 16 バイト境界に揃える詰め物(WGSL 側には書かない)
-    #[serde(skip)]
-    pub _pad: [f32; 1],
+    /// 制作過程の記録では、この項目ができる前の記録の同じ位置が 0 なので、0 = 前の広がり方のまま
+    pub wet_paths: f32,
 }
 
 impl SimParams {
@@ -278,7 +277,7 @@ impl Default for SimParams {
             pen_tail: 0.5,
             brush_contact: 1.0,
             brush_size_hold: 1.0,
-            _pad: [0.0; 1],
+            wet_paths: 1.5,
         }
     }
 }

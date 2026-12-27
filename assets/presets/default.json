@@ -69,5 +69,6 @@
   "pen_smooth_speed": 0.3,
   "pen_tail": 0.5,
   "brush_contact": 1.0,
-  "brush_size_hold": 1.0
+  "brush_size_hold": 1.0,
+  "wet_paths": 1.5
 }

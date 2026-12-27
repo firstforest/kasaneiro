@@ -40,16 +40,46 @@ const MOTTLE_MIX: mat4x2f = mat4x2f(
     vec2f(0.70710677, -0.70710677),
 );
 
-fn potential(at: vec2i, gran: vec4f) -> vec4f {
-    let p = load_clamped(paper_tex, at);
+fn potential(p: vec4f, gran: vec4f) -> vec4f {
     let m = p.gb * MOTTLE_MIX;
     return params.paper_drift * gran * p.r + params.mix_mottle * m;
 }
 
-fn pigment_flux(w: f32, c_n: vec4f, c: vec4f, dphi: vec4f) -> vec4f {
+fn pigment_flux(w: vec4f, c_n: vec4f, c: vec4f, dphi: vec4f) -> vec4f {
     let d = clamp(0.5 * dphi, vec4f(-DRIFT_MAX), vec4f(DRIFT_MAX));
     return w * (c_n * (1.0 + d) - c * (1.0 - d));
 }
+
+// 紙の場所ごとの染み込みやすさ。隣り合う2セルで同じ値にしないと総量が保存されない
+const PATH_CONTRAST: f32 = 5.0;
+const PATH_MIN: f32 = 0.05;
+const PATH_MAX: f32 = 2.2;
+
+// 色が出会う所を探す距離。TILE_SIZE 以上にすると、計算していないタイルの古い値を読む
+const MEET_REACH: i32 = 12;
+const MEET_FULL: f32 = 0.03;
+
+// 出会う色は片方が増えると片方が減る。水へ広がる色はどの顔料も同じ向きに減るので 0 になる
+fn meeting(a: vec4f, b: vec4f) -> f32 {
+    let gain = dot(max(b - a, vec4f(0.0)), vec4f(1.0));
+    let loss = dot(max(a - b, vec4f(0.0)), vec4f(1.0));
+    let total = dot(a + b, vec4f(1.0));
+    return smoothstep(0.0, MEET_FULL, 2.0 * min(gain, loss) / (total + 0.01));
+}
+
+fn path_ease(here: vec4f, there: vec4f, ip: vec2i, step: vec2i) -> f32 {
+    if (params.wet_paths <= 0.0) {
+        return 1.0;
+    }
+    let behind = load_clamped(src_susp, ip - step * MEET_REACH);
+    let ahead = load_clamped(src_susp, ip + step * (MEET_REACH + 1));
+    let mottle = 0.5 * (here.g + there.g) - 0.5;
+    let ease = clamp(exp(params.wet_paths * PATH_CONTRAST * mottle), PATH_MIN, PATH_MAX);
+    return mix(1.0, ease, meeting(behind, ahead));
+}
+
+// 陽解法の安定条件で、1反復の係数の上限
+const COEF_MAX: f32 = 0.2;
 
 // 重みが平均ではなく max^γ なのは、濡れ側の水が乾きかけ側へ吸い込まれる向きを殺さないため
 const WATER_DIFFUSE: f32 = 0.15;
@@ -93,42 +123,31 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (params.line_block > 0.0) {
         pen_c = line_coverage(pen_line_tex, ip, dims);
     }
+    let paper_c = load_clamped(paper_tex, ip);
     let gran = vec4f(pigment[0].z, pigment[1].z, pigment[2].z, pigment[3].z);
-    let phi_c = potential(ip, gran);
+    let phi_c = potential(paper_c, gran);
+    let mob = vec4f(pigment[0].w, pigment[1].w, pigment[2].w, pigment[3].w);
+    let k = clamp(vec4f(params.pigment_diffuse * params.dt) * mob, vec4f(0.0), vec4f(COEF_MAX));
+    let ease_max = COEF_MAX / max(k, vec4f(1e-6));
+    let kw = min(WATER_DIFFUSE * params.dt, COEF_MAX);
+    let water_ease_max = COEF_MAX / max(kw, 1e-6);
+    let offsets = array<vec2i, 4>(vec2i(-1, 0), vec2i(1, 0), vec2i(0, -1), vec2i(0, 1));
+    let waters = array<vec4f, 4>(n_l, n_r, n_u, n_d);
     var flux = vec4f(0.0);
     var wflux = 0.0;
-    if (is_wet(n_l)) {
-        let perm = edge_perm(pen_c, ip + vec2i(-1, 0));
-        flux += pigment_flux(wet_weight(cell.r, n_l.r) * perm,
-            load_clamped(src_susp, ip + vec2i(-1, 0)), susp,
-            potential(ip + vec2i(-1, 0), gran) - phi_c);
-        wflux += cap_weight(cell.r, n_l.r) * perm * (n_l.r - cell.r);
+    for (var i = 0u; i < 4u; i++) {
+        let n = waters[i];
+        if (!is_wet(n)) {
+            continue;
+        }
+        let at = ip + offsets[i];
+        let perm = edge_perm(pen_c, at);
+        let paper_n = load_clamped(paper_tex, at);
+        let ease = path_ease(paper_c, paper_n, ip, offsets[i]);
+        flux += pigment_flux(wet_weight(cell.r, n.r) * perm * min(vec4f(ease), ease_max),
+            load_clamped(src_susp, at), susp, potential(paper_n, gran) - phi_c);
+        wflux += cap_weight(cell.r, n.r) * perm * min(ease, water_ease_max) * (n.r - cell.r);
     }
-    if (is_wet(n_r)) {
-        let perm = edge_perm(pen_c, ip + vec2i(1, 0));
-        flux += pigment_flux(wet_weight(cell.r, n_r.r) * perm,
-            load_clamped(src_susp, ip + vec2i(1, 0)), susp,
-            potential(ip + vec2i(1, 0), gran) - phi_c);
-        wflux += cap_weight(cell.r, n_r.r) * perm * (n_r.r - cell.r);
-    }
-    if (is_wet(n_u)) {
-        let perm = edge_perm(pen_c, ip + vec2i(0, -1));
-        flux += pigment_flux(wet_weight(cell.r, n_u.r) * perm,
-            load_clamped(src_susp, ip + vec2i(0, -1)), susp,
-            potential(ip + vec2i(0, -1), gran) - phi_c);
-        wflux += cap_weight(cell.r, n_u.r) * perm * (n_u.r - cell.r);
-    }
-    if (is_wet(n_d)) {
-        let perm = edge_perm(pen_c, ip + vec2i(0, 1));
-        flux += pigment_flux(wet_weight(cell.r, n_d.r) * perm,
-            load_clamped(src_susp, ip + vec2i(0, 1)), susp,
-            potential(ip + vec2i(0, 1), gran) - phi_c);
-        wflux += cap_weight(cell.r, n_d.r) * perm * (n_d.r - cell.r);
-    }
-    // 陽解法の安定条件で、係数はチャンネルごとに 0.2 に制限する
-    let mob = vec4f(pigment[0].w, pigment[1].w, pigment[2].w, pigment[3].w);
-    let k = clamp(vec4f(params.pigment_diffuse * params.dt) * mob, vec4f(0.0), vec4f(0.2));
     textureStore(dst_susp, ip, max(susp + k * flux, vec4f(0.0)));
-    let kw = min(WATER_DIFFUSE * params.dt, 0.2);
     textureStore(dst_water, ip, vec4f(max(cell.r + kw * wflux, 0.0), cell.gb, cell.a));
 }
