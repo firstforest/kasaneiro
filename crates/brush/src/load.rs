@@ -12,6 +12,7 @@ pub const TAKE_MIN_WATER: f32 = WIPE_MIN_WATER;
 pub const RICH_PIGMENT: f32 = 4.0;
 pub const TAKE_RICH_DOSE_PER_SEC: f32 = 4.0;
 pub const PIGMENT_MAX: f32 = 12.0;
+pub const PICK_CLICK_SECS: f32 = 0.25;
 pub const DIP_PIGMENT_KEEP: f32 = 0.5;
 pub const DIP_TAU_SECS: f32 = 0.25;
 pub const WIPE_WATER_KEEP: f32 = 0.5;
@@ -202,6 +203,14 @@ impl BrushLoad {
             TAKE_RICH_DOSE_PER_SEC
         };
         per_sec * dt.max(0.0)
+    }
+
+    pub fn picked_dose_while_held(&self, held_secs: f32, dt: f32) -> f32 {
+        if held_secs <= PICK_CLICK_SECS {
+            0.0
+        } else {
+            self.dose_while_held(dt)
+        }
     }
 
     pub fn fill_water_to(&mut self, level: f32) {
@@ -467,6 +476,13 @@ mod tests {
     fn holding_reaches_rich_load_at_steady_pace_then_faster() {
         assert!((seconds_held_until(RICH_PIGMENT) - 3.0).abs() < 0.1);
         assert!((seconds_held_until(PIGMENT_MAX) - 5.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn short_press_of_eyedropper_adds_nothing() {
+        let load = BrushLoad::standard(0);
+        assert_eq!(load.picked_dose_while_held(0.24, 1.0 / 60.0), 0.0);
+        assert!(load.picked_dose_while_held(0.26, 1.0 / 60.0) > 0.0);
     }
 
     #[test]

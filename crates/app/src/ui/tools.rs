@@ -10,8 +10,6 @@ use lineart::LineLayer;
 pub(crate) const SWATCH_WATER: usize = 4;
 pub(crate) const SWATCH_WIPE: usize = 5;
 
-const EYEDROPPER_CLICK_SECS: f64 = 0.25;
-
 impl PaintApp {
     pub(crate) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
         egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -543,10 +541,10 @@ impl PaintApp {
             let pressed_at = i.pointer.press_start_time().unwrap_or(i.time);
             (i.pointer.primary_down(), i.time - pressed_at, i.stable_dt)
         });
-        if !down {
+        if down {
+            self.studio.keep_taking(mix, held_secs as f32, dt);
+        } else {
             self.picked_mix = None;
-        } else if held_secs > EYEDROPPER_CLICK_SECS {
-            self.studio.keep_taking(mix, dt);
         }
     }
 

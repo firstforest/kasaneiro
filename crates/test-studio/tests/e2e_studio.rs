@@ -120,8 +120,8 @@ fn holding_eyedropper_enriches_mixed_grey_up_to_limit() {
     let mix = studio
         .pick_to_brush(Surface::Canvas, [136.0, 150.0], false)
         .unwrap();
-    for _ in 0..360 {
-        studio.keep_taking(mix, 1.0 / 60.0);
+    for frame in 0..375 {
+        studio.keep_taking(mix, frame as f32 / 60.0, 1.0 / 60.0);
     }
     let load = studio.brush();
     assert!(

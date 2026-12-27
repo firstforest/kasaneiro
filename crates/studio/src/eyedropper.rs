@@ -63,8 +63,8 @@ impl Studio {
         Some(amounts)
     }
 
-    pub fn keep_taking(&mut self, mix: [f32; 4], dt: f32) {
-        self.prepare_brush(|b| b.take_mix(mix, b.dose_while_held(dt)));
+    pub fn keep_taking(&mut self, mix: [f32; 4], held_secs: f32, dt: f32) {
+        self.prepare_brush(|b| b.take_mix(mix, b.picked_dose_while_held(held_secs, dt)));
     }
 
     fn describe_mix(&self, amounts: &[f32; 4]) -> String {
