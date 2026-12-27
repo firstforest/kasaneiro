@@ -1,13 +1,14 @@
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const E2E_PREFIX: &str = "e2e_";
+const SCREEN_TESTS: &[&str] = &["ui", "e2e"];
+const PICTURE_TEST_PREFIXES: &[&str] = &["engine_", "studio_"];
 const NOT_TESTED: &[&str] = &[".claude/", ".github/", "docs/", "web/"];
 const ROOT_CRATE_DIRS: &[&str] = &["src/", "tests/"];
 
 struct Member {
     dependencies: Vec<String>,
-    e2e_tests: Vec<String>,
+    tests: Vec<String>,
 }
 
 pub(crate) struct Workspace {
@@ -42,16 +43,16 @@ impl Workspace {
                 .filter(|d| d["path"].is_string())
                 .map(|d| text(&d["name"]))
                 .collect::<Result<_, _>>()?;
-            let e2e_tests = list(&package["targets"])?
+            let tests = list(&package["targets"])?
                 .iter()
                 .map(|t| text(&t["name"]))
-                .filter(|t| t.as_ref().map_or(true, |t| t.starts_with(E2E_PREFIX)))
+                .filter(|t| t.as_ref().map_or(true, |t| is_selectable(t)))
                 .collect::<Result<_, _>>()?;
             members.insert(
                 name,
                 Member {
                     dependencies,
-                    e2e_tests,
+                    tests,
                 },
             );
         }
@@ -61,8 +62,8 @@ impl Workspace {
         })
     }
 
-    /// (回す e2e, 飛ばす e2e)
-    pub(crate) fn split_e2e(&self, changed_files: &[String]) -> (Vec<&str>, Vec<&str>) {
+    /// (回すテスト, 飛ばすテスト)
+    pub(crate) fn split_tests(&self, changed_files: &[String]) -> (Vec<&str>, Vec<&str>) {
         let affected: Vec<_> = changed_files.iter().map(|f| self.affected_by(f)).collect();
         let (mut run, mut skip) = (Vec::new(), Vec::new());
         for (name, member) in &self.members {
@@ -72,7 +73,7 @@ impl Workspace {
                 Affected::Crate(c) => linked.contains(c),
                 Affected::Everything => true,
             });
-            let tests = member.e2e_tests.iter().map(String::as_str);
+            let tests = member.tests.iter().map(String::as_str);
             if needed {
                 run.extend(tests);
             } else {
@@ -112,6 +113,10 @@ impl Workspace {
     }
 }
 
+fn is_selectable(target: &str) -> bool {
+    SCREEN_TESTS.contains(&target) || PICTURE_TEST_PREFIXES.iter().any(|p| target.starts_with(p))
+}
+
 fn text(value: &Value) -> Result<String, String> {
     value
         .as_str()
@@ -129,14 +134,14 @@ fn list(value: &Value) -> Result<&Vec<Value>, String> {
 mod tests {
     use super::*;
 
-    const ENGINE: &[&str] = &["e2e_journal", "e2e_watercolor"];
-    const STUDIO: &[&str] = &["e2e_draw", "e2e_studio", "e2e_video"];
-    const SCREEN: &[&str] = &["e2e_ui"];
+    const ENGINE: &[&str] = &["engine_journal", "engine_watercolor"];
+    const STUDIO: &[&str] = &["studio_draw", "studio_operations", "studio_video"];
+    const SCREEN: &[&str] = SCREEN_TESTS;
 
     fn tests_for(files: &[&str]) -> Vec<String> {
         let files: Vec<String> = files.iter().map(|f| (*f).to_owned()).collect();
         let workspace = Workspace::from_metadata(&crate::metadata().unwrap()).unwrap();
-        let (run, skip) = workspace.split_e2e(&files);
+        let (run, skip) = workspace.split_tests(&files);
         assert_eq!(
             run.len() + skip.len(),
             ENGINE.len() + STUDIO.len() + SCREEN.len()
@@ -154,7 +159,7 @@ mod tests {
 
     #[test]
     fn screen_change_skips_engine_and_studio() {
-        for file in ["crates/app/src/ui/panels.rs", "tests/e2e_ui.rs"] {
+        for file in ["crates/app/src/ui/panels.rs", "tests/ui.rs"] {
             assert_eq!(tests_for(&[file]), sorted(&[SCREEN]), "{file}");
         }
     }

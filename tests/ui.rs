@@ -1,108 +1,24 @@
+//! 画面の操作が、描画エンジンへ正しい値を渡すかを確かめる。GPU は使わない。
+//! エンジンが計算して決める絵の出来は crates/test-engine、通しの確認は tests/e2e.rs に足す
+
 mod common;
+mod picture;
+mod screen;
+mod shapes;
 
 use common::*;
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, wgpu::WgpuTestRenderer};
 use kasaneiro::app::PaintApp;
+use lineart::LineLayer;
+use picture::Picture;
+use screen::*;
+use shapes::rect_colors;
 use std::path::PathBuf;
 
-const HANSA_YELLOW: &str = "塗る色 1:";
-const PHTHALO_BLUE: &str = "塗る色 2:";
-
-fn app() -> Harness<'static, PaintApp> {
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1100.0, 780.0))
-        // 既定の 0.25 秒/フレームでは、ダブルクリックの判定(0.3 秒)を超える
-        .with_step_dt(1.0 / 60.0)
-        .renderer(WgpuTestRenderer::from_render_state(render_state()))
-        .build_eframe(|cc| PaintApp::new(cc));
-    frames(&mut harness, 3);
-    harness
-}
-
-fn frame(harness: &mut Harness<'_, PaintApp>) {
-    harness.step();
-    wait_for_gpu();
-}
-
-/// 常時再描画するアプリなので、収束を待つ run() は使えない
-fn frames(harness: &mut Harness<'_, PaintApp>, n: usize) {
-    for _ in 0..n {
-        frame(harness);
-    }
-    harness.render().expect("描画");
-}
-
-fn canvas_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
-    harness.get_by_label("キャンバス").rect()
-}
-
-fn click_in_panel(harness: &mut Harness<'_, PaintApp>, name: &str) {
-    harness.get_by_label(name).scroll_to_me();
-    // スクロールは次のフレームで効くので、進めてから位置を引き直す
-    frames(harness, 30);
-    harness.get_by_label(name).click();
-}
-
-fn mixpad_rect(harness: &Harness<'_, PaintApp>) -> egui::Rect {
-    harness.get_by_label("混色皿の紙").rect()
-}
-
-fn canvas_color(
-    harness: &mut Harness<'_, PaintApp>,
-    name: &str,
-    at: &[(f32, f32)],
-) -> Vec<[f32; 3]> {
-    let rect = canvas_rect(harness);
-    rect_color(harness, rect, name, at)
-}
-
-fn rect_color(
-    harness: &mut Harness<'_, PaintApp>,
-    rect: egui::Rect,
-    name: &str,
-    at: &[(f32, f32)],
-) -> Vec<[f32; 3]> {
-    let ppp = harness.ctx.pixels_per_point();
-    let shot = harness.render().expect("描画");
-    let png = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("e2e")
-        .join(format!("ui-{name}.png"));
-    std::fs::create_dir_all(png.parent().unwrap()).unwrap();
-    shot.save(&png).unwrap();
-    at.iter()
-        .map(|&(u, v)| {
-            let p = rect.lerp_inside(egui::vec2(u, v)) * ppp;
-            let px = shot.get_pixel(p.x as u32, p.y as u32);
-            [0, 1, 2].map(|c| px[c] as f32 / 255.0)
-        })
-        .collect()
-}
-
-fn mouse_drag(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32) {
-    let rect = canvas_rect(harness);
-    mouse_drag_in(harness, rect, u0, u1, v);
-}
-
-fn mouse_drag_in(harness: &mut Harness<'_, PaintApp>, rect: egui::Rect, u0: f32, u1: f32, v: f32) {
-    let at = |u: f32| rect.lerp_inside(egui::vec2(u, v));
-    let button = |pos, pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    harness.event(egui::Event::PointerMoved(at(u0)));
-    harness.event(button(at(u0), true));
-    frame(harness);
-    for i in 1..=20 {
-        let u = u0 + (u1 - u0) * i as f32 / 20.0;
-        harness.event(egui::Event::PointerMoved(at(u)));
-        frame(harness);
-    }
-    harness.event(button(at(u1), false));
-    frame(harness);
+fn gpu() -> &'static TestGpu {
+    dummy_gpu()
 }
 
 fn pen_stroke(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32, force: f32) {
@@ -237,330 +153,30 @@ fn shortcuts_help_opens_from_menu_and_f1() {
 }
 
 #[test]
-fn mouse_drag_paints_on_canvas() {
-    let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
-    frames(&mut harness, 30);
-    let colors = canvas_color(&mut harness, "mouse", &[(0.5, 0.5), (0.5, 0.15)]);
-    let (stroke, away) = (colors[0], colors[1]);
-    let (h, s, _) = hsv(stroke);
-    assert!(
-        (170.0..260.0).contains(&h) && s > 0.15,
-        "線の上が青くない: {stroke:?} {:?}",
-        hsv(stroke)
-    );
-    assert!(
-        lightness(away) > 0.9,
-        "線から離れた場所まで色が付いた: {away:?}"
-    );
-}
-
-#[test]
-fn brush_load_controls_density() {
-    let mut harness = app();
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.2);
-    harness.get_by_label("水").click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.5);
-    harness.get_by_label("洗う").click();
-    harness.get_by_label("水").click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.8);
-    frames(&mut harness, 60);
-    let colors = canvas_color(
-        &mut harness,
-        "density",
-        &[(0.5, 0.2), (0.5, 0.5), (0.5, 0.8)],
-    );
-    let ink = |c: [f32; 3]| 1.0 - lightness(c);
-    let ctx = format!(
-        "濃 {:?} / 薄 {:?} / 水 {:?}",
-        colors[0], colors[1], colors[2]
-    );
-    assert!(
-        ink(colors[0]) > ink(colors[1]) + 0.03,
-        "水で薄まっていない: {ctx}"
-    );
-    assert!(
-        ink(colors[1]) > ink(colors[2]) + 0.03,
-        "薄めた線が水の線と変わらない: {ctx}"
-    );
-    assert!(
-        hsv(colors[2]).1 < 0.1,
-        "洗って水だけにした筆で色が乗った: {ctx}"
-    );
-}
-
-#[test]
 fn swatch_mixes_and_shift_switches() {
     let mut harness = app();
     harness.get_by_label("水").click();
     harness.get_by_label_contains(HANSA_YELLOW).click();
-    harness
-        .get_by_label_contains(PHTHALO_BLUE)
-        .click_modifiers(egui::Modifiers::SHIFT);
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.3);
+    harness.get_by_label("水").click();
     harness.get_by_label_contains(HANSA_YELLOW).click();
+    harness
+        .get_by_label_contains(PHTHALO_BLUE)
+        .click_modifiers(egui::Modifiers::SHIFT);
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.7);
-    frames(&mut harness, 60);
-    let colors = canvas_color(&mut harness, "switch-mix", &[(0.5, 0.3), (0.5, 0.7)]);
-    let (switched, mixed) = (hsv(colors[0]), hsv(colors[1]));
-    let ctx = format!(
-        "持ち替え {:?} {switched:?} / 足す {:?} {mixed:?}",
-        colors[0], colors[1]
-    );
+    let picture = Picture::sent_by(&harness);
+    let [yellow, blue, ..] = picture.pigment((0.5, 0.3)).expect("足した筆の線");
     assert!(
-        (190.0..260.0).contains(&switched.0) && switched.1 > 0.15,
-        "持ち替えた筆に前の黄が残っている: {ctx}"
+        yellow > 0.1 && blue > 0.1,
+        "混ざっていない: {yellow} {blue}"
     );
+    let [yellow, blue, ..] = picture.pigment((0.5, 0.7)).expect("持ち替えた筆の線");
     assert!(
-        mixed.0 < switched.0 - 15.0 && mixed.1 > 0.15,
-        "足した黄が混ざっていない: {ctx}"
-    );
-}
-
-#[test]
-fn eyedropper_copies_pigment_to_brush() {
-    let mut harness = app();
-    harness.get_by_label_contains(HANSA_YELLOW).click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.2);
-    frames(&mut harness, 30);
-
-    harness.get_by_label("洗う").click();
-    let rect = canvas_rect(&harness);
-    eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::NONE);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.5);
-
-    harness
-        .get_by_label_contains(HANSA_YELLOW)
-        .click_modifiers(egui::Modifiers::SHIFT);
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.8);
-    frames(&mut harness, 60);
-
-    let colors = canvas_color(
-        &mut harness,
-        "eyedropper",
-        &[(0.5, 0.2), (0.5, 0.5), (0.5, 0.8)],
-    );
-    let (source, picked, yellow) = (hsv(colors[0]), hsv(colors[1]), hsv(colors[2]));
-    let ctx = format!(
-        "元 {:?} {source:?} / 拾った筆 {:?} {picked:?} / 黄 {:?} {yellow:?}",
-        colors[0], colors[1], colors[2]
-    );
-    assert!(picked.1 > 0.15, "スポイトの筆で色が乗らない: {ctx}");
-    assert!(
-        (picked.0 - source.0).abs() < 20.0,
-        "拾った筆の色相が元の所と違う: {ctx}"
-    );
-    assert!(
-        (30.0..75.0).contains(&yellow.0) && yellow.1 > 0.15,
-        "スポイトの後に黄スウォッチが黄で塗れない(パレットが変わった?): {ctx}"
-    );
-}
-
-fn eyedropper_click(
-    harness: &mut Harness<'_, PaintApp>,
-    rect: egui::Rect,
-    uv: (f32, f32),
-    modifiers: egui::Modifiers,
-) {
-    eyedropper_hold(harness, rect, uv, modifiers, 1);
-}
-
-#[test]
-fn holding_eyedropper_takes_denser_mix() {
-    let mut harness = app();
-    harness.get_by_label_contains(HANSA_YELLOW).click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.2);
-    frames(&mut harness, 30);
-    let rect = canvas_rect(&harness);
-    for (held_frames, y) in [(1, 0.4), (10, 0.6), (240, 0.8)] {
-        harness.get_by_label("洗う").click();
-        eyedropper_hold(
-            &mut harness,
-            rect,
-            (0.5, 0.2),
-            egui::Modifiers::NONE,
-            held_frames,
-        );
-        mouse_drag(&mut harness, 0.2, 0.8, y);
-    }
-    frames(&mut harness, 60);
-    let colors = canvas_color(
-        &mut harness,
-        "eyedropper-hold",
-        &[(0.5, 0.4), (0.5, 0.6), (0.5, 0.8)],
-    );
-    let (clicked, slow_click, held) = (hsv(colors[0]), hsv(colors[1]), hsv(colors[2]));
-    assert!(
-        (slow_click.2 - clicked.2).abs() < 0.03,
-        "ゆっくりクリックしただけで濃さが変わった: {clicked:?} / {slow_click:?}"
-    );
-    assert!(
-        held.2 < clicked.2 - 0.15,
-        "押し続けて取った色が濃くない: 1回 {clicked:?} / 押し続け {held:?}"
-    );
-}
-
-fn hold_key(harness: &mut Harness<'_, PaintApp>, key: egui::Key, held_frames: usize) {
-    harness.key_down(key);
-    frames(harness, held_frames);
-    harness.key_up(key);
-    frames(harness, 2);
-}
-
-/// 濃い色どうしは見分けにくいので、水で同じだけ薄めて比べる。
-/// 4秒で取れる量は、4回分から速くなれば約8回分、ずっと同じ速さなら約5回分
-#[test]
-fn holding_colour_speeds_up_beyond_four_doses() {
-    const DIP_FRAMES: usize = 10;
-    let mut harness = app();
-    for (held_frames, dip_frames, y) in [(240, DIP_FRAMES, 0.3), (40, 0, 0.7)] {
-        harness.get_by_label("洗う").click();
-        frames(&mut harness, 2);
-        hold_key(&mut harness, egui::Key::W, 1);
-        hold_key(&mut harness, egui::Key::Num2, held_frames);
-        if dip_frames > 0 {
-            hold_key(&mut harness, egui::Key::W, dip_frames);
-        }
-        mouse_drag(&mut harness, 0.2, 0.8, y);
-    }
-    frames(&mut harness, 60);
-    let colors = canvas_color(&mut harness, "colour-hold", &[(0.5, 0.3), (0.5, 0.7)]);
-    let (rich, reference) = (colors[0], colors[1]);
-    eprintln!("4秒押して薄めた青 {rich:?} / 基準 {reference:?}");
-    assert!(
-        rich[0] < reference[0] - 0.02,
-        "4回分から先が速く濃くならない: {rich:?} / {reference:?}"
-    );
-}
-
-fn eyedropper_hold(
-    harness: &mut Harness<'_, PaintApp>,
-    rect: egui::Rect,
-    uv: (f32, f32),
-    modifiers: egui::Modifiers,
-    held_frames: usize,
-) {
-    harness.get_by_label("💧 スポイト").click();
-    frames(harness, 2);
-    let at = rect.lerp_inside(egui::vec2(uv.0, uv.1));
-    let button = |pressed| egui::Event::PointerButton {
-        pos: at,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers,
-    };
-    harness.event(egui::Event::PointerMoved(at));
-    harness.event_modifiers(button(true), modifiers);
-    frames(harness, held_frames);
-    harness.event(button(false));
-    frames(harness, 2);
-}
-
-#[test]
-fn eyedropper_adds_and_shift_switches() {
-    let mut harness = app();
-    harness
-        .get_by_label_contains(PHTHALO_BLUE)
-        .click_modifiers(egui::Modifiers::SHIFT);
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.2);
-    frames(&mut harness, 30);
-    let rect = canvas_rect(&harness);
-
-    harness
-        .get_by_label_contains(HANSA_YELLOW)
-        .click_modifiers(egui::Modifiers::SHIFT);
-    eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::NONE);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.5);
-
-    harness
-        .get_by_label_contains(HANSA_YELLOW)
-        .click_modifiers(egui::Modifiers::SHIFT);
-    eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::SHIFT);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.8);
-    frames(&mut harness, 60);
-
-    let colors = canvas_color(
-        &mut harness,
-        "eyedropper-add",
-        &[(0.5, 0.2), (0.5, 0.5), (0.5, 0.8)],
-    );
-    let (source, added, switched) = (hsv(colors[0]), hsv(colors[1]), hsv(colors[2]));
-    let ctx = format!(
-        "元の青 {:?} {source:?} / 足した筆 {:?} {added:?} / 持ち替えた筆 {:?} {switched:?}",
-        colors[0], colors[1], colors[2]
-    );
-    assert!(
-        added.1 > 0.15 && switched.1 > 0.15,
-        "スポイトの筆で色が乗らない: {ctx}"
-    );
-    assert!(
-        (switched.0 - source.0).abs() < 20.0,
-        "持ち替えた筆の色相が元の青と違う(黄が残った?): {ctx}"
-    );
-    assert!(
-        (60.0..source.0 - 20.0).contains(&added.0),
-        "足した筆が黄と青の混ざった色になっていない: {ctx}"
-    );
-}
-
-#[test]
-fn mixpad_mixes_and_eyedropper_picks() {
-    let mut harness = app();
-    let pad = mixpad_rect(&harness);
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(HANSA_YELLOW).click();
-    frames(&mut harness, 2);
-    mouse_drag_in(&mut harness, pad, 0.2, 0.8, 0.5);
-    harness.get_by_label("水").click();
-    harness
-        .get_by_label_contains(PHTHALO_BLUE)
-        .click_modifiers(egui::Modifiers::SHIFT);
-    frames(&mut harness, 2);
-    mouse_drag_in(&mut harness, pad, 0.2, 0.8, 0.5);
-    frames(&mut harness, 30);
-    let blank = canvas_color(&mut harness, "mixpad-canvas-blank", &[(0.5, 0.5)]);
-    assert!(
-        hsv(blank[0]).1 < 0.1,
-        "皿に塗った色がキャンバスに乗った: {:?}",
-        blank[0]
-    );
-    let dish = rect_color(&mut harness, pad, "mixpad", &[(0.5, 0.5)]);
-
-    harness.get_by_label("洗う").click();
-    let pad = mixpad_rect(&harness);
-    eyedropper_click(&mut harness, pad, (0.5, 0.5), egui::Modifiers::NONE);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.5);
-    frames(&mut harness, 60);
-
-    let colors = canvas_color(&mut harness, "mixpad-picked", &[(0.5, 0.5)]);
-    let (dish_hsv, picked) = (hsv(dish[0]), hsv(colors[0]));
-    let ctx = format!(
-        "皿 {:?} {dish_hsv:?} / 拾った筆 {:?} {picked:?}",
-        dish[0], colors[0]
-    );
-    assert!(
-        (55.0..190.0).contains(&dish_hsv.0) && dish_hsv.1 > 0.15,
-        "皿の中で黄と青が緑に混ざっていない: {ctx}"
-    );
-    assert!(picked.1 > 0.15, "皿から拾った筆で色が乗らない: {ctx}");
-    assert!(
-        (picked.0 - dish_hsv.0).abs() < 25.0,
-        "皿から拾った筆の色相が皿と違う: {ctx}"
+        yellow == 0.0 && blue > 0.1,
+        "持ち替えた筆に前の黄が残っている: {yellow} {blue}"
     );
 }
 
@@ -573,14 +189,14 @@ fn pen_pressure_changes_line_width() {
     frames(&mut harness, 5);
     pen_stroke(&mut harness, 0.2, 0.8, 0.7, 0.15);
     frames(&mut harness, 60);
-    // 強い線の幅の内側で、弱い線の外側。中心の濃さは混ざりムラ(mix_mottle)で揺れるので比べない
-    let colors = canvas_color(&mut harness, "pen", &[(0.5, 0.33), (0.5, 0.73)]);
-    let ink = |c: [f32; 3]| 1.0 - lightness(c);
+    let picture = Picture::sent_by(&harness);
+    let [strong, weak] = [0.3, 0.7].map(|v| {
+        assert!(picture.pigment((0.5, v)).is_some(), "線がない: {v}");
+        picture.pigment((0.5, v + 0.025)).is_some()
+    });
     assert!(
-        ink(colors[0]) > ink(colors[1]) + 0.1,
-        "筆圧の差が線の太さに出ていない: 強={:?} 弱={:?}",
-        colors[0],
-        colors[1]
+        strong && !weak,
+        "筆圧の差が太さに出ていない: {strong} {weak}"
     );
 }
 
@@ -612,14 +228,11 @@ fn pen_lift_without_force_does_not_fatten_tail() {
     harness.event(touch(0.8, egui::TouchPhase::End, None));
     frame(&mut harness);
     frames(&mut harness, 60);
-    let colors = canvas_color(&mut harness, "pen-lift", &[(0.4, 0.53), (0.72, 0.53)]);
-    let ink = |c: [f32; 3]| 1.0 - lightness(c);
-    assert!(
-        ink(colors[1]) < ink(colors[0]) + 0.05,
-        "ペンを離した所が太くなっている: 胴={:?} 末尾={:?}",
-        colors[0],
-        colors[1]
-    );
+    let picture = Picture::sent_by(&harness);
+    for u in [0.4, 0.72] {
+        assert!(picture.pigment((u, 0.5)).is_some(), "線がない: {u}");
+        assert!(picture.pigment((u, 0.525)).is_none(), "太い: {u}");
+    }
 }
 
 #[test]
@@ -836,32 +449,10 @@ fn swatch_context_menu_opens_color_modal() {
     );
 }
 
-#[test]
-fn dry_keeps_painted_color() {
-    let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
-    frames(&mut harness, 30);
-    let before = canvas_color(&mut harness, "dry-before", &[(0.5, 0.5)])[0];
-    harness.get_by_label("乾かす(固定)").click();
-    frames(&mut harness, 5);
-    let after = canvas_color(&mut harness, "dry-after", &[(0.5, 0.5)])[0];
-    let ctx = format!(
-        "前={before:?} {:?} 後={after:?} {:?}",
-        hsv(before),
-        hsv(after)
-    );
-    assert!(lightness(before) < 0.9, "そもそも描けていない: {ctx}");
-    assert!(
-        (hsv(before).0 - hsv(after).0).abs() < 10.0,
-        "乾かしたら色相が変わった: {ctx}"
-    );
-    assert!(hsv(after).1 > 0.3, "乾かしたら色が抜けた: {ctx}");
-    assert!(
-        lightness(after) >= lightness(before) && lightness(after) < lightness(before) / 0.88 + 0.02,
-        "乾いて明るくなる幅が濡れ色の分を超えている: {ctx}"
-    );
+fn is_blue_paint(picture: &Picture, at: (f32, f32)) -> bool {
+    picture
+        .pigment(at)
+        .is_some_and(|[yellow, blue, ..]| yellow == 0.0 && blue > 0.1)
 }
 
 #[test]
@@ -889,14 +480,9 @@ fn portrait_canvas_paints_where_dragged() {
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.3);
     frames(&mut harness, 30);
-    let colors = canvas_color(&mut harness, "portrait", &[(0.5, 0.3), (0.5, 0.7)]);
-    let (stroke, away) = (colors[0], colors[1]);
-    assert!(
-        (170.0..260.0).contains(&hsv(stroke).0) && hsv(stroke).1 > 0.15,
-        "ドラッグした位置が青くない: {stroke:?} {:?}",
-        hsv(stroke)
-    );
-    assert!(lightness(away) > 0.9, "離れた位置に色が付いた: {away:?}");
+    let picture = Picture::sent_by(&harness);
+    assert!(is_blue_paint(&picture, (0.5, 0.3)));
+    assert_eq!(picture.pigment((0.5, 0.7)), None);
 
     click_in_panel(&mut harness, "回転");
     frames(&mut harness, 2);
@@ -910,53 +496,33 @@ fn portrait_canvas_paints_where_dragged() {
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
-    let colors = canvas_color(
-        &mut harness,
-        "portrait-rotated",
-        &[(0.4, 0.5), (0.5, 0.5), (0.6, 0.5), (0.5, 0.62)],
-    );
-    for c in &colors[..3] {
-        assert!(
-            (170.0..260.0).contains(&hsv(*c).0) && hsv(*c).1 > 0.15,
-            "回転後にドラッグした位置が青くない: {colors:?}"
-        );
+    let picture = Picture::sent_by(&harness);
+    let turned_quarter = |u: f32, v: f32| (v, 1.0 - u);
+    for u in [0.4, 0.5, 0.6] {
+        assert!(is_blue_paint(&picture, turned_quarter(u, 0.5)), "{u}");
     }
-    assert!(
-        lightness(colors[3]) > 0.9,
-        "回転後に線から離れた位置に色が付いた: {colors:?}"
-    );
+    assert_eq!(picture.pigment(turned_quarter(0.5, 0.62)), None);
 }
 
 #[test]
 fn clearing_wet_layer_twice_still_undoes() {
     let mut harness = app();
+    let painted = |h: &Harness<'_, PaintApp>| Picture::sent_by(h).pigment((0.5, 0.5)).is_some();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
-    let painted = canvas_color(&mut harness, "wet-clear-before", &[(0.5, 0.5)])[0];
-    assert!(
-        lightness(painted) < 0.9,
-        "そもそも描けていない: {painted:?}"
-    );
+    assert!(painted(&harness), "そもそも描けていない");
 
     click_in_panel(&mut harness, "このレイヤーをクリア");
     frames(&mut harness, 3);
     click_in_panel(&mut harness, "このレイヤーをクリア");
     frames(&mut harness, 3);
-    let cleared = canvas_color(&mut harness, "wet-clear-after", &[(0.5, 0.5)])[0];
-    assert!(
-        lightness(cleared) > 0.9,
-        "クリアしても色が残った: {cleared:?}"
-    );
+    assert!(!painted(&harness), "クリアしても残った");
 
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 3);
-    let undone = canvas_color(&mut harness, "wet-clear-undo", &[(0.5, 0.5)])[0];
-    assert!(
-        lightness(undone) < 0.9,
-        "元に戻しても色が戻らない: {undone:?}"
-    );
+    assert!(painted(&harness), "元に戻しても戻らない");
 }
 
 #[test]
@@ -979,11 +545,6 @@ fn stop_click_during_stroke_is_ignored() {
     assert_click_waits_for_stroke_end("にじみを止める");
 }
 
-fn floating_pigment(harness: &Harness<'_, PaintApp>) -> f32 {
-    let state = harness.state().debug_journal().expect("記録").textures;
-    state.wet[1].iter().sum()
-}
-
 fn assert_click_waits_for_stroke_end(button: &str) {
     let mut harness = app();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
@@ -999,19 +560,22 @@ fn assert_click_waits_for_stroke_end(button: &str) {
     };
     harness.event(touch(0.2, egui::TouchPhase::Start));
     frames(&mut harness, 2);
-    let before = floating_pigment(&harness);
     harness.get_by_label(button).click();
     frames(&mut harness, 2);
-    let during = floating_pigment(&harness);
-    assert!(
-        during > before * 0.5,
-        "描いている途中で乾いた: {before} → {during}"
+    assert_eq!(
+        Picture::sent_by(&harness).dryings(),
+        0,
+        "描いている途中で乾いた"
     );
     harness.event(touch(0.8, egui::TouchPhase::End));
     frames(&mut harness, 2);
     harness.get_by_label(button).click();
     frames(&mut harness, 2);
-    assert_eq!(floating_pigment(&harness), 0.0, "描き終えても乾かない");
+    assert_eq!(
+        Picture::sent_by(&harness).dryings(),
+        1,
+        "描き終えても乾かない"
+    );
 }
 
 #[test]
@@ -1042,28 +606,24 @@ fn layer_click_during_stroke_is_ignored() {
     harness.event(touch(0.8, egui::TouchPhase::End));
     frames(&mut harness, 10);
     let ends = [(0.35, 0.5), (0.7, 0.5)];
-    let drawn = canvas_color(&mut harness, "layer-click-stroke", &ends);
-    assert!(
-        drawn.iter().all(|&c| lightness(c) < 0.9),
-        "描けていない: {drawn:?}"
-    );
+    let picture = Picture::sent_by(&harness);
+    assert!(ends.iter().all(|&at| picture.pigment(at).is_some()));
 
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 3);
-    let undone = canvas_color(&mut harness, "layer-click-undo", &ends);
+    let picture = Picture::sent_by(&harness);
     assert!(
-        undone.iter().all(|&c| lightness(c) > 0.9),
-        "1回で戻らない: {undone:?}"
+        ends.iter().all(|&at| picture.pigment(at).is_none()),
+        "1回で戻らない"
     );
 
     click_in_panel(&mut harness, "清書(ペン)");
     frames(&mut harness, 2);
     pen_stroke(&mut harness, 0.2, 0.8, 0.5, 1.0);
     frames(&mut harness, 2);
-    let pen = canvas_color(&mut harness, "layer-click-pen", &[(0.5, 0.5), (0.5, 0.2)]);
     assert!(
-        luma(pen[1]) - luma(pen[0]) > 0.05,
-        "離した後に切り替わらない: {pen:?}"
+        Picture::sent_by(&harness).has_line(LineLayer::Pen, (0.5, 0.5)),
+        "離した後に切り替わらない"
     );
 }
 
@@ -1124,21 +684,15 @@ fn select_click_during_stroke_is_ignored() {
     }
     harness.event(touch(0.8, egui::TouchPhase::End));
     frames(&mut harness, 3);
-    let at = [(0.35, 0.5), (0.7, 0.5), (0.5, 0.2)];
-    let inked = |c: &[[f32; 3]], i: usize| luma(c[2]) - luma(c[i]) > 0.05;
-    let drawn = canvas_color(&mut harness, "select-click-stroke", &at);
-    assert!(
-        inked(&drawn, 0) && inked(&drawn, 1),
-        "線が途切れた: {drawn:?}"
-    );
+    let inked = |h: &Harness<'_, PaintApp>| {
+        let picture = Picture::sent_by(h);
+        [0.35, 0.7].map(|u| picture.has_line(LineLayer::Pen, (u, 0.5)))
+    };
+    assert_eq!(inked(&harness), [true; 2], "線が途切れた");
 
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 3);
-    let undone = canvas_color(&mut harness, "select-click-undo", &at);
-    assert!(
-        !inked(&undone, 0) && !inked(&undone, 1),
-        "1回で戻らない: {undone:?}"
-    );
+    assert_eq!(inked(&harness), [false; 2], "1回で戻らない");
 
     click_in_panel(&mut harness, "水彩(乾く前)");
     frames(&mut harness, 2);
@@ -1146,6 +700,51 @@ fn select_click_during_stroke_is_ignored() {
         harness.query_by_label("範囲選択").is_none(),
         "離した後にレイヤーが切り替わらない"
     );
+}
+
+#[test]
+fn holding_e_erases_while_drawing_line() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.7, 0.2), (0.7, 0.8)], 1.0);
+    let rect = canvas_rect(&harness);
+    let touch = |u: f32, phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
+        force: Some(0.6),
+    };
+    let drag = |h: &mut Harness<'_, PaintApp>, from: f32, to: f32| {
+        for i in 1..=12 {
+            let u = from + (to - from) * i as f32 / 12.0;
+            h.event(touch(u, egui::TouchPhase::Move));
+            frame(h);
+        }
+    };
+    harness.event(touch(0.2, egui::TouchPhase::Start));
+    frame(&mut harness);
+    drag(&mut harness, 0.2, 0.55);
+    harness.key_down(egui::Key::E);
+    frame(&mut harness);
+    drag(&mut harness, 0.55, 0.85);
+    harness.event(touch(0.85, egui::TouchPhase::End));
+    frame(&mut harness);
+    harness.key_up(egui::Key::E);
+    frames(&mut harness, 3);
+
+    let lines = |h: &Harness<'_, PaintApp>| {
+        let picture = Picture::sent_by(h);
+        [(0.4, 0.5), (0.7, 0.5), (0.7, 0.3)].map(|at| picture.has_line(LineLayer::Pen, at))
+    };
+    assert_eq!(lines(&harness), [true, false, true], "E を押しても消えない");
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    assert_eq!(lines(&harness), [false, true, true], "元に戻らない");
+    harness.get_by_label("やり直し").click();
+    frames(&mut harness, 3);
+    assert_eq!(lines(&harness), [true, false, true], "やり直すと変わる");
 }
 
 #[test]
@@ -1157,8 +756,7 @@ fn dried_layer_delete() {
     frames(&mut harness, 30);
     harness.get_by_label("乾かす(固定)").click();
     frames(&mut harness, 5);
-    let dried = canvas_color(&mut harness, "dried-delete-before", &[(0.5, 0.5)])[0];
-    assert!(lightness(dried) < 0.9, "乾いた層に色がない: {dried:?}");
+    assert!(is_blue_paint(&Picture::sent_by(&harness), (0.5, 0.5)));
 
     click_in_panel(&mut harness, "乾いた層 1");
     frames(&mut harness, 2);
@@ -1168,12 +766,22 @@ fn dried_layer_delete() {
     frames(&mut harness, 2);
     harness.get_by_label("削除する").click();
     frames(&mut harness, 3);
-    let deleted = canvas_color(&mut harness, "dried-delete-after", &[(0.5, 0.5)])[0];
-    assert!(
-        lightness(deleted) > 0.9,
-        "削除しても色が残った: {deleted:?}"
-    );
+    assert_eq!(Picture::sent_by(&harness).pigment((0.5, 0.5)), None);
     assert_eq!(harness.query_all_by_label("乾いた層 1").count(), 0);
+}
+
+#[test]
+fn holding_colour_speeds_up_beyond_four_doses() {
+    let mut harness = app();
+    harness.key_down(egui::Key::Num2);
+    frames(&mut harness, 240);
+    harness.key_up(egui::Key::Num2);
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    let [_, blue, ..] = Picture::sent_by(&harness)
+        .pigment((0.5, 0.5))
+        .expect("塗った跡");
+    assert!((7.0..9.0).contains(&blue), "4秒押して取った青: {blue}");
 }
 
 #[test]
@@ -1188,10 +796,9 @@ fn painting_keys_take_color_dry_and_hide_panels() {
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 10);
-    let painted = canvas_color(&mut harness, "keys-painted", &[(0.5, 0.5)])[0];
     assert!(
-        (170.0..260.0).contains(&hsv(painted).0) && hsv(painted).1 > 0.15,
-        "キーで取った青で塗れていない: {painted:?}"
+        is_blue_paint(&Picture::sent_by(&harness), (0.5, 0.5)),
+        "キーで取った青で塗れていない"
     );
 
     // 離さずに続けて届いた「押した」は egui がキーリピートとして扱う
@@ -1225,7 +832,7 @@ fn painting_keys_take_color_dry_and_hide_panels() {
     }
     mouse_drag(&mut harness, 0.3, 0.7, 0.2);
     frames(&mut harness, 10);
-    let painted = canvas_color(&mut harness, "keys-hidden-panels", &[(0.5, 0.2)])[0];
+    let painted = Picture::sent_by(&harness).pigment((0.5, 0.2));
     let wide = canvas_rect(&harness);
     let at = wide.lerp_inside(egui::vec2(0.5, 0.9));
     harness.key_down(egui::Key::I);
@@ -1245,7 +852,7 @@ fn painting_keys_take_color_dry_and_hide_panels() {
     assert!(harness.query_by_label_contains("スポイト: ").is_some());
     assert_eq!(canvas_rect(&harness), wide);
     assert!(
-        (30.0..75.0).contains(&hsv(painted).0) && hsv(painted).1 > 0.15,
+        painted.is_some_and(|[yellow, blue, ..]| yellow > 0.1 && blue == 0.0),
         "パネルを隠すと色のキーが効かない: {painted:?}"
     );
     harness.key_press(egui::Key::P);
@@ -1545,7 +1152,7 @@ fn app_with_usage_log(dir: &std::path::Path) -> Harness<'static, PaintApp> {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1100.0, 780.0))
         .with_step_dt(1.0 / 60.0)
-        .renderer(WgpuTestRenderer::from_render_state(render_state()))
+        .renderer(WgpuTestRenderer::from_render_state(render_state_on(gpu())))
         .build_eframe(move |cc| PaintApp::new(cc).with_usage_log(dir.clone(), "test".to_owned()));
     frames(&mut harness, 3);
     harness
@@ -1677,7 +1284,7 @@ fn capture_writes_session_on_close() {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1100.0, 780.0))
         .with_step_dt(1.0 / 60.0)
-        .renderer(WgpuTestRenderer::from_render_state(render_state()))
+        .renderer(WgpuTestRenderer::from_render_state(render_state_on(gpu())))
         .build_eframe(move |cc| PaintApp::with_capture(cc, Some(capture_dir.clone())));
     frames(&mut harness, 3);
     harness.get_by_label_contains(PHTHALO_BLUE).click();
@@ -1738,51 +1345,10 @@ fn capture_writes_session_on_close() {
     );
 }
 
-fn pen_path(harness: &mut Harness<'_, PaintApp>, path: &[(f32, f32)], force: f32) {
-    let rect = canvas_rect(harness);
-    let touch = |(u, v): (f32, f32), phase| egui::Event::Touch {
-        device_id: egui::TouchDeviceId(1),
-        id: egui::TouchId(1),
-        phase,
-        pos: rect.lerp_inside(egui::vec2(u, v)),
-        force: Some(force),
-    };
-    harness.event(touch(path[0], egui::TouchPhase::Start));
-    frame(harness);
-    for pair in path.windows(2) {
-        for i in 1..=10 {
-            let t = i as f32 / 10.0;
-            let (a, b) = (pair[0], pair[1]);
-            let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-            harness.event(touch(p, egui::TouchPhase::Move));
-            frame(harness);
-        }
-    }
-    harness.event(touch(*path.last().unwrap(), egui::TouchPhase::End));
-    frame(harness);
-}
-
-fn luma(c: [f32; 3]) -> f32 {
-    (c[0] + c[1] + c[2]) / 3.0
-}
-
 fn app_with_canvas(preset: &str) -> Harness<'static, PaintApp> {
     let mut harness = app();
     replace_default_canvas(&mut harness, preset);
     harness
-}
-
-fn replace_default_canvas(harness: &mut Harness<'_, PaintApp>, preset: &str) {
-    harness.get_by_label("ファイル").click();
-    frames(harness, 2);
-    harness.get_by_label("新規キャンバス…").click();
-    frames(harness, 2);
-    harness.get_by_value("正方形 512(512×512)").click();
-    frames(harness, 2);
-    harness.get_by_label(preset).click();
-    frames(harness, 2);
-    harness.get_by_label("作成する").click();
-    frames(harness, 3);
 }
 
 #[test]
@@ -1798,154 +1364,6 @@ fn new_canvas_reuses_compiled_shaders() {
     let rect = canvas_rect(&harness);
     assert!(rect.height() > rect.width(), "A6 縦になっていない");
     assert_eq!(before, harness.state().debug_display_pipelines());
-}
-
-const A6: &str = "A6 縦(768×1088 → 1152×1632)";
-
-fn check_pen_overlapping_strokes_darken(mut harness: Harness<'_, PaintApp>, name: &str) {
-    click_in_panel(&mut harness, "清書(ペン)");
-    frames(&mut harness, 2);
-    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
-    pen_path(&mut harness, &[(0.5, 0.3), (0.5, 0.7)], 1.0);
-    pen_path(&mut harness, &[(0.2, 0.25), (0.8, 0.25), (0.2, 0.25)], 1.0);
-    frames(&mut harness, 2);
-    let c = canvas_color(
-        &mut harness,
-        name,
-        &[(0.3, 0.5), (0.5, 0.5), (0.4, 0.25), (0.05, 0.05)],
-    );
-    let (single, cross, back_and_forth, paper) = (luma(c[0]), luma(c[1]), luma(c[2]), luma(c[3]));
-    assert!(
-        single < paper - 0.3,
-        "{name}: 線が描けていない: {single} vs 紙 {paper}"
-    );
-    assert!(
-        cross < single - 0.05,
-        "{name}: 重ねても濃くならない: {cross} vs {single}"
-    );
-    assert!(
-        (back_and_forth - single).abs() < 0.05,
-        "{name}: 1本の往復で濃さが変わった: {back_and_forth} vs {single}"
-    );
-}
-
-#[test]
-fn pen_overlapping_strokes_darken() {
-    check_pen_overlapping_strokes_darken(app(), "pen-overlap");
-}
-
-#[test]
-fn pen_overlapping_strokes_darken_a6() {
-    check_pen_overlapping_strokes_darken(app_with_canvas(A6), "pen-overlap-a6");
-}
-
-#[test]
-fn pen_light_pressure_line_is_continuous() {
-    let mut harness = app();
-    click_in_panel(&mut harness, "清書(ペン)");
-    frames(&mut harness, 2);
-    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 0.15);
-    frames(&mut harness, 2);
-    let at: Vec<(f32, f32)> = (0..20).map(|i| (0.3 + 0.02 * i as f32, 0.5)).collect();
-    let mut probe = at.clone();
-    probe.push((0.05, 0.05));
-    let c = canvas_color(&mut harness, "pen-light", &probe);
-    let paper = luma(*c.last().unwrap());
-    let along: Vec<f32> = c[..at.len()].iter().map(|&x| luma(x)).collect();
-    let (min, max) = along
-        .iter()
-        .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-    assert!(max < paper - 0.03, "途切れた所がある: {along:?} 紙 {paper}");
-    assert!(max - min < 0.1, "濃さがまだらに揺れる: {along:?}");
-}
-
-#[test]
-fn pen_undo_redo_restores_same_lines() {
-    let mut harness = app();
-    click_in_panel(&mut harness, "清書(ペン)");
-    frames(&mut harness, 2);
-    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
-    pen_path(
-        &mut harness,
-        &[(0.5, 0.3), (0.52, 0.45), (0.48, 0.55), (0.5, 0.7)],
-        0.6,
-    );
-    frames(&mut harness, 2);
-    let at: Vec<(f32, f32)> = (0..41)
-        .flat_map(|i| {
-            let t = 0.3 + 0.01 * i as f32;
-            [(0.5, t), (0.49, t), (0.51, t), (t + 0.2, 0.5)]
-        })
-        .collect();
-    let before = canvas_color(&mut harness, "pen-undo-before", &at);
-    harness.get_by_label("元に戻す").click();
-    frames(&mut harness, 2);
-    harness.get_by_label("やり直し").click();
-    frames(&mut harness, 2);
-    let after = canvas_color(&mut harness, "pen-undo-after", &at);
-    for (i, (b, a)) in before.iter().zip(&after).enumerate() {
-        let d = (0..3).map(|c| (b[c] - a[c]).abs()).fold(0.0, f32::max);
-        assert!(d < 0.02, "{:?} で違う: {b:?} → {a:?}", at[i]);
-    }
-}
-
-#[test]
-fn undo_redo_restores_line_erased_midway() {
-    let mut harness = app();
-    click_in_panel(&mut harness, "清書(ペン)");
-    frames(&mut harness, 2);
-    pen_path(&mut harness, &[(0.7, 0.2), (0.7, 0.8)], 1.0);
-    let rect = canvas_rect(&harness);
-    let touch = |u: f32, phase| egui::Event::Touch {
-        device_id: egui::TouchDeviceId(1),
-        id: egui::TouchId(1),
-        phase,
-        pos: rect.lerp_inside(egui::vec2(u, 0.5)),
-        force: Some(0.6),
-    };
-    let drag = |h: &mut Harness<'_, PaintApp>, from: f32, to: f32| {
-        for i in 1..=12 {
-            let u = from + (to - from) * i as f32 / 12.0;
-            h.event(touch(u, egui::TouchPhase::Move));
-            frame(h);
-        }
-    };
-    harness.event(touch(0.2, egui::TouchPhase::Start));
-    frame(&mut harness);
-    drag(&mut harness, 0.2, 0.6);
-    harness.key_down(egui::Key::E);
-    frame(&mut harness);
-    drag(&mut harness, 0.6, 0.85);
-    harness.key_up(egui::Key::E);
-    frame(&mut harness);
-    drag(&mut harness, 0.85, 0.3);
-    harness.key_down(egui::Key::E);
-    frame(&mut harness);
-    drag(&mut harness, 0.3, 0.4);
-    harness.event(touch(0.4, egui::TouchPhase::End));
-    frame(&mut harness);
-    harness.key_up(egui::Key::E);
-    frames(&mut harness, 3);
-
-    let at: Vec<(f32, f32)> = (0..80)
-        .flat_map(|i| (0..30).map(move |j| (0.1 + 0.01 * i as f32, 0.45 + 0.004 * j as f32)))
-        .collect();
-    let before = canvas_color(&mut harness, "erase-midway-before", &at);
-    harness.get_by_label("元に戻す").click();
-    frames(&mut harness, 3);
-    let undone = canvas_color(&mut harness, "erase-midway-undone", &at);
-    harness.get_by_label("やり直し").click();
-    frames(&mut harness, 3);
-    let after = canvas_color(&mut harness, "erase-midway-after", &at);
-    let differs = |a: &[[f32; 3]], b: &[[f32; 3]]| -> usize {
-        a.iter()
-            .zip(b)
-            .filter(|(a, b)| (luma(**a) - luma(**b)).abs() > 0.02)
-            .count()
-    };
-    assert!(differs(&before, &undone) > 100, "元に戻っていない");
-    assert_eq!(differs(&before, &after), 0, "やり直すと線が変わる");
-    assert_journal_reproduces_canvas(&harness, "erase-midway");
 }
 
 fn resize_drag(harness: &mut Harness<'_, PaintApp>, du: f32) {
@@ -2057,102 +1475,19 @@ fn canvas_stays_put_when_tools_change() {
     );
 }
 
-fn hover_at(harness: &mut Harness<'_, PaintApp>, rect: egui::Rect, u: f32, v: f32) {
-    let pos = rect.lerp_inside(egui::vec2(u, v));
-    harness.event(egui::Event::PointerMoved(pos));
-    frames(harness, 2);
-}
-
-/// 上から時計回りに `turns` 周した所の、筆の輪の外側の帯の色
 fn band_colors(
-    harness: &mut Harness<'_, PaintApp>,
+    harness: &Harness<'_, PaintApp>,
     rect: egui::Rect,
-    name: &str,
     at: (f32, f32),
     brush_radius: f32,
     turns: &[f32],
 ) -> Vec<[f32; 3]> {
-    let radius = (brush_radius + 6.0).max(15.0);
-    let points: Vec<_> = turns
-        .iter()
-        .map(|t| {
-            let d = radius * egui::Vec2::angled((t - 0.25) * std::f32::consts::TAU) / rect.size();
-            (at.0 + d.x, at.1 + d.y)
-        })
-        .collect();
-    rect_color(harness, rect, name, &points)
+    rect_colors(harness, rect, &band_points(rect, at, brush_radius, turns))
 }
 
-fn canvas_brush_radius(rect: egui::Rect) -> f32 {
-    16.0 * rect.width() / 512.0
-}
-
-fn is_blue(c: [f32; 3]) -> bool {
-    (190.0..260.0).contains(&hsv(c).0) && hsv(c).1 > 0.25
-}
-
-fn is_colorless(c: [f32; 3]) -> bool {
-    hsv(c).1 < 0.12
-}
-
-/// 何も描かれていない紙の明度は 0.94
-fn is_thin_track(c: [f32; 3]) -> bool {
-    is_colorless(c) && lightness(c) < 0.9
-}
-
-/// 右下はマウスの矢印に隠れる
-const AROUND: [f32; 4] = [0.125, 0.5, 0.625, 0.875];
-
-#[test]
-fn brush_band_shows_color_and_shrinks_while_painting() {
-    let mut harness = app();
-    let rect = canvas_rect(&harness);
-    let r = canvas_brush_radius(rect);
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    hover_at(&mut harness, rect, 0.5, 0.8);
-    let full = band_colors(&mut harness, rect, "band-full", (0.5, 0.8), r, &AROUND);
-    assert!(full.iter().all(|c| is_blue(*c)), "満タンの青: {full:?}");
-
-    for v in [0.1, 0.25] {
-        mouse_drag(&mut harness, 0.1, 0.9, v);
-    }
-    hover_at(&mut harness, rect, 0.5, 0.8);
-    let used = band_colors(
-        &mut harness,
-        rect,
-        "band-used",
-        (0.5, 0.8),
-        r,
-        &[0.06, 0.875],
-    );
-    assert!(
-        hsv(used[0]).1 > 0.15 && is_thin_track(used[1]),
-        "塗っても帯が短くならない: {used:?}"
-    );
-    let painted = canvas_color(&mut harness, "band-painted", &[(0.11, 0.1)])[0];
-    assert!(
-        (hsv(painted).0 - hsv(full[0]).0).abs() < 15.0
-            && (lightness(painted) - lightness(full[0])).abs() < 0.12,
-        "帯の色が塗った色と違う: 帯 {:?} / 紙 {painted:?}",
-        full[0]
-    );
-}
-
-fn brush_sample(harness: &mut Harness<'_, PaintApp>, name: &str) -> [f32; 3] {
-    let rect = harness.get_by_label("筆の中身").rect();
-    rect_color(harness, rect, name, &[(0.5, 0.5)])[0]
-}
-
-/// 帯の左端から右端までの、20等分した所の色
-fn gauge_colors(harness: &mut Harness<'_, PaintApp>, label: &str, name: &str) -> Vec<[f32; 3]> {
+fn gauge_colors(harness: &Harness<'_, PaintApp>, label: &str) -> Vec<[f32; 3]> {
     let rect = harness.get_by_label(label).rect();
-    let at: Vec<_> = (0..20).map(|i| ((i as f32 + 0.5) / 20.0, 0.5)).collect();
-    rect_color(harness, rect, name, &at)
-}
-
-fn filled(colors: &[[f32; 3]]) -> usize {
-    colors.iter().filter(|c| hsv(**c).1 > 0.25).count()
+    rect_colors(harness, rect, &gauge_points())
 }
 
 #[test]
@@ -2187,16 +1522,16 @@ fn brush_gauge_sits_right_above_color_buttons() {
 #[test]
 fn brush_gauge_follows_colors_and_water() {
     let mut harness = app();
-    let pigment = gauge_colors(&mut harness, "筆の色", "gauge-empty");
-    let water = gauge_colors(&mut harness, "筆の水", "gauge-empty");
+    let pigment = gauge_colors(&harness, "筆の色");
+    let water = gauge_colors(&harness, "筆の水");
     assert_eq!((filled(&pigment), filled(&water)), (0, 0), "空の筆");
 
     harness.get_by_label("水").click();
     harness.get_by_label_contains("塗る色 1:").click();
     harness.get_by_label_contains("塗る色 3:").click();
     frames(&mut harness, 3);
-    let pigment = gauge_colors(&mut harness, "筆の色", "gauge-mixed");
-    let water = gauge_colors(&mut harness, "筆の水", "gauge-mixed");
+    let pigment = gauge_colors(&harness, "筆の色");
+    let water = gauge_colors(&harness, "筆の水");
     let yellow = pigment
         .iter()
         .filter(|c| hsv(**c).1 > 0.5 && (35.0..70.0).contains(&hsv(**c).0))
@@ -2207,141 +1542,6 @@ fn brush_gauge_follows_colors_and_water() {
         .count();
     assert!(yellow >= 4 && magenta >= 4, "2色が並ばない: {pigment:?}");
     assert_eq!(filled(&water), 20, "満タンの水: {water:?}");
-
-    for v in [0.1, 0.25] {
-        mouse_drag(&mut harness, 0.1, 0.9, v);
-    }
-    frames(&mut harness, 3);
-    let used_pigment = gauge_colors(&mut harness, "筆の色", "gauge-used");
-    let used_water = gauge_colors(&mut harness, "筆の水", "gauge-used");
-    assert!(
-        filled(&used_pigment) < filled(&pigment) && filled(&used_water) < 20,
-        "塗っても減らない: 色 {used_pigment:?} / 水 {used_water:?}"
-    );
-}
-
-fn quick_drag(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32) {
-    let rect = canvas_rect(harness);
-    let at = |t: f32| rect.lerp_inside(egui::vec2(u0 + (u1 - u0) * t, v));
-    let button = |pos, pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    harness.event(egui::Event::PointerMoved(at(0.0)));
-    harness.event(button(at(0.0), true));
-    frame(harness);
-    for i in 1..=4 {
-        harness.event(egui::Event::PointerMoved(at(i as f32 / 4.0)));
-        frame(harness);
-    }
-    harness.event(button(at(1.0), false));
-    frame(harness);
-}
-
-#[test]
-fn brush_band_and_sample_match_next_stroke_after_quick_stroke() {
-    let mut harness = app();
-    let rect = canvas_rect(&harness);
-    let r = canvas_brush_radius(rect);
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    quick_drag(&mut harness, 0.1, 0.9, 0.2);
-    hover_at(&mut harness, rect, 0.5, 0.8);
-    let band = band_colors(&mut harness, rect, "band-quick", (0.5, 0.8), r, &[0.125])[0];
-    let sample = brush_sample(&mut harness, "band-quick");
-    mouse_drag(&mut harness, 0.1, 0.9, 0.5);
-    let next = canvas_color(&mut harness, "band-quick-next", &[(0.11, 0.5)])[0];
-    let ctx = format!("帯 {band:?} / 見本 {sample:?} / 次の線 {next:?}");
-    assert!(
-        (0..3).all(|c| (band[c] - sample[c]).abs() < 0.02),
-        "見本が帯と違う: {ctx}"
-    );
-    assert!(
-        (hsv(band).0 - hsv(next).0).abs() < 15.0 && (lightness(band) - lightness(next)).abs() < 0.1,
-        "帯の色が次の線と違う: {ctx}"
-    );
-}
-
-#[test]
-fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
-    let mut harness = app();
-    let rect = canvas_rect(&harness);
-    let r = canvas_brush_radius(rect);
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    harness.get_by_label("🔧 開発モード").click();
-    frames(&mut harness, 2);
-    click_in_panel(&mut harness, "筆を下ろすたびに含み直す");
-    frames(&mut harness, 2);
-    hover_at(&mut harness, rect, 0.5, 0.9);
-    let full = band_colors(&mut harness, rect, "band-refill", (0.5, 0.9), r, &AROUND);
-    let sample_full = brush_sample(&mut harness, "band-refill");
-    for v in [0.1, 0.3] {
-        mouse_drag(&mut harness, 0.1, 0.9, v);
-    }
-    hover_at(&mut harness, rect, 0.5, 0.9);
-    let refilled = band_colors(&mut harness, rect, "band-refilled", (0.5, 0.9), r, &AROUND);
-    assert!(is_blue(full[0]), "{full:?}");
-    assert_eq!(refilled, full, "離した後の帯が、含み直した筆になっていない");
-    assert_eq!(
-        brush_sample(&mut harness, "band-refilled"),
-        sample_full,
-        "離した後の見本が、含み直した筆になっていない"
-    );
-    let mut unused = app();
-    unused.get_by_label("水").click();
-    unused.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut unused, 2);
-    for button in ["水", HANSA_YELLOW] {
-        let [got, expected] = [&mut harness, &mut unused].map(|h| {
-            match button {
-                "水" => h.get_by_label("水").click(),
-                color => h.get_by_label_contains(color).click(),
-            }
-            frames(h, 2);
-            brush_sample(h, "band-refill-edited")
-        });
-        assert!(
-            (0..3).all(|c| (got[c] - expected[c]).abs() < 0.02),
-            "{button} が、見えている筆ではなく減った筆に効いた: {got:?} / {expected:?}"
-        );
-    }
-    harness.get_by_label("拭う").click();
-    frames(&mut harness, 2);
-    let water = gauge_colors(&mut harness, "筆の水", "band-refill-wiped");
-    assert_eq!(
-        filled(&water),
-        10,
-        "拭うが、見えている満タンの筆ではなく減った筆に効いた"
-    );
-}
-
-#[test]
-fn eyedropper_adds_to_refilled_brush_when_auto_refill_is_on() {
-    let mut harness = app();
-    let rect = canvas_rect(&harness);
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    harness.get_by_label("🔧 開発モード").click();
-    frames(&mut harness, 2);
-    click_in_panel(&mut harness, "筆を下ろすたびに含み直す");
-    frames(&mut harness, 2);
-    for v in [0.1, 0.3] {
-        mouse_drag(&mut harness, 0.1, 0.9, v);
-    }
-    eyedropper_click(&mut harness, rect, (0.5, 0.3), egui::Modifiers::NONE);
-    frames(&mut harness, 2);
-    let water = gauge_colors(&mut harness, "筆の水", "eyedropper-refill");
-    assert_eq!(
-        filled(&water),
-        20,
-        "拾った色が、見えている満タンの筆ではなく減った筆に足された"
-    );
 }
 
 #[test]
@@ -2352,11 +1552,11 @@ fn brush_band_tells_water_only_from_empty() {
     let at = (0.5, 0.5);
     harness.get_by_label("水").click();
     hover_at(&mut harness, rect, at.0, at.1);
-    let water = band_colors(&mut harness, rect, "band-water", at, r, &AROUND);
-    let edge = band_colors(&mut harness, rect, "band-water", at, r + 2.2, &AROUND);
+    let water = band_colors(&harness, rect, at, r, &AROUND);
+    let edge = band_colors(&harness, rect, at, r + 2.2, &AROUND);
     harness.get_by_label("洗う").click();
     hover_at(&mut harness, rect, at.0, at.1);
-    let empty = band_colors(&mut harness, rect, "band-empty", at, r, &AROUND);
+    let empty = band_colors(&harness, rect, at, r, &AROUND);
     assert!(
         water.iter().all(|c| is_blue(*c)) && edge.iter().all(|c| is_colorless(*c)),
         "水だけの筆が、色のない帯と青い線で出ていない: 中央 {water:?} / 縁 {edge:?}"
@@ -2364,25 +1564,6 @@ fn brush_band_tells_water_only_from_empty() {
     assert!(
         empty.iter().all(|c| is_thin_track(*c)),
         "空の筆に色が出ているか、帯の跡がない: {empty:?}"
-    );
-}
-
-#[test]
-fn brush_band_takes_color_soaked_up_from_paper() {
-    let mut harness = app();
-    let rect = canvas_rect(&harness);
-    let r = canvas_brush_radius(rect);
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(HANSA_YELLOW).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.2, 0.8, 0.3);
-    harness.get_by_label("洗う").click();
-    mouse_drag(&mut harness, 0.3, 0.7, 0.3);
-    hover_at(&mut harness, rect, 0.5, 0.8);
-    let band = band_colors(&mut harness, rect, "band-soaked", (0.5, 0.8), r, &[0.06]);
-    assert!(
-        (40.0..75.0).contains(&hsv(band[0]).0) && hsv(band[0]).1 > 0.15,
-        "吸った色が帯に出ない: {band:?}"
     );
 }
 
@@ -2395,7 +1576,7 @@ fn brush_band_stays_readable_on_thin_brush() {
     frames(&mut harness, 2);
     resize_drag(&mut harness, -0.2);
     hover_at(&mut harness, rect, 0.5, 0.5);
-    let band = band_colors(&mut harness, rect, "band-thin", (0.5, 0.5), 1.5, &AROUND);
+    let band = band_colors(&harness, rect, (0.5, 0.5), 1.5, &AROUND);
     assert!(band.iter().all(|c| is_blue(*c)), "細い筆の帯: {band:?}");
 }
 
@@ -2408,7 +1589,7 @@ fn brush_band_appears_on_mixpad() {
     let pad = mixpad_rect(&harness);
     let r = 16.0 * pad.width() / 256.0;
     hover_at(&mut harness, pad, 0.5, 0.5);
-    let band = band_colors(&mut harness, pad, "band-mixpad", (0.5, 0.5), r, &AROUND);
+    let band = band_colors(&harness, pad, (0.5, 0.5), r, &AROUND);
     assert!(band.iter().all(|c| is_blue(*c)), "混色皿の帯: {band:?}");
 }
 
@@ -2421,7 +1602,7 @@ fn brush_band_of_huge_brush_fits_in_mixpad() {
     resize_drag(&mut harness, 0.45);
     let pad = mixpad_rect(&harness);
     hover_at(&mut harness, pad, 0.5, 0.5);
-    let band = band_colors(&mut harness, pad, "band-huge", (0.5, 0.5), 94.0, &AROUND);
+    let band = band_colors(&harness, pad, (0.5, 0.5), 94.0, &AROUND);
     assert!(band.iter().all(|c| is_blue(*c)), "太い筆の帯: {band:?}");
 }
 
@@ -2435,7 +1616,7 @@ fn brush_band_is_only_for_painting_tool() {
     frames(&mut harness, 2);
     let check = |harness: &mut Harness<'_, PaintApp>, shown: bool, name: &str| {
         hover_at(harness, rect, 0.5, 0.5);
-        let band = band_colors(harness, rect, name, (0.5, 0.5), r, &AROUND);
+        let band = band_colors(harness, rect, (0.5, 0.5), r, &AROUND);
         assert!(
             band.iter().all(|c| is_blue(*c) == shown),
             "{name}: {band:?}"
@@ -2457,29 +1638,24 @@ fn undo_redo_keys_follow_keymap() {
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
     frames(&mut harness, 2);
-    let inked = |h: &mut Harness<'_, PaintApp>, name: &str| -> bool {
-        let c = canvas_color(h, name, &[(0.5, 0.5), (0.1, 0.1)]);
-        luma(c[1]) - luma(c[0]) > 0.05
-    };
+    let inked =
+        |h: &Harness<'_, PaintApp>| Picture::sent_by(h).has_line(LineLayer::Pen, (0.5, 0.5));
     let ctrl_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
     let press = |h: &mut Harness<'_, PaintApp>, mods: egui::Modifiers, key: egui::Key| {
         h.key_press_modifiers(mods, key);
         frames(h, 2);
     };
-    assert!(inked(&mut harness, "undo-keys-0"));
+    assert!(inked(&harness));
 
     press(&mut harness, egui::Modifiers::NONE, egui::Key::Z);
-    assert!(inked(&mut harness, "undo-keys-1"), "Z だけで元に戻った");
+    assert!(inked(&harness), "Z だけで元に戻った");
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
-    assert!(!inked(&mut harness, "undo-keys-2"), "Ctrl+Z で戻らない");
+    assert!(!inked(&harness), "Ctrl+Z で戻らない");
     press(&mut harness, ctrl_shift, egui::Key::Z);
-    assert!(
-        inked(&mut harness, "undo-keys-3"),
-        "Ctrl+Shift+Z でやり直さない"
-    );
+    assert!(inked(&harness), "Ctrl+Shift+Z でやり直さない");
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Y);
-    assert!(inked(&mut harness, "undo-keys-4"), "Ctrl+Y でやり直さない");
+    assert!(inked(&harness), "Ctrl+Y でやり直さない");
 }
 
 #[test]
@@ -2496,37 +1672,39 @@ fn line_layer_clear_undo_redo() {
     let pen_line = (0.5, 0.5);
     let pencil_line = (0.5, 0.7);
     let later_pen_line = (0.5, 0.3);
-    let paper = (0.1, 0.1);
-    let at = [pen_line, pencil_line, later_pen_line, paper];
-    let ink = |h: &mut Harness<'_, PaintApp>, name: &str| -> Vec<bool> {
-        let c = canvas_color(h, name, &at);
-        let paper = luma(c[3]);
-        c[..3].iter().map(|&x| paper - luma(x) > 0.05).collect()
+    let ink = |h: &Harness<'_, PaintApp>| {
+        let picture = Picture::sent_by(h);
+        [
+            (LineLayer::Pen, pen_line),
+            (LineLayer::Pencil, pencil_line),
+            (LineLayer::Pen, later_pen_line),
+        ]
+        .map(|(layer, at)| picture.has_line(layer, at))
     };
-    assert_eq!(ink(&mut harness, "line-clear-0"), [true, true, false]);
+    assert_eq!(ink(&harness), [true, true, false]);
 
     click_in_panel(&mut harness, "このレイヤーをクリア");
     frames(&mut harness, 2);
     assert_eq!(
-        ink(&mut harness, "line-clear-1"),
+        ink(&harness),
         [false, true, false],
         "ペンだけが消えていない"
     );
 
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 2);
-    assert_eq!(ink(&mut harness, "line-clear-2"), [true, true, false]);
+    assert_eq!(ink(&harness), [true, true, false]);
     harness.get_by_label("やり直し").click();
     frames(&mut harness, 2);
-    assert_eq!(ink(&mut harness, "line-clear-3"), [false, true, false]);
+    assert_eq!(ink(&harness), [false, true, false]);
 
     pen_path(&mut harness, &[(0.2, 0.3), (0.8, 0.3)], 1.0);
     frames(&mut harness, 2);
-    assert_eq!(ink(&mut harness, "line-clear-4"), [false, true, true]);
+    assert_eq!(ink(&harness), [false, true, true]);
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 2);
     assert_eq!(
-        ink(&mut harness, "line-clear-5"),
+        ink(&harness),
         [false, true, false],
         "クリア後の線を戻したらクリア前の線まで戻った"
     );
@@ -2556,36 +1734,28 @@ fn pen_eraser_keeps_own_radius() {
 
     let between_pen_and_eraser_radius = 7.0 / 512.0;
     let outside_eraser_radius = 20.0 / 512.0;
-    let at = [
-        (0.5 + between_pen_and_eraser_radius, 0.5),
-        (0.5 - between_pen_and_eraser_radius, 0.5),
-        (0.5 + outside_eraser_radius, 0.5),
-        (0.4, 0.7 + between_pen_and_eraser_radius),
-        (0.1, 0.1),
-    ];
-    let before = canvas_color(&mut harness, "pen-eraser", &at);
-    let ink = |c: [f32; 3]| luma(before[4]) - luma(c);
-    assert!(
-        ink(before[0]) < 0.03 && ink(before[1]) < 0.03,
-        "消しゴムがペン幅より外まで消していない: {before:?}"
-    );
-    assert!(
-        ink(before[2]) > 0.3,
-        "消しゴムの外の線まで消えている: {before:?}"
-    );
-    assert!(
-        ink(before[3]) < 0.03,
-        "消しゴムを外したペンが太い: {before:?}"
-    );
-
-    for label in ["元に戻す", "元に戻す", "やり直し", "やり直し"] {
+    let ink = |h: &Harness<'_, PaintApp>| {
+        let picture = Picture::sent_by(h);
+        [
+            (0.5 + between_pen_and_eraser_radius, 0.5),
+            (0.5 - between_pen_and_eraser_radius, 0.5),
+            (0.5 + outside_eraser_radius, 0.5),
+            (0.4, 0.7),
+            (0.4, 0.7 + between_pen_and_eraser_radius),
+        ]
+        .map(|at| picture.has_line(LineLayer::Pen, at))
+    };
+    let drawn = [false, false, true, true, false];
+    assert_eq!(ink(&harness), drawn);
+    for (label, expect) in [
+        ("元に戻す", [false, false, true, false, false]),
+        ("元に戻す", [true, true, true, false, false]),
+        ("やり直し", [false, false, true, false, false]),
+        ("やり直し", drawn),
+    ] {
         harness.get_by_label(label).click();
         frames(&mut harness, 2);
-    }
-    let after = canvas_color(&mut harness, "pen-eraser-redo", &at);
-    for (i, (b, a)) in before.iter().zip(&after).enumerate() {
-        let d = (0..3).map(|c| (b[c] - a[c]).abs()).fold(0.0, f32::max);
-        assert!(d < 0.02, "{:?} で引き直しが違う: {b:?} → {a:?}", at[i]);
+        assert_eq!(ink(&harness), expect, "{label}");
     }
 }
 
@@ -2604,26 +1774,21 @@ fn line_select_moves_scales_and_undoes() {
     let shrunk_line = (0.3, 0.45);
     let original_line_left = (0.3, 0.3);
     let unselected_line = (0.4, 0.8);
-    let paper = (0.9, 0.1);
     let at = [
         original_line,
         moved_line,
         shrunk_line,
         original_line_left,
         unselected_line,
-        paper,
     ];
-    let mut shot = 0;
-    let mut ink = |h: &mut Harness<'_, PaintApp>| -> Vec<bool> {
-        shot += 1;
-        let c = canvas_color(h, &format!("line-select-{shot}"), &at);
-        let paper = luma(c[5]);
-        c[..5].iter().map(|&x| paper - luma(x) > 0.05).collect()
+    let ink = |h: &Harness<'_, PaintApp>| {
+        let picture = Picture::sent_by(h);
+        at.map(|at| picture.has_line(LineLayer::Pencil, at))
     };
     let original = [true, false, false, true, true];
     let moved = [false, true, false, false, true];
     let shrunk = [false, false, true, false, true];
-    assert_eq!(ink(&mut harness), original);
+    assert_eq!(ink(&harness), original);
 
     let select_and_move = |h: &mut Harness<'_, PaintApp>| {
         pen_path(h, &[(0.2, 0.2), (0.6, 0.4)], 1.0);
@@ -2631,24 +1796,24 @@ fn line_select_moves_scales_and_undoes() {
         frames(h, 2);
     };
     select_and_move(&mut harness);
-    assert_eq!(ink(&mut harness), moved, "囲んだ線だけが動いていない");
+    assert_eq!(ink(&harness), moved, "囲んだ線だけが動いていない");
 
     harness.get_by_label("取り消し").click();
     frames(&mut harness, 2);
-    assert_eq!(ink(&mut harness), original, "取り消しで戻っていない");
+    assert_eq!(ink(&harness), original, "取り消しで戻っていない");
 
     select_and_move(&mut harness);
     harness.key_press(egui::Key::Enter);
     frames(&mut harness, 2);
-    assert_eq!(ink(&mut harness), moved, "確定で絵が変わった");
+    assert_eq!(ink(&harness), moved, "確定で絵が変わった");
 
     pen_path(&mut harness, &[(0.2, 0.4), (0.6, 0.6)], 1.0);
     pen_path(&mut harness, &[(0.6, 0.6), (0.4, 0.5)], 1.0);
     frames(&mut harness, 2);
-    assert_eq!(ink(&mut harness), shrunk, "隅のドラッグで縮んでいない");
+    assert_eq!(ink(&harness), shrunk, "隅のドラッグで縮んでいない");
     harness.get_by_label("確定").click();
     frames(&mut harness, 2);
-    assert_eq!(ink(&mut harness), shrunk);
+    assert_eq!(ink(&harness), shrunk);
 
     for (label, expect) in [
         ("元に戻す", moved),
@@ -2658,30 +1823,26 @@ fn line_select_moves_scales_and_undoes() {
     ] {
         harness.get_by_label(label).click();
         frames(&mut harness, 2);
-        assert_eq!(ink(&mut harness), expect, "{label} で違う絵になった");
+        assert_eq!(ink(&harness), expect, "{label} で違う絵になった");
     }
 
     pen_path(&mut harness, &[(0.2, 0.4), (0.4, 0.5)], 1.0);
     pen_path(&mut harness, &[(0.3, 0.45), (0.4, 0.25)], 1.0);
     harness.get_by_label("描く").click();
     frames(&mut harness, 2);
-    let c = canvas_color(
-        &mut harness,
-        "line-select-left",
-        &[(0.4, 0.25), (0.3, 0.45), (0.9, 0.1)],
+    let picture = Picture::sent_by(&harness);
+    assert!(
+        picture.has_line(LineLayer::Pencil, (0.4, 0.25)),
+        "ツールを替えたら変形が消えた"
     );
     assert!(
-        luma(c[2]) - luma(c[0]) > 0.05,
-        "ツールを替えたら変形が消えた: {c:?}"
-    );
-    assert!(
-        luma(c[2]) - luma(c[1]) < 0.05,
-        "ツールを替えたら元の線が戻った: {c:?}"
+        !picture.has_line(LineLayer::Pencil, (0.3, 0.45)),
+        "ツールを替えたら元の線が戻った"
     );
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 2);
     assert_eq!(
-        ink(&mut harness),
+        ink(&harness),
         shrunk,
         "ツールを替えて確定した変形を元に戻せない"
     );
@@ -2700,18 +1861,14 @@ fn line_select_rotates() {
     let upright_bottom = (0.4, 0.36);
     let flat_left = (0.32, 0.3);
     let flat_right = (0.48, 0.3);
-    let paper = (0.9, 0.1);
-    let at = [upright_top, upright_bottom, flat_left, flat_right, paper];
-    let mut shot = 0;
-    let mut ink = |h: &mut Harness<'_, PaintApp>| -> Vec<bool> {
-        shot += 1;
-        let c = canvas_color(h, &format!("line-rotate-{shot}"), &at);
-        let paper = luma(c[4]);
-        c[..4].iter().map(|&x| paper - luma(x) > 0.05).collect()
+    let at = [upright_top, upright_bottom, flat_left, flat_right];
+    let ink = |h: &Harness<'_, PaintApp>| {
+        let picture = Picture::sent_by(h);
+        at.map(|at| picture.has_line(LineLayer::Pencil, at))
     };
     let flat = [false, false, true, true];
     let upright = [true, true, false, false];
-    assert_eq!(ink(&mut harness), flat);
+    assert_eq!(ink(&harness), flat);
 
     pen_path(&mut harness, &[(0.2, 0.2), (0.6, 0.4)], 1.0);
     // 「確定」のバーは出た最初のフレームだけ大きさが決まらず、ハンドルに重なる
@@ -2720,15 +1877,15 @@ fn line_select_rotates() {
     let knob = 0.2 - knob_gap_px / canvas_rect(&harness).height();
     pen_path(&mut harness, &[(0.4, knob), (0.5, 0.22), (0.58, 0.3)], 1.0);
     frames(&mut harness, 2);
-    assert_eq!(ink(&mut harness), upright, "丸いハンドルで回っていない");
+    assert_eq!(ink(&harness), upright, "丸いハンドルで回っていない");
 
     harness.key_press(egui::Key::Enter);
     frames(&mut harness, 2);
-    assert_eq!(ink(&mut harness), upright, "確定で絵が変わった");
+    assert_eq!(ink(&harness), upright, "確定で絵が変わった");
     for (label, expect) in [("元に戻す", flat), ("やり直し", upright)] {
         harness.get_by_label(label).click();
         frames(&mut harness, 2);
-        assert_eq!(ink(&mut harness), expect, "{label} で違う絵になった");
+        assert_eq!(ink(&harness), expect, "{label} で違う絵になった");
     }
 }
 
@@ -2787,6 +1944,8 @@ fn ctrl_s_overwrites_and_backup_restores() {
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 3);
     ctrl_s(&mut harness);
     let field = harness.get_by_label("作品名");
     field.focus();
@@ -2838,259 +1997,25 @@ fn ctrl_s_overwrites_and_backup_restores() {
         .get_by_role_and_label(egui::accesskit::Role::Button, "全部消す")
         .click();
     frames(&mut harness, 3);
-    let blank = canvas_color(&mut harness, "restore-blank", &[(0.5, 0.5)])[0];
-    assert!(lightness(blank) > 0.9, "全部消しても白くない: {blank:?}");
+    let started_from = |h: &Harness<'_, PaintApp>| h.state().debug_journal().unwrap().base;
+    assert_eq!(Picture::sent_by(&harness).pigment((0.5, 0.5)), None);
+    assert_eq!(started_from(&harness), None);
+    assert!(harness.query_by_label("乾いた層 1").is_none());
     harness.get_by_label("ファイル").click();
     frames(&mut harness, 3);
     harness.get_by_label("バックアップから復元…").click();
     frames(&mut harness, 3);
     harness.get_by_label("復元する").click();
     frames(&mut harness, 5);
+    let restored = started_from(&harness);
+    let saved = std::fs::read(&backup).unwrap();
     std::fs::remove_file(&backup).unwrap();
     remove_work_files(name);
-    let restored = canvas_color(&mut harness, "restore", &[(0.5, 0.5)])[0];
+    assert!(restored == Some(saved), "バックアップから戻っていない");
     assert!(
-        hsv(restored).1 > 0.15,
-        "バックアップから絵が戻っていない: {restored:?}"
+        harness.query_by_label("乾いた層 1").is_some(),
+        "バックアップの層が戻っていない"
     );
-}
-
-fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str) {
-    let kasaneiro::app::JournalDebug {
-        textures: actual,
-        journal,
-        base,
-    } = harness.state().debug_journal().expect("記録");
-    let state = render_state();
-    let (mut replay, mut canvas) = kasaneiro::gpu::journal_replay::Replay::start(
-        &journal,
-        state.device.clone(),
-        state.queue.clone(),
-        state.target_format,
-        store::assets::shader_dir(),
-        base.as_deref(),
-    )
-    .expect("再生の準備");
-    replay.run(&mut canvas).expect("再生");
-    save(&canvas.snapshot().unwrap(), &format!("journal-{name}"));
-    let replayed = canvas.export_state().unwrap();
-    let diff = |a: &[f32], b: &[f32]| {
-        assert_eq!(a.len(), b.len());
-        a.iter()
-            .zip(b)
-            .filter(|(x, y)| x.to_bits() != y.to_bits())
-            .count()
-    };
-    for (kind, label) in ["水", "浮遊顔料", "沈着顔料"].iter().enumerate() {
-        let n = diff(&actual.wet[kind], &replayed.wet[kind]);
-        assert_eq!(n, 0, "{name}: 湿レイヤー({label})が {n} 個の値で違う");
-    }
-    assert_eq!(
-        actual.dried.len(),
-        replayed.dried.len(),
-        "{name}: 乾いた層の枚数"
-    );
-    for (i, (a, b)) in actual.dried.iter().zip(&replayed.dried).enumerate() {
-        assert_eq!(diff(a, b), 0, "{name}: 乾いた層 {i} が違う");
-    }
-    for (i, label) in ["鉛筆", "ペン", "ハイライト"].iter().enumerate() {
-        let n = diff(&actual.lines[i], &replayed.lines[i]);
-        assert_eq!(n, 0, "{name}: 線画({label})が {n} 個の値で違う");
-    }
-    assert!(actual.base == replayed.base, "{name}: 下地が違う");
-}
-
-#[test]
-fn journal_replay_matches_canvas() {
-    let mut harness = app();
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
-    frames(&mut harness, 20);
-    let pad = mixpad_rect(&harness);
-    harness.get_by_label_contains(HANSA_YELLOW).click();
-    frames(&mut harness, 2);
-    mouse_drag_in(&mut harness, pad, 0.2, 0.8, 0.5);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.45);
-    frames(&mut harness, 20);
-    harness.get_by_label("乾かす(固定)").click();
-    frames(&mut harness, 5);
-    harness
-        .get_by_label_contains("塗る色 3:")
-        .click_modifiers(egui::Modifiers::SHIFT);
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.4, 0.8, 0.55);
-    frames(&mut harness, 5);
-    harness.get_by_label("元に戻す").click();
-    frames(&mut harness, 3);
-    mouse_drag(&mut harness, 0.35, 0.75, 0.6);
-    frames(&mut harness, 10);
-    harness.get_by_label("にじみを止める").click();
-    frames(&mut harness, 5);
-    click_in_panel(&mut harness, "清書(ペン)");
-    frames(&mut harness, 2);
-    pen_path(&mut harness, &[(0.2, 0.3), (0.8, 0.35)], 0.6);
-    pen_path(&mut harness, &[(0.2, 0.7), (0.8, 0.65)], 0.4);
-    frames(&mut harness, 2);
-    harness.get_by_label("元に戻す").click();
-    frames(&mut harness, 3);
-    click_in_panel(&mut harness, "下書き(鉛筆)");
-    frames(&mut harness, 2);
-    pen_path(&mut harness, &[(0.3, 0.2), (0.6, 0.8)], 0.5);
-    click_in_panel(&mut harness, "このレイヤーをクリア");
-    frames(&mut harness, 3);
-    harness.get_by_label("元に戻す").click();
-    frames(&mut harness, 3);
-    click_in_panel(&mut harness, "水彩(乾く前)");
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.25, 0.75, 0.4);
-    frames(&mut harness, 40);
-
-    let shot = canvas_color(&mut harness, "journal-app", &[(0.5, 0.5)])[0];
-    assert!(lightness(shot) < 0.95, "そもそも描けていない: {shot:?}");
-    assert_journal_reproduces_canvas(&harness, "mixed");
-}
-
-fn press_ctrl_s(harness: &mut Harness<'_, PaintApp>) {
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
-    frames(harness, 3);
-}
-
-fn save_work_as(harness: &mut Harness<'_, PaintApp>, name: &str) {
-    press_ctrl_s(harness);
-    let field = harness.get_by_label("作品名");
-    field.focus();
-    field.type_text(name);
-    frames(harness, 2);
-    let row = harness.get_by_label("作品名").rect().center().y;
-    harness
-        .get_all_by_label("保存")
-        .min_by(|a, b| {
-            let d = |n: &egui_kittest::Node<'_>| (n.rect().center().y - row).abs();
-            d(a).total_cmp(&d(b))
-        })
-        .unwrap()
-        .click();
-    frames(harness, 3);
-    harness.key_press(egui::Key::Escape);
-    frames(harness, 3);
-}
-
-fn open_work(harness: &mut Harness<'_, PaintApp>, name: &str) {
-    harness.get_by_label("ファイル").click();
-    frames(harness, 3);
-    harness.get_by_label("作品…").click();
-    frames(harness, 3);
-    harness.get_by_label(&format!("開く: {name}")).click();
-    frames(harness, 3);
-    if let Some(confirm) = harness.query_by_label("破棄して開く") {
-        confirm.click();
-        frames(harness, 3);
-    }
-}
-
-fn work_files(name: &str) -> [PathBuf; 3] {
-    let works = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("works");
-    [
-        works.join(format!("{name}.kasane")),
-        works.join("rec").join(format!("{name}.rec")),
-        works.join("rec").join(format!("{name}.base")),
-    ]
-}
-
-fn remove_work_files(name: &str) {
-    for path in work_files(name) {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-#[test]
-fn journal_continues_across_save_and_load() {
-    let name = "e2e-journal-resume";
-    remove_work_files(name);
-    let mut harness = app();
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
-    frames(&mut harness, 10);
-    harness.get_by_label("乾かす(固定)").click();
-    frames(&mut harness, 3);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.4);
-    frames(&mut harness, 10);
-    save_work_as(&mut harness, name);
-    let [work, rec, base] = work_files(name);
-    assert!(
-        work.is_file() && rec.is_file(),
-        "作品か記録が保存されていない"
-    );
-    assert!(!base.exists(), "白紙から描いた絵に起点ができた");
-
-    mouse_drag(&mut harness, 0.2, 0.8, 0.7);
-    frames(&mut harness, 5);
-    open_work(&mut harness, name);
-    harness.get_by_label_contains("塗る色 3:").click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.6);
-    frames(&mut harness, 20);
-    let kasaneiro::app::JournalDebug {
-        journal,
-        base: base_bytes,
-        ..
-    } = harness.state().debug_journal().unwrap();
-    assert!(base_bytes.is_none(), "記録の続きなのに起点がある");
-    let (header, _) = ::journal::read(&journal).unwrap();
-    assert!(!header.base);
-    assert_journal_reproduces_canvas(&harness, "resume");
-    remove_work_files(name);
-}
-
-#[test]
-fn journal_starts_from_opened_work_without_record() {
-    let name = "e2e-journal-base";
-    remove_work_files(name);
-    let mut harness = app();
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
-    frames(&mut harness, 10);
-    save_work_as(&mut harness, name);
-    let [work, rec, base] = work_files(name);
-    std::fs::remove_file(&rec).unwrap();
-
-    open_work(&mut harness, name);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.4);
-    frames(&mut harness, 10);
-    let kasaneiro::app::JournalDebug {
-        journal,
-        base: base_bytes,
-        ..
-    } = harness.state().debug_journal().unwrap();
-    assert!(::journal::read(&journal).unwrap().0.base);
-    assert_eq!(
-        base_bytes.as_deref(),
-        Some(std::fs::read(&work).unwrap().as_slice()),
-        "起点が開いた作品と違う"
-    );
-    assert_journal_reproduces_canvas(&harness, "base");
-
-    let before = std::fs::read(&work).unwrap();
-    press_ctrl_s(&mut harness);
-    assert!(rec.is_file(), "記録が保存されていない");
-    assert_eq!(std::fs::read(&base).unwrap(), before, "起点が上書きされた");
-    assert_ne!(
-        std::fs::read(&work).unwrap(),
-        before,
-        "作品が上書きされていない"
-    );
-
-    open_work(&mut harness, name);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.6);
-    frames(&mut harness, 10);
-    assert_journal_reproduces_canvas(&harness, "base-resume");
-    remove_work_files(name);
 }
 
 #[test]
@@ -3106,56 +2031,6 @@ fn journal_does_not_grow_while_idle() {
     );
 }
 
-#[test]
-fn timelapse_export_from_menu() {
-    let ffmpeg = std::process::Command::new(kasaneiro::video::ffmpeg_path())
-        .arg("-version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !ffmpeg {
-        eprintln!("ffmpeg が見つからないので動画書き出しのテストを飛ばします");
-        return;
-    }
-    let videos = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("videos");
-    let list = || -> Vec<PathBuf> {
-        std::fs::read_dir(&videos)
-            .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
-            .unwrap_or_default()
-    };
-    let before = list();
-
-    let mut harness = app();
-    harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
-    frames(&mut harness, 30);
-    harness.get_by_label("ファイル").click();
-    frames(&mut harness, 3);
-    harness
-        .get_by_label("制作過程の動画を書き出す (MP4)…")
-        .click();
-    frames(&mut harness, 3);
-    harness.get_by_label("30秒").click();
-    harness.get_by_label("書き出す").click();
-    let mut saved = false;
-    for _ in 0..600 {
-        frames(&mut harness, 2);
-        if harness.query_by_label_contains("動画を保存").is_some() {
-            saved = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(saved, "動画の書き出しが終わらない");
-    let made: Vec<PathBuf> = list().into_iter().filter(|p| !before.contains(p)).collect();
-    assert_eq!(made.len(), 1, "動画が1本できていない: {made:?}");
-    assert!(std::fs::metadata(&made[0]).unwrap().len() > 0);
-    std::fs::remove_file(&made[0]).unwrap();
-}
-
 fn app_with_wet_stroke(prepare: impl FnOnce(&Harness<'_, PaintApp>)) -> Harness<'static, PaintApp> {
     let mut harness = app();
     harness.get_by_label("水").click();
@@ -3166,24 +2041,27 @@ fn app_with_wet_stroke(prepare: impl FnOnce(&Harness<'_, PaintApp>)) -> Harness<
     harness
 }
 
-fn water(harness: &Harness<'_, PaintApp>) -> f32 {
-    let state = harness.state().debug_journal().unwrap().textures;
-    state.wet[0].iter().step_by(4).sum()
+fn sim_steps(harness: &Harness<'_, PaintApp>) -> u64 {
+    journal::total_steps(&harness.state().debug_journal().unwrap().journal).unwrap()
 }
 
 #[test]
 fn repaint_does_not_advance_canvas() {
     let mut harness = app_with_wet_stroke(|_| {});
-    let before = water(&harness);
+    let before = sim_steps(&harness);
     for _ in 0..5 {
         harness.render().expect("描画");
     }
-    assert!(before > 0.0, "線が引けていない");
-    assert_eq!(before, water(&harness), "描き直しただけで絵の具が進んだ");
+    assert!(before > 0, "時間が進んでいない");
+    assert_eq!(
+        before,
+        sim_steps(&harness),
+        "描き直しただけで絵の具が進んだ"
+    );
     frames(&mut harness, 5);
     assert_ne!(
         before,
-        water(&harness),
+        sim_steps(&harness),
         "フレームを進めても絵の具が進まない"
     );
 }
@@ -3206,10 +2084,6 @@ fn discarded_ui_pass_keeps_input_and_time() {
         plain.journal == discarding.journal,
         "組み直すと、流した命令が変わる"
     );
-    assert!(
-        plain.textures == discarding.textures,
-        "組み直すと、紙の状態が変わる"
-    );
 }
 
 #[test]
@@ -3223,11 +2097,11 @@ fn minimized_window_stops_time() {
             .or_default()
             .minimized = Some(on);
     };
-    let before = water(&harness);
+    let before = sim_steps(&harness);
     minimize(&mut harness, true);
     frames(&mut harness, 5);
-    assert_eq!(before, water(&harness), "最小化中に絵の具が進んだ");
+    assert_eq!(before, sim_steps(&harness), "最小化中に絵の具が進んだ");
     minimize(&mut harness, false);
     frames(&mut harness, 5);
-    assert_ne!(before, water(&harness), "元に戻しても絵の具が進まない");
+    assert_ne!(before, sim_steps(&harness), "元に戻しても絵の具が進まない");
 }

@@ -186,7 +186,7 @@ impl PaintApp {
                     "{hover}\n{}",
                     keymap::binding(keymap::Action::TakeColor).chords[i].label()
                 ));
-                // e2e テストもこの名前でスウォッチを引く
+                // 画面のテストもこの名前でスウォッチを引く
                 let name = format!(
                     "塗る色 {}: {}",
                     i + 1,

@@ -2119,6 +2119,7 @@ dependencies = [
  "params",
  "pigment",
  "png",
+ "pollster",
  "replay",
  "script",
  "serde_json",
@@ -2130,6 +2131,7 @@ dependencies = [
  "video",
  "wasm-bindgen-futures",
  "web-sys",
+ "wgpu",
  "work",
 ]
 

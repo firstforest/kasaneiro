@@ -1,9 +1,12 @@
 use brush::WetStroke;
-use brush::load::{BrushFrame, BrushLoad, PIGMENT_MAX, TAKE_DOSE};
+use brush::load::{BrushFrame, BrushLoad, DIP_PIGMENT_KEEP, PIGMENT_MAX, TAKE_DOSE};
 use cue::DryAction;
+use gpu::journal_replay::Replay;
 use gpu::{Frame, MAX_SPLATS, ViewUniform};
+use lineart::select::Grab;
 use lineart::{LineLayer, LineStroke};
 use studio::{Event, GpuHandles, Settings, Studio, Surface};
+use test_engine::{hsv, lightness};
 use tool::ActiveLayer;
 use usage::{Refusal, Undone};
 
@@ -463,4 +466,400 @@ fn selection_stays_inside_portrait_canvas() {
         let selected = studio.selection().expect("範囲").src();
         assert_eq!(selected.to_array(), expected, "{from:?} → {to:?}");
     }
+}
+
+fn between(from: [f32; 2], to: [f32; 2]) -> impl Iterator<Item = [f32; 2]> {
+    const STEPS: usize = 20;
+    (0..=STEPS).map(move |i| {
+        let along = i as f32 / STEPS as f32;
+        [0, 1].map(|axis| from[axis] + (to[axis] - from[axis]) * along)
+    })
+}
+
+fn paint_slowly(studio: &mut Studio, from: [f32; 2], to: [f32; 2]) {
+    studio.begin_stroke(from, 1.0);
+    let mut stroke = WetStroke::default();
+    stroke.begin();
+    for pos in between(from, to) {
+        let (mut splats, mut brush) = (Vec::new(), BrushFrame::default());
+        studio.move_stroke(pos, 1.0);
+        stroke.push(pos, 1.0, studio.params(), Some(&mut brush), &mut splats);
+        brush.dt = 1.0 / 60.0;
+        step(studio, splats, brush);
+    }
+    studio.end_stroke();
+}
+
+fn draw_line(studio: &mut Studio, layer: ActiveLayer, path: &[[f32; 2]], pressure: f32) {
+    studio.select_layer(layer);
+    let target = studio.tools().line_target().expect("線画レイヤー");
+    studio.begin_stroke(path[0], pressure);
+    let mut line = LineStroke::new(target, studio.params());
+    for pos in path {
+        let mut splats = Vec::new();
+        studio.move_stroke(*pos, pressure);
+        line.push(*pos, pressure, studio.params(), &mut splats);
+        step(studio, splats, BrushFrame::default());
+    }
+    let mut splats = Vec::new();
+    line.finish(studio.params(), &mut splats);
+    step(studio, splats, BrushFrame::default());
+    studio.end_stroke();
+}
+
+fn colour_at(studio: &Studio, [x, y]: [f32; 2]) -> [f32; 3] {
+    let i = (y as usize * studio.canvas_spec().width as usize + x as usize) * 4;
+    let picture = picture(studio);
+    [0, 1, 2].map(|c| f32::from(picture[i + c]) / 255.0)
+}
+
+#[test]
+fn water_thins_the_brush() {
+    let mut studio = studio();
+    studio.prepare_brush(|b| {
+        b.dip_water(0.0);
+        b.take_pigment(1, TAKE_DOSE);
+    });
+    paint_slowly(&mut studio, [100.0, 100.0], [400.0, 100.0]);
+    studio.prepare_brush(|b| b.dip_water(DIP_PIGMENT_KEEP));
+    paint_slowly(&mut studio, [100.0, 256.0], [400.0, 256.0]);
+    studio.prepare_brush(|b| {
+        b.wash();
+        b.dip_water(0.0);
+    });
+    paint_slowly(&mut studio, [100.0, 400.0], [400.0, 400.0]);
+    let [thick, thin, water] =
+        [100.0, 256.0, 400.0].map(|y| 1.0 - lightness(colour_at(&studio, [250.0, y])));
+    assert!(
+        thick > thin + 0.03 && thin > water + 0.03,
+        "濃 {thick} / 薄 {thin} / 水 {water}"
+    );
+    assert!(hsv(colour_at(&studio, [250.0, 400.0])).1 < 0.1);
+}
+
+#[test]
+fn drying_keeps_the_colour() {
+    let mut studio = studio();
+    studio.prepare_brush(|b| b.take_pigment(1, TAKE_DOSE));
+    paint_slowly(&mut studio, FROM, TO);
+    let wet = colour_at(&studio, [250.0, 256.0]);
+    studio.dry(DryAction::Bake);
+    step(&mut studio, Vec::new(), BrushFrame::default());
+    let dry = colour_at(&studio, [250.0, 256.0]);
+    let context = format!("濡れた色 {wet:?} / 乾いた色 {dry:?}");
+    assert!(lightness(wet) < 0.9, "描けていない: {context}");
+    assert!((hsv(wet).0 - hsv(dry).0).abs() < 10.0, "{context}");
+    assert!(hsv(dry).1 > 0.3, "色が抜けた: {context}");
+    // 濡れている間は最大で 0.88 倍まで暗く見せる
+    let brightest = lightness(wet) / 0.88 + 0.02;
+    assert!(
+        (lightness(wet)..brightest).contains(&lightness(dry)),
+        "乾いて明るくなる幅が、濡れ色の分を超えている: {context}"
+    );
+}
+
+#[test]
+fn pen_strokes_darken_where_they_cross() {
+    let a6 = canvas::CanvasSpec {
+        width: 768,
+        height: 1088,
+        render_width: 1152,
+        render_height: 1632,
+    };
+    for spec in [canvas::CanvasSpec::square(512), a6] {
+        let mut studio = studio();
+        studio.recreate_canvas(spec);
+        for path in [
+            &[[100.0, 256.0], [400.0, 256.0]][..],
+            &[[256.0, 150.0], [256.0, 350.0]],
+            &[[100.0, 128.0], [400.0, 128.0], [100.0, 128.0]],
+        ] {
+            draw_line(&mut studio, ActiveLayer::Pen, path, 1.0);
+        }
+        let ink = |at| 1.0 - lightness(colour_at(&studio, at));
+        let paper = ink([25.0, 25.0]);
+        let single = ink([150.0, 256.0]);
+        let cross = ink([256.0, 256.0]);
+        let back_and_forth = ink([200.0, 128.0]);
+        assert!(single > paper + 0.3, "描けていない: {single} / 紙 {paper}");
+        assert!(
+            cross > single + 0.05,
+            "重ねても濃くならない: {cross} / {single}"
+        );
+        assert!(
+            (back_and_forth - single).abs() < 0.05,
+            "1本の往復で濃さが変わった: {back_and_forth} / {single}"
+        );
+    }
+}
+
+#[test]
+fn light_pressure_pen_line_is_continuous_and_even() {
+    let mut studio = studio();
+    let (from, to) = ([100.0, 250.0], [400.0, 268.0]);
+    let path: Vec<_> = between(from, to).collect();
+    draw_line(&mut studio, ActiveLayer::Pen, &path, 0.15);
+    let picture = picture(&studio);
+    let ink = |x: usize, y: usize| 255 - u32::from(picture[(y * 512 + x) * 4]);
+    let paper = ink(25, 25);
+    let along: Vec<u32> = (150..350)
+        .map(|x| (240..280).map(|y| ink(x, y) - paper).sum())
+        .collect();
+    let (faintest, darkest) = (along.iter().min().unwrap(), along.iter().max().unwrap());
+    assert!(
+        *darkest > 20 && faintest * 10 > darkest * 8,
+        "途切れているか、濃さがまだら: {along:?}"
+    );
+}
+
+fn assert_undo_and_redo_restore(studio: &mut Studio, pictures: &[Vec<u8>]) {
+    for (i, expected) in pictures.iter().enumerate().rev().skip(1) {
+        studio.undo();
+        assert_same_picture(&picture(studio), expected, &format!("{i} まで戻す"));
+    }
+    for (i, expected) in pictures.iter().enumerate().skip(1) {
+        studio.redo();
+        assert_same_picture(&picture(studio), expected, &format!("{i} までやり直す"));
+    }
+}
+
+#[test]
+fn line_operations_undo_and_redo_to_the_same_picture() {
+    let mut studio = studio();
+    let mut pictures = vec![picture(&studio)];
+    draw_line(&mut studio, ActiveLayer::Pen, &[[100.0, 400.0], TO], 1.0);
+    pictures.push(picture(&studio));
+    draw_line(&mut studio, ActiveLayer::Pencil, &[FROM, TO], 1.0);
+    pictures.push(picture(&studio));
+    let transforms = [
+        (Grab::Inside, [250.0, 256.0], [270.0, 300.0]),
+        (Grab::Corner(2), [440.0, 344.0], [350.0, 320.0]),
+        (Grab::Rotate, [200.0, 200.0], [300.0, 250.0]),
+    ];
+    let mut from = [80.0, 210.0];
+    for (grab, start, end) in transforms {
+        studio.press_selection(LineLayer::Pencil, None, from.into());
+        studio.drag_selection([420.0, 330.0].into(), false);
+        studio.release_selection(1.0);
+        studio.press_selection(LineLayer::Pencil, Some(grab), start.into());
+        studio.drag_selection(end.into(), false);
+        studio.release_selection(1.0);
+        studio.preview_selection();
+        let preview = picture(&studio);
+        assert!(preview != *pictures.last().unwrap(), "変わらない: {grab:?}");
+        studio.confirm_selection();
+        assert_same_picture(&picture(&studio), &preview, "確定で絵が変わった");
+        pictures.push(preview);
+        from = [60.0, 200.0];
+    }
+    studio.clear_active_layer();
+    pictures.push(picture(&studio));
+    assert_same_picture(&pictures[1], pictures.last().unwrap(), "ペンまで消えた");
+    draw_line(&mut studio, ActiveLayer::Pencil, &[[50.0, 50.0], TO], 1.0);
+    pictures.push(picture(&studio));
+    assert_undo_and_redo_restore(&mut studio, &pictures);
+}
+
+#[test]
+fn cancelled_selection_leaves_the_picture() {
+    let mut studio = studio();
+    draw_line(&mut studio, ActiveLayer::Pencil, &[FROM, TO], 1.0);
+    let drawn = picture(&studio);
+    studio.press_selection(LineLayer::Pencil, None, [80.0, 200.0].into());
+    studio.drag_selection([420.0, 330.0].into(), false);
+    studio.release_selection(1.0);
+    studio.press_selection(LineLayer::Pencil, Some(Grab::Inside), FROM.into());
+    studio.drag_selection(TO.into(), false);
+    studio.release_selection(1.0);
+    studio.preview_selection();
+    assert!(picture(&studio) != drawn, "動いていない");
+    assert!(studio.cancel_selection());
+    assert_same_picture(&picture(&studio), &drawn, "取り消しても戻らない");
+}
+
+fn replayed_picture(studio: &Studio) -> Vec<u8> {
+    let gpu = test_engine::test_gpu();
+    let journal = studio.journal_bytes().expect("記録");
+    let (mut replay, mut canvas) = Replay::start(
+        &journal,
+        gpu.device.clone(),
+        gpu.queue.clone(),
+        test_engine::TARGET_FORMAT,
+        store::assets::shader_dir(),
+        None,
+    )
+    .expect("再生の準備");
+    replay.run(&mut canvas).expect("再生");
+    canvas.snapshot().expect("再生した絵").rgba
+}
+
+#[test]
+fn line_erased_midway_undoes_and_redoes_to_the_same_picture() {
+    let mut studio = studio();
+    studio.start_journal(false);
+    let mut pictures = vec![picture(&studio)];
+    draw_line(
+        &mut studio,
+        ActiveLayer::Pen,
+        &[[350.0, 100.0], [350.0, 400.0]],
+        1.0,
+    );
+    pictures.push(picture(&studio));
+
+    let y = 256.0;
+    let legs = [
+        (false, 100.0, 300.0),
+        (true, 300.0, 430.0),
+        (false, 430.0, 150.0),
+        (true, 150.0, 200.0),
+    ];
+    studio.begin_stroke([100.0, y], 0.6);
+    let mut line = LineStroke::new(LineLayer::Pen, studio.params());
+    for (erasing, from, to) in legs {
+        studio.edit_tools(|t| t.hold_erase(erasing));
+        for pos in between([from, y], [to, y]) {
+            let mut splats = Vec::new();
+            studio.move_stroke(pos, 0.6);
+            line.push(pos, 0.6, studio.params(), &mut splats);
+            step(&mut studio, splats, BrushFrame::default());
+        }
+    }
+    let mut splats = Vec::new();
+    line.finish(studio.params(), &mut splats);
+    step(&mut studio, splats, BrushFrame::default());
+    studio.end_stroke();
+    studio.edit_tools(|t| t.hold_erase(false));
+    pictures.push(picture(&studio));
+    assert_undo_and_redo_restore(&mut studio, &pictures);
+    assert_same_picture(
+        &replayed_picture(&studio),
+        pictures.last().unwrap(),
+        "記録を流し直した絵が違う",
+    );
+}
+
+#[test]
+fn clearing_and_deleting_paint_change_only_that_paint() {
+    let mut studio = studio();
+    let blank = picture(&studio);
+    paint(&mut studio);
+    let painted = picture(&studio);
+    for _ in 0..2 {
+        studio.clear_active_layer();
+        assert_same_picture(&picture(&studio), &blank, "クリアしても残った");
+    }
+    studio.undo();
+    assert_same_picture(&picture(&studio), &painted, "クリアが戻らない");
+    studio.dry(DryAction::Bake);
+    studio.delete_dried_layer(0);
+    step(&mut studio, Vec::new(), BrushFrame::default());
+    assert_same_picture(&picture(&studio), &blank, "削除しても残った");
+}
+
+fn let_paint_settle(studio: &mut Studio) {
+    for _ in 0..15 {
+        let frame = Frame {
+            params: *studio.params(),
+            splats: Vec::new(),
+            sim_steps: 4,
+            line_target: None,
+            view: ViewUniform::default(),
+            brush: BrushFrame::default(),
+        };
+        studio.step(Some(&frame), None);
+    }
+}
+
+#[test]
+fn settled_paint_is_undone_and_cleared() {
+    let mut studio = studio();
+    let blank = picture(&studio);
+    paint(&mut studio);
+    let_paint_settle(&mut studio);
+    let first = picture(&studio);
+    paint_slowly(&mut studio, [250.0, 100.0], [250.0, 400.0]);
+    let_paint_settle(&mut studio);
+    let both = picture(&studio);
+    assert!(first != blank && both != first, "描けていない");
+
+    studio.undo();
+    assert_same_picture(&picture(&studio), &first, "元に戻しても残った");
+    studio.clear_active_layer();
+    assert_same_picture(&picture(&studio), &blank, "クリアしても残った");
+    studio.undo();
+    assert_same_picture(&picture(&studio), &first, "クリアが戻らない");
+    studio.clear();
+    step(&mut studio, Vec::new(), BrushFrame::default());
+    assert_same_picture(&picture(&studio), &blank, "全部消しても残った");
+}
+
+#[test]
+fn clearing_everything_leaves_blank_paper() {
+    let mut studio = studio();
+    let blank = picture(&studio);
+    paint(&mut studio);
+    studio.dry(DryAction::Bake);
+    paint(&mut studio);
+    draw_line(&mut studio, ActiveLayer::Pencil, &[FROM, TO], 1.0);
+    draw_line(&mut studio, ActiveLayer::Pen, &[FROM, TO], 1.0);
+    assert!(picture(&studio) != blank, "描けていない");
+    studio.clear();
+    step(&mut studio, Vec::new(), BrushFrame::default());
+    assert_same_picture(&picture(&studio), &blank, "全部消しても残った");
+}
+
+#[test]
+fn pen_eraser_erases_its_own_width() {
+    let mut studio = studio();
+    let blank = colour_at(&studio, [250.0, 256.0]);
+    draw_line(&mut studio, ActiveLayer::Pen, &[FROM, TO], 1.0);
+    let line = colour_at(&studio, [250.0, 256.0]);
+    studio.edit_tools(|t| t.select_line_mode(LineLayer::Pen, true, false));
+    let across = [[250.0, 150.0], [250.0, 350.0]];
+    draw_line(&mut studio, ActiveLayer::Pen, &across, 1.0);
+    let (pen, eraser) = (
+        studio.params().pen_radius,
+        studio.params().pen_eraser_radius,
+    );
+    let inside_eraser_only = (pen + eraser) / 2.0;
+    for side in [-1.0, 1.0] {
+        let at = |distance: f32| colour_at(&studio, [250.0 + side * distance, 256.0]);
+        assert_eq!(at(inside_eraser_only), blank, "ペンの太さでしか消えない");
+        assert_eq!(at(eraser + 5.0), line, "消しゴムの外まで消えた");
+    }
+}
+
+#[test]
+fn picked_colour_is_added_or_replaces_the_brush() {
+    let mut studio = studio();
+    paint(&mut studio);
+    let palette = serde_json::to_string(studio.palette()).unwrap();
+    for replace in [false, true] {
+        studio.prepare_brush(|b| {
+            b.wash();
+            b.dip_water(0.0);
+            b.take_pigment(0, TAKE_DOSE);
+        });
+        studio.pick_to_brush(Surface::Canvas, [250.0, 256.0], replace);
+        let [yellow, blue, ..] = studio.brush().pigment;
+        assert!(blue > 0.5, "拾えていない: {:?}", studio.brush());
+        assert_eq!(yellow > 0.5, !replace, "{:?}", studio.brush());
+    }
+    assert_eq!(serde_json::to_string(studio.palette()).unwrap(), palette);
+}
+
+#[test]
+fn picked_colour_goes_into_the_refilled_brush() {
+    let mut studio = studio();
+    studio.set_auto_refill(true);
+    studio.prepare_brush(|b| {
+        b.dip_water(0.0);
+        b.take_pigment(1, TAKE_DOSE);
+    });
+    for y in [100.0, 256.0] {
+        paint_slowly(&mut studio, [50.0, y], [450.0, y]);
+    }
+    assert!(studio.sync_brush().water < 0.95, "塗っても減らない");
+    studio.pick_to_brush(Surface::Canvas, [250.0, 256.0], false);
+    assert_eq!(studio.brush().water, 1.0, "減った筆に足された");
 }
