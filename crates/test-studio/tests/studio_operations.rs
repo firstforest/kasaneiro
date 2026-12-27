@@ -832,7 +832,8 @@ fn pen_eraser_erases_its_own_width() {
 #[test]
 fn picked_colour_is_added_or_replaces_the_brush() {
     let mut studio = studio();
-    paint(&mut studio);
+    studio.prepare_brush(|b| b.take_pigment(1, 2.0 * TAKE_DOSE));
+    paint_row(&mut studio, 256.0);
     let palette = serde_json::to_string(studio.palette()).unwrap();
     for replace in [false, true] {
         studio.prepare_brush(|b| {
@@ -840,7 +841,7 @@ fn picked_colour_is_added_or_replaces_the_brush() {
             b.dip_water(0.0);
             b.take_pigment(0, TAKE_DOSE);
         });
-        studio.pick_to_brush(Surface::Canvas, [250.0, 256.0], replace);
+        studio.pick_to_brush(Surface::Canvas, [136.0, 256.0], replace);
         let [yellow, blue, ..] = studio.brush().pigment;
         assert!(blue > 0.5, "拾えていない: {:?}", studio.brush());
         assert_eq!(yellow > 0.5, !replace, "{:?}", studio.brush());
