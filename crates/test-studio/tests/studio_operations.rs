@@ -669,6 +669,42 @@ fn clearing_and_deleting_paint_change_only_that_paint() {
 }
 
 #[test]
+fn clearing_everything_leaves_blank_paper() {
+    let mut studio = studio();
+    let blank = picture(&studio);
+    paint(&mut studio);
+    studio.dry(DryAction::Bake);
+    paint(&mut studio);
+    draw_line(&mut studio, ActiveLayer::Pencil, &[FROM, TO], 1.0);
+    draw_line(&mut studio, ActiveLayer::Pen, &[FROM, TO], 1.0);
+    assert!(picture(&studio) != blank, "描けていない");
+    studio.clear();
+    step(&mut studio, Vec::new(), BrushFrame::default());
+    assert_same_picture(&picture(&studio), &blank, "全部消しても残った");
+}
+
+#[test]
+fn pen_eraser_erases_its_own_width() {
+    let mut studio = studio();
+    let blank = colour_at(&studio, [250.0, 256.0]);
+    draw_line(&mut studio, ActiveLayer::Pen, &[FROM, TO], 1.0);
+    let line = colour_at(&studio, [250.0, 256.0]);
+    studio.edit_tools(|t| t.select_line_mode(LineLayer::Pen, true, false));
+    let across = [[250.0, 150.0], [250.0, 350.0]];
+    draw_line(&mut studio, ActiveLayer::Pen, &across, 1.0);
+    let (pen, eraser) = (
+        studio.params().pen_radius,
+        studio.params().pen_eraser_radius,
+    );
+    let inside_eraser_only = (pen + eraser) / 2.0;
+    for side in [-1.0, 1.0] {
+        let at = |distance: f32| colour_at(&studio, [250.0 + side * distance, 256.0]);
+        assert_eq!(at(inside_eraser_only), blank, "ペンの太さでしか消えない");
+        assert_eq!(at(eraser + 5.0), line, "消しゴムの外まで消えた");
+    }
+}
+
+#[test]
 fn picked_colour_is_added_or_replaces_the_brush() {
     let mut studio = studio();
     paint(&mut studio);
