@@ -1863,6 +1863,11 @@ fn is_colorless(c: [f32; 3]) -> bool {
     hsv(c).1 < 0.12
 }
 
+/// 何も描かれていない紙の明度は 0.94
+fn is_thin_track(c: [f32; 3]) -> bool {
+    is_colorless(c) && lightness(c) < 0.9
+}
+
 /// 右下はマウスの矢印に隠れる
 const AROUND: [f32; 4] = [0.125, 0.5, 0.625, 0.875];
 
@@ -1890,7 +1895,7 @@ fn brush_band_shows_color_and_shrinks_while_painting() {
         &[0.06, 0.875],
     );
     assert!(
-        hsv(used[0]).1 > 0.15 && is_colorless(used[1]),
+        hsv(used[0]).1 > 0.15 && is_thin_track(used[1]),
         "塗っても帯が短くならない: {used:?}"
     );
     let painted = canvas_color(&mut harness, "band-painted", &[(0.11, 0.1)])[0];
@@ -1949,6 +1954,27 @@ fn brush_band_and_sample_match_next_stroke_after_quick_stroke() {
 }
 
 #[test]
+fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    let r = canvas_brush_radius(rect);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    click_in_panel(&mut harness, "筆を下ろすたびに含み直す");
+    frames(&mut harness, 2);
+    hover_at(&mut harness, rect, 0.5, 0.9);
+    let full = band_colors(&mut harness, rect, "band-refill", (0.5, 0.9), r, &AROUND);
+    for v in [0.1, 0.3] {
+        mouse_drag(&mut harness, 0.1, 0.9, v);
+    }
+    hover_at(&mut harness, rect, 0.5, 0.9);
+    let refilled = band_colors(&mut harness, rect, "band-refilled", (0.5, 0.9), r, &AROUND);
+    assert!(is_blue(full[0]), "{full:?}");
+    assert_eq!(refilled, full, "離した後の帯が、含み直した筆になっていない");
+}
+
+#[test]
 fn brush_band_tells_water_only_from_empty() {
     let mut harness = app();
     let rect = canvas_rect(&harness);
@@ -1966,7 +1992,7 @@ fn brush_band_tells_water_only_from_empty() {
         "水だけの筆が、色のない帯と青い線で出ていない: 中央 {water:?} / 縁 {edge:?}"
     );
     assert!(
-        empty.iter().all(|c| is_colorless(*c)) && lightness(empty[0]) < 0.95,
+        empty.iter().all(|c| is_thin_track(*c)),
         "空の筆に色が出ているか、帯の跡がない: {empty:?}"
     );
 }

@@ -39,7 +39,7 @@ impl PaintApp {
         if self.studio.tools().tool() != Tool::Wet(WetTool::Paint) {
             return radius;
         }
-        let load = self.studio.brush();
+        let load = self.brush_in_hand();
         let band = band_radius(radius);
         draw_band(
             painter,
@@ -59,16 +59,23 @@ impl PaintApp {
             }
         } else {
             Filling {
-                color: self.next_paint_color(),
+                color: self.paint_color(load),
                 core: None,
             }
         }
     }
 
-    pub(crate) fn next_paint_color(&self) -> egui::Color32 {
+    pub(crate) fn brush_in_hand(&self) -> BrushLoad {
+        if self.studio.is_painting() || self.mixpad.painting {
+            self.studio.brush()
+        } else {
+            self.studio.brush_for_next_stroke()
+        }
+    }
+
+    pub(crate) fn paint_color(&self, load: &BrushLoad) -> egui::Color32 {
         let params = self.studio.params();
-        let on_paper =
-            params.pigment_on_dry_paper(self.studio.brush().tip_after_refill(params).pigment);
+        let on_paper = params.pigment_on_dry_paper(load.tip_after_refill(params).pigment);
         let [r, g, b] = mix::rgb_on_paper(self.studio.palette(), &on_paper, params.pigment_density);
         egui::Color32::from_rgb(r, g, b)
     }

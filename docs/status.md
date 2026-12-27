@@ -42,7 +42,7 @@
 - **右パネル**: 上部固定 = 乾燥3ボタン。スクロール域 = 水彩レイヤー選択時のパレット(ツールバー = 塗る色4つ・水・拭う・洗う・削り・消す・吸い取り、「色をつくる(#n)…」・スポイト、混色皿、色ライブラリ、パレット)。「色をつくる」の対象のスロットは左上の白い三角で示す。下端固定 = 表示(ズーム・全体表示・折りたたみの回転)
 - **混色皿**([crates/app/src/ui/mixpad.rs](../crates/app/src/ui/mixpad.rs)。右パネル、水彩レイヤー選択時のみ): キャンバスとは別の 256² の湿レイヤー。キャンバスと同じ筆・同じ水彩ツール(塗る・削り・消す・吸い取り)で塗れ、にじみ・混色・乾きも同じシミュレーションで進む。筆の中身は本体と共有なので、皿で塗れば筆が減り、乾きかけの筆で皿の濡れた色をなでれば筆に入る。スポイト(ボタン・I キー)は皿の上でも拾える(筆へ / 「色をつくる」の「キャンバスから拾う」でスロットへ)。「皿を洗う」で白に戻す。拡大・回転はせず、1 テクセル ≒ 1 画面 px。折りたためる(閉じている間は皿の時間が止まる)。パレットを替えると皿の色も替わる(湿レイヤーと同じ)。ストロークは記録・キャプチャ・Undo に載らない。中身は作品とは別にアプリ側に1枚だけ保存し(終了時と eframe の自動保存のたび)、次の起動で濡れたまま戻る。作品の保存・読込・新規キャンバス・全部消すでは変わらない
 - **キャンバス**([crates/app/src/ui/canvas.rs](../crates/app/src/ui/canvas.rs)): キャンバスの縦横比のまま中央の領域に収まる最大の枠に描く。ホイール=カーソル中心に拡大、Shift+ホイール=15°回転、中ボタンまたはスペース+左ドラッグ=パン。回転は縦横同じ尺度の空間で回すので、長方形のキャンバスでもせん断にならない。モーダルを開いている間は反応しない。シェーダーエラーはオーバーレイ表示
-- **筆の輪の帯**([crates/app/src/ui/brush_cursor.rs](../crates/app/src/ui/brush_cursor.rs)): 塗るツールのとき、キャンバスと混色皿のカーソルの輪の外側に、次に置く色を帯の色で、残りの水(穂先と腹の多いほう)を上から時計回りの長さで出す。使った分は細い線になる。水だけの筆は白い帯に青い線、空の筆は細い線だけ。細い筆でも帯は半径 15px より縮まない。描いている間も出し、GPU から読み戻した中身に数フレーム遅れて追従する
+- **筆の輪の帯**([crates/app/src/ui/brush_cursor.rs](../crates/app/src/ui/brush_cursor.rs)): 塗るツールのとき、キャンバスと混色皿のカーソルの輪の外側に、次に置く色を帯の色で、残りの水(穂先と腹の多いほう)を上から時計回りの長さで出す。使った分は細い線になる。「筆を下ろすたびに含み直す」がオンなら、離している間は含み直した後の中身を出す(筆の状態パネルも同じ)。水だけの筆は白い帯に青い線、空の筆は細い線だけ。細い筆でも帯は半径 15px より縮まない。描いている間も出し、GPU から読み戻した中身に数フレーム遅れて追従する
 - **筆の状態パネル**: 塗るツールのとき、左パネルに常設(次に置く色 = 腹から補充された後の穂先で乾いた紙を1回なぞったときの色の丸い見本。帯と同じ色・濃さ・穂先と腹それぞれの水のゲージと顔料の色別積み上げゲージ(上限4回分)・穂先の色の内訳)。描いて減る・吸って変わる・取って増える様子を GPU から読み戻して追従する(描いている間は数フレーム遅れる)
 - **永続化**(eframe storage): 開発モードの on/off、現行パレット、使っているパレットの保存名、筆の中身(自動補充の戻り先。穂先ごと)と自動補充の on/off(既定 off)。初回起動の筆は空
 - **フォント**: M PLUS 1p を埋め込み、欠けるグリフは Windows のシステム日本語フォントへフォールバック
@@ -62,6 +62,8 @@
 | パレット(4色一式) | `assets/palettes/*.json`(git 管理) | `pigment::Palette`。同梱 4件(`default` は `default_palette()` と同値=テストで検査) |
 | 色ライブラリ | `assets/pigments/*.json`(git 管理) | `pigment::Pigment` 1個 = 1ファイル、保存名 = 顔料名。同梱 24色 |
 | ストローク記録 | `assets/strokes/*.json`(git 管理) | 生ポインタ入力+記録時パレット(`StoredRecording`)。同梱 [two-color-adjacent.json](../assets/strokes/two-color-adjacent.json)・[washed-brush-over-dense.json](../assets/strokes/washed-brush-over-dense.json)・[dark-pool-notches.json](../assets/strokes/dark-pool-notches.json)(e2e の再現用) |
+| 台本 | `assets/scripts/*.json`(git 管理。別の場所のファイルも指定できる) | キャンバスの名前と手順の列。書き方は [script.md](script.md)。同梱 `evening-sky` |
+| 台本の画像 | `snapshots/draw/<台本の名前>/*.png`(git 管理外) | 途中経過と `完成.png`。寸法と形式は PNG 書き出しと同じ。描き直すと上書き |
 | 演奏の設定 | `assets/music/*.json`(git 管理) | `music::MusicSettings`。省いた欄は既定値、知らない欄はエラー、範囲の外の値は収める。同梱 `default`(コードの既定値と同値=テストで検査) |
 | PNG 書き出し | `snapshots/`(git 管理外) | キャンバス全体・無回転をレンダ格子の解像度で焼く(A4 縦は 2496×3528。切り抜かない)。A6 縦・A4 縦は印刷の解像度(pHYs。A4 縦は約 302dpi)を書く。ファイル名はタイムスタンプ+プリセット名 |
 | 制作過程の動画 | `videos/`(git 管理外) | 制作過程の記録を裏で流し直した早回しの MP4(H.264・30fps・キャンバス全体・無回転・長辺 1920px まで)。ファイル名はタイムスタンプ+作品名+`_制作過程`。外部の ffmpeg を使う([crates/video/src/lib.rs](../crates/video/src/lib.rs)) |
@@ -96,7 +98,7 @@
 - **乾き方**: `evap_rate` 既定 0.0003 = 水量 0.5 の塗りが約1分濡れたまま
 - **パラメータ**: `SimParams` の一覧とサイズは [parameters.md](parameters.md)
 - **キャンバスの作り直し**(新規キャンバス・寸法の違う作品を開く): シェーダーはキャンバスの寸法に依らず、コンパイルは起動時とホットリロードだけ。作り直したキャンバスと混色皿は同じパイプラインを使う。作り直しで残る時間の大半は紙の模様の計算(CPU、面積に比例)
-- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_studio / e2e_video / e2e_journal)+ `#[ignore]` の5件(perf_bench・perf_lines・perf_new_canvas・capture_replay・ui_gallery)。e2e は GPU 必須
+- **テスト**: `cargo test --workspace` (各 crate の単体、shader_compile / sim_params_layout / e2e_watercolor / e2e_ui / e2e_studio / e2e_draw / e2e_video / e2e_journal)+ `#[ignore]` の5件(perf_bench・perf_lines・perf_new_canvas・capture_replay・ui_gallery)。e2e は GPU 必須
 
 ### 1.5 既知の課題・制約
 
@@ -123,6 +125,10 @@
 
 - 実機のペンで描いている間、帯の色と長さが読めて、描く所の邪魔にならないか
 - 太い筆で、帯が筆先から離れて読みにくくならないか
+
+**台本から描く(2026-12-26)**
+
+- 台本で描いた作品を開き、「制作過程の動画を書き出す (MP4)…」で早回しになるか
 
 **新規キャンバスの待ち時間(2026-12-25)**
 
@@ -233,7 +239,6 @@
 
 - A4 縦・2048² で太い筆(太さ 40〜60px)を速く動かしたとき、線が丸の並びにならず帯になるか。水の少ない筆(拭った筆・描いて減った筆)でも同じか
 - 512² で今までの太さ・速さで描いたときの濃さ・かすれ方が変わっていないか(塊に切ると、速いストロークは前より少し濃く乗る)
-- A4 縦・2048² で細い筆(太さ 2〜16px)を速く長く動かしたとき、線が途中で消えたり、短い間隔で濃淡が並んだりしないか
 - 太い筆を速く動かしている間に描画がもたつかないか(そのフレームだけ splat / brush パスが最大 16 回に増える)
 
 **A4 の試し刷り・合成キャッシュと下地のレンダ格子化・書き出し(2026-12-06)**
@@ -404,6 +409,7 @@
 
 - crate 構成: 仕様の概念ごとのドメイン crate(ツール・レイヤー・線画・Undo・表示・作品・記録・筆・混色など。wgpu / egui なし)と gpu-wire / work / store / gpu(描画エンジン。egui なし)/ video / studio(キャンバス2枚と操作。egui なし)/ app(画面と入力)。ルートの kasaneiro crate は起動とテスト用の再エクスポートだけ(一覧と依存の向きは [architecture.md](architecture.md) §2、方針は [design.md](design.md) §3.1)。依存の向き・層ごとの外部 crate・ドメイン層の純粋さと、コードの規則(ドメインの状態は非公開・キー判定の置き場・シェーダー表の一致)は [crates/arch-check](../crates/arch-check/tests/architecture.rs) のテストが検査する
 - かさねおと([crates/kasaneoto](../crates/kasaneoto/src/main.rs)): かさねいろの合図を同じ PC の UDP で受け、音を合成して鳴らす別の実行ファイル(画面なし)。既定はエレクトロニカ(4/4、84 BPM。電子ピアノ・硝子の旋律・のこぎり波の和音・低音・打ち込みのビート)。描く勢いで4つの場面(静か → 分散和音 → 低音とビート → 旋律が前に出て全部)を行き来し、筆を置くと静かに戻って、1分で遠い音だけになる。筆を下ろすと鳴る音は筆の高さと色で変わり、乾いた層は1枚が1つの声を持つ(下ほど低く、上ほど高く細かい。色が楽器を決め、隠すと黙る)。乾燥3操作にはそれぞれ短い句で返す(「乾かす」は次の節へ移る)。人に見せるときは筆の音が大きい `--settings live`。演奏の設定は保存すると鳴らしたまま反映する。`--play` で記録を繰り返し流し(1回ごとに層が1枚増える。`--layers` で始めの枚数を選ぶ)、`--render` で WAV に書き出す。キャンバス全体の色・濡れた面積はまだ送っていない(仕組みは [architecture.md](architecture.md) §13、判断は [design.md](design.md) §3.11)
+- 台本から描く([crates/draw](../crates/draw/src/main.rs)、`mise run draw`): 筆の動きを並べた JSON([script.md](script.md))のとおりに `Studio` を画面なしで動かし、途中経過と完成の PNG・作品・制作過程の記録を書く。`--draft` は半分の大きさで画像だけ。乾いた層の統合・範囲の変形・パラメータの変更は台本に書けない。アプリの画面からは呼べない
 - 日本語フォント: M PLUS 1p(OFL、[assets/fonts/](../assets/fonts/))を埋め込み、Windows のシステム日本語フォントをフォールバックに足す([crates/app/src/lib.rs](../crates/app/src/lib.rs) `install_japanese_font`)
 - アセットの基準ディレクトリと保存の共通化: [crates/store/src/assets.rs](../crates/store/src/assets.rs) の `base_dir`(通常 = リポジトリ直下 / 配布 = exe 隣)、保存名の正規化・アトミック書き込み・JSON ストア共通関数
 - WGSL 共通定義の連結ロード: SimParams / Splat の struct を [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) に1箇所化し、各シェーダーの先頭に連結してコンパイルする。さらに前に Rust と共有する定数のプレリュード([crates/gpu/src/prelude.rs](../crates/gpu/src/prelude.rs))を足す

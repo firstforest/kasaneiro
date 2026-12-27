@@ -591,9 +591,9 @@ impl PaintApp {
 
     /// GPU から読み戻した値なので数フレーム遅れる
     fn brush_load_view(&self, ui: &mut egui::Ui) {
-        let load = self.studio.brush();
+        let load = self.brush_in_hand();
         let tip = load.tip();
-        let shown = self.next_paint_color();
+        let shown = self.paint_color(&load);
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
         let track = ui.visuals().extreme_bg_color;
         egui::Frame::group(ui.style()).show(ui, |ui| {

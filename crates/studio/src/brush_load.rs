@@ -9,6 +9,14 @@ impl Studio {
         self.brush
     }
 
+    pub fn brush_for_next_stroke(&self) -> BrushLoad {
+        if self.auto_refill {
+            self.brush_refill
+        } else {
+            self.brush
+        }
+    }
+
     pub fn brush_refill(&self) -> BrushLoad {
         self.brush_refill
     }
