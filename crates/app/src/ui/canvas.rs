@@ -22,7 +22,7 @@ impl PaintApp {
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::drag());
         self.line_select_keys(ui.ctx());
         let select_target = self.select_target();
-        // e2e テストもこの名前でキャンバスの位置を引く
+        // 画面のテストもこの名前でキャンバスの位置を引く
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "キャンバス"));
 

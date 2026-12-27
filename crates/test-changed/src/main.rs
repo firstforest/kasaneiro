@@ -47,7 +47,7 @@ fn changed_files() -> Result<Vec<String>, String> {
 
 fn run() -> Result<bool, String> {
     let workspace = Workspace::from_metadata(&metadata()?)?;
-    let (run, skip) = workspace.split_e2e(&changed_files()?);
+    let (run, skip) = workspace.split_tests(&changed_files()?);
     println!("回す: {}", run.join(" "));
     println!("{TESTED} から変わっていないので飛ばす: {}", skip.join(" "));
     if run.is_empty() || std::env::args().any(|a| a == "--list") {

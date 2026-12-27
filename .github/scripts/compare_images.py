@@ -1,4 +1,4 @@
-"""e2e と ui:gallery が書いた画像を、main の同じ画像と比べる。
+"""GPU の要るテストと ui:gallery が書いた画像を、main の同じ画像と比べる。
 
     python3 compare_images.py <main の画像> <この PR の画像> <出力先>
 
@@ -13,13 +13,8 @@ import sys
 from pathlib import Path
 
 
-# 撮るたびに中身が変わる画像(バックアップを取った時刻が写る)
-VOLATILE = {"e2e/ui-restore.png"}
-
-
 def images(root: Path) -> dict[str, Path]:
-    found = {p.relative_to(root).as_posix(): p for p in root.rglob("*.png")}
-    return {name: path for name, path in found.items() if name not in VOLATILE}
+    return {p.relative_to(root).as_posix(): p for p in root.rglob("*.png")}
 
 
 def compare(base: Path, head: Path, out: Path) -> dict:
