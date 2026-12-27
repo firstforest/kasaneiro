@@ -53,7 +53,7 @@ impl WebFiles {
 impl PaintApp {
     pub(crate) fn ask_open_work(&mut self) {
         if let Err(e) = self.web_files.pick_work() {
-            self.status_msg = Some(e);
+            self.show_file_error(e);
         }
     }
 
@@ -66,7 +66,7 @@ impl PaintApp {
     /// 届くまでに描き足した分は入らないので、保存した扱いは要求した時点で付ける
     pub(crate) fn save_work(&mut self, path: &Path) {
         if self.web_files.work.is_some() {
-            self.status_msg = Some("前の保存がまだ終わっていません".to_owned());
+            self.show_file_error("前の保存がまだ終わっていません".to_owned());
             return;
         }
         let work = self.studio.begin_export_work();
