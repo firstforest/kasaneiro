@@ -2258,3 +2258,31 @@ fn a4_export_has_print_size_and_resolution() {
         "{dims:?}"
     );
 }
+
+#[test]
+fn stopping_bleed_settles_floating_pigment() {
+    let mut c = canvas();
+    c.play(recording(vec![hstroke(
+        WetTool::Paint,
+        BLUE,
+        100.0,
+        400.0,
+        256.0,
+        0,
+    )]));
+    let total = |c: &HeadlessCanvas| {
+        c.export_wet()
+            .unwrap()
+            .map(|values| values.iter().map(|v| f64::from(*v)).sum::<f64>())
+    };
+    let [water, floating, settled] = total(&c);
+    assert!(water > 0.0 && floating > 0.0, "{water} {floating}");
+    c.fast_dry().unwrap();
+    let [dry_water, dry_floating, dry_settled] = total(&c);
+    assert_eq!([dry_water, dry_floating], [0.0, 0.0], "乾いていない");
+    let expected = floating + settled;
+    assert!(
+        (dry_settled - expected).abs() < expected * 0.001,
+        "顔料の量が変わった: {expected} → {dry_settled}"
+    );
+}

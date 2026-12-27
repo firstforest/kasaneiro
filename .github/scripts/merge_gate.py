@@ -43,8 +43,18 @@ DOCUMENTS = ("README.md", "docs/")
 RULES = (".claude/agents/acceptance-reviewer.md", ".github/", "mise.toml", "web/smoke.mjs")
 RULES_SECTION = re.compile(r"^## PR の出し方$.*?(?=^## |\Z)", re.S | re.M)
 
-# CI が名前を挙げて回すテスト(mise.toml の test:unit と test:e2e)。crates/ の中は、GPU_CRATES のほかはすべて回る
-CI_TESTS = ("e2e_draw", "e2e_journal", "e2e_studio", "e2e_ui", "e2e_video", "e2e_watercolor", "shader_compile", "sim_params_layout")
+# CI が名前を挙げて回すテスト(mise.toml の test:unit・test:engine・test:e2e)。crates/ の中は、GPU_CRATES のほかはすべて回る
+CI_TESTS = (
+    "e2e",
+    "engine_journal",
+    "engine_watercolor",
+    "shader_compile",
+    "sim_params_layout",
+    "studio_draw",
+    "studio_operations",
+    "studio_video",
+    "ui",
+)
 # mise.toml の test:unit が外す crate。名前を挙げたテストだけが回る
 GPU_CRATES = ("test-engine", "test-studio")
 

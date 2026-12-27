@@ -1,4 +1,4 @@
-/// e2e と記録済みのストロークがこの刻みを前提にしている
+/// エンジンのテストと記録済みのストロークがこの刻みを前提にしている
 pub const TICK_HZ: f32 = 60.0;
 
 pub const MAX_TICKS_PER_FRAME: u32 = 4;

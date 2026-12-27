@@ -39,7 +39,7 @@ jobs:
       - name: GPU 不要のテスト
         run: mise run test:unit
 
-  # 描画と UI の e2e。GitHub の macOS(arm64)ランナーは仮想の GPU を Metal から使える
+  # GPU の要るテスト(エンジンと、最低限の E2E)。GitHub の macOS(arm64)ランナーは仮想の GPU を Metal から使える
   e2e-part:
     name: e2e-part (${{ matrix.part }})
     strategy:
@@ -47,9 +47,9 @@ jobs:
       matrix:
         include:
           - part: ui
-            tests: --test e2e_ui
+            tests: --test e2e
           - part: canvas
-            tests: --test e2e_watercolor --test e2e_studio --test e2e_draw --test e2e_video --test e2e_journal
+            tests: --test engine_watercolor --test engine_journal --test studio_operations --test studio_draw --test studio_video
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -61,7 +61,7 @@ jobs:
         with:
           key: ${{ matrix.part }}
 
-      # 無いと動画の e2e が何もせずに通ってしまう
+      # 無いと動画のテストが何もせずに通ってしまう
       - name: ffmpeg を入れる
         run: |
           command -v ffmpeg || brew install --quiet ffmpeg
@@ -70,11 +70,11 @@ jobs:
       - name: GPU の確認
         run: system_profiler SPDisplaysDataType
 
-      - name: e2e のビルド
+      - name: テストのビルド
         run: mise exec -- cargo test --no-run --workspace ${{ matrix.tests }}
 
       # shell を書くと pipefail が付き、テストの失敗が perl の成功で隠れない
-      - name: e2e
+      - name: テスト
         shell: bash
         run: mise exec -- cargo test --workspace ${{ matrix.tests }} 2>&1 | perl -MPOSIX -ne '$|=1; print strftime("%H:%M:%S ", localtime), $_'
 

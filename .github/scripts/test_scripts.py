@@ -79,7 +79,7 @@ class Gate(Case):
 
     def reasons(self, *files, body=BODY, visual=SAME, fork=False, **checks):
         gpu = self.file("crates/gpu/src/lib.rs", GPU, GPU.replace("1.0\n}", "2.0 / 2.0\n}", 1))
-        e2e = self.file("tests/e2e_ui.rs", E2E, E2E + NEW_TEST)
+        e2e = self.file("tests/ui.rs", E2E, E2E + NEW_TEST)
         given = {f["filename"]: f for f in (gpu, e2e, *files)}
         # 同じパスを試すファイルは、上で置いた中身を置き直す
         self.rewrite()
@@ -128,7 +128,7 @@ class Gate(Case):
         body = BODY + "動き: 変わらない(abc1234)\n"
         ui = "crates/app/src/ui/tools.rs"
         self.assertEqual(self.change(ui, "// 古い\n", "", body=body), [])
-        self.assertEqual(self.change("tests/e2e_watercolor.rs", E2E, "use common::*;\n", body=body), [])
+        self.assertEqual(self.change("tests/ui.rs", E2E, "use common::*;\n", body=body), [])
         for path in (
             ".github/scripts/merge_gate.py",
             ".github/workflows/ci.yml",
@@ -197,15 +197,15 @@ class Gate(Case):
 
     def test_named_test_must_run_in_ci(self):
         body = BODY.replace("opens_hidden", "only_here")
-        for path in ("tests/perf_bench.rs", "tests/new_file.rs", "crates/test-engine/tests/new_file.rs", "crates/test-studio/tests/e2e_new.rs", "crates/test-engine/src/lib.rs"):
+        for path in ("tests/perf_bench.rs", "tests/new_file.rs", "crates/test-engine/tests/new_file.rs", "crates/test-studio/tests/studio_new.rs", "crates/test-engine/src/lib.rs"):
             with self.subTest(path):
                 added = self.file(path, None, NEW_TEST.replace("opens_hidden", "only_here"))
                 self.flagged("見つからない", self.reasons(added, body=body))
 
     def test_ci_tests_match_mise(self):
         mise = (Path(__file__).parents[2] / "mise.toml").read_text("utf-8")
-        tasks = re.findall(r'^\[tasks\."test:(?:unit|e2e)"\]$(.*?)(?=^\[|\Z)', mise, flags=re.S | re.M)
-        self.assertEqual(len(tasks), 2)
+        tasks = re.findall(r'^\[tasks\."test:(?:unit|engine|e2e)"\]$(.*?)(?=^\[|\Z)', mise, flags=re.S | re.M)
+        self.assertEqual(len(tasks), 3)
         self.assertEqual(sorted(re.findall(r"--test (\w+)", "".join(tasks))), sorted(CI_TESTS))
 
     def test_gpu_crates_match_mise(self):
@@ -223,12 +223,12 @@ class Gate(Case):
         self.assertNotIn("if", keys)
         self.assertNotIn("continue-on-error", ci)
 
-    def test_ci_runs_every_e2e_once(self):
+    def test_ci_runs_every_gpu_test_once(self):
         root = Path(__file__).parents[2]
         mise = (root / "mise.toml").read_text("utf-8")
-        e2e = re.search(r'^\[tasks\."test:e2e"\]$(.*?)(?=^\[|\Z)', mise, flags=re.S | re.M)
+        tasks = re.findall(r'^\[tasks\."test:(?:engine|e2e)"\]$(.*?)(?=^\[|\Z)', mise, flags=re.S | re.M)
         ci = (root / ".github/workflows/ci.yml").read_text("utf-8")
-        self.assertEqual(sorted(re.findall(r"--test (\w+)", ci)), sorted(re.findall(r"--test (\w+)", e2e[1])))
+        self.assertEqual(sorted(re.findall(r"--test (\w+)", ci)), sorted(re.findall(r"--test (\w+)", "".join(tasks))))
 
     def test_review(self):
         for body in (
@@ -266,7 +266,7 @@ class Gate(Case):
         self.flagged("形式", self.change("crates/gpu/src/x.rs", "a\n", "a\n#[serde(default)]\n"))
 
     def test_existing_tests_must_stay(self):
-        e2e = "tests/e2e_watercolor.rs"
+        e2e = "tests/e2e.rs"
         for new in (
             E2E.replace("hue > 90.0", "hue > 10.0"),
             E2E.replace("    let hue", "    return;\n    let hue"),
@@ -292,8 +292,6 @@ class Compare(Case):
     def test_compare(self):
         base, head, out = (self.root / n for n in ("base", "head", "out"))
         out.mkdir()
-        (base / "e2e").mkdir()
-        (base / "e2e/ui-restore.png").write_bytes(b"clock")
         for d, name, data in [(base, "a", b"1"), (head, "a", b"1"), (base, "b", b"1"), (head, "b", b"2"), (head, "c", b"3")]:
             (d / f"{name}.png").write_bytes(data)
         r = compare(base, head, out)
