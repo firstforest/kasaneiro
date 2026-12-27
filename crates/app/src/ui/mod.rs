@@ -169,11 +169,6 @@ pub(crate) struct PresetUi {
     pub previous: Option<(params::SimParams, String)>,
 }
 
-pub(crate) struct WorkUi {
-    pub store: NamedStore,
-    pub pending: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Eyedropper {
     Brush,

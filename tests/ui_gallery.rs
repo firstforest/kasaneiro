@@ -98,7 +98,6 @@ fn menus_and_modals() {
         ("menu-help", Dark, &["ヘルプ"]),
         ("modal-color", Dark, &["色をつくる(#1)…"]),
         ("modal-new-canvas", Dark, &["ファイル", "新規キャンバス…"]),
-        ("modal-work", Dark, &["ファイル", "作品…"]),
         ("modal-preset", Dark, &["ファイル", "設定プリセット…"]),
         (
             "modal-timelapse",

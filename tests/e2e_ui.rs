@@ -5,20 +5,58 @@ use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, wgpu::WgpuTestRenderer};
 use kasaneiro::app::PaintApp;
-use std::path::PathBuf;
+use kasaneiro::app::file_dialog::{Answer, AskFile, FileKind, FileQuestion, Purpose};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 const HANSA_YELLOW: &str = "塗る色 1:";
 const PHTHALO_BLUE: &str = "塗る色 2:";
 
+#[derive(Clone, Default)]
+struct FakeDialog {
+    questions: Rc<RefCell<Vec<FileQuestion>>>,
+    answers: Rc<RefCell<VecDeque<PathBuf>>>,
+}
+
+impl FakeDialog {
+    fn will_pick(&self, path: &Path) {
+        self.answers.borrow_mut().push_back(path.to_owned());
+    }
+
+    fn take_question(&self) -> FileQuestion {
+        let question = self.questions.borrow_mut().pop();
+        question.expect("ファイル選択を開いていない")
+    }
+
+    fn was_asked(&self) -> bool {
+        !self.questions.borrow().is_empty()
+    }
+}
+
+impl AskFile for FakeDialog {
+    fn ask(&mut self, question: &FileQuestion, _window: &eframe::Frame) -> Answer {
+        self.questions.borrow_mut().push(question.clone());
+        Box::pin(std::future::ready(self.answers.borrow_mut().pop_front()))
+    }
+}
+
 fn app() -> Harness<'static, PaintApp> {
+    app_with_dialog().0
+}
+
+fn app_with_dialog() -> (Harness<'static, PaintApp>, FakeDialog) {
+    let dialog = FakeDialog::default();
+    let system = Box::new(dialog.clone());
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1100.0, 780.0))
         // 既定の 0.25 秒/フレームでは、ダブルクリックの判定(0.3 秒)を超える
         .with_step_dt(1.0 / 60.0)
         .renderer(WgpuTestRenderer::from_render_state(render_state()))
-        .build_eframe(|cc| PaintApp::new(cc));
+        .build_eframe(|cc| PaintApp::new(cc).with_file_dialog(system));
     frames(&mut harness, 3);
-    harness
+    (harness, dialog)
 }
 
 fn frame(harness: &mut Harness<'_, PaintApp>) {
@@ -2421,46 +2459,28 @@ fn line_select_rotates() {
 #[test]
 fn ctrl_s_overwrites_and_backup_restores() {
     let name = "e2e-ctrl-s";
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("works")
-        .join(format!("{name}.kasane"));
-    let _ = std::fs::remove_file(&path);
-    let ctrl_s = |harness: &mut Harness<'_, PaintApp>| {
-        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
-        frames(harness, 3);
-    };
+    let [path, ..] = work_files(name);
+    remove_work_files(name);
 
-    let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
-    ctrl_s(&mut harness);
-    let field = harness.get_by_label("作品名");
-    field.focus();
-    field.type_text(name);
-    frames(&mut harness, 2);
-    // 「保存」はパレットにもあるので、作品名欄と同じ行のものを押す
-    let row = harness.get_by_label("作品名").rect().center().y;
-    harness
-        .get_all_by_label("保存")
-        .min_by(|a, b| {
-            let d = |n: &egui_kittest::Node<'_>| (n.rect().center().y - row).abs();
-            d(a).total_cmp(&d(b))
-        })
-        .unwrap()
-        .click();
-    frames(&mut harness, 3);
+    let (mut harness, dialog) = app_with_dialog();
+    paint_blue_line(&mut harness, 0.5);
+    dialog.will_pick(&path);
+    press_ctrl_s(&mut harness);
+    let question = dialog.take_question();
+    assert_eq!(
+        (question.purpose, question.kind, question.file_name.as_str()),
+        (Purpose::Save, FileKind::Work, "無題.kasane")
+    );
+    let works = path.parent().unwrap().canonicalize().unwrap();
+    assert_eq!(question.folder, works);
     let first = std::fs::metadata(&path).expect("作品が保存されていない");
-    harness.key_press(egui::Key::Escape);
-    frames(&mut harness, 3);
-    assert!(harness.query_by_label("保存済みの作品").is_none());
 
     std::thread::sleep(std::time::Duration::from_millis(50));
     mouse_drag(&mut harness, 0.3, 0.7, 0.3);
-    ctrl_s(&mut harness);
+    press_ctrl_s(&mut harness);
     assert!(
-        harness.query_by_label("保存済みの作品").is_none(),
-        "保存済みの作品で Ctrl+S が作品の画面を開いた"
+        !dialog.was_asked(),
+        "保存済みの作品で Ctrl+S がファイル選択を開いた"
     );
     let second = std::fs::metadata(&path).unwrap();
     assert!(
@@ -2500,6 +2520,153 @@ fn ctrl_s_overwrites_and_backup_restores() {
         hsv(restored).1 > 0.15,
         "バックアップから絵が戻っていない: {restored:?}"
     );
+    press_ctrl_s(&mut harness);
+    assert_eq!(dialog.take_question().file_name, "e2e-restore.kasane");
+}
+
+fn paint_blue_line(harness: &mut Harness<'_, PaintApp>, v: f32) {
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(harness, 2);
+    mouse_drag(harness, 0.3, 0.7, v);
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn click_menu(harness: &mut Harness<'_, PaintApp>, item: &str) {
+    harness.get_by_label("ファイル").click();
+    frames(harness, 3);
+    harness.get_by_label_contains(item).click();
+    frames(harness, 3);
+}
+
+#[test]
+fn save_as_switches_to_the_chosen_file() {
+    let dir = temp_dir("save-as");
+    let [first, second] = ["一枚目.kasane", "二枚目.kasane"].map(|name| dir.join(name));
+    let (mut harness, dialog) = app_with_dialog();
+    paint_blue_line(&mut harness, 0.5);
+    dialog.will_pick(&first);
+    click_menu(&mut harness, "名前を付けて保存…");
+    dialog.take_question();
+    let saved = std::fs::read(&first).expect("選んだ場所に保存されていない");
+
+    mouse_drag(&mut harness, 0.3, 0.7, 0.3);
+    dialog.will_pick(&second);
+    let ctrl_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    harness.key_press_modifiers(ctrl_shift, egui::Key::S);
+    frames(&mut harness, 3);
+    let question = dialog.take_question();
+    assert_eq!(question.file_name, "一枚目.kasane");
+    assert_eq!(question.folder, dir);
+    let copied = std::fs::read(&second).unwrap();
+
+    mouse_drag(&mut harness, 0.3, 0.7, 0.7);
+    press_ctrl_s(&mut harness);
+    assert!(!dialog.was_asked());
+    assert_eq!(std::fs::read(&first).unwrap(), saved, "元の作品が変わった");
+    assert_ne!(
+        std::fs::read(&second).unwrap(),
+        copied,
+        "上書き保存の先が切り替わっていない"
+    );
+    remove_outside_records("一枚目");
+    remove_outside_records("二枚目");
+}
+
+#[test]
+fn ctrl_o_opens_the_chosen_work_and_cancel_keeps_the_picture() {
+    let dir = temp_dir("open");
+    let path = dir.join("絵.kasane");
+    let (mut harness, dialog) = app_with_dialog();
+    paint_blue_line(&mut harness, 0.5);
+    save_work_as(&mut harness, &dialog, &path);
+    let ctrl_o = |harness: &mut Harness<'_, PaintApp>| {
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::O);
+        frames(harness, 3);
+    };
+
+    ctrl_o(&mut harness);
+    let question = dialog.take_question();
+    assert_eq!(
+        (question.purpose, question.kind, question.folder),
+        (Purpose::Open, FileKind::Work, dir)
+    );
+    assert!(harness.query_by_label("破棄して開く").is_none());
+    assert!(water(&harness) > 0.0, "やめたのに絵が消えた");
+
+    let (mut other, dialog) = app_with_dialog();
+    dialog.will_pick(&path);
+    ctrl_o(&mut other);
+    let opened = canvas_color(&mut other, "opened-work", &[(0.5, 0.5)])[0];
+    assert!(hsv(opened).1 > 0.15, "絵が開かれていない: {opened:?}");
+    remove_outside_records("絵");
+}
+
+#[test]
+fn name_typed_without_extension_asks_before_overwriting() {
+    let dir = temp_dir("no-extension");
+    let existing = dir.join("夕焼け.v2.kasane");
+    std::fs::write(&existing, b"old").unwrap();
+    let (mut harness, dialog) = app_with_dialog();
+    paint_blue_line(&mut harness, 0.5);
+    for (button, overwritten) in [("キャンセル", false), ("上書きする", true)] {
+        save_work_as(&mut harness, &dialog, &dir.join("夕焼け.v2"));
+        assert_eq!(std::fs::read(&existing).unwrap(), b"old");
+        harness.get_by_label(button).click();
+        frames(&mut harness, 3);
+        assert_eq!(std::fs::read(&existing).unwrap() != b"old", overwritten);
+    }
+    remove_outside_records("夕焼け.v2");
+}
+
+#[test]
+fn image_is_written_to_the_chosen_file() {
+    let dir = temp_dir("image");
+    let path = dir.join("印刷用.png");
+    let (mut harness, dialog) = app_with_dialog();
+    paint_blue_line(&mut harness, 0.5);
+    dialog.will_pick(&path);
+    click_menu(&mut harness, "画像を書き出す (PNG)…");
+    let question = dialog.take_question();
+    assert_eq!(
+        (question.purpose, question.kind),
+        (Purpose::Save, FileKind::Image)
+    );
+    assert!(question.file_name.ends_with(".png"));
+    let png = std::fs::read(&path).expect("画像が書き出されていない");
+    assert!(png.starts_with(b"\x89PNG"));
+
+    click_menu(&mut harness, "画像を書き出す (PNG)…");
+    assert_eq!(dialog.take_question().folder, dir, "前に選んだ場所でない");
+}
+
+#[test]
+fn backup_picked_as_a_work_is_restored_instead() {
+    let name = "e2e-picked-backup";
+    let [work, ..] = work_files(name);
+    let backup = work
+        .with_file_name("backup")
+        .join(work.file_name().unwrap());
+    let (mut harness, dialog) = app_with_dialog();
+    paint_blue_line(&mut harness, 0.5);
+    std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    save_work_as(&mut harness, &dialog, &backup);
+    assert!(!backup.exists(), "自動バックアップのフォルダへ保存した");
+    save_work_as(&mut harness, &dialog, &work);
+    std::fs::rename(&work, &backup).unwrap();
+
+    open_work(&mut harness, &dialog, &backup);
+    std::fs::remove_file(&backup).unwrap();
+    remove_work_files(name);
+    press_ctrl_s(&mut harness);
+    let question = dialog.take_question();
+    assert_eq!(question.file_name, format!("{name}.kasane"));
+    assert!(question.folder.ends_with("works"), "{:?}", question.folder);
 }
 
 fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str) {
@@ -2604,36 +2771,39 @@ fn press_ctrl_s(harness: &mut Harness<'_, PaintApp>) {
     frames(harness, 3);
 }
 
-fn save_work_as(harness: &mut Harness<'_, PaintApp>, name: &str) {
-    press_ctrl_s(harness);
-    let field = harness.get_by_label("作品名");
-    field.focus();
-    field.type_text(name);
-    frames(harness, 2);
-    let row = harness.get_by_label("作品名").rect().center().y;
-    harness
-        .get_all_by_label("保存")
-        .min_by(|a, b| {
-            let d = |n: &egui_kittest::Node<'_>| (n.rect().center().y - row).abs();
-            d(a).total_cmp(&d(b))
-        })
-        .unwrap()
-        .click();
-    frames(harness, 3);
-    harness.key_press(egui::Key::Escape);
-    frames(harness, 3);
+fn save_work_as(harness: &mut Harness<'_, PaintApp>, dialog: &FakeDialog, path: &Path) {
+    dialog.will_pick(path);
+    click_menu(harness, "名前を付けて保存…");
+    dialog.take_question();
 }
 
-fn open_work(harness: &mut Harness<'_, PaintApp>, name: &str) {
-    harness.get_by_label("ファイル").click();
-    frames(harness, 3);
-    harness.get_by_label("作品…").click();
-    frames(harness, 3);
-    harness.get_by_label(&format!("開く: {name}")).click();
-    frames(harness, 3);
+fn open_work(harness: &mut Harness<'_, PaintApp>, dialog: &FakeDialog, path: &Path) {
+    dialog.will_pick(path);
+    click_menu(harness, "開く…");
+    dialog.take_question();
     if let Some(confirm) = harness.query_by_label("破棄して開く") {
         confirm.click();
         frames(harness, 3);
+    }
+}
+
+fn outside_records(name: &str) -> Vec<PathBuf> {
+    let rec = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("works/rec");
+    let prefix = format!("{name}@");
+    std::fs::read_dir(rec)
+        .map(|files| files.filter_map(|f| Some(f.ok()?.path())).collect())
+        .unwrap_or_else(|_| Vec::new())
+        .into_iter()
+        .filter(|f| {
+            let name = f.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with(&prefix)
+        })
+        .collect()
+}
+
+fn remove_outside_records(name: &str) {
+    for path in outside_records(name) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -2655,8 +2825,9 @@ fn remove_work_files(name: &str) {
 #[test]
 fn journal_continues_across_save_and_load() {
     let name = "e2e-journal-resume";
-    remove_work_files(name);
-    let mut harness = app();
+    remove_outside_records(name);
+    let work = temp_dir("journal-resume").join(format!("{name}.kasane"));
+    let (mut harness, dialog) = app_with_dialog();
     harness.get_by_label("水").click();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
@@ -2666,17 +2837,15 @@ fn journal_continues_across_save_and_load() {
     frames(&mut harness, 3);
     mouse_drag(&mut harness, 0.3, 0.7, 0.4);
     frames(&mut harness, 10);
-    save_work_as(&mut harness, name);
-    let [work, rec, base] = work_files(name);
-    assert!(
-        work.is_file() && rec.is_file(),
-        "作品か記録が保存されていない"
-    );
-    assert!(!base.exists(), "白紙から描いた絵に起点ができた");
+    save_work_as(&mut harness, &dialog, &work);
+    assert!(work.is_file(), "作品が保存されていない");
+    let records = outside_records(name);
+    assert_eq!(records.len(), 1, "記録だけが残るはず: {records:?}");
+    assert!(records[0].extension().is_some_and(|x| x == "rec"));
 
     mouse_drag(&mut harness, 0.2, 0.8, 0.7);
     frames(&mut harness, 5);
-    open_work(&mut harness, name);
+    open_work(&mut harness, &dialog, &work);
     harness.get_by_label_contains("塗る色 3:").click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.6);
@@ -2690,24 +2859,24 @@ fn journal_continues_across_save_and_load() {
     let (header, _) = ::journal::read(&journal).unwrap();
     assert!(!header.base);
     assert_journal_reproduces_canvas(&harness, "resume");
-    remove_work_files(name);
+    remove_outside_records(name);
 }
 
 #[test]
 fn journal_starts_from_opened_work_without_record() {
     let name = "e2e-journal-base";
     remove_work_files(name);
-    let mut harness = app();
+    let [work, rec, base] = work_files(name);
+    let (mut harness, dialog) = app_with_dialog();
     harness.get_by_label("水").click();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 10);
-    save_work_as(&mut harness, name);
-    let [work, rec, base] = work_files(name);
+    save_work_as(&mut harness, &dialog, &work);
     std::fs::remove_file(&rec).unwrap();
 
-    open_work(&mut harness, name);
+    open_work(&mut harness, &dialog, &work);
     mouse_drag(&mut harness, 0.3, 0.7, 0.4);
     frames(&mut harness, 10);
     let kasaneiro::app::JournalDebug {
@@ -2733,7 +2902,7 @@ fn journal_starts_from_opened_work_without_record() {
         "作品が上書きされていない"
     );
 
-    open_work(&mut harness, name);
+    open_work(&mut harness, &dialog, &work);
     mouse_drag(&mut harness, 0.3, 0.7, 0.6);
     frames(&mut harness, 10);
     assert_journal_reproduces_canvas(&harness, "base-resume");
@@ -2765,28 +2934,18 @@ fn timelapse_export_from_menu() {
         eprintln!("ffmpeg が見つからないので動画書き出しのテストを飛ばします");
         return;
     }
-    let videos = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("videos");
-    let list = || -> Vec<PathBuf> {
-        std::fs::read_dir(&videos)
-            .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
-            .unwrap_or_default()
-    };
-    let before = list();
-
-    let mut harness = app();
+    let path = temp_dir("timelapse").join("制作過程.mp4");
+    std::fs::write(&path, b"old").unwrap();
+    let (mut harness, dialog) = app_with_dialog();
     harness.get_by_label("水").click();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
-    harness.get_by_label("ファイル").click();
-    frames(&mut harness, 3);
-    harness
-        .get_by_label("制作過程の動画を書き出す (MP4)…")
-        .click();
-    frames(&mut harness, 3);
+    click_menu(&mut harness, "制作過程の動画を書き出す (MP4)…");
     harness.get_by_label("30秒").click();
-    harness.get_by_label("書き出す").click();
+    dialog.will_pick(&path);
+    harness.get_by_label("書き出す…").click();
     let mut saved = false;
     for _ in 0..600 {
         frames(&mut harness, 2);
@@ -2797,10 +2956,10 @@ fn timelapse_export_from_menu() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(saved, "動画の書き出しが終わらない");
-    let made: Vec<PathBuf> = list().into_iter().filter(|p| !before.contains(p)).collect();
-    assert_eq!(made.len(), 1, "動画が1本できていない: {made:?}");
-    assert!(std::fs::metadata(&made[0]).unwrap().len() > 0);
-    std::fs::remove_file(&made[0]).unwrap();
+    let video = std::fs::read(&path).unwrap();
+    assert!(video.len() > 1000, "選んだ動画に上書きされていない");
+    let files = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+    assert_eq!(files, 1, "書きかけの動画が残っている");
 }
 
 fn app_with_wet_stroke(prepare: impl FnOnce(&Harness<'_, PaintApp>)) -> Harness<'static, PaintApp> {

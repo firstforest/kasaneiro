@@ -355,6 +355,8 @@ impl VideoJob {
                 ),
                 None => None,
             };
+            // 選んだ動画を上書きするとき、取り消しや失敗で元の動画を失わないようにする
+            let unfinished = out.with_extension("part.mp4");
             encode_journal(
                 device,
                 queue,
@@ -362,9 +364,16 @@ impl VideoJob {
                 &journal,
                 base.as_deref(),
                 secs,
-                &out,
+                &unfinished,
                 &shared,
             )
+            .and_then(|()| {
+                std::fs::rename(&unfinished, &out)
+                    .map_err(|e| format!("{} へ置き換えられません: {e}", out.display()))
+            })
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&unfinished);
+            })
         });
         Self {
             name,

@@ -16,7 +16,9 @@ pub const BUTTONS: &[(&str, Action)] = &[
     ("全体表示に戻す", Action::ResetView),
     ("左右のパネルを隠す", Action::TogglePanels),
     ("左右のパネルを出す", Action::TogglePanels),
+    ("開く…", Action::Open),
     ("上書き保存", Action::Save),
+    ("名前を付けて保存…", Action::SaveAs),
     ("操作説明…", Action::ToggleHelp),
 ];
 

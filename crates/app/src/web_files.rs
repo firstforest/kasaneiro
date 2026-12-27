@@ -3,6 +3,7 @@ use canvas::CanvasSpec;
 use eframe::wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use gpu::Readback;
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use work::WorkFile;
@@ -29,30 +30,19 @@ pub(crate) struct WebFiles {
 }
 
 impl WebFiles {
-    pub(crate) fn exporting_image(&self) -> bool {
+    fn exporting_image(&self) -> bool {
         self.image.is_some()
     }
 
-    pub(crate) fn start_image(
-        &mut self,
-        file_name: String,
-        canvas: CanvasSpec,
-        image: Readback<Vec<u8>>,
-    ) {
+    fn start_image(&mut self, file_name: String, canvas: CanvasSpec, image: Readback<Vec<u8>>) {
         self.image = Some((file_name, canvas, image));
     }
 
     /// ブラウザは、ユーザーがボタンを押した直後にしかファイル選択を開かせない
-    pub(crate) fn pick_work(&mut self) -> Result<(), String> {
+    fn pick_work(&mut self) -> Result<(), String> {
         // 前に開いた選択が遅れて届いても混ざらないように、受け取り口ごと替える
         self.picked = Picked::default();
         open_picker(self.picked.clone()).map_err(|e| format!("ファイルを選べません: {e:?}"))
-    }
-
-    pub(crate) fn take_opened(&mut self) -> Result<WorkFile, String> {
-        self.opened
-            .take()
-            .ok_or_else(|| "ファイルを選んでいません".to_owned())
     }
 
     pub(crate) fn forget_opened(&mut self) {
@@ -61,18 +51,58 @@ impl WebFiles {
 }
 
 impl PaintApp {
-    /// 届くまでに描き足した分は入らないので、保存した扱いは要求した時点で付ける
-    pub(crate) fn save_work(&mut self, name: &str) -> Result<String, String> {
-        if self.web_files.work.is_some() {
-            return Err("前の保存がまだ終わっていません".to_owned());
+    pub(crate) fn ask_open_work(&mut self) {
+        if let Err(e) = self.web_files.pick_work() {
+            self.status_msg = Some(e);
         }
-        let work = self.studio.begin_export_work();
-        self.web_files.work = Some((name.to_owned(), work));
-        self.studio.document_mut().saved_as(name);
-        Ok(format!("保存中: {name}"))
     }
 
-    pub(crate) fn poll_web_files(&mut self) {
+    pub(crate) fn ask_save_work(&mut self) {
+        self.work_name.name = self.studio.document().work_name().unwrap_or_default();
+        self.work_name.error = None;
+        self.file_modal = Some(FileModal::WorkName);
+    }
+
+    /// 届くまでに描き足した分は入らないので、保存した扱いは要求した時点で付ける
+    pub(crate) fn save_work(&mut self, path: &Path) {
+        if self.web_files.work.is_some() {
+            self.status_msg = Some("前の保存がまだ終わっていません".to_owned());
+            return;
+        }
+        let work = self.studio.begin_export_work();
+        self.studio.document_mut().saved_as(path);
+        let name = self.picture_name();
+        self.status_msg = Some(format!("保存中: {name}"));
+        self.web_files.work = Some((name, work));
+    }
+
+    pub(crate) fn ask_save_image(&mut self) {
+        let file_name = self.snapshot_name();
+        self.status_msg = Some(self.begin_download_image(file_name).unwrap_or_else(|e| e));
+    }
+
+    fn begin_download_image(&mut self, file_name: String) -> Result<String, String> {
+        if self.web_files.exporting_image() {
+            return Err("前の書き出しがまだ終わっていません".to_owned());
+        }
+        let image = self.studio.begin_export_image()?;
+        let status = format!("書き出し中: {file_name}");
+        self.web_files
+            .start_image(file_name, self.studio.canvas_spec(), image);
+        Ok(status)
+    }
+
+    pub(crate) fn ask_save_timelapse(&mut self) {
+        self.status_msg = Some("Web 版では動画を書き出せません".to_owned());
+    }
+
+    pub(crate) fn open_work(&mut self, path: &Path) {
+        if let Some(file) = self.web_files.opened.take() {
+            self.show_work(path, file);
+        }
+    }
+
+    pub(crate) fn poll_files(&mut self, _window: &eframe::Frame) {
         if let Some((name, work)) = &mut self.web_files.work
             && let Some(result) = work.poll()
         {
@@ -87,9 +117,7 @@ impl PaintApp {
                     self.studio.document_mut().save_failed();
                     // 保存できていない絵を、選んであったファイルで置き換えない
                     self.web_files.picked = Picked::default();
-                    let error = format!("保存に失敗: {e}");
-                    self.work_ui.store.error = Some(error.clone());
-                    error
+                    format!("保存に失敗: {e}")
                 }
             });
         }
@@ -113,7 +141,7 @@ impl PaintApp {
             self.status_msg = Some(result.unwrap_or_else(|e| format!("PNG の書き出しに失敗: {e}")));
         }
         // 保存できたか分かるまで、いまの絵を置き換えない
-        if self.web_files.work.is_some() {
+        if self.web_files.work.is_some() || self.modal_open() || self.studio.is_painting() {
             return;
         }
         let picked = self.web_files.picked.borrow_mut().take();
@@ -123,8 +151,9 @@ impl PaintApp {
                 self.status_msg = Some(format!("{READING}{file_name}"));
                 return;
             }
-            Some(Picking::Read { file_name, bytes }) => store::works::parse(&file_name, &bytes)
-                .map(|work| (work_name(&file_name).to_owned(), work)),
+            Some(Picking::Read { file_name, bytes }) => {
+                store::works::parse(&file_name, &bytes).map(|work| (PathBuf::from(file_name), work))
+            }
             Some(Picking::Failed(e)) => Err(e),
         };
         if self
@@ -134,22 +163,17 @@ impl PaintApp {
         {
             self.status_msg = None;
         }
-        // 読んでいる間に作品モーダルを閉じたら、開くのをやめたとみなす
-        if self.file_modal != Some(FileModal::Work) {
-            return;
-        }
         match read {
-            Ok((name, work)) => {
+            Ok((path, work)) => {
                 self.web_files.opened = Some(work);
                 if self.studio.has_picture() {
-                    self.work_ui.pending = Some(name);
+                    self.opening = Some(path);
                     self.file_modal = Some(FileModal::WorkLoad);
                 } else {
-                    self.load_work(&name);
-                    self.file_modal = None;
+                    self.open_work(&path);
                 }
             }
-            Err(e) => self.work_ui.store.error = Some(e),
+            Err(e) => self.status_msg = Some(e),
         }
     }
 }
@@ -250,11 +274,4 @@ async fn read_blob(blob: &web_sys::Blob) -> Result<Vec<u8>, JsValue> {
     bytes.resize(len, 0);
     source.copy_to(&mut bytes);
     Ok(bytes)
-}
-
-fn work_name(file_name: &str) -> &str {
-    file_name
-        .strip_suffix(work::EXT)
-        .and_then(|s| s.strip_suffix('.'))
-        .unwrap_or(file_name)
 }

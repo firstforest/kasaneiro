@@ -1,10 +1,12 @@
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const BACKUP_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Default)]
 pub struct Document {
-    work_name: Option<String>,
+    work_file: Option<PathBuf>,
+    restored_work_file: Option<PathBuf>,
     painted: bool,
     changed_since_save: bool,
     changed_since_backup: bool,
@@ -12,8 +14,17 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn work_name(&self) -> Option<&str> {
-        self.work_name.as_deref()
+    pub fn work_file(&self) -> Option<&Path> {
+        self.work_file.as_deref()
+    }
+
+    pub fn work_name(&self) -> Option<String> {
+        let name = self.work_file()?.file_stem()?;
+        Some(name.to_string_lossy().into_owned())
+    }
+
+    pub fn suggested_save_file(&self) -> Option<&Path> {
+        self.work_file().or(self.restored_work_file.as_deref())
     }
 
     pub fn is_unsaved(&self) -> bool {
@@ -38,8 +49,8 @@ impl Document {
         *self = Self::default();
     }
 
-    pub fn saved_as(&mut self, name: &str) {
-        self.work_name = Some(name.to_owned());
+    pub fn saved_as(&mut self, file: &Path) {
+        self.work_file = Some(file.to_owned());
         self.changed_since_save = false;
         self.backup_started();
     }
@@ -48,13 +59,14 @@ impl Document {
         self.changed_since_save = true;
     }
 
-    pub fn opened(&mut self, name: &str) {
+    pub fn opened(&mut self, file: &Path) {
         self.painted = true;
-        self.saved_as(name);
+        self.saved_as(file);
     }
 
-    pub fn restored_from_backup(&mut self) {
+    pub fn restored_from_backup(&mut self, work_file: Option<PathBuf>) {
         *self = Self {
+            restored_work_file: work_file,
             painted: true,
             changed_since_save: true,
             ..Self::default()
@@ -121,7 +133,7 @@ mod tests {
         let mut d = Document::default();
         d.stroke_started();
         d.backup_started();
-        d.saved_as("a");
+        d.saved_as(Path::new("絵/a.kasane"));
         d.backup_failed();
         assert!(!d.needs_backup());
     }
@@ -139,8 +151,8 @@ mod tests {
         let mut d = Document::default();
         d.tick(LONGER_THAN_INTERVAL);
         d.stroke_started();
-        d.saved_as("a");
-        assert_eq!(d.work_name(), Some("a"));
+        d.saved_as(Path::new("絵/a.kasane"));
+        assert_eq!(d.work_name().as_deref(), Some("a"));
         assert!(!d.is_unsaved() && !d.needs_backup());
         d.picture_changed();
         assert!(!d.backup_due());
@@ -150,19 +162,20 @@ mod tests {
     fn failed_save_is_unsaved_again() {
         let mut d = Document::default();
         d.stroke_started();
-        d.saved_as("a");
+        d.saved_as(Path::new("絵/a.kasane"));
         d.save_failed();
-        assert_eq!(d.work_name(), Some("a"));
+        assert_eq!(d.work_name().as_deref(), Some("a"));
         assert!(d.is_unsaved());
     }
 
     #[test]
     fn restored_is_unsaved_untitled_and_already_backed_up() {
         let mut d = Document::default();
-        d.opened("a");
+        d.opened(Path::new("絵/a.kasane"));
         d.picture_changed();
-        d.restored_from_backup();
-        assert_eq!(d.work_name(), None);
+        d.restored_from_backup(Some(PathBuf::from("絵/a.kasane")));
+        assert_eq!(d.work_file(), None);
+        assert_eq!(d.suggested_save_file(), Some(Path::new("絵/a.kasane")));
         assert!(d.is_painted() && d.is_unsaved() && !d.needs_backup());
     }
 
@@ -171,11 +184,11 @@ mod tests {
         let mut d = Document::default();
         d.picture_changed();
         assert!(!d.is_painted());
-        d.opened("a");
+        d.opened(Path::new("絵/a.kasane"));
         assert!(d.is_painted() && !d.is_unsaved());
         d.stroke_started();
         d.reset();
-        assert_eq!(d.work_name(), None);
+        assert_eq!(d.suggested_save_file(), None);
         assert!(!d.is_painted() && !d.is_unsaved() && !d.needs_backup());
     }
 }

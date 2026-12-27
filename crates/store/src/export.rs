@@ -1,4 +1,4 @@
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::Path;
 
 pub fn save_png(
@@ -8,9 +8,9 @@ pub fn save_png(
     rgba: &[u8],
     pixels_per_meter: Option<u32>,
 ) -> Result<(), String> {
-    let fail = |e: &dyn std::fmt::Display| format!("{} に書けません: {e}", path.display());
-    let file = std::fs::File::create(path).map_err(|e| fail(&e))?;
-    write_png(BufWriter::new(file), width, height, rgba, pixels_per_meter).map_err(|e| fail(&e))
+    let mut png = Vec::new();
+    write_png(&mut png, width, height, rgba, pixels_per_meter)?;
+    crate::assets::write_atomic(path, &png)
 }
 
 /// RGBA8(行連続)。`pixels_per_meter` は pHYs に両軸共通で書く
