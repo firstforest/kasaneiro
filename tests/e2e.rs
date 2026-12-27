@@ -203,6 +203,42 @@ fn rotated_canvas_shows_paint_where_dragged() {
 }
 
 #[test]
+fn dried_paint_and_every_line_layer_show_on_canvas() {
+    let mut harness = app();
+    let paper = canvas_color(&mut harness, "layers-paper", &[(0.5, 0.5)])[0];
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 30);
+    harness.get_by_label("乾かす(固定)").click();
+    frames(&mut harness, 5);
+    let on_paint = (0.5, 0.5);
+    let dried = canvas_color(&mut harness, "layers-dried", &[on_paint])[0];
+    assert!(is_blue(dried), "乾かした色が見えない: {dried:?}");
+
+    for (layer, u) in [("下書き(鉛筆)", 0.2), ("清書(ペン)", 0.8)] {
+        click_in_panel(&mut harness, layer);
+        frames(&mut harness, 2);
+        pen_path(&mut harness, &[(u, 0.3), (u, 0.7)], 1.0);
+        frames(&mut harness, 2);
+        let line = canvas_color(&mut harness, "layers-line", &[(u, 0.6)])[0];
+        assert!(
+            lightness(line) < lightness(paper) - 0.1,
+            "{layer} の線が見えない: {line:?} / 紙 {paper:?}"
+        );
+    }
+    click_in_panel(&mut harness, "ハイライト(白)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.5, 0.3), (0.5, 0.7)], 1.0);
+    frames(&mut harness, 2);
+    let highlight = canvas_color(&mut harness, "layers-highlight", &[on_paint])[0];
+    assert!(
+        lightness(highlight) > lightness(dried) + 0.1,
+        "ハイライトが見えない: {highlight:?} / 下の色 {dried:?}"
+    );
+}
+
+#[test]
 fn pen_undo_redo_restores_same_lines() {
     let mut harness = app();
     click_in_panel(&mut harness, "清書(ペン)");
@@ -397,6 +433,62 @@ fn brush_band_and_sample_match_next_stroke_after_quick_stroke() {
     assert!(
         (hsv(band).0 - hsv(next).0).abs() < 15.0 && (lightness(band) - lightness(next)).abs() < 0.1,
         "帯の色が次の線と違う: {ctx}"
+    );
+}
+
+#[test]
+fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    let r = canvas_brush_radius(rect);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    harness.get_by_label("🔧 開発モード").click();
+    frames(&mut harness, 2);
+    click_in_panel(&mut harness, "筆を下ろすたびに含み直す");
+    frames(&mut harness, 2);
+    hover_at(&mut harness, rect, 0.5, 0.9);
+    let full = band_colors(&mut harness, rect, "band-refill", (0.5, 0.9), r, &AROUND);
+    let sample_full = brush_sample(&mut harness, "band-refill");
+    for v in [0.1, 0.3] {
+        mouse_drag(&mut harness, 0.1, 0.9, v);
+    }
+    hover_at(&mut harness, rect, 0.5, 0.9);
+    let refilled = band_colors(&mut harness, rect, "band-refilled", (0.5, 0.9), r, &AROUND);
+    assert!(is_blue(full[0]), "{full:?}");
+    assert_eq!(refilled, full, "離した後の帯が、含み直した筆になっていない");
+    assert_eq!(
+        brush_sample(&mut harness, "band-refilled"),
+        sample_full,
+        "離した後の見本が、含み直した筆になっていない"
+    );
+    let mut unused = app();
+    unused.get_by_label("水").click();
+    unused.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut unused, 2);
+    for button in ["水", HANSA_YELLOW] {
+        let [got, expected] = [&mut harness, &mut unused].map(|h| {
+            match button {
+                "水" => h.get_by_label("水").click(),
+                color => h.get_by_label_contains(color).click(),
+            }
+            frames(h, 2);
+            brush_sample(h, "band-refill-edited")
+        });
+        assert!(
+            (0..3).all(|c| (got[c] - expected[c]).abs() < 0.02),
+            "{button} が、見えている筆ではなく減った筆に効いた: {got:?} / {expected:?}"
+        );
+    }
+    harness.get_by_label("拭う").click();
+    frames(&mut harness, 2);
+    let gauge = harness.get_by_label("筆の水").rect();
+    let water = rect_color(&mut harness, gauge, "band-refill-wiped", &gauge_points());
+    assert_eq!(
+        filled(&water),
+        10,
+        "拭うが、見えている満タンの筆ではなく減った筆に効いた"
     );
 }
 
