@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 
 const HANSA_YELLOW: &str = "塗る色 1:";
@@ -2726,6 +2727,7 @@ fn work_saved_with_multiply_opens_as_multiply() {
 
 #[test]
 fn ctrl_s_overwrites_and_backup_restores() {
+    let _alone = use_backup_dir_alone();
     let name = "e2e-ctrl-s";
     let [path, ..] = work_files(name);
     remove_work_files(name);
@@ -2790,6 +2792,11 @@ fn ctrl_s_overwrites_and_backup_restores() {
     );
     press_ctrl_s(&mut harness);
     assert_eq!(dialog.take_question().file_name, "e2e-restore.kasane");
+}
+
+fn use_backup_dir_alone() -> MutexGuard<'static, ()> {
+    static BACKUP_DIR: Mutex<()> = Mutex::new(());
+    BACKUP_DIR.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn paint_blue_line(harness: &mut Harness<'_, PaintApp>, v: f32) {
@@ -2960,6 +2967,7 @@ fn image_is_written_to_the_chosen_file() {
 
 #[test]
 fn backup_picked_as_a_work_is_restored_instead() {
+    let _alone = use_backup_dir_alone();
     let name = "e2e-picked-backup";
     let [work, ..] = work_files(name);
     let backup = work
