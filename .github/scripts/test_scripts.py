@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from compare_images import compare
-from merge_gate import CI_TESTS, by_claude, decide
+from merge_gate import CI_TESTS, by_claude, decide, report
 
 HEAD = "abc1234def5678"
 BODY = """## 完了条件
@@ -124,8 +124,18 @@ class Gate(Case):
         ui = "crates/app/src/ui/tools.rs"
         self.assertEqual(self.change(ui, "// 古い\n", "", body=body), [])
         self.assertEqual(self.change("tests/e2e_watercolor.rs", E2E, "use common::*;\n", body=body), [])
-        for path in (".github/scripts/merge_gate.py", ".claude/agents/acceptance-reviewer.md"):
+        for path in (
+            ".github/scripts/merge_gate.py",
+            ".github/workflows/ci.yml",
+            ".github/workflows/pages.yml",
+            ".claude/agents/acceptance-reviewer.md",
+            "mise.toml",
+        ):
             self.flagged("決まり", self.change(path, "a\n", "b\n", body=body))
+        claude = "## 概要\n\n古い\n\n## PR の出し方\n\n待つ\n\n## 他\n"
+        self.assertEqual(self.change("CLAUDE.md", claude, claude.replace("古い", "新しい"), body=body), [])
+        self.flagged("決まり", self.change("CLAUDE.md", claude, claude.replace("待つ", "待たない"), body=body))
+        self.flagged("実機", self.reasons(body=body + BODY.split("## 照らし")[0].replace("`opens_hidden`", "実機")))
         self.flagged("e2e", self.reasons(body=body, e2e="failure"))
         self.flagged("画像", self.reasons(body=body, visual={**SAME, "changed": ["e2e/a.png"]}))
         for other in (
@@ -140,9 +150,16 @@ class Gate(Case):
     def test_who_merges(self):
         body = "判定: 条件どおり(abc1234)\n動き: 変わらない(abc1234)\n"
         code, docs = {"filename": "crates/gpu/src/lib.rs"}, {"filename": "docs/status.md"}
-        self.assertTrue(by_claude({"body": body, "head": HEAD, "files": [code]}))
-        self.assertTrue(by_claude({"body": "", "head": HEAD, "files": [docs]}))
-        self.assertFalse(by_claude({"body": BODY, "head": HEAD, "files": [code, docs]}))
+        for text, files, claude in (
+            (body, [code], True),
+            ("", [docs], True),
+            ("判定: 直しが必要", [docs], False),
+            (BODY, [code, docs], False),
+        ):
+            with self.subTest(text):
+                comment = report([], by_claude({"body": text, "head": HEAD, "files": files}))
+                self.assertEqual("返事を待たずに" in comment, claude)
+                self.assertEqual("返事を待ってマージ" in comment, not claude)
 
     def test_checks_must_pass(self):
         self.flagged("e2e", self.reasons(e2e="failure"))
