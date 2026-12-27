@@ -1061,7 +1061,7 @@ impl PaintApp {
         let file = match backup::read(info) {
             Ok(f) => f,
             Err(e) => {
-                self.status_msg = Some(e);
+                self.show_file_error(e);
                 return;
             }
         };
@@ -1114,7 +1114,7 @@ impl PaintApp {
         self.stop_replay();
         let previous_canvas = self.studio.canvas_spec();
         if let Err(e) = self.studio.import_work(file) {
-            self.status_msg = Some(e);
+            self.show_file_error(e);
             return false;
         }
         if self.studio.canvas_spec() != previous_canvas {

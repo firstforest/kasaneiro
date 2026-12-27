@@ -78,7 +78,18 @@ impl PaintApp {
 
     pub(crate) fn ask_save_image(&mut self) {
         let file_name = self.snapshot_name();
-        self.status_msg = Some(self.begin_download_image(file_name).unwrap_or_else(|e| e));
+        let result = self.begin_download_image(file_name);
+        self.show_image_result(result);
+    }
+
+    fn show_image_result(&mut self, result: Result<String, String>) {
+        match result {
+            Ok(status) => self.status_msg = Some(status),
+            Err(e) => {
+                self.status_msg = None;
+                self.show_file_error(format!("PNG の書き出しに失敗: {e}"));
+            }
+        }
     }
 
     fn begin_download_image(&mut self, file_name: String) -> Result<String, String> {
@@ -139,7 +150,7 @@ impl PaintApp {
                 })
                 .map(|()| format!("保存: {file_name}"));
             self.web_files.image = None;
-            self.status_msg = Some(result.unwrap_or_else(|e| format!("PNG の書き出しに失敗: {e}")));
+            self.show_image_result(result);
         }
         // 保存できたか分かるまで、いまの絵を置き換えない
         if self.web_files.work.is_some() || self.modal_open() || self.studio.is_painting() {

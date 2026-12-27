@@ -2983,6 +2983,14 @@ fn backup_picked_as_a_work_is_restored_instead() {
     let question = dialog.take_question();
     assert_eq!(question.file_name, format!("{name}.kasane"));
     assert!(question.folder.ends_with("works"), "{:?}", question.folder);
+
+    std::fs::write(&backup, b"broken").unwrap();
+    open_work(&mut harness, &dialog, &backup);
+    std::fs::remove_file(&backup).unwrap();
+    harness.get_by_label_contains("バックアップの形式が不正です");
+    harness.get_by_label("閉じる").click();
+    frames(&mut harness, 3);
+    assert!(water(&harness) > 0.0, "開けなかったのに絵が消えた");
 }
 
 fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str) {

@@ -222,7 +222,10 @@ mod tests {
         for dir in [&near, &last] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        dialog.chosen_folders = vec![(FileKind::Work, last.clone())];
+        dialog.chosen_folders = vec![
+            (FileKind::Image, near.clone()),
+            (FileKind::Work, last.clone()),
+        ];
         let start = |near| dialog.starting_folder(FileKind::Work, near);
         assert_eq!(start(Some(near.as_path())), store::assets::real_dir(&near));
         assert_eq!(start(None), store::assets::real_dir(&last));
