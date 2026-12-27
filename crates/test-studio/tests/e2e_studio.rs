@@ -55,13 +55,20 @@ fn paint(studio: &mut Studio) {
 
 const GREY: [f32; 4] = [0.0, 1.0, 0.0, 1.3];
 
+const SECONDS_PER_POINT: f32 = 1.0 / 30.0;
+const NEAR_START: std::ops::Range<usize> = 128..144;
+
 fn paint_row(studio: &mut Studio, y: f32) {
     studio.begin_stroke([100.0, y], 1.0);
     let mut stroke = WetStroke::default();
     stroke.begin();
     for i in 0..=30 {
         let pos = [100.0 + 10.0 * i as f32, y];
-        let (mut splats, mut brush) = (Vec::new(), BrushFrame::default());
+        let mut splats = Vec::new();
+        let mut brush = BrushFrame {
+            dt: SECONDS_PER_POINT,
+            ..BrushFrame::default()
+        };
         studio.move_stroke(pos, 1.0);
         stroke.push(pos, 1.0, studio.params(), Some(&mut brush), &mut splats);
         step(studio, splats, brush);
@@ -71,13 +78,13 @@ fn paint_row(studio: &mut Studio, y: f32) {
 
 fn darkness_at(studio: &Studio, y: usize) -> f32 {
     let picture = picture(studio);
-    let sum: u32 = (240..272)
+    let sum: u32 = NEAR_START
         .flat_map(|x| {
             let i = (y * 512 + x) * 4;
             picture[i..i + 3].iter().map(|v| u32::from(*v))
         })
         .sum();
-    255.0 - sum as f32 / (32.0 * 3.0)
+    255.0 - sum as f32 / (NEAR_START.len() as f32 * 3.0)
 }
 
 fn grey_brush(dose: f32) -> BrushLoad {
@@ -93,7 +100,7 @@ fn eyedropper_takes_mixed_grey_as_dense_as_picked() {
         studio.prepare_brush(|b| *b = grey_brush(dose));
         paint_row(&mut studio, 150.0);
         studio.prepare_brush(|b| *b = BrushLoad::water_only());
-        let mix = studio.pick_to_brush(Surface::Canvas, [150.0, 150.0], false);
+        let mix = studio.pick_to_brush(Surface::Canvas, [136.0, 150.0], false);
         assert!(mix.is_some());
         paint_row(&mut studio, 350.0);
         let (source, painted) = (darkness_at(&studio, 150), darkness_at(&studio, 350));
@@ -111,7 +118,7 @@ fn holding_eyedropper_enriches_mixed_grey_up_to_limit() {
     paint_row(&mut studio, 150.0);
     studio.prepare_brush(|b| *b = BrushLoad::water_only());
     let mix = studio
-        .pick_to_brush(Surface::Canvas, [150.0, 150.0], false)
+        .pick_to_brush(Surface::Canvas, [136.0, 150.0], false)
         .unwrap();
     for _ in 0..360 {
         studio.keep_taking(mix, 1.0 / 60.0);
