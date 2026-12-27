@@ -172,6 +172,7 @@ mod tests {
         for file in [
             "crates/gpu/src/frame.rs",
             "crates/brush/src/lib.rs",
+            "crates/paper/src/lib.rs",
             "crates/test-engine/src/lib.rs",
             "assets/shaders/display.wgsl",
             "Cargo.lock",
