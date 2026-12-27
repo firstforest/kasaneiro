@@ -683,6 +683,23 @@ fn palette_list_shows_state_only_while_open() {
     assert!(harness.query_by_label("変更あり").is_none());
 }
 
+#[test]
+fn long_palette_name_does_not_widen_panel() {
+    let name = "とても長い名前のパレット".repeat(4);
+    let palettes = PathBuf::from("assets/palettes");
+    let file = palettes.join(format!("{name}.json"));
+    std::fs::copy(palettes.join("favorite-vivid.json"), &file).unwrap();
+    let mut harness = app();
+    std::fs::remove_file(&file).unwrap();
+    let canvas = canvas_rect(&harness);
+    click_in_panel(&mut harness, PALETTE_LIST);
+    frames(&mut harness, 30);
+    let load = harness.get_by_label(&format!("読込: {name}")).rect();
+    let menu = harness.get_by_label(&format!("操作: {name}")).rect();
+    assert!(load.right() < menu.left() && (load.center().y - menu.center().y).abs() < 2.0);
+    assert_eq!(canvas_rect(&harness), canvas);
+}
+
 const PALETTE_LIST: &str = "パレット(4色一式)";
 
 #[test]
