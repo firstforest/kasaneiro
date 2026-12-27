@@ -1982,19 +1982,51 @@ fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
         sample_full,
         "離した後の見本が、含み直した筆になっていない"
     );
-    harness.get_by_label("水").click();
-    frames(&mut harness, 2);
-    let diluted = brush_sample(&mut harness, "band-refill-diluted");
     let mut unused = app();
     unused.get_by_label("水").click();
     unused.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut unused, 2);
-    unused.get_by_label("水").click();
-    frames(&mut unused, 2);
-    let expected = brush_sample(&mut unused, "band-unused-diluted");
-    assert!(
-        (0..3).all(|c| (diluted[c] - expected[c]).abs() < 0.02),
-        "水が、見えている筆ではなく減った筆に効いた: {diluted:?} / {expected:?}"
+    for button in ["水", HANSA_YELLOW] {
+        let [got, expected] = [&mut harness, &mut unused].map(|h| {
+            match button {
+                "水" => h.get_by_label("水").click(),
+                color => h.get_by_label_contains(color).click(),
+            }
+            frames(h, 2);
+            brush_sample(h, "band-refill-edited")
+        });
+        assert!(
+            (0..3).all(|c| (got[c] - expected[c]).abs() < 0.02),
+            "{button} が、見えている筆ではなく減った筆に効いた: {got:?} / {expected:?}"
+        );
+    }
+    harness.get_by_label("拭う").click();
+    frames(&mut harness, 2);
+    assert_eq!(
+        harness.query_all_by_label("50%").count(),
+        2,
+        "拭うが、見えている満タンの筆ではなく減った筆に効いた"
+    );
+}
+
+#[test]
+fn eyedropper_adds_to_refilled_brush_when_auto_refill_is_on() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    click_in_panel(&mut harness, "筆を下ろすたびに含み直す");
+    frames(&mut harness, 2);
+    for v in [0.1, 0.3] {
+        mouse_drag(&mut harness, 0.1, 0.9, v);
+    }
+    eyedropper_click(&mut harness, rect, (0.5, 0.3), egui::Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(
+        harness.query_all_by_label("100%").count(),
+        2,
+        "拾った色が、見えている満タンの筆ではなく減った筆に足された"
     );
 }
 
@@ -2064,6 +2096,19 @@ fn brush_band_appears_on_mixpad() {
     hover_at(&mut harness, pad, 0.5, 0.5);
     let band = band_colors(&mut harness, pad, "band-mixpad", (0.5, 0.5), r, &AROUND);
     assert!(band.iter().all(|c| is_blue(*c)), "混色皿の帯: {band:?}");
+}
+
+#[test]
+fn brush_band_of_huge_brush_fits_in_mixpad() {
+    let mut harness = app();
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    resize_drag(&mut harness, 0.45);
+    let pad = mixpad_rect(&harness);
+    hover_at(&mut harness, pad, 0.5, 0.5);
+    let band = band_colors(&mut harness, pad, "band-huge", (0.5, 0.5), 94.0, &AROUND);
+    assert!(band.iter().all(|c| is_blue(*c)), "太い筆の帯: {band:?}");
 }
 
 #[test]

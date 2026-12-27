@@ -9,6 +9,8 @@ const TRACK_WIDTH: f32 = 2.0;
 const EDGE_WIDTH: f32 = 1.5;
 const BAND_GAP: f32 = 3.0;
 const BAND_MIN_RADIUS: f32 = 15.0;
+/// 混色皿(256px)の中に収まる大きさ
+const BAND_MAX_RADIUS: f32 = 100.0;
 const BAND_EDGE: egui::Color32 = egui::Color32::from_rgba_premultiplied(17, 19, 27, 140);
 const BAND_TRACK: egui::Color32 = egui::Color32::from_rgba_premultiplied(184, 184, 184, 184);
 const BAND_END: egui::Color32 = egui::Color32::from_rgb(30, 34, 48);
@@ -48,7 +50,7 @@ impl PaintApp {
             load.water_left(),
             &self.filling(&load),
         );
-        band + BAND_WIDTH / 2.0
+        radius.max(band + BAND_WIDTH / 2.0)
     }
 
     fn filling(&self, load: &BrushLoad) -> Filling {
@@ -82,7 +84,13 @@ impl PaintApp {
 }
 
 fn band_radius(brush_radius: f32) -> f32 {
-    (brush_radius + BAND_GAP + BAND_WIDTH / 2.0).max(BAND_MIN_RADIUS)
+    let offset = BAND_GAP + BAND_WIDTH / 2.0;
+    let outside = (brush_radius + offset).max(BAND_MIN_RADIUS);
+    if outside <= BAND_MAX_RADIUS {
+        outside
+    } else {
+        (brush_radius - offset).min(BAND_MAX_RADIUS)
+    }
 }
 
 fn draw_band(
@@ -140,6 +148,14 @@ mod tests {
     fn band_stays_outside_brush_and_readable_when_thin() {
         assert_eq!(band_radius(1.5), BAND_MIN_RADIUS);
         assert!(band_radius(80.0) - BAND_WIDTH / 2.0 > 80.0);
+    }
+
+    #[test]
+    fn band_moves_inside_huge_brush() {
+        for brush in [95.0, 104.0, 256.0, 2000.0] {
+            let band = band_radius(brush);
+            assert!(band <= BAND_MAX_RADIUS && band + BAND_WIDTH / 2.0 < brush);
+        }
     }
 
     #[test]
