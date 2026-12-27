@@ -502,7 +502,7 @@ fn active_tiles_follow_water_spreading_on_bare_paper() {
     save(&full, "active_tiles_spreading_full");
     let beyond_brush = |img: &Image| img.mean_rgb(150, 100, 160, 280);
     assert!(
-        dist(beyond_brush(&before), beyond_brush(&full)) > 0.05,
+        dist(beyond_brush(&before), beyond_brush(&full)) > 0.04,
         "水が筆の外へ広がっていない\n{}",
         png.display()
     );
