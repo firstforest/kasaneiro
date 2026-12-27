@@ -17,10 +17,11 @@ const BLUE = { x: 649, y: 186 };
 const STROKE = { x0: 330, x1: 510, y: 165 };
 const CANVAS = { x: 308, y: 33, width: 268, height: 268 };
 const MIN_BLUE = 500;
-// 作品モーダル(窓の中央に出る)とファイルメニューの部品
-const WORK = { name: { x: 420, y: 281 }, save: { x: 543, y: 281 }, open: { x: 395, y: 315 } };
+// 「名前を付けて保存」のモーダル(窓の中央に出る)とファイルメニューの部品
+const WORK = { name: { x: 420, y: 296 }, save: { x: 543, y: 296 } };
 const FILE_MENU = { x: 35, y: 12 };
-const EXPORT_PNG = { x: 75, y: 200 };
+const OPEN = { x: 60, y: 62 };
+const EXPORT_PNG = { x: 75, y: 227 };
 
 /** アプリは常に描き直すので、遅いソフトウェア描画では撮影の番が回ってこない。requestAnimationFrame を止められるようにする */
 function holdableFrames() {
@@ -75,7 +76,7 @@ async function click(page, { x, y }) {
   await frames(page, 2);
 }
 
-/** まだ名前のない絵では作品モーダルが開き、名前があればその名前で保存する */
+/** まだ名前のない絵では名前を聞くモーダルが開き、名前があればその名前で保存する */
 async function pressSave(page) {
   await page.keyboard.down("Control");
   await page.keyboard.down("s");
@@ -98,14 +99,15 @@ async function download(page, action, name) {
   return { path, name: file.suggestedFilename(), bytes: await readFile(path) };
 }
 
-// 名前の付いた作品では、Ctrl+S が作品モーダルを出さずに同じ名前で保存する
+// 名前の付いた作品では、Ctrl+S が名前を聞かずに同じ名前で保存する
 async function resave(page, when) {
   const { name } = await download(page, () => pressSave(page), "again.kasane");
   if (name !== "smoke.kasane") errors.push(`${when}の Ctrl+S で保存した名前が違う: ${name}`);
 }
 
 async function pickerAccept(page) {
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 60_000 }), click(page, WORK.open)]);
+  await click(page, FILE_MENU);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 60_000 }), click(page, OPEN)]);
   return { chooser, accept: await chooser.element().getAttribute("accept") };
 }
 
@@ -184,8 +186,6 @@ try {
   // 開き直した白紙で、保存したファイルを開く
   await open(page);
   const reopened = await shoot(page, "reopened.png");
-  await click(page, { x: 420, y: 450 }); // キーを受け取れるように、何もない所を押す
-  await pressSave(page);
   await page.evaluate(pretendDesktopSiteOnIpad);
   const ipad = await pickerAccept(page);
   if (ipad.accept) errors.push(`iPad の選択画面では作品も選べなくなる絞り込みが付いている: ${ipad.accept}`);

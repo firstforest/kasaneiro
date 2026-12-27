@@ -11,7 +11,7 @@ mise run draw -- assets/scripts/evening-sky.json --overwrite  同じ名前の作
 | 出力 | 場所 |
 |---|---|
 | 画像(`picture` の途中経過と `完成.png`) | `snapshots/draw/<台本の名前>/`。下描きは `<台本の名前>-下描き/`。描き直すと上書き |
-| 作品 | `works/<台本の名前>.kasane`。アプリの「作品…」から開いて続きを描ける |
+| 作品 | `works/<台本の名前>.kasane`。アプリの「ファイル → 開く…」で開いて続きを描ける |
 | 制作過程の記録 | `works/rec/<台本の名前>.rec`。作品を開くと「制作過程の動画を書き出す」で早回しにできる |
 
 ## 形
