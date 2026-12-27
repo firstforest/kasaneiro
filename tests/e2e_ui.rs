@@ -1907,6 +1907,11 @@ fn brush_band_shows_color_and_shrinks_while_painting() {
     );
 }
 
+fn brush_sample(harness: &mut Harness<'_, PaintApp>, name: &str) -> [f32; 3] {
+    let rect = harness.get_by_label("筆の中身").rect();
+    rect_color(harness, rect, name, &[(0.5, 0.5)])[0]
+}
+
 fn quick_drag(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32) {
     let rect = canvas_rect(harness);
     let at = |t: f32| rect.lerp_inside(egui::vec2(u0 + (u1 - u0) * t, v));
@@ -1938,8 +1943,7 @@ fn brush_band_and_sample_match_next_stroke_after_quick_stroke() {
     quick_drag(&mut harness, 0.1, 0.9, 0.2);
     hover_at(&mut harness, rect, 0.5, 0.8);
     let band = band_colors(&mut harness, rect, "band-quick", (0.5, 0.8), r, &[0.125])[0];
-    let sample = harness.get_by_label("筆の中身").rect();
-    let sample = rect_color(&mut harness, sample, "band-quick", &[(0.5, 0.5)])[0];
+    let sample = brush_sample(&mut harness, "band-quick");
     mouse_drag(&mut harness, 0.1, 0.9, 0.5);
     let next = canvas_color(&mut harness, "band-quick-next", &[(0.11, 0.5)])[0];
     let ctx = format!("帯 {band:?} / 見本 {sample:?} / 次の線 {next:?}");
@@ -1965,6 +1969,7 @@ fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
     frames(&mut harness, 2);
     hover_at(&mut harness, rect, 0.5, 0.9);
     let full = band_colors(&mut harness, rect, "band-refill", (0.5, 0.9), r, &AROUND);
+    let sample_full = brush_sample(&mut harness, "band-refill");
     for v in [0.1, 0.3] {
         mouse_drag(&mut harness, 0.1, 0.9, v);
     }
@@ -1972,6 +1977,25 @@ fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
     let refilled = band_colors(&mut harness, rect, "band-refilled", (0.5, 0.9), r, &AROUND);
     assert!(is_blue(full[0]), "{full:?}");
     assert_eq!(refilled, full, "離した後の帯が、含み直した筆になっていない");
+    assert_eq!(
+        brush_sample(&mut harness, "band-refilled"),
+        sample_full,
+        "離した後の見本が、含み直した筆になっていない"
+    );
+    harness.get_by_label("水").click();
+    frames(&mut harness, 2);
+    let diluted = brush_sample(&mut harness, "band-refill-diluted");
+    let mut unused = app();
+    unused.get_by_label("水").click();
+    unused.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut unused, 2);
+    unused.get_by_label("水").click();
+    frames(&mut unused, 2);
+    let expected = brush_sample(&mut unused, "band-unused-diluted");
+    assert!(
+        (0..3).all(|c| (diluted[c] - expected[c]).abs() < 0.02),
+        "水が、見えている筆ではなく減った筆に効いた: {diluted:?} / {expected:?}"
+    );
 }
 
 #[test]
@@ -2003,14 +2027,17 @@ fn brush_band_takes_color_soaked_up_from_paper() {
     let rect = canvas_rect(&harness);
     let r = canvas_brush_radius(rect);
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(HANSA_YELLOW).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.3);
     harness.get_by_label("洗う").click();
     mouse_drag(&mut harness, 0.3, 0.7, 0.3);
     hover_at(&mut harness, rect, 0.5, 0.8);
     let band = band_colors(&mut harness, rect, "band-soaked", (0.5, 0.8), r, &[0.06]);
-    assert!(is_blue(band[0]), "吸った色が帯に出ない: {band:?}");
+    assert!(
+        (40.0..75.0).contains(&hsv(band[0]).0) && hsv(band[0]).1 > 0.15,
+        "吸った色が帯に出ない: {band:?}"
+    );
 }
 
 #[test]
