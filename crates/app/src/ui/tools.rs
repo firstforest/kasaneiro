@@ -1,5 +1,5 @@
 use crate::PaintApp;
-use crate::ui::{SWATCH_EDGE, danger_button, name_button, swatch_button, tool_button};
+use crate::ui::{danger_button, name_button, swatch_button, tool_button};
 use ::brush::load::{self, BrushLoad};
 use ::tool::{ActiveLayer, Tool, WetTool};
 use cue::DryAction;
@@ -144,6 +144,7 @@ impl PaintApp {
         }
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.heading("パレット");
+            self.brush_gauge(ui);
             self.wet_toolbar(ui);
             ui.horizontal_wrapped(|ui| {
                 self.color_edit_button(ui);
@@ -272,9 +273,6 @@ impl PaintApp {
 
     pub(crate) fn brush_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("水彩ブラシ");
-        if self.studio.tools().tool() == Tool::Wet(WetTool::Paint) {
-            self.brush_load_view(ui);
-        }
         ui.add(
             egui::Slider::new(
                 &mut self.studio.params_mut().brush_radius,
@@ -284,6 +282,12 @@ impl PaintApp {
             .text("太さ")
             .suffix(" px"),
         );
+        if self.dev_mode {
+            self.brush_tuning(ui);
+        }
+    }
+
+    fn brush_tuning(&mut self, ui: &mut egui::Ui) {
         ui.add(
             egui::Slider::new(&mut self.studio.params_mut().brush_water, 0.0..=2.0).text("水量"),
         );
@@ -588,103 +592,6 @@ impl PaintApp {
             self.studio.params_mut().brush_channel = idx as u32;
         }
     }
-
-    /// GPU から読み戻した値なので数フレーム遅れる
-    fn brush_load_view(&self, ui: &mut egui::Ui) {
-        let load = self.brush_in_hand();
-        let tip = load.tip();
-        let shown = self.paint_color(&load);
-        let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-        let track = ui.visuals().extreme_bg_color;
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 14.0, shown);
-                ui.painter()
-                    .rect_stroke(rect, 14.0, SWATCH_EDGE, egui::StrokeKind::Inside);
-                resp.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "筆の中身")
-                });
-                ui.vertical(|ui| {
-                    ui.label("筆の状態");
-                    ui.label(
-                        egui::RichText::new(format!("濃さ ×{:.1}", load.concentration()))
-                            .weak()
-                            .small(),
-                    );
-                });
-            });
-
-            for (name, chamber) in [("穂先", tip), ("腹", load.belly())] {
-                let water = chamber.water.clamp(0.0, 1.0);
-                gauge_row(
-                    ui,
-                    &format!("{name}の水"),
-                    format!("{:.0}%", water * 100.0),
-                    stroke,
-                    track,
-                    |painter, r| {
-                        let w = r.width() * water;
-                        painter.rect_filled(
-                            egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())),
-                            3.0,
-                            egui::Color32::from_rgb(90, 150, 220),
-                        );
-                    },
-                );
-                let total = chamber.pigment_total();
-                gauge_row(
-                    ui,
-                    &format!("{name}の顔料"),
-                    if total <= 0.0 {
-                        "なし".to_owned()
-                    } else {
-                        format!("{total:.1}")
-                    },
-                    stroke,
-                    track,
-                    |painter, r| {
-                        let mut x = r.min.x;
-                        for (p, a) in self.studio.palette().pigments.iter().zip(chamber.pigment) {
-                            let w = r.width() * (a / load::PIGMENT_MAX).clamp(0.0, 1.0);
-                            if w <= 0.0 {
-                                continue;
-                            }
-                            let seg = egui::Rect::from_min_size(
-                                egui::pos2(x, r.min.y),
-                                egui::vec2(w.min(r.max.x - x), r.height()),
-                            );
-                            painter.rect(
-                                seg,
-                                0.0,
-                                egui::Color32::from_rgb(p.rgb[0], p.rgb[1], p.rgb[2]),
-                                SWATCH_EDGE,
-                                egui::StrokeKind::Inside,
-                            );
-                            x += w;
-                        }
-                    },
-                );
-            }
-
-            let tip_total = tip.pigment_total();
-            if tip_total > 0.0 {
-                let parts = self
-                    .studio
-                    .palette()
-                    .pigments
-                    .iter()
-                    .zip(tip.pigment)
-                    .filter(|(_, a)| *a / tip_total >= 0.05)
-                    .map(|(p, a)| format!("{} {:.0}%", p.name, a / tip_total * 100.0))
-                    .collect::<Vec<_>>()
-                    .join(" + ");
-                ui.label(egui::RichText::new(format!("穂先: {parts}")).weak().small());
-            }
-        });
-    }
 }
 
 /// 筆に入っている色の太枠と近い明るさの色でも境目が見えるよう、内側に反対の明るさの線を引く
@@ -709,27 +616,4 @@ fn mark_edited_slot(ui: &egui::Ui, rect: egui::Rect) {
         egui::Color32::WHITE,
         (1.0, egui::Color32::BLACK),
     ));
-}
-
-fn gauge_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: String,
-    stroke: egui::Stroke,
-    track: egui::Color32,
-    draw: impl FnOnce(&egui::Painter, egui::Rect),
-) {
-    ui.horizontal(|ui| {
-        ui.add_sized(
-            [56.0, 14.0],
-            egui::Label::new(egui::RichText::new(label).small()),
-        );
-        let width = (ui.available_width() - 48.0).max(40.0);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 12.0), egui::Sense::hover());
-        let painter = ui.painter();
-        painter.rect_filled(rect, 3.0, track);
-        draw(painter, rect);
-        painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
-        ui.label(egui::RichText::new(value).small());
-    });
 }

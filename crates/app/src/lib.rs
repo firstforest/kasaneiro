@@ -389,7 +389,15 @@ impl PaintApp {
         self.studio.recreate_canvas(spec);
         self.abort_stroke();
         self.show_whole_canvas();
+        self.reset_hidden_compose_mode();
         self.begin_journal(None);
+    }
+
+    /// 乗算で保存した作品を開いた後、選び直せない画面のまま次の絵まで乗算になるのを防ぐ
+    fn reset_hidden_compose_mode(&mut self) {
+        if !self.dev_mode {
+            self.studio.params_mut().compose_mode = params::SimParams::default().compose_mode;
+        }
     }
 
     fn show_whole_canvas(&mut self) {
@@ -457,6 +465,7 @@ impl PaintApp {
     fn clear_canvas(&mut self) {
         self.stop_replay();
         self.studio.clear();
+        self.reset_hidden_compose_mode();
         self.begin_journal(None);
     }
 

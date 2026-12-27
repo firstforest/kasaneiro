@@ -137,6 +137,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │           ├─ file_menu.rs  メニューバー(ファイル・表示・ヘルプ)とそのモーダル(操作説明は keymap の表を描く)
 │           ├─ mixpad.rs  右パネルの混色皿(皿のストローク・スポイト・洗う)
 │           ├─ brush_cursor.rs カーソルの輪と、筆の色・残りの水の帯(キャンバスと混色皿で共用)
+│           ├─ brush_gauge.rs 色ボタンの上に出す筆の中身(色の見本・色ごとの量・残りの水)
 │           └─ canvas.rs  キャンバス描画・エラーオーバーレイ
 ├─ tests/
 │  ├─ shader_compile.rs     全シェーダーをプレリュード付きで naga 検証

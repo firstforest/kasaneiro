@@ -546,11 +546,161 @@ fn pen_lift_without_force_does_not_fatten_tail() {
 fn tool_button_switches_tool() {
     let mut harness = app();
     let shown = |h: &Harness<'_, PaintApp>, name| h.query_all_by_label(name).count() > 0;
+    harness.get_by_label("🔧 開発モード").click();
+    frames(&mut harness, 2);
     assert!(shown(&harness, "筆の含み") && !shown(&harness, "削りの強さ"));
     harness.get_by_label("削り").click();
     frames(&mut harness, 2);
     assert!(shown(&harness, "削りの強さ") && !shown(&harness, "筆の含み"));
 }
+
+const GLAZE: &str = "グレーズ(内側から光る)";
+const MULTIPLY: &str = "乗算(重ねて暗く)";
+
+#[test]
+fn watercolor_panel_shows_only_size_outside_dev_mode() {
+    let mut harness = app();
+    let shown = |h: &Harness<'_, PaintApp>, name| h.query_all_by_label(name).count() > 0;
+    let tuning = [
+        ("塗る", "水量"),
+        ("塗る", "筆の勢い"),
+        ("塗る", "筆を下ろすたびに含み直す"),
+        ("塗る", "筆の含み"),
+        ("塗る", "太さと含み"),
+        ("塗る", "穂先の大きさ"),
+        ("塗る", "下の色を溶かす"),
+        ("削り", "削りの強さ"),
+        ("削り", "押さえて吸う"),
+        ("吸い取り", "吸い取りの強さ"),
+    ];
+    for dev_mode in [false, true] {
+        for tool in ["塗る", "削り", "吸い取り"] {
+            match tool {
+                "塗る" => harness.get_by_label("水").click(),
+                other => harness.get_by_label(other).click(),
+            }
+            frames(&mut harness, 2);
+            assert!(shown(&harness, "太さ"), "{tool}");
+            for (_, name) in tuning.iter().filter(|(t, _)| *t == tool) {
+                assert_eq!(shown(&harness, name), dev_mode, "{tool}: {name}");
+            }
+        }
+        for name in ["筆の状態", "穂先の水", "腹の顔料"] {
+            assert!(!shown(&harness, name), "{name}");
+        }
+        for name in [GLAZE, MULTIPLY] {
+            assert_eq!(shown(&harness, name), dev_mode, "{name}");
+        }
+        harness.get_by_label("🔧 開発モード").click();
+        frames(&mut harness, 3);
+    }
+}
+
+#[test]
+fn new_picture_outside_dev_mode_returns_to_glaze() {
+    let is_glaze = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label(GLAZE).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    let toggle_dev_mode = |h: &mut Harness<'_, PaintApp>| {
+        h.get_by_label("🔧 開発モード").click();
+        frames(h, 3);
+    };
+    for (menu, button) in [("新規キャンバス…", "作成する"), ("全部消す…", "全部消す")]
+    {
+        for dev_mode in [false, true] {
+            let mut harness = app();
+            toggle_dev_mode(&mut harness);
+            assert!(is_glaze(&harness), "既定がグレーズでない");
+            harness.get_by_label(MULTIPLY).click();
+            frames(&mut harness, 2);
+            assert!(!is_glaze(&harness));
+            if !dev_mode {
+                toggle_dev_mode(&mut harness);
+            }
+            harness.get_by_label("ファイル").click();
+            frames(&mut harness, 2);
+            harness.get_by_label(menu).click();
+            frames(&mut harness, 2);
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::Button, button)
+                .click();
+            frames(&mut harness, 5);
+            if !dev_mode {
+                toggle_dev_mode(&mut harness);
+            }
+            assert_eq!(
+                is_glaze(&harness),
+                !dev_mode,
+                "{menu} 開発モード={dev_mode}"
+            );
+        }
+    }
+}
+
+#[test]
+fn palette_list_opens_from_heading() {
+    let mut harness = app();
+    let shown = |h: &Harness<'_, PaintApp>| {
+        ["パレット名", "読込: default", "既定のパレットに戻す"]
+            .map(|name| h.query_by_label(name).is_some())
+    };
+    let canvas = canvas_rect(&harness);
+    assert_eq!(shown(&harness), [false; 3]);
+    assert!(harness.query_by_label("前の4色に戻す").is_some());
+    click_in_panel(&mut harness, PALETTE_LIST);
+    frames(&mut harness, 60);
+    assert_eq!(shown(&harness), [true; 3]);
+    assert_eq!(canvas_rect(&harness), canvas, "開くとキャンバスが動く");
+    let ppp = harness.ctx.pixels_per_point();
+    let view_panel = harness.get_by_label("全体表示に戻す").rect().top();
+    let first = harness.get_by_label("読込: default").rect();
+    assert!(
+        first.bottom() < view_panel,
+        "開いた中身が見えない: {:?}",
+        first / ppp
+    );
+    click_in_panel(&mut harness, PALETTE_LIST);
+    frames(&mut harness, 30);
+    assert_eq!(shown(&harness), [false; 3]);
+    assert_eq!(canvas_rect(&harness), canvas, "畳むとキャンバスが動く");
+}
+
+#[test]
+fn palette_list_shows_state_only_while_open() {
+    let mut harness = app();
+    click_in_panel(&mut harness, PALETTE_LIST);
+    frames(&mut harness, 30);
+    let canvas = canvas_rect(&harness);
+    click_in_panel(&mut harness, "読込: favorite-vivid");
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("保存済み").is_some());
+    click_in_panel(&mut harness, "ライブラリの色: カドミウムレッド");
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("変更あり").is_some());
+    assert_eq!(canvas_rect(&harness), canvas);
+    click_in_panel(&mut harness, PALETTE_LIST);
+    frames(&mut harness, 30);
+    assert!(harness.query_by_label("変更あり").is_none());
+}
+
+#[test]
+fn long_palette_name_does_not_widen_panel() {
+    let name = "とても長い名前のパレット".repeat(4);
+    let palettes = PathBuf::from("assets/palettes");
+    let file = palettes.join(format!("{name}.json"));
+    std::fs::copy(palettes.join("favorite-vivid.json"), &file).unwrap();
+    let mut harness = app();
+    std::fs::remove_file(&file).unwrap();
+    let canvas = canvas_rect(&harness);
+    click_in_panel(&mut harness, PALETTE_LIST);
+    frames(&mut harness, 30);
+    let load = harness.get_by_label(&format!("読込: {name}")).rect();
+    let menu = harness.get_by_label(&format!("操作: {name}")).rect();
+    assert!(load.right() < menu.left() && (load.center().y - menu.center().y).abs() < 2.0);
+    assert_eq!(canvas_rect(&harness), canvas);
+}
+
+const PALETTE_LIST: &str = "パレット(4色一式)";
 
 #[test]
 fn color_edit_button_opens_modal_for_selected_slot() {
@@ -1102,7 +1252,9 @@ fn saving_over_another_palette_asks_first() {
     let mut harness = app();
     let file = PathBuf::from("assets/palettes/favorite-vivid.json");
     let before = std::fs::read(&file).expect("既定のパレット");
-    harness.get_by_label("パレット名").click();
+    click_in_panel(&mut harness, PALETTE_LIST);
+    frames(&mut harness, 30);
+    click_in_panel(&mut harness, "パレット名");
     frames(&mut harness, 2);
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     harness.event(egui::Event::Text("favorite-vivid".to_owned()));
@@ -1912,6 +2064,82 @@ fn brush_sample(harness: &mut Harness<'_, PaintApp>, name: &str) -> [f32; 3] {
     rect_color(harness, rect, name, &[(0.5, 0.5)])[0]
 }
 
+/// 帯の左端から右端までの、20等分した所の色
+fn gauge_colors(harness: &mut Harness<'_, PaintApp>, label: &str, name: &str) -> Vec<[f32; 3]> {
+    let rect = harness.get_by_label(label).rect();
+    let at: Vec<_> = (0..20).map(|i| ((i as f32 + 0.5) / 20.0, 0.5)).collect();
+    rect_color(harness, rect, name, &at)
+}
+
+fn filled(colors: &[[f32; 3]]) -> usize {
+    colors.iter().filter(|c| hsv(**c).1 > 0.25).count()
+}
+
+#[test]
+fn brush_gauge_sits_right_above_color_buttons() {
+    let mut harness = app();
+    let canvas = canvas_rect(&harness);
+    let buttons = |h: &Harness<'_, PaintApp>| {
+        let color = h.get_by_label_contains("塗る色 1:").rect();
+        [
+            color,
+            h.get_by_label("水").rect(),
+            h.get_by_label("拭う").rect(),
+        ]
+    };
+    let first = harness.get_by_label_contains("塗る色 1:").rect();
+    for part in ["筆の中身", "筆の色", "筆の水"] {
+        let rect = harness.get_by_label(part).rect();
+        assert!(
+            rect.left() > canvas.right() && rect.bottom() <= first.top(),
+            "{part} が色ボタンの上にない: {rect:?}"
+        );
+        assert!(first.top() - rect.bottom() < 24.0, "{part}: {rect:?}");
+    }
+    let before = buttons(&harness);
+    for tool in ["削り", "消す", "吸い取り"] {
+        harness.get_by_label(tool).click();
+        frames(&mut harness, 3);
+        assert_eq!(buttons(&harness), before, "{tool} でボタンが動く");
+    }
+}
+
+#[test]
+fn brush_gauge_follows_colors_and_water() {
+    let mut harness = app();
+    let pigment = gauge_colors(&mut harness, "筆の色", "gauge-empty");
+    let water = gauge_colors(&mut harness, "筆の水", "gauge-empty");
+    assert_eq!((filled(&pigment), filled(&water)), (0, 0), "空の筆");
+
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains("塗る色 1:").click();
+    harness.get_by_label_contains("塗る色 3:").click();
+    frames(&mut harness, 3);
+    let pigment = gauge_colors(&mut harness, "筆の色", "gauge-mixed");
+    let water = gauge_colors(&mut harness, "筆の水", "gauge-mixed");
+    let yellow = pigment
+        .iter()
+        .filter(|c| hsv(**c).1 > 0.5 && (35.0..70.0).contains(&hsv(**c).0))
+        .count();
+    let magenta = pigment
+        .iter()
+        .filter(|c| hsv(**c).1 > 0.5 && (300.0..360.0).contains(&hsv(**c).0))
+        .count();
+    assert!(yellow >= 4 && magenta >= 4, "2色が並ばない: {pigment:?}");
+    assert_eq!(filled(&water), 20, "満タンの水: {water:?}");
+
+    for v in [0.1, 0.25] {
+        mouse_drag(&mut harness, 0.1, 0.9, v);
+    }
+    frames(&mut harness, 3);
+    let used_pigment = gauge_colors(&mut harness, "筆の色", "gauge-used");
+    let used_water = gauge_colors(&mut harness, "筆の水", "gauge-used");
+    assert!(
+        filled(&used_pigment) < filled(&pigment) && filled(&used_water) < 20,
+        "塗っても減らない: 色 {used_pigment:?} / 水 {used_water:?}"
+    );
+}
+
 fn quick_drag(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32) {
     let rect = canvas_rect(harness);
     let at = |t: f32| rect.lerp_inside(egui::vec2(u0 + (u1 - u0) * t, v));
@@ -1965,6 +2193,8 @@ fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
     harness.get_by_label("水").click();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
+    harness.get_by_label("🔧 開発モード").click();
+    frames(&mut harness, 2);
     click_in_panel(&mut harness, "筆を下ろすたびに含み直す");
     frames(&mut harness, 2);
     hover_at(&mut harness, rect, 0.5, 0.9);
@@ -2002,9 +2232,10 @@ fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
     }
     harness.get_by_label("拭う").click();
     frames(&mut harness, 2);
+    let water = gauge_colors(&mut harness, "筆の水", "band-refill-wiped");
     assert_eq!(
-        harness.query_all_by_label("50%").count(),
-        2,
+        filled(&water),
+        10,
         "拭うが、見えている満タンの筆ではなく減った筆に効いた"
     );
 }
@@ -2016,6 +2247,8 @@ fn eyedropper_adds_to_refilled_brush_when_auto_refill_is_on() {
     harness.get_by_label("水").click();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
+    harness.get_by_label("🔧 開発モード").click();
+    frames(&mut harness, 2);
     click_in_panel(&mut harness, "筆を下ろすたびに含み直す");
     frames(&mut harness, 2);
     for v in [0.1, 0.3] {
@@ -2023,9 +2256,10 @@ fn eyedropper_adds_to_refilled_brush_when_auto_refill_is_on() {
     }
     eyedropper_click(&mut harness, rect, (0.5, 0.3), egui::Modifiers::NONE);
     frames(&mut harness, 2);
+    let water = gauge_colors(&mut harness, "筆の水", "eyedropper-refill");
     assert_eq!(
-        harness.query_all_by_label("100%").count(),
-        2,
+        filled(&water),
+        20,
         "拾った色が、見えている満タンの筆ではなく減った筆に足された"
     );
 }
@@ -2416,6 +2650,45 @@ fn line_select_rotates() {
         frames(&mut harness, 2);
         assert_eq!(ink(&mut harness), expect, "{label} で違う絵になった");
     }
+}
+
+#[test]
+fn work_saved_with_multiply_opens_as_multiply() {
+    let name = "e2e-multiply";
+    remove_work_files(name);
+    let mut harness = app();
+    let toggle_dev_mode = |h: &mut Harness<'_, PaintApp>| {
+        h.get_by_label("🔧 開発モード").click();
+        frames(h, 3);
+    };
+    toggle_dev_mode(&mut harness);
+    harness.get_by_label(MULTIPLY).click();
+    frames(&mut harness, 2);
+    toggle_dev_mode(&mut harness);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    frames(&mut harness, 3);
+    let field = harness.get_by_label("作品名");
+    field.focus();
+    field.type_text(name);
+    frames(&mut harness, 2);
+    harness.get_by_label("保存").click();
+    frames(&mut harness, 3);
+    harness.key_press(egui::Key::Escape);
+    frames(&mut harness, 3);
+
+    let mut reopened = app();
+    reopened.get_by_label("ファイル").click();
+    frames(&mut reopened, 3);
+    reopened.get_by_label("作品…").click();
+    frames(&mut reopened, 3);
+    reopened.get_by_label(&format!("開く: {name}")).click();
+    frames(&mut reopened, 5);
+    remove_work_files(name);
+    toggle_dev_mode(&mut reopened);
+    assert_eq!(
+        reopened.get_by_label(MULTIPLY).accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
 }
 
 #[test]

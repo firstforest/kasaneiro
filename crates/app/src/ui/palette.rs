@@ -17,6 +17,12 @@ fn palette_chips(ui: &mut egui::Ui, palette: &pigment::Palette) {
     }
 }
 
+fn is_opening<R>(ctx: &egui::Context, shown: &egui::CollapsingResponse<R>) -> bool {
+    let open = egui::collapsing_header::CollapsingState::load(ctx, shown.header_response.id)
+        .is_some_and(|state| state.is_open());
+    open && (shown.header_response.clicked() || !shown.fully_open())
+}
+
 /// 色の記憶で探すので、名前順より色相順が目で辿れる
 fn hue_order(cache: &[(String, pigment::Pigment)]) -> Vec<usize> {
     let key = |p: &pigment::Pigment| -> (u8, f32) {
@@ -43,8 +49,14 @@ impl PaintApp {
     pub(crate) fn palette_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         self.pigment_library_section(ui);
+        self.previous_palette_button(ui);
         ui.separator();
-        self.palette_file_section(ui);
+        let list = egui::CollapsingHeader::new("パレット(4色一式)")
+            .default_open(false)
+            .show_unindented(ui, |ui| self.palette_file_section(ui));
+        if is_opening(ui.ctx(), &list) {
+            list.header_response.scroll_to_me(Some(egui::Align::Min));
+        }
     }
 
     pub(crate) fn keep_previous_palette(&mut self) {
@@ -372,25 +384,12 @@ impl PaintApp {
             .iter()
             .find(|(n, _)| *n == current_name)
             .map(|(_, pal)| pal);
-        ui.horizontal(|ui| {
-            ui.strong("パレット(4色一式)");
-            match saved {
-                Some(pal) if pal == self.studio.palette() => {
-                    ui.label(egui::RichText::new("保存済み").weak().small());
-                }
-                Some(_) => {
-                    ui.label(
-                        egui::RichText::new("変更あり")
-                            .color(ui.visuals().warn_fg_color)
-                            .small(),
-                    );
-                }
-                None if !current_name.is_empty() => {
-                    ui.label(egui::RichText::new("未保存").weak().small());
-                }
-                None => {}
-            }
-        });
+        let state = match saved {
+            Some(pal) if pal == self.studio.palette() => "保存済み",
+            Some(_) => "変更あり",
+            None if !current_name.is_empty() => "未保存",
+            None => "",
+        };
 
         ui.horizontal(|ui| {
             ui.add(
@@ -425,6 +424,12 @@ impl PaintApp {
             if reload.clicked() {
                 self.palette_ui.palette_cache = store::palettes::load_all();
             }
+            let color = if state == "変更あり" {
+                ui.visuals().warn_fg_color
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            ui.label(egui::RichText::new(state).color(color).small());
         });
 
         if self.palette_ui.palette_cache.is_empty() {
@@ -443,23 +448,28 @@ impl PaintApp {
                     act = Some(Act::Load(name.clone(), pal.clone()));
                 }
                 palette_chips(ui, pal);
-                if *name == current_name {
-                    ui.label(egui::RichText::new(name.as_str()).strong());
-                } else {
-                    ui.label(name.as_str());
-                }
-                let more = ui.menu_button("…", |ui| {
-                    ui.menu_button("このパレットを削除", |ui| {
-                        ui.label("元に戻せません");
-                        if ui
-                            .add(danger_button(format!("「{name}」を削除する")))
-                            .clicked()
-                        {
-                            act = Some(Act::Delete(name.clone()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let more = ui.menu_button("…", |ui| {
+                        ui.menu_button("このパレットを削除", |ui| {
+                            ui.label("元に戻せません");
+                            if ui
+                                .add(danger_button(format!("「{name}」を削除する")))
+                                .clicked()
+                            {
+                                act = Some(Act::Delete(name.clone()));
+                            }
+                        });
+                    });
+                    name_button(&more.response, &format!("操作: {name}"));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let mut text = egui::RichText::new(name.as_str());
+                        if *name == current_name {
+                            text = text.strong();
                         }
+                        // 長い名前で行がはみ出すとパネルが広がり、キャンバスが縮む
+                        ui.add(egui::Label::new(text).truncate());
                     });
                 });
-                name_button(&more.response, &format!("操作: {name}"));
             });
         }
         match act {
@@ -482,7 +492,6 @@ impl PaintApp {
             None => {}
         }
 
-        self.previous_palette_button(ui);
         if ui.button("既定のパレットに戻す").clicked() {
             self.keep_previous_palette();
             self.studio.set_palette(pigment::Palette::default_palette());
