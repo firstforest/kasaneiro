@@ -164,7 +164,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // 足し算の順序に依らない整数で集計する
     if (flow_water != 0.0) {
         atomicAdd(&flow.amount[0], i32(round(flow_water * FLOW_SCALE)));
-        let q = vec4i(round(flow_pigment * FLOW_SCALE));
+        let q = vec4i(round(flow_pigment * FLOW_PIGMENT_SCALE));
         atomicAdd(&flow.amount[1], q.x);
         atomicAdd(&flow.amount[2], q.y);
         atomicAdd(&flow.amount[3], q.z);

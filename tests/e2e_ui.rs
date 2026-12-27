@@ -386,7 +386,7 @@ fn holding_eyedropper_takes_denser_mix() {
     mouse_drag(&mut harness, 0.2, 0.8, 0.2);
     frames(&mut harness, 30);
     let rect = canvas_rect(&harness);
-    for (held_frames, y) in [(1, 0.5), (240, 0.8)] {
+    for (held_frames, y) in [(1, 0.4), (10, 0.6), (240, 0.8)] {
         harness.get_by_label("洗う").click();
         eyedropper_hold(
             &mut harness,
@@ -398,8 +398,16 @@ fn holding_eyedropper_takes_denser_mix() {
         mouse_drag(&mut harness, 0.2, 0.8, y);
     }
     frames(&mut harness, 60);
-    let colors = canvas_color(&mut harness, "eyedropper-hold", &[(0.5, 0.5), (0.5, 0.8)]);
-    let (clicked, held) = (hsv(colors[0]), hsv(colors[1]));
+    let colors = canvas_color(
+        &mut harness,
+        "eyedropper-hold",
+        &[(0.5, 0.4), (0.5, 0.6), (0.5, 0.8)],
+    );
+    let (clicked, slow_click, held) = (hsv(colors[0]), hsv(colors[1]), hsv(colors[2]));
+    assert!(
+        (slow_click.2 - clicked.2).abs() < 0.03,
+        "ゆっくりクリックしただけで濃さが変わった: {clicked:?} / {slow_click:?}"
+    );
     assert!(
         held.2 < clicked.2 - 0.15,
         "押し続けて取った色が濃くない: 1回 {clicked:?} / 押し続け {held:?}"

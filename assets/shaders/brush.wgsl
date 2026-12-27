@@ -34,7 +34,7 @@ fn main() {
         f32(atomicLoad(&flow.amount[2])),
         f32(atomicLoad(&flow.amount[3])),
         f32(atomicLoad(&flow.amount[4])),
-    ) / FLOW_SCALE;
+    ) / FLOW_PIGMENT_SCALE;
     for (var i = 0u; i < 5u; i++) {
         atomicStore(&flow.amount[i], 0);
     }

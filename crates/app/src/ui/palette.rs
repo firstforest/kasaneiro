@@ -109,7 +109,7 @@ impl PaintApp {
         if ui
             .selectable_label(armed, "💧 スポイト")
             .on_hover_text(format!(
-                "濡れた絵の具を筆に取る。押し続けると濃くなる({})",
+                "濡れた絵の具を筆に取る({})。長く押すほど濃い",
                 keymap::binding(keymap::Action::HoldEyedropper).chords[0].label()
             ))
             .clicked()

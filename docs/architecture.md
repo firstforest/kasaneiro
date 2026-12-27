@@ -228,7 +228,7 @@ usage ─→ keymap
 | splat storage | ヘッダ(splat 数・流体へ流す数・腹から穂先へ補充する時間 `brush_dt`)+ splat 列。1回の submit の上限 `MAX_SPLATS=8192` |
 | splat_chunks | 塗る筆の受け渡しの塊ごとの「ヘッダ + splat 列」を並べる COPY_SRC バッファ(`MAX_BRUSH_CHUNKS` 個のヘッダ + `MAX_SPLATS` 個の splat)。塊が2つ以上のフレームだけ書き、塊ごとに splat storage の先頭へコピーする |
 | 筆の中身 storage | 塗る筆の中身 `Brush`(穂先と腹それぞれ水 + 4色の顔料、64B。read_write)。正典は GPU。CPU は `set` で置き換え、中身が変わったフレームに MAP_READ のバッファへコピーして非同期で読み戻す(§9) |
-| 受け渡しの集計 storage | `array<atomic<i32>, 5>`(水 + 4色の顔料、穂先へ入った向きが正、固定小数点 × `FLOW_SCALE`)。splat が足し、brush が穂先へ移して 0 に戻す |
+| 受け渡しの集計 storage | `array<atomic<i32>, 5>`(水 + 4色の顔料、穂先へ入った向きが正、固定小数点。水は × `FLOW_SCALE`、顔料は × `FLOW_PIGMENT_SCALE`)。splat が足し、brush が穂先へ移して 0 に戻す |
 | 顔料個性 uniform | ρ/ω/γ/μ(全レイヤー共通) |
 | 混色 uniform | `array<vec4f, MIX_DATA_VEC4S>`(§3.5) |
 | LayerUniform | 乾燥レイヤーの重ね順 + visible_mask + 層ごとの濃度倍率(density。重ね順で並べる)+ has_base(下地から合成するか)+ force_mode(0 = compose_mode に従う / 1 = 乗算 / 2 = KM。下地への統合用) |

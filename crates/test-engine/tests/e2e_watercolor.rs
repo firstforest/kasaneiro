@@ -3,7 +3,7 @@
 //! 既定パレット: 0=ハンザイエロー / 1=フタロブルー / 2=キナクリドンマゼンタ / 3=バーントシェンナ
 
 use ::brush::Splat;
-use ::brush::load::BrushLoad;
+use ::brush::load::{BrushLoad, PIGMENT_MAX};
 use ::replay::RecordedStroke;
 use ::tool::WetTool;
 use canvas::CanvasSpec;
@@ -2215,5 +2215,23 @@ fn a4_export_has_print_size_and_resolution() {
     assert!(
         (301.0..303.0).contains(&dpi) && dims.xppu == dims.yppu,
         "{dims:?}"
+    );
+}
+
+/// 受け渡しの集計は i32 の固定小数点なので、あふれると筆の顔料が減らなくなる
+#[test]
+fn thickest_richest_brush_still_runs_down() {
+    let mut c = canvas_with(CanvasSpec::square(1024));
+    c.params.brush_radius = params::BRUSH_RADIUS_MAX;
+    c.params.brush_pigment = 0.2;
+    let mut load = BrushLoad::water_only();
+    load.take_pigment(BLUE, PIGMENT_MAX);
+    let mut s = hstroke(WetTool::Paint, BLUE, 200.0, 800.0, 512.0, 0);
+    s.load = Some(load);
+    c.play(recording(vec![s]));
+    let left = c.brush_load().unwrap();
+    assert!(
+        left.tip().pigment_total() < PIGMENT_MAX * 0.97,
+        "塗っても穂先の顔料が減らない: {left:?}"
     );
 }

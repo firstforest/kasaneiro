@@ -171,6 +171,17 @@ mod tests {
         Ok(script)
     }
 
+    #[test]
+    fn paint_takes_colour_up_to_brush_limit() {
+        let paint = |amount: &str| {
+            format!(
+                r#"{PALETTE}, {{"paint": {{"radius": 4, "colors": {{"黄": {amount}}}, "path": [[0, 0]]}}}}"#
+            )
+        };
+        assert!(script("A6 縦", &paint("12")).is_ok());
+        assert!(script("A6 縦", &paint("12.5")).is_err());
+    }
+
     const PALETTE: &str = r#"{"palette": ["黄", "赤", "青", "黒"]}"#;
 
     #[test]
