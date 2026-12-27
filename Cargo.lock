@@ -2119,6 +2119,7 @@ dependencies = [
  "params",
  "pigment",
  "png",
+ "pollster",
  "replay",
  "script",
  "serde_json",

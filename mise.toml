@@ -28,7 +28,7 @@ description = "使い方のログを数えて target/usage-report.md に書く(�
 run = "cargo run -p usage-report --"
 
 [tasks.test]
-description = "全テスト(e2e は GPU 必須)"
+description = "全テスト(エンジンのテストと E2E は GPU 必須)"
 run = "cargo test --workspace"
 
 [tasks."test:quick"]
@@ -39,18 +39,22 @@ run = [
 ]
 
 [tasks."test:unit"]
-description = "e2e 以外の全テスト(GPU 不要。test:quick に、wgpu をリンクする app / gpu などの単体テストを足したもの。CI で回す)"
+description = "GPU の要らない全テスト(test:quick に、wgpu をリンクする app / gpu などの単体テストと、画面のテストを足したもの)"
 run = [
   "cargo test --workspace --exclude kasaneiro --exclude test-engine --exclude test-studio",
-  "cargo test --test shader_compile --test sim_params_layout",
+  "cargo test --workspace --test shader_compile --test sim_params_layout --test ui",
 ]
 
+[tasks."test:engine"]
+description = "うまく描けるかを確かめる、エンジンと操作のテスト(GPU 必須。失敗時は target/tmp/e2e/*.png を確認)"
+run = "cargo test --workspace --test engine_watercolor --test engine_journal --test studio_operations --test studio_draw --test studio_video"
+
 [tasks."test:e2e"]
-description = "e2e テスト(GPU 必須。失敗時は target/tmp/e2e/*.png を確認)"
-run = "cargo test --workspace --test e2e_watercolor --test e2e_ui --test e2e_studio --test e2e_draw --test e2e_video --test e2e_journal"
+description = "アプリの操作から本物の絵までを通す、最低限の確認(GPU 必須。失敗時は target/tmp/e2e/*.png を確認)"
+run = "cargo test --workspace --test e2e"
 
 [tasks."test:changed"]
-description = "origin/main から変えた所に関わる e2e だけ(GPU 必須。画面だけの変更ならエンジンのテストを飛ばす。`-- --list` で一覧だけ)"
+description = "画面・エンジン・E2E のうち、origin/main から変えた所に関わるものだけ(GPU 必須。画面だけの変更ならエンジンのテストを飛ばす。`-- --list` で一覧だけ)"
 run = "cargo run -p test-changed --"
 
 [tasks."ui:gallery"]
