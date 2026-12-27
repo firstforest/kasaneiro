@@ -147,6 +147,27 @@ impl BrushLoad {
         self.tip().concentration()
     }
 
+    /// 補充は次に塗るフレームまで進まないので、塗り終えた穂先は減ったまま読み戻される。
+    /// brush.wgsl の補充と同じ式で、十分に時間が経ったときの穂先を返す
+    pub fn tip_after_refill(&self, params: &SimParams) -> Chamber {
+        let (mut tip, belly) = (self.tip(), self.belly());
+        let gap = belly.water - tip.water;
+        let capacity_sum = params.brush_tip + params.brush_hold;
+        if gap <= 0.0
+            || params.brush_tip <= 0.0
+            || params.brush_hold <= 0.0
+            || params.brush_refill_time <= 0.0
+        {
+            return tip;
+        }
+        let water = gap * params.brush_hold / capacity_sum;
+        tip.water += water;
+        for (t, b) in tip.pigment.iter_mut().zip(belly.pigment) {
+            *t += water * b / belly.water;
+        }
+        tip
+    }
+
     pub fn water_left(&self) -> f32 {
         self.tip().water.max(self.water).clamp(0.0, 1.0)
     }
@@ -314,6 +335,25 @@ mod tests {
         assert_eq!(load.water, 1.0);
         assert_eq!(load.pigment, [0.0, 0.0, 1.0, 0.0]);
         assert_eq!(load.concentration(), 1.0);
+    }
+
+    #[test]
+    fn tip_refills_from_belly_only_when_belly_is_wetter() {
+        let params = SimParams {
+            brush_tip: 100.0,
+            brush_hold: 300.0,
+            ..SimParams::default()
+        };
+        let chamber = |water, blue| Chamber {
+            water,
+            pigment: [0.0, blue, 0.0, 0.0],
+        };
+        let refilled = |tip, belly| BrushLoad::from_chambers(tip, belly).tip_after_refill(&params);
+        let tip = refilled(chamber(0.4, 0.4), chamber(0.8, 1.6));
+        assert!((tip.water - 0.7).abs() < 1e-6, "{tip:?}");
+        assert!((tip.pigment[1] - 1.0).abs() < 1e-6, "{tip:?}");
+        let soaked = chamber(0.4, 0.2);
+        assert_eq!(refilled(soaked, chamber(0.0, 0.0)), soaked);
     }
 
     #[test]

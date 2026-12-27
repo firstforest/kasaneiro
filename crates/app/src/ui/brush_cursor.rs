@@ -5,6 +5,8 @@ use eframe::egui;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 const BAND_WIDTH: f32 = 6.0;
+const TRACK_WIDTH: f32 = 2.0;
+const EDGE_WIDTH: f32 = 1.5;
 const BAND_GAP: f32 = 3.0;
 const BAND_MIN_RADIUS: f32 = 15.0;
 const BAND_EDGE: egui::Color32 = egui::Color32::from_rgba_premultiplied(17, 19, 27, 140);
@@ -50,7 +52,7 @@ impl PaintApp {
     }
 
     fn filling(&self, load: &BrushLoad) -> Filling {
-        if load.tip().pigment_total() < CLEAN_EPS {
+        if load.tip_after_refill(self.studio.params()).pigment_total() < CLEAN_EPS {
             Filling {
                 color: CLEAR_WATER,
                 core: Some(CLEAR_WATER_CORE),
@@ -65,7 +67,8 @@ impl PaintApp {
 
     pub(crate) fn next_paint_color(&self) -> egui::Color32 {
         let params = self.studio.params();
-        let on_paper = params.pigment_on_dry_paper(self.studio.brush().tip().pigment);
+        let on_paper =
+            params.pigment_on_dry_paper(self.studio.brush().tip_after_refill(params).pigment);
         let [r, g, b] = mix::rgb_on_paper(self.studio.palette(), &on_paper, params.pigment_density);
         egui::Color32::from_rgb(r, g, b)
     }
@@ -92,12 +95,13 @@ fn draw_band(
             painter.add(egui::Shape::closed_line(points, stroke));
         }
     };
-    arc(1.0, BAND_WIDTH + 3.0, BAND_EDGE);
-    arc(1.0, BAND_WIDTH, BAND_TRACK);
+    arc(1.0, TRACK_WIDTH + 2.0 * EDGE_WIDTH, BAND_EDGE);
+    arc(1.0, TRACK_WIDTH, BAND_TRACK);
     if water <= 0.0 {
         return;
     }
     let turn = if water >= 0.995 { 1.0 } else { water };
+    arc(turn, BAND_WIDTH + 2.0 * EDGE_WIDTH, BAND_EDGE);
     arc(turn, BAND_WIDTH, filling.color);
     if let Some(core) = filling.core {
         arc(turn, CLEAR_WATER_CORE_WIDTH, core);
@@ -105,7 +109,7 @@ fn draw_band(
     if turn < 1.0 {
         for end in [0.0, turn] {
             let across = [-0.5, 0.5].map(|side| on_circle(center, radius + side * BAND_WIDTH, end));
-            painter.line_segment(across, (1.5, BAND_END));
+            painter.line_segment(across, (EDGE_WIDTH, BAND_END));
         }
     }
 }

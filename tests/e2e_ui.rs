@@ -1902,6 +1902,52 @@ fn brush_band_shows_color_and_shrinks_while_painting() {
     );
 }
 
+fn quick_drag(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32) {
+    let rect = canvas_rect(harness);
+    let at = |t: f32| rect.lerp_inside(egui::vec2(u0 + (u1 - u0) * t, v));
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(at(0.0)));
+    harness.event(button(at(0.0), true));
+    frame(harness);
+    for i in 1..=4 {
+        harness.event(egui::Event::PointerMoved(at(i as f32 / 4.0)));
+        frame(harness);
+    }
+    harness.event(button(at(1.0), false));
+    frame(harness);
+}
+
+#[test]
+fn brush_band_and_sample_match_next_stroke_after_quick_stroke() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    let r = canvas_brush_radius(rect);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    quick_drag(&mut harness, 0.1, 0.9, 0.2);
+    hover_at(&mut harness, rect, 0.5, 0.8);
+    let band = band_colors(&mut harness, rect, "band-quick", (0.5, 0.8), r, &[0.125])[0];
+    let sample = harness.get_by_label("筆の中身").rect();
+    let sample = rect_color(&mut harness, sample, "band-quick", &[(0.5, 0.5)])[0];
+    mouse_drag(&mut harness, 0.1, 0.9, 0.5);
+    let next = canvas_color(&mut harness, "band-quick-next", &[(0.11, 0.5)])[0];
+    let ctx = format!("帯 {band:?} / 見本 {sample:?} / 次の線 {next:?}");
+    assert!(
+        (0..3).all(|c| (band[c] - sample[c]).abs() < 0.02),
+        "見本が帯と違う: {ctx}"
+    );
+    assert!(
+        (hsv(band).0 - hsv(next).0).abs() < 15.0 && (lightness(band) - lightness(next)).abs() < 0.1,
+        "帯の色が次の線と違う: {ctx}"
+    );
+}
+
 #[test]
 fn brush_band_tells_water_only_from_empty() {
     let mut harness = app();
