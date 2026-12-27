@@ -585,6 +585,9 @@ fn watercolor_panel_shows_only_size_outside_dev_mode() {
                 assert_eq!(shown(&harness, name), dev_mode, "{tool}: {name}");
             }
         }
+        for name in ["筆の状態", "穂先の水", "腹の顔料"] {
+            assert!(!shown(&harness, name), "{name}");
+        }
         for name in [GLAZE, MULTIPLY] {
             assert_eq!(shown(&harness, name), dev_mode, "{name}");
         }
@@ -660,6 +663,24 @@ fn palette_list_opens_from_heading() {
     frames(&mut harness, 30);
     assert_eq!(shown(&harness), [false; 3]);
     assert_eq!(canvas_rect(&harness), canvas, "畳むとキャンバスが動く");
+}
+
+#[test]
+fn palette_list_shows_state_only_while_open() {
+    let mut harness = app();
+    click_in_panel(&mut harness, PALETTE_LIST);
+    frames(&mut harness, 30);
+    let canvas = canvas_rect(&harness);
+    click_in_panel(&mut harness, "読込: favorite-vivid");
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("保存済み").is_some());
+    click_in_panel(&mut harness, "ライブラリの色: カドミウムレッド");
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("変更あり").is_some());
+    assert_eq!(canvas_rect(&harness), canvas);
+    click_in_panel(&mut harness, PALETTE_LIST);
+    frames(&mut harness, 30);
+    assert!(harness.query_by_label("変更あり").is_none());
 }
 
 const PALETTE_LIST: &str = "パレット(4色一式)";
@@ -2042,10 +2063,12 @@ fn brush_gauge_sits_right_above_color_buttons() {
     let mut harness = app();
     let canvas = canvas_rect(&harness);
     let buttons = |h: &Harness<'_, PaintApp>| {
-        ["塗る色 1:", "水", "拭う"].map(|name| {
-            let mut nodes = h.get_all_by_label_contains(name);
-            nodes.next().expect(name).rect()
-        })
+        let color = h.get_by_label_contains("塗る色 1:").rect();
+        [
+            color,
+            h.get_by_label("水").rect(),
+            h.get_by_label("拭う").rect(),
+        ]
     };
     let first = harness.get_by_label_contains("塗る色 1:").rect();
     for part in ["筆の中身", "筆の色", "筆の水"] {
