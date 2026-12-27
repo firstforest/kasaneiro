@@ -13,6 +13,7 @@ canvas = { path = "../canvas" }
 cue = { path = "../cue" }
 draw = { path = "../draw" }
 gpu = { path = "../gpu" }
+journal = { path = "../journal" }
 lineart = { path = "../lineart" }
 params = { path = "../params" }
 replay = { path = "../replay" }
