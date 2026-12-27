@@ -164,7 +164,7 @@ crate の依存の向き(上は下に依存しない)。正典は [crates/arch-c
 ```
 kasaneoto ─→ cue-link, cue-track, cue, music, synth, store, replay, brush, params, pigment
 synth ─→ music ─→ cue      cue-link ─→ cue      cue-track ─→ cue, brush, layers, lineart, mix, pigment, replay, tool
-draw ─→ studio, gpu, store, script, cue, tool, lineart, brush, canvas, pigment, work      script ─→ canvas, layers
+draw ─→ studio, gpu, store, script, cue, tool, lineart, brush, canvas, params, pigment, work      script ─→ canvas, layers, params
 app ─→ studio, gpu, mix, video, store, cue, tool, layers, lineart, brush, canvas, …
 studio ─→ gpu, cue-link, cue-track, cue, journal, work, document, history, replay, tool, layers, lineart, brush, canvas, …
 video ─→ gpu, store, journal, replay, brush, canvas, params, pigment

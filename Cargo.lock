@@ -3436,6 +3436,7 @@ version = "0.1.0"
 dependencies = [
  "canvas",
  "layers",
+ "params",
  "serde",
  "serde_json",
 ]
