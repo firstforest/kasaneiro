@@ -2702,7 +2702,8 @@ fn line_select_rotates() {
 fn work_saved_with_multiply_opens_as_multiply() {
     let name = "e2e-multiply";
     remove_work_files(name);
-    let mut harness = app();
+    let [path, ..] = work_files(name);
+    let (mut harness, dialog) = app_with_dialog();
     let toggle_dev_mode = |h: &mut Harness<'_, PaintApp>| {
         h.get_by_label("🔧 開発モード").click();
         frames(h, 3);
@@ -2711,24 +2712,10 @@ fn work_saved_with_multiply_opens_as_multiply() {
     harness.get_by_label(MULTIPLY).click();
     frames(&mut harness, 2);
     toggle_dev_mode(&mut harness);
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
-    frames(&mut harness, 3);
-    let field = harness.get_by_label("作品名");
-    field.focus();
-    field.type_text(name);
-    frames(&mut harness, 2);
-    harness.get_by_label("保存").click();
-    frames(&mut harness, 3);
-    harness.key_press(egui::Key::Escape);
-    frames(&mut harness, 3);
+    save_work_as(&mut harness, &dialog, &path);
 
-    let mut reopened = app();
-    reopened.get_by_label("ファイル").click();
-    frames(&mut reopened, 3);
-    reopened.get_by_label("作品…").click();
-    frames(&mut reopened, 3);
-    reopened.get_by_label(&format!("開く: {name}")).click();
-    frames(&mut reopened, 5);
+    let (mut reopened, dialog) = app_with_dialog();
+    open_work(&mut reopened, &dialog, &path);
     remove_work_files(name);
     toggle_dev_mode(&mut reopened);
     assert_eq!(

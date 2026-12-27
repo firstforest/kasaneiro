@@ -3856,7 +3856,7 @@ dependencies = [
  "params",
  "pigment",
  "png",
- "pollster",
+ "pollster 0.4.0",
  "replay",
  "store",
  "tool",
