@@ -38,7 +38,7 @@ AUTOMATIC = (
 DOCUMENTS = ("README.md", "docs/")
 # 振り分けの決まりと、その材料(検査の結果と画像の比較)を作る所。CI は PR の側の版で動くので、
 # 弱めた検査の結果で自分を通せてしまう。アプリの動きが変わらなくても、人が決める
-RULES = (".claude/agents/acceptance-reviewer.md", ".github/", "mise.toml")
+RULES = (".claude/agents/acceptance-reviewer.md", ".github/", "mise.toml", "web/smoke.mjs")
 RULES_SECTION = re.compile(r"^## PR の出し方$.*?(?=^## |\Z)", re.S | re.M)
 
 # CI が回すルートのテスト(mise.toml の test:unit と test:e2e)。crates/ の中のテストはすべて回る
@@ -163,20 +163,20 @@ def condition_rows(body: str) -> list[list[str]]:
     return [[cell.strip() for cell in line.removeprefix("|").removesuffix("|").split("|")] for line in lines]
 
 
-def by_hand_reasons(rows: list[list[str]]) -> list[str]:
-    by_hand = [row for row in rows if "実機" in "".join(row)]
+def table_reasons(rows: list[list[str]]) -> list[str]:
+    """読めない行があれば、書きかけとみなす"""
+    if len(rows) < 3 or rows[0] != COLUMNS or any(len(row) != 3 or not all(row) for row in rows):
+        return ["完了条件の表が無いか、空きや読めない行がある"]
+    by_hand = [row for row in rows[2:] if "実機" in "".join(row)]
     return [f"実機で確かめる完了条件が {len(by_hand)} 件ある"] if by_hand else []
 
 
 def condition_reasons(body: str, head_dir: Path) -> list[str]:
-    """完了条件の表に読めない行があれば、書きかけとみなす"""
+    """完了条件の表が読めて、どの行にも CI で回るテストの名前があるか"""
     rows = condition_rows(body)
-    if len(rows) < 3 or rows[0] != COLUMNS or any(len(row) != 3 or not all(row) for row in rows):
-        return ["完了条件の表が無いか、空きや読めない行がある"]
-    rows = rows[2:]
-    reasons = by_hand_reasons(rows)
+    reasons = table_reasons(rows)
     names = test_names(head_dir)
-    untested = [row for row in rows if "実機" not in "".join(row) and not names & set(re.findall(r"`(?:\w+::)*(\w+)`", row[2]))]
+    untested = [row for row in rows[2:] if len(row) == 3 and "実機" not in "".join(row) and not names & set(re.findall(r"`(?:\w+::)*(\w+)`", row[2]))]
     if untested:
         reasons.append(f"テストの名前が書かれていないか、見つからない完了条件が {len(untested)} 件ある")
     return reasons
@@ -211,9 +211,11 @@ def unchanged(body: str, head: str) -> bool:
 def by_claude(data: dict) -> bool:
     """アプリの動きが変わらない PR か。変わらないなら、人の返事を待たずに Claude がマージする"""
     paths = changed_paths(data)
-    if "直しが必要" in without_comments(data["body"]):
-        return False
-    return all(p.startswith(DOCUMENTS) for p in paths) or unchanged(without_comments(data["body"]), data["head"])
+    body = without_comments(data["body"])
+    # 文書だけの PR は照らし合わせを省ける。報告があるなら、それに従う
+    if all(p.startswith(DOCUMENTS) for p in paths) and not re.search(r"動き[::]|直しが必要", body):
+        return True
+    return unchanged(body, data["head"])
 
 
 def rules_section(root: str) -> list[str]:
@@ -244,7 +246,8 @@ def decide(data: dict) -> list[str]:
             rules.append("CLAUDE.md")
         if rules:
             reasons.append(f"振り分けの決まりか CI が変わる: {summary(rules)}")
-        reasons += by_hand_reasons(condition_rows(without_comments(data["body"])))
+        if not all(path.startswith(DOCUMENTS) for path in paths):
+            reasons += table_reasons(condition_rows(without_comments(data["body"])))
     else:
         body, head_dir = without_comments(data["body"]), Path(data["head_dir"])
         reasons += condition_reasons(body, head_dir)
