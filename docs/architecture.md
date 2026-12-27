@@ -74,6 +74,11 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ cue-link/           合図の JSON と UDP の送受信(Sender / Receiver)
 │  ├─ kasaneoto/          かさねおと(bin): 待ち受け・記録の再生・WAV の書き出し・設定のホットリロード・音声の出力
 │  ├─ usage-report/       使い方のログの集計(bin): usage/*.jsonl → target/usage-report.md(mise run ui:usage)
+│  ├─ test-engine/        描画エンジンの e2e(GPU 必須)。lib = テストの共通部品(テスト用 wgpu・記録の組み立て・色の指標)
+│  │  └─ tests/           e2e_watercolor = headless でストローク再生 → 3要件を色の指標で判定 / e2e_journal = 同じ入力の2枚がビット単位で一致
+│  ├─ test-studio/        studio・draw・video の e2e(GPU 必須。画面なし)
+│  │  └─ tests/           e2e_studio = Studio を操作 / e2e_draw = 台本を描く / e2e_video = MP4 に書き出す(ffmpeg が無ければ飛ばす)
+│  ├─ test-changed/       origin/main からの差分と crate の依存から、回す e2e を選ぶ(bin。mise run test:changed)
 │  │  ── GPU と UI ──
 │  ├─ gpu/                描画エンジン GpuCanvas(egui を知らない。Device / Queue は作るときに受け取って持つ)
 │  │  └─ src/
@@ -137,16 +142,11 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 ├─ tests/
 │  ├─ shader_compile.rs     全シェーダーをプレリュード付きで naga 検証
 │  ├─ sim_params_layout.rs  SimParams の Rust 定義と common.wgsl の struct の一致検査
-│  ├─ e2e_watercolor.rs     headless でストローク再生 → 3要件を色の指標で判定
-│  ├─ e2e_video.rs          記録を MP4 に書き出す・取り消しで書きかけを消す(ffmpeg が無ければ飛ばす)
-│  ├─ e2e_journal.rs        同じ入力を流した2枚のキャンバスがビット単位で一致する(流体の計算が決定的)
-│  ├─ e2e_studio.rs         画面なしで Studio を操作 → 描く・乾かす・層・元に戻す・描いている途中の操作を判定
-│  ├─ e2e_draw.rs           台本を描く → 塗る・消す・線画の色と、作品・制作過程の記録が同じ絵になることを判定
 │  ├─ e2e_ui.rs             egui_kittest で PaintApp を実入力で操作 → 画面と UI 状態を判定
 │  ├─ ui_gallery.rs         主な画面の PNG と部品表の書き出し(#[ignore])
 │  ├─ capture_replay.rs     解析用キャプチャの headless 再生(#[ignore])
 │  ├─ perf_bench.rs         GPU の所要時間の計測(#[ignore])
-│  └─ common/mod.rs         e2e の共通部品(テスト用 wgpu・記録の組み立て・色の指標)
+│  └─ common/mod.rs         test-engine の部品に、egui へ渡す RenderState を足したもの
 ├─ web/                 Web 版: index.html・Trunk.toml(trunk のビルド)・serve.sh / https_server.py(mise run web の https 配信)
 └─ assets/
    ├─ shaders/*.wgsl      実行時ロード(配布ビルドのみ埋め込み)
@@ -479,18 +479,20 @@ paint:
 | [crates/arch-check](../crates/arch-check/tests/architecture.rs) | crate 構成: workspace 内の依存が表どおり・層ごとに許した外部 crate だけ・eframe は app とルートだけ・studio は推移的にも egui / eframe / winit をリンクしない・wgpu は gpu だけ・mixbox は mix だけ(WGSL を含めて名前が混色エンジンとクレジット表示の外に出ない)・Domain / Format 層のソースがファイル・環境・時刻・プロセスを参照しない。コードの規則: Domain 層で公開フィールドを持つ構造体は `DATA_TYPES` 表のデータだけ・キー判定は `app::keys` だけ・`COMPUTE_SHADERS` 表と `assets/shaders/` と使う側の一致・全 crate が `[workspace.lints]` を引き継ぐ |
 | [tests/shader_compile.rs](../tests/shader_compile.rs) | 全シェーダーをプレリュード付きで naga 検証 |
 | [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) | SimParams の Rust 定義と common.wgsl の struct のフィールド名・順序・型の一致 |
-| [tests/e2e_watercolor.rs](../tests/e2e_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / アクティブタイルの不変条件を判定。線画は `line_stroke`(ライブ描画と同じ経路)/ `redraw_lines`(Undo と同じ経路)で引き、足跡の範囲と全面の dispatch の一致・レンダ格子 1.5 倍でのインク量と透水率・弱い筆圧の細い線が欠けないこと・範囲の変形を確かめる。レンダ格子の書き出しは、寸法・比 1 でスナップショットと一致・乾かす前後と下地への統合で見た目が変わらない(比 1.5 でも)・比 1.5 をリニア光で面積平均してシミュ格子へ縮小すると比 1 と一致(色の有無が一様な領域はテクセルごと、縁をまたぐ 8×8 窓は平均色)・作品の往復(比 1.5、下地あり)・A4 縦の寸法と pHYs を見る(A4 の絵を `target/tmp/e2e/a4_export.png` に残す) |
-| [tests/e2e_video.rs](../tests/e2e_video.rs) | 記録を MP4 に書き出し、フレーム数と最後のフレームに絵があることを確かめる / 取り消しで書きかけが残らない。ffmpeg が起動できなければ何もせず通す |
-| [tests/e2e_journal.rs](../tests/e2e_journal.rs) | 同じストロークを流した2枚の `HeadlessCanvas` が、湿レイヤー・乾いた層・筆の中身までビット単位で一致することを確かめる(制作過程の記録の流し直しの前提。アプリの記録を流し直して実際のキャンバスと比べる検査は e2e_ui にある) |
-| [tests/e2e_studio.rs](../tests/e2e_studio.rs) | `Studio` をウィンドウも egui のコンテキストもなしで操作し、描く・乾かす・層の並べ替えと統合・元に戻す・作品の往復と、描いている途中の操作が効かないこと、失敗が結果に残ること、範囲選択が縦長のキャンバスの中に収まることを確かめる |
-| [tests/e2e_draw.rs](../tests/e2e_draw.rs) | 台本を半分の大きさで描き、塗る・消す・線画の色、続きの筆の減り、途中の画像、作品を開き直した絵と制作過程の記録を流し直した絵の一致、描けない手順で番号を出して止まることを確かめる |
+| [crates/test-engine/tests/e2e_watercolor.rs](../crates/test-engine/tests/e2e_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / アクティブタイルの不変条件を判定。線画は `line_stroke`(ライブ描画と同じ経路)/ `redraw_lines`(Undo と同じ経路)で引き、足跡の範囲と全面の dispatch の一致・レンダ格子 1.5 倍でのインク量と透水率・弱い筆圧の細い線が欠けないこと・範囲の変形を確かめる。レンダ格子の書き出しは、寸法・比 1 でスナップショットと一致・乾かす前後と下地への統合で見た目が変わらない(比 1.5 でも)・比 1.5 をリニア光で面積平均してシミュ格子へ縮小すると比 1 と一致(色の有無が一様な領域はテクセルごと、縁をまたぐ 8×8 窓は平均色)・作品の往復(比 1.5、下地あり)・A4 縦の寸法と pHYs を見る(A4 の絵を `target/tmp/e2e/a4_export.png` に残す) |
+| [crates/test-studio/tests/e2e_video.rs](../crates/test-studio/tests/e2e_video.rs) | 記録を MP4 に書き出し、フレーム数と最後のフレームに絵があることを確かめる / 取り消しで書きかけが残らない。ffmpeg が起動できなければ何もせず通す |
+| [crates/test-engine/tests/e2e_journal.rs](../crates/test-engine/tests/e2e_journal.rs) | 同じストロークを流した2枚の `HeadlessCanvas` が、湿レイヤー・乾いた層・筆の中身までビット単位で一致することを確かめる(制作過程の記録の流し直しの前提。アプリの記録を流し直して実際のキャンバスと比べる検査は e2e_ui にある) |
+| [crates/test-studio/tests/e2e_studio.rs](../crates/test-studio/tests/e2e_studio.rs) | `Studio` をウィンドウも egui のコンテキストもなしで操作し、描く・乾かす・層の並べ替えと統合・元に戻す・作品の往復と、描いている途中の操作が効かないこと、失敗が結果に残ること、範囲選択が縦長のキャンバスの中に収まることを確かめる |
+| [crates/test-studio/tests/e2e_draw.rs](../crates/test-studio/tests/e2e_draw.rs) | 台本を半分の大きさで描き、塗る・消す・線画の色、続きの筆の減り、途中の画像、作品を開き直した絵と制作過程の記録を流し直した絵の一致、描けない手順で番号を出して止まることを確かめる |
 | [tests/e2e_ui.rs](../tests/e2e_ui.rs) | egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧付き Touch)・ツールボタン・モーダル・乾かすを実入力で送って描画結果と UI 状態を判定 |
 | [tests/ui_gallery.rs](../tests/ui_gallery.rs)(ignore) | 主な画面(レイヤーごとのパネル・モーダル・メニュー・明暗のテーマ・小さい窓)を `target/tmp/ui-gallery/` に PNG と部品表(名前・寸法・コントラストの概算)で書き出す。合否は判定せず、[ui-reviewer](../.claude/agents/ui-reviewer.md) が読む |
 | [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。キャンバスの作り直しの時間を、パイプラインを引き継ぐときとコンパイルし直すときで比べる(`perf_new_canvas`)。`cargo test --workspace --test perf_bench -- --ignored --nocapture` |
 
 - e2e の結果画像は `target/tmp/e2e/*.png`。落ちたらまず画像を見て、体験として正しければ閾値側を直す
 - UI 要素は AccessKit の名前(キャンバス・「塗る色 N: 顔料名」・ボタン文字)で引く。step_dt は実機と同じ 1/60 秒
-- テスト用 wgpu デバイスは egui_kittest の `create_render_state`(ウィンドウなし)で、アダプタは実 GPU(ディスクリート → 内蔵の順)を選ぶ([tests/common/mod.rs](../tests/common/mod.rs) の `render_state`)。Adapter・Device・Queue はテストのプロセス全体で1つ(`OnceLock`)を使い回し、egui の `Renderer` だけ呼ぶたびに作る(egui の `Renderer` は描画の状態を持つため。Device をテストごとに作ると並列実行で NVIDIA の Vulkan ドライバ内のデッドロックに入る)。`KASANEIRO_TEST_ADAPTER=cpu` で egui_kittest 既定のソフトウェアラスタライザ優先(Windows では DX12 WARP)に戻る
+- テスト用 wgpu デバイスは test-engine の `test_gpu`(ウィンドウなし)で、アダプタは実 GPU(ディスクリート → 内蔵の順)を選ぶ([crates/test-engine/src/lib.rs](../crates/test-engine/src/lib.rs))。Adapter・Device・Queue はテストのプロセス全体で1つ(`OnceLock`)を使い回し、画面のテストは egui の `Renderer` だけを呼ぶたびに作る([tests/common/mod.rs](../tests/common/mod.rs) の `render_state`。egui の `Renderer` は描画の状態を持つため。Device をテストごとに作ると並列実行で NVIDIA の Vulkan ドライバ内のデッドロックに入る)。`KASANEIRO_TEST_ADAPTER=cpu` でソフトウェアラスタライザ優先(Windows では DX12 WARP)になる
+- **GPU が要るテストは置き場所で分ける**: 名前が `e2e_` で始まり、test-engine(エンジン)・test-studio(操作・台本・動画)・ルート(画面)のどれかに置く。`mise run test:unit` はこの3つの crate を外す
+- **`mise run test:changed`** は、`origin/main` との差分(コミット前の変更も含む)から回す e2e を選ぶ。変わった crate に、e2e を持つ crate が依存していなければ飛ばす。文書・CI・Web 版の枠だけなら何も回さず、`assets/`・`Cargo.lock`・ルートの設定が変わったら全部回す。CI はこれを使わず、毎回すべて回す
 
 ## 13. かさねおと(音)
 

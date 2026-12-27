@@ -1,9 +1,7 @@
-mod common;
-
 use brush::WetStroke;
 use brush::load::{BrushFrame, BrushLoad, TAKE_DOSE};
 use cue::DryAction;
-use kasaneiro::gpu::{Frame, MAX_SPLATS, ViewUniform};
+use gpu::{Frame, MAX_SPLATS, ViewUniform};
 use lineart::{LineLayer, LineStroke};
 use studio::{Event, GpuHandles, Settings, Studio};
 use tool::ActiveLayer;
@@ -15,12 +13,12 @@ const FROM: [f32; 2] = [100.0, 256.0];
 const TO: [f32; 2] = [400.0, 256.0];
 
 fn studio() -> Studio {
-    let gpu = common::render_state();
+    let gpu = test_engine::test_gpu();
     let mut studio = Studio::new(
         GpuHandles {
             device: gpu.device.clone(),
             queue: gpu.queue.clone(),
-            target_format: gpu.target_format,
+            target_format: test_engine::TARGET_FORMAT,
             shader_dir: store::assets::shader_dir(),
         },
         Settings::default(),
@@ -339,7 +337,7 @@ fn opened_work_looks_the_same() {
     let work = original.begin_export_work().wait().expect("作品");
 
     let mut opened = studio();
-    opened.recreate_canvas(common::PORTRAIT);
+    opened.recreate_canvas(test_engine::PORTRAIT);
     opened.import_work(work).expect("作品を開く");
     assert_eq!(opened.canvas_spec(), original.canvas_spec());
     step(&mut opened, Vec::new(), BrushFrame::default());
@@ -354,7 +352,7 @@ fn opened_work_looks_the_same() {
 #[test]
 fn selection_stays_inside_portrait_canvas() {
     let mut studio = studio();
-    studio.recreate_canvas(common::PORTRAIT);
+    studio.recreate_canvas(test_engine::PORTRAIT);
     let (width, height) = (256.0, 384.0);
     let drags = [
         (

@@ -1,9 +1,7 @@
-mod common;
-
 use brush::load::BrushFrame;
 use draw::{Performer, Picture, perform};
-use kasaneiro::gpu::journal_replay::Replay;
-use kasaneiro::gpu::{Frame, ViewUniform};
+use gpu::journal_replay::Replay;
+use gpu::{Frame, ViewUniform};
 use params::SimParams;
 use script::Script;
 use studio::{GpuHandles, Settings, Studio};
@@ -23,11 +21,11 @@ const PAINT_ERASE_AND_LINE: &str = r#"
 "#;
 
 fn gpu() -> GpuHandles {
-    let gpu = common::render_state();
+    let gpu = test_engine::test_gpu();
     GpuHandles {
         device: gpu.device.clone(),
         queue: gpu.queue.clone(),
-        target_format: gpu.target_format,
+        target_format: test_engine::TARGET_FORMAT,
         shader_dir: store::assets::shader_dir(),
     }
 }
