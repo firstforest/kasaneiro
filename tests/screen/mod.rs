@@ -3,13 +3,59 @@ use eframe::egui;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, wgpu::WgpuTestRenderer};
 use kasaneiro::app::PaintApp;
-use std::path::PathBuf;
+use kasaneiro::app::file_dialog::{Answer, AskFile, FileQuestion};
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::task::Poll;
 
 pub(crate) const HANSA_YELLOW: &str = "塗る色 1:";
 pub(crate) const PHTHALO_BLUE: &str = "塗る色 2:";
 pub(crate) const A6: &str = "A6 縦(768×1088 → 1152×1632)";
 
+#[derive(Clone, Default)]
+pub(crate) struct FakeDialog {
+    questions: Rc<RefCell<Vec<FileQuestion>>>,
+    answers: Rc<RefCell<VecDeque<PathBuf>>>,
+    pub(crate) stays_open: Rc<Cell<bool>>,
+}
+
+impl FakeDialog {
+    pub(crate) fn will_pick(&self, path: &Path) {
+        self.answers.borrow_mut().push_back(path.to_owned());
+    }
+
+    pub(crate) fn take_question(&self) -> FileQuestion {
+        assert!(self.was_asked(), "ファイル選択を開いていない");
+        self.questions.borrow_mut().pop().unwrap()
+    }
+
+    pub(crate) fn was_asked(&self) -> bool {
+        !self.questions.borrow().is_empty()
+    }
+}
+
+impl AskFile for FakeDialog {
+    fn ask(&mut self, question: &FileQuestion, _window: &eframe::Frame) -> Answer {
+        self.questions.borrow_mut().push(question.clone());
+        let dialog = self.clone();
+        Box::pin(std::future::poll_fn(move |_| {
+            if dialog.stays_open.get() {
+                return Poll::Pending;
+            }
+            Poll::Ready(dialog.answers.borrow_mut().pop_front())
+        }))
+    }
+}
+
 pub(crate) fn app() -> Harness<'static, PaintApp> {
+    app_with_dialog().0
+}
+
+pub(crate) fn app_with_dialog() -> (Harness<'static, PaintApp>, FakeDialog) {
+    let dialog = FakeDialog::default();
+    let system = Box::new(dialog.clone());
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1100.0, 780.0))
         // 既定の 0.25 秒/フレームでは、ダブルクリックの判定(0.3 秒)を超える
@@ -17,9 +63,9 @@ pub(crate) fn app() -> Harness<'static, PaintApp> {
         .renderer(WgpuTestRenderer::from_render_state(render_state_on(
             crate::gpu(),
         )))
-        .build_eframe(|cc| PaintApp::new(cc));
+        .build_eframe(|cc| PaintApp::new(cc).with_file_dialog(system));
     frames(&mut harness, 3);
-    harness
+    (harness, dialog)
 }
 
 pub(crate) fn frame(harness: &mut Harness<'_, PaintApp>) {
@@ -139,6 +185,61 @@ pub(crate) fn work_files(name: &str) -> [PathBuf; 3] {
 
 pub(crate) fn remove_work_files(name: &str) {
     for path in work_files(name) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+pub(crate) fn temp_dir(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+pub(crate) fn click_menu(harness: &mut Harness<'_, PaintApp>, item: &str) {
+    harness.get_by_label("ファイル").click();
+    frames(harness, 3);
+    harness.get_by_label_contains(item).click();
+    frames(harness, 3);
+}
+
+pub(crate) fn press_ctrl_s(harness: &mut Harness<'_, PaintApp>) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    frames(harness, 3);
+}
+
+pub(crate) fn save_work_as(harness: &mut Harness<'_, PaintApp>, dialog: &FakeDialog, path: &Path) {
+    dialog.will_pick(path);
+    click_menu(harness, "名前を付けて保存…");
+    dialog.take_question();
+}
+
+pub(crate) fn open_work(harness: &mut Harness<'_, PaintApp>, dialog: &FakeDialog, path: &Path) {
+    dialog.will_pick(path);
+    click_menu(harness, "開く…");
+    dialog.take_question();
+    if let Some(confirm) = harness.query_by_label("破棄して開く") {
+        confirm.click();
+        frames(harness, 3);
+    }
+}
+
+pub(crate) fn outside_records(name: &str) -> Vec<PathBuf> {
+    let rec = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("works/rec");
+    let prefix = format!("{name}@");
+    std::fs::read_dir(rec)
+        .map(|files| files.filter_map(|f| Some(f.ok()?.path())).collect())
+        .unwrap_or_else(|_| Vec::new())
+        .into_iter()
+        .filter(|f| {
+            let name = f.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with(&prefix)
+        })
+        .collect()
+}
+
+pub(crate) fn remove_outside_records(name: &str) {
+    for path in outside_records(name) {
         let _ = std::fs::remove_file(path);
     }
 }

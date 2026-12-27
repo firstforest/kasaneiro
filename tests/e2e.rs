@@ -110,44 +110,6 @@ fn quick_drag(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32) {
     frame(harness);
 }
 
-fn press_ctrl_s(harness: &mut Harness<'_, PaintApp>) {
-    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
-    frames(harness, 3);
-}
-
-fn save_work_as(harness: &mut Harness<'_, PaintApp>, name: &str) {
-    press_ctrl_s(harness);
-    let field = harness.get_by_label("作品名");
-    field.focus();
-    field.type_text(name);
-    frames(harness, 2);
-    let row = harness.get_by_label("作品名").rect().center().y;
-    harness
-        .get_all_by_label("保存")
-        .min_by(|a, b| {
-            let d = |n: &egui_kittest::Node<'_>| (n.rect().center().y - row).abs();
-            d(a).total_cmp(&d(b))
-        })
-        .unwrap()
-        .click();
-    frames(harness, 3);
-    harness.key_press(egui::Key::Escape);
-    frames(harness, 3);
-}
-
-fn open_work(harness: &mut Harness<'_, PaintApp>, name: &str) {
-    harness.get_by_label("ファイル").click();
-    frames(harness, 3);
-    harness.get_by_label("作品…").click();
-    frames(harness, 3);
-    harness.get_by_label(&format!("開く: {name}")).click();
-    frames(harness, 3);
-    if let Some(confirm) = harness.query_by_label("破棄して開く") {
-        confirm.click();
-        frames(harness, 3);
-    }
-}
-
 #[test]
 fn mouse_drag_paints_on_canvas() {
     let mut harness = app();
@@ -611,8 +573,9 @@ fn journal_replay_matches_canvas() {
 #[test]
 fn journal_continues_across_save_and_load() {
     let name = "e2e-journal-resume";
-    remove_work_files(name);
-    let mut harness = app();
+    remove_outside_records(name);
+    let work = temp_dir("journal-resume").join(format!("{name}.kasane"));
+    let (mut harness, dialog) = app_with_dialog();
     harness.get_by_label("水").click();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
@@ -622,17 +585,15 @@ fn journal_continues_across_save_and_load() {
     frames(&mut harness, 3);
     mouse_drag(&mut harness, 0.3, 0.7, 0.4);
     frames(&mut harness, 10);
-    save_work_as(&mut harness, name);
-    let [work, rec, base] = work_files(name);
-    assert!(
-        work.is_file() && rec.is_file(),
-        "作品か記録が保存されていない"
-    );
-    assert!(!base.exists(), "白紙から描いた絵に起点ができた");
+    save_work_as(&mut harness, &dialog, &work);
+    assert!(work.is_file(), "作品が保存されていない");
+    let records = outside_records(name);
+    assert_eq!(records.len(), 1, "記録だけが残るはず: {records:?}");
+    assert!(records[0].extension().is_some_and(|x| x == "rec"));
 
     mouse_drag(&mut harness, 0.2, 0.8, 0.7);
     frames(&mut harness, 5);
-    open_work(&mut harness, name);
+    open_work(&mut harness, &dialog, &work);
     harness.get_by_label_contains("塗る色 3:").click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.6);
@@ -646,24 +607,24 @@ fn journal_continues_across_save_and_load() {
     let (header, _) = ::journal::read(&journal).unwrap();
     assert!(!header.base);
     assert_journal_reproduces_canvas(&harness, "resume");
-    remove_work_files(name);
+    remove_outside_records(name);
 }
 
 #[test]
 fn journal_starts_from_opened_work_without_record() {
     let name = "e2e-journal-base";
     remove_work_files(name);
-    let mut harness = app();
+    let [work, rec, base] = work_files(name);
+    let (mut harness, dialog) = app_with_dialog();
     harness.get_by_label("水").click();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 10);
-    save_work_as(&mut harness, name);
-    let [work, rec, base] = work_files(name);
+    save_work_as(&mut harness, &dialog, &work);
     std::fs::remove_file(&rec).unwrap();
 
-    open_work(&mut harness, name);
+    open_work(&mut harness, &dialog, &work);
     mouse_drag(&mut harness, 0.3, 0.7, 0.4);
     frames(&mut harness, 10);
     let kasaneiro::app::JournalDebug {
@@ -689,7 +650,7 @@ fn journal_starts_from_opened_work_without_record() {
         "作品が上書きされていない"
     );
 
-    open_work(&mut harness, name);
+    open_work(&mut harness, &dialog, &work);
     mouse_drag(&mut harness, 0.3, 0.7, 0.6);
     frames(&mut harness, 10);
     assert_journal_reproduces_canvas(&harness, "base-resume");
@@ -708,28 +669,18 @@ fn timelapse_export_from_menu() {
         eprintln!("ffmpeg が見つからないので動画書き出しのテストを飛ばします");
         return;
     }
-    let videos = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("videos");
-    let list = || -> Vec<PathBuf> {
-        std::fs::read_dir(&videos)
-            .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
-            .unwrap_or_default()
-    };
-    let before = list();
-
-    let mut harness = app();
+    let path = temp_dir("timelapse").join("制作過程.mp4");
+    std::fs::write(&path, b"old").unwrap();
+    let (mut harness, dialog) = app_with_dialog();
     harness.get_by_label("水").click();
     harness.get_by_label_contains(PHTHALO_BLUE).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
-    harness.get_by_label("ファイル").click();
-    frames(&mut harness, 3);
-    harness
-        .get_by_label("制作過程の動画を書き出す (MP4)…")
-        .click();
-    frames(&mut harness, 3);
+    click_menu(&mut harness, "制作過程の動画を書き出す (MP4)…");
     harness.get_by_label("30秒").click();
-    harness.get_by_label("書き出す").click();
+    dialog.will_pick(&path);
+    harness.get_by_label("書き出す…").click();
     let mut saved = false;
     for _ in 0..600 {
         frames(&mut harness, 2);
@@ -740,8 +691,8 @@ fn timelapse_export_from_menu() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(saved, "動画の書き出しが終わらない");
-    let made: Vec<PathBuf> = list().into_iter().filter(|p| !before.contains(p)).collect();
-    assert_eq!(made.len(), 1, "動画が1本できていない: {made:?}");
-    assert!(std::fs::metadata(&made[0]).unwrap().len() > 0);
-    std::fs::remove_file(&made[0]).unwrap();
+    let video = std::fs::read(&path).unwrap();
+    assert!(video.len() > 1000, "選んだ動画に上書きされていない");
+    let files = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+    assert_eq!(files, 1, "書きかけの動画が残っている");
 }

@@ -1,6 +1,10 @@
 mod callback;
 pub mod capture;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod file_dialog;
 mod input;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_files;
 mod shot_request;
 #[cfg(target_os = "macos")]
 pub use input::mac_pen;
@@ -37,10 +41,10 @@ use keymap::Action;
 use lineart::{LineLayer, LineStroke};
 
 use shot_request::{ScreenshotWatcher, screenshots_dir};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use store::backup::{self, BackupInfo};
 use studio::{Event, GpuHandles, JOURNALING, Settings, Studio, Surface};
-use ui::{Eyedropper, NamedStore, PaletteUi, PresetUi, ReplayUi, WorkUi};
+use ui::{Eyedropper, NamedStore, PaletteUi, PresetUi, ReplayUi};
 
 fn screen_uv(pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
     (pos - rect.min) / rect.size().max(egui::vec2(1.0, 1.0))
@@ -112,8 +116,11 @@ fn keys_free(app: &PaintApp, ctx: &egui::Context) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileModal {
-    Work,
-    WorkOverwrite,
+    #[cfg(target_arch = "wasm32")]
+    WorkName,
+    #[cfg(not(target_arch = "wasm32"))]
+    FileOverwrite,
+    FileError,
     WorkLoad,
     Preset,
     PaletteOverwrite,
@@ -151,7 +158,14 @@ pub struct PaintApp {
     fast_forward: bool,
     fast_forward_button: bool,
     preset_ui: PresetUi,
-    work_ui: WorkUi,
+    opening: Option<PathBuf>,
+    file_error: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    file_dialog: file_dialog::FileDialog,
+    #[cfg(not(target_arch = "wasm32"))]
+    overwriting: Option<(file_dialog::FileKind, PathBuf)>,
+    #[cfg(target_arch = "wasm32")]
+    work_name: NamedStore,
     replay_ui: ReplayUi,
     status_msg: Option<String>,
     file_modal: Option<FileModal>,
@@ -314,10 +328,14 @@ impl PaintApp {
                 pending: None,
                 previous: None,
             },
-            work_ui: WorkUi {
-                store: NamedStore::new(store::works::list()),
-                pending: None,
-            },
+            opening: None,
+            file_error: String::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            file_dialog: file_dialog::FileDialog::new(cc.storage),
+            #[cfg(not(target_arch = "wasm32"))]
+            overwriting: None,
+            #[cfg(target_arch = "wasm32")]
+            work_name: NamedStore::new(Vec::new()),
             replay_ui: ReplayUi {
                 pending_replay: None,
                 pending_name: None,
@@ -495,6 +513,7 @@ impl PaintApp {
             return;
         }
         match self.file_modal {
+            None if self.modal_open() => {}
             None => self.file_modal = Some(FileModal::Shortcuts),
             Some(FileModal::Shortcuts) => self.file_modal = None,
             Some(_) => {}
@@ -502,6 +521,10 @@ impl PaintApp {
     }
 
     pub(crate) fn modal_open(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.file_dialog.is_open() {
+            return true;
+        }
         self.file_modal.is_some() || self.palette_ui.color_modal
     }
 
@@ -753,11 +776,6 @@ impl PaintApp {
         }
     }
 
-    fn save_snapshot(&mut self) {
-        let result = self.write_snapshot(self.snapshot_name());
-        self.status_msg = Some(result.unwrap_or_else(|e| e));
-    }
-
     fn snapshot_name(&self) -> String {
         let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
         let preset = self.preset_ui.store.name.trim();
@@ -766,36 +784,6 @@ impl PaintApp {
         } else {
             format!("{stamp}_{preset}.png")
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn write_snapshot(&mut self, file_name: String) -> Result<String, String> {
-        let data = self.studio.begin_export_image()?.wait()?;
-        let dir = store::assets::base_dir().join("snapshots");
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
-        let path = dir.join(file_name);
-        store::export::save_png(
-            &path,
-            self.studio.canvas_spec().render_width,
-            self.studio.canvas_spec().render_height,
-            &data,
-            canvas::print_pixels_per_meter(&self.studio.canvas_spec()),
-        )
-        .map_err(|e| format!("PNG の書き出しに失敗: {e}"))?;
-        Ok(format!("保存: {}", path.display()))
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn write_snapshot(&mut self, file_name: String) -> Result<String, String> {
-        if self.web_files.exporting_image() {
-            return Err("前の書き出しがまだ終わっていません".to_owned());
-        }
-        let image = self.studio.begin_export_image()?;
-        let status = format!("書き出し中: {file_name}");
-        self.web_files
-            .start_image(file_name, self.studio.canvas_spec(), image);
-        Ok(status)
     }
 
     fn capture_frame(&mut self, ctx: &egui::Context) {
@@ -897,27 +885,9 @@ impl PaintApp {
         });
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn save_work(&mut self, name: &str) -> Result<String, String> {
-        let work = self.export_work()?;
-        let journal = self.studio.journal_bytes();
-        // 起点が上書き前の作品そのもののことがあるので、作品ファイルを上書きする前に取っておく
-        let base_kept = match self.journal_base.clone() {
-            // keep_base が未保存の起点を作品の名前の起点へ置き換える(前の起点はそこで片付く)
-            Some(base) => store::journals::keep_base(name, &base)
-                .map(|kept| self.journal_base = Some(kept))
-                .map_err(|e| log::warn!("制作過程の記録の起点を残せません: {e}"))
-                .is_ok(),
-            None => true,
-        };
-        let path = store::works::save(name, &work)?;
-        if let Some(journal) = journal.filter(|_| base_kept)
-            && let Err(e) = store::journals::save(name, &journal)
-        {
-            log::warn!("制作過程の記録を保存できません: {e}");
-        }
-        self.studio.document_mut().saved_as(name);
-        Ok(format!("保存: {}", path.display()))
+    fn show_file_error(&mut self, error: String) {
+        self.file_error = error;
+        self.file_modal = Some(FileModal::FileError);
     }
 
     fn begin_journal(&mut self, base: Option<PathBuf>) {
@@ -939,7 +909,7 @@ impl PaintApp {
         self.journal_base = base;
     }
 
-    fn begin_journal_from(&mut self, work_file: &std::path::Path) {
+    fn begin_journal_from(&mut self, work_file: &Path) {
         match store::journals::keep_session_base(work_file) {
             Ok(base) => self.begin_journal(Some(base)),
             Err(e) => {
@@ -954,12 +924,12 @@ impl PaintApp {
         self.set_journal_base(None);
     }
 
-    fn resume_journal(&mut self, name: &str) {
+    fn resume_journal(&mut self, work_file: &Path) {
         if !JOURNALING {
             return;
         }
         let canvas = self.studio.canvas_spec();
-        let loaded = store::journals::load(name).and_then(|(bytes, base)| {
+        let loaded = store::journals::load(work_file).and_then(|(bytes, base)| {
             let (header, _) = journal::read(&bytes).ok()?;
             (header.canvas == canvas).then_some(())?;
             Journal::resume(bytes).ok().map(|j| (j, base))
@@ -969,31 +939,8 @@ impl PaintApp {
                 self.studio.resume_journal(journal);
                 self.set_journal_base(base);
             }
-            None => {
-                let file = store::works::works_dir().join(format!("{name}.{}", work::EXT));
-                self.begin_journal_from(&file);
-            }
+            None => self.begin_journal_from(work_file),
         }
-    }
-
-    pub(crate) fn start_timelapse_export(&mut self) {
-        let Some(journal) = self.studio.journal_bytes() else {
-            self.status_msg = Some("制作過程の記録がありません".to_owned());
-            return;
-        };
-        let name = self.backup_name();
-        let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
-        let path = video::videos_dir().join(format!("{stamp}_{name}_制作過程.mp4"));
-        self.replay_ui.video = Some(video::VideoJob::spawn_journal(
-            self.render_state.device.clone(),
-            self.render_state.queue.clone(),
-            self.render_state.target_format,
-            format!("制作過程「{name}」"),
-            journal,
-            self.journal_base.clone(),
-            self.timelapse_secs,
-            path,
-        ));
     }
 
     #[doc(hidden)]
@@ -1028,22 +975,24 @@ impl PaintApp {
     }
 
     pub(crate) fn save_current(&mut self) {
-        match self.studio.document().work_name().map(str::to_owned) {
-            Some(name) => {
-                self.save_work_with_status(&name);
-            }
-            None => self.open_work_modal(),
+        match self.studio.document().work_file().map(Path::to_owned) {
+            Some(file) => self.save_work(&file),
+            None => self.ask_save_work(),
         }
     }
 
-    fn handle_save_shortcut(&mut self, ctx: &egui::Context) {
-        if !ctx.input(|i| keys::pressed(i, Action::Save)) {
-            return;
-        }
+    fn handle_file_shortcuts(&mut self, ctx: &egui::Context) {
         if self.modal_open() || self.studio.is_painting() {
             return;
         }
-        self.save_current();
+        let pressed = |action| ctx.input(|i| keys::pressed(i, action));
+        if pressed(Action::Open) {
+            self.ask_open_work();
+        } else if pressed(Action::Save) {
+            self.save_current();
+        } else if pressed(Action::SaveAs) {
+            self.ask_save_work();
+        }
     }
 
     fn poll_backup(&mut self, ctx: &egui::Context) {
@@ -1065,18 +1014,16 @@ impl PaintApp {
             return;
         }
         self.studio.document_mut().backup_started();
-        let (name, work) = (self.backup_name(), self.export_work());
+        let file = self.studio.document().work_file().map(Path::to_owned);
+        let work = self.export_work();
         self.backup_job = Some(std::thread::spawn(move || {
-            work.and_then(|work| backup::write(&name, &work))
+            work.and_then(|work| backup::write(file.as_deref(), &work))
         }));
     }
 
-    fn backup_name(&self) -> String {
-        self.studio
-            .document()
-            .work_name()
-            .unwrap_or(backup::UNTITLED)
-            .to_owned()
+    fn picture_name(&self) -> String {
+        let name = self.studio.document().work_name();
+        name.unwrap_or_else(|| backup::UNTITLED.to_owned())
     }
 
     fn finish_backup(&mut self) {
@@ -1102,19 +1049,19 @@ impl PaintApp {
         {
             return;
         }
-        let name = self.backup_name();
-        match self.export_work().and_then(|w| backup::write(&name, &w)) {
+        let file = self.studio.document().work_file();
+        match self.export_work().and_then(|w| backup::write(file, &w)) {
             Ok(path) => log::info!("終了時のバックアップ: {}", path.display()),
             Err(e) => log::warn!("終了時のバックアップに失敗: {e}"),
         }
     }
 
-    /// 保存済みの作品を黙って上書きしないよう、開いている作品にはせず名前の欄だけ埋める
+    /// 保存済みの作品を黙って上書きしないよう、開いている作品にはせず保存先の候補にだけする
     pub(crate) fn restore_backup(&mut self, info: &BackupInfo) {
         let file = match backup::read(info) {
             Ok(f) => f,
             Err(e) => {
-                self.status_msg = Some(e);
+                self.show_file_error(e);
                 return;
             }
         };
@@ -1123,12 +1070,9 @@ impl PaintApp {
             return;
         }
         self.begin_journal_from(&info.path);
-        self.studio.document_mut().restored_from_backup();
-        if info.is_untitled() {
-            self.work_ui.store.name.clear();
-        } else {
-            self.work_ui.store.name = info.name.clone();
-        }
+        self.studio
+            .document_mut()
+            .restored_from_backup(info.work_file.clone());
         self.status_msg = Some(format!(
             "バックアップから復元:「{}」({})",
             info.name,
@@ -1156,33 +1100,21 @@ impl PaintApp {
         self.studio.begin_export_work().wait()
     }
 
-    fn load_work(&mut self, name: &str) {
-        #[cfg(not(target_arch = "wasm32"))]
-        let file = store::works::load(name);
-        #[cfg(target_arch = "wasm32")]
-        let file = self.web_files.take_opened();
-        let file = match file {
-            Ok(f) => f,
-            Err(e) => {
-                self.status_msg = Some(e);
-                return;
-            }
-        };
+    fn show_work(&mut self, path: &Path, file: work::WorkFile) {
         if !self.apply_work(file) {
             self.stop_journal();
             return;
         }
-        self.resume_journal(name);
-        self.work_ui.store.name = name.to_owned();
-        self.studio.document_mut().opened(name);
-        self.status_msg = Some(format!("読込: {name}"));
+        self.resume_journal(path);
+        self.studio.document_mut().opened(path);
+        self.status_msg = Some(format!("読込: {}", self.picture_name()));
     }
 
     fn apply_work(&mut self, file: work::WorkFile) -> bool {
         self.stop_replay();
         let previous_canvas = self.studio.canvas_spec();
         if let Err(e) = self.studio.import_work(file) {
-            self.status_msg = Some(e);
+            self.show_file_error(e);
             return false;
         }
         if self.studio.canvas_spec() != previous_canvas {
@@ -1272,6 +1204,8 @@ impl eframe::App for PaintApp {
         if let Ok(json) = serde_json::to_string(&self.studio.brush_refill()) {
             storage.set_string("brush_load", json);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.file_dialog.save_folders(storage);
         if self.mixpad_persist {
             self.save_mixpad();
         }
@@ -1283,7 +1217,7 @@ impl eframe::App for PaintApp {
         self.backup_on_exit();
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.studio.reload_changed_shaders();
         self.poll_video_export();
         self.studio.pull_brush();
@@ -1292,7 +1226,7 @@ impl eframe::App for PaintApp {
         self.usage_keys(ui.ctx());
         self.handle_undo_shortcuts(ui.ctx());
         self.handle_help_shortcut(ui.ctx());
-        self.handle_save_shortcut(ui.ctx());
+        self.handle_file_shortcuts(ui.ctx());
         self.poll_backup(ui.ctx());
         self.update_window_title(ui.ctx());
 
@@ -1307,8 +1241,7 @@ impl eframe::App for PaintApp {
         }
         self.capture_frame(ui.ctx());
         self.poll_ui_screenshot(ui.ctx());
-        #[cfg(target_arch = "wasm32")]
-        self.poll_web_files();
+        self.poll_files(frame);
 
         // 左右・中央パネルより先に show して上端の帯を確保する
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));

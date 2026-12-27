@@ -28,7 +28,7 @@ fn main() -> ExitCode {
 fn draw(args: &Args) -> Result<(), String> {
     let script = read_script(&args.script)?;
     let name = script_name(&args.script)?;
-    if !args.draft && !args.overwrite && store::works::exists(&name) {
+    if !args.draft && !args.overwrite && store::works::file_named(&name).is_file() {
         return Err(format!(
             "作品「{name}」がもうあります。書き換えるなら --overwrite を付けてください"
         ));
@@ -84,10 +84,13 @@ fn save_picture(dir: &Path, name: &str, picture: &Picture) -> Result<(), String>
 }
 
 fn save_work(name: &str, performer: &Performer) -> Result<(), String> {
-    let path = store::works::save(name, &performer.work()?)?;
+    let path = store::works::file_named(name);
+    let dir = store::works::works_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
+    store::works::save(&path, &performer.work()?)?;
     println!("作品: {}", path.display());
     if let Some(journal) = performer.studio().journal_bytes() {
-        let path = store::journals::save(name, &journal)?;
+        let path = store::journals::save(&path, &journal)?;
         println!("制作過程の記録: {}", path.display());
     }
     Ok(())
