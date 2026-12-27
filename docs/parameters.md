@@ -93,7 +93,9 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 
 ```
 流束 = (水量平均)^DIFFUSE_GAMMA × 透水率 × 染み込みやすさ × (c_n × (1+d) − c × (1−d))
-       染み込みやすさ = clamp(exp(wet_paths × PATH_CONTRAST × (2セルの斑の場 g の平均 − 0.5)), PATH_MIN, PATH_MAX)
+       染み込みやすさ = mix(1, clamp(exp(wet_paths × PATH_CONTRAST × (2セルの斑の場 g の平均 − 0.5)), PATH_MIN, PATH_MAX), 出会い)
+       出会い = smoothstep(0, MEET_FULL, 2 × min(増える顔料の合計, 減る顔料の合計) ÷ (両側の顔料の合計 + 0.01))
+                流束の向きに MEET_REACH セル離れた両側の浮遊顔料を比べる
        d = clamp(½ × (φ_n − φ), ±DRIFT_MAX)
        φ = paper_drift × γ × 紙ハイト + mix_mottle × (斑の場 g, b を顔料ごとの向きで組み合わせた値)
 係数 = min(pigment_diffuse × dt × μ, 0.2)。染み込みやすさを掛けた後も 0.2 を超えない
@@ -124,6 +126,8 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `DEPOSIT_DRY_POINT` | 0.35 | [transfer.wgsl](../assets/shaders/transfer.wgsl) | 吸着が立ち上がる水量しきい値(=水膜が切れる点)。上げるほど早く沈み始め、下げるほど流れている間は浮遊し続ける |
 | `DRIFT_MAX` | 0.25 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 顔料の寄り(φ の差)による流束の偏り d の上限。陽解法の安定条件(4 近傍 × 0.2 × (1+d) ≦ 1)から決まる |
 | `PATH_CONTRAST` / `PATH_MIN` / `PATH_MAX` | 5 / 0.05 / 2.2 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 染み込みやすさの差の強さと下限・上限(`wet_paths`、式は上) |
+| `MEET_REACH` | 12 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 違う色が出会う所を探す距離(セル)。計算していないタイルの古い値を読まないよう `TILE_SIZE`(16)より小さくする |
+| `MEET_FULL` | 0.1 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 出会いの度合いがこの値になると、染み込みのふぞろいが全部効く。下げるほど、混ざりが進んだ後まで境目がいびつに広がる |
 | `MOTTLE_MIX` | 0°/90°/45°/135° | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 混ざりムラの場2枚 (g, b) を顔料スロットごとに組み合わせる向き。どの2顔料も向きが違うので混ぜた色の比率が揺れる |
 
 ## 5. 紙([crates/paper/src/lib.rs](../crates/paper/src/lib.rs))
@@ -139,7 +143,7 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `paper_wet` | 0.0 | 0〜1 | にじみ拡張の紙目変調: 濡れ前線が谷を選んで進む度合い(縁が不規則に。0=一様) |
 | `paper_drift` | 1.0 | 0〜8 | 紙の谷への寄り: 濡れている間に浮遊顔料が紙ハイトの谷へ集まる強さ(顔料の γ と乗算)。紙目の細かさの粒状感になり、γ の高い顔料(バーントシェンナ等)だけが谷に溜まるので、混ぜると色が紙目で分かれる |
 | `mix_mottle` | 0.3 | 0〜4 | 混ざりムラ: 濡れている間に浮遊顔料が数十 px 規模の斑へ集まる強さ(全顔料)。顔料ごとに斑の場の組み合わせが違うので、混ぜた色の比率が場所で揺れる。効きは指数的で、2 ではっきり、4 では色が分かれて白い隙間ができる |
-| `wet_paths` | 1.5 | 0〜3(開発モード) | 染み込みのふぞろい: 濡れた所どうしの広がりやすさ(水と顔料)を、紙の斑の場 g で場所ごとに変える強さ。通りやすい所は先へ進み、通りにくい所は手前で止まるので、色の境目がいびつになり元の色が残る。0 = どこも同じ速さで広がり、なめらかにぼける。この項目ができる前の制作過程の記録は 0 として流し直す |
+| `wet_paths` | 1.5 | 0〜3(開発モード) | 染み込みのふぞろい: 違う色が出会う所の広がりやすさ(水と顔料)を、紙の斑の場 g で場所ごとに変える強さ。水だけの所や同じ色の中には効かない。通りやすい所は先へ進み、通りにくい所は手前で止まるので、色の境目がいびつになり元の色が残る。0 = どこも同じ速さで広がり、なめらかにぼける。この項目ができる前の制作過程の記録は 0 として流し直す |
 
 ## 6. エッジダークニング
 
