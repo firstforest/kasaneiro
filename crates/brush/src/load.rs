@@ -9,7 +9,10 @@ pub const TAKE_DOSE: f32 = 1.0;
 pub const TAKE_DOSE_PER_SEC: f32 = 1.0;
 /// 水 0 の筆は乾いた紙に色を出せない
 pub const TAKE_MIN_WATER: f32 = WIPE_MIN_WATER;
-pub const PIGMENT_MAX: f32 = 4.0;
+pub const RICH_PIGMENT: f32 = 4.0;
+pub const TAKE_RICH_DOSE_PER_SEC: f32 = 4.0;
+pub const PIGMENT_MAX: f32 = 12.0;
+pub const PICK_CLICK_SECS: f32 = 0.25;
 pub const DIP_PIGMENT_KEEP: f32 = 0.5;
 pub const DIP_TAU_SECS: f32 = 0.25;
 pub const WIPE_WATER_KEEP: f32 = 0.5;
@@ -191,6 +194,23 @@ impl BrushLoad {
         let total = amount.max(0.0);
         let add = ratio.map(|r| total * r.max(0.0) / sum);
         self.each(|c| c.add_pigment(add));
+    }
+
+    pub fn dose_while_held(&self, dt: f32) -> f32 {
+        let per_sec = if self.pigment_total() < RICH_PIGMENT {
+            TAKE_DOSE_PER_SEC
+        } else {
+            TAKE_RICH_DOSE_PER_SEC
+        };
+        per_sec * dt.max(0.0)
+    }
+
+    pub fn picked_dose_while_held(&self, held_secs: f32, dt: f32) -> f32 {
+        if held_secs <= PICK_CLICK_SECS {
+            0.0
+        } else {
+            self.dose_while_held(dt)
+        }
     }
 
     pub fn fill_water_to(&mut self, level: f32) {
@@ -436,17 +456,41 @@ mod tests {
     #[test]
     fn pigment_is_capped() {
         let mut load = BrushLoad::standard(0);
-        load.take_pigment(1, 10.0);
+        load.take_pigment(1, 2.0 * PIGMENT_MAX);
         assert!((load.pigment_total() - PIGMENT_MAX).abs() < 1e-5);
         assert!(load.pigment[1] > load.pigment[0]);
+    }
+
+    fn seconds_held_until(target: f32) -> f32 {
+        let mut load = BrushLoad::standard(0);
+        let mut frames = 0;
+        while load.pigment_total() < target - 1e-3 {
+            load.take_mix([1.0, 0.0, 1.0, 0.0], load.dose_while_held(1.0 / 60.0));
+            frames += 1;
+            assert!(frames < 6000, "{target} 回分まで濃くならない");
+        }
+        frames as f32 / 60.0
+    }
+
+    #[test]
+    fn holding_reaches_rich_load_at_steady_pace_then_faster() {
+        assert!((seconds_held_until(RICH_PIGMENT) - 3.0).abs() < 0.1);
+        assert!((seconds_held_until(PIGMENT_MAX) - 5.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn short_press_of_eyedropper_adds_nothing() {
+        let load = BrushLoad::standard(0);
+        assert_eq!(load.picked_dose_while_held(0.24, 1.0 / 60.0), 0.0);
+        assert!(load.picked_dose_while_held(0.26, 1.0 / 60.0) > 0.0);
     }
 
     #[test]
     fn long_dip_cleans_completely() {
         let mut load = BrushLoad::standard(0);
-        load.take_pigment(0, 3.0);
+        load.take_pigment(0, PIGMENT_MAX);
         load.dip_water(DIP_PIGMENT_KEEP);
-        for _ in 0..72 {
+        for _ in 0..90 {
             load.dip_water(BrushLoad::dip_keep(1.0 / 60.0));
         }
         assert_eq!(load.pigment, [0.0; 4]);

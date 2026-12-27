@@ -21,6 +21,7 @@ pub const LINE_RADIUS_MAX: f32 = 64.0;
 
 /// 満タンの筆で乾いた紙を1回なぞった水位の計測値 ÷ brush_water(docs/memo/2026-11-01-brush-exchange.md §6)
 pub const SAT_RATIO: f32 = 4.3;
+pub const SINGLE_PASS_REACH: f32 = 0.82;
 
 /// 各フィールドの意味は docs/parameters.md。足す手順と 16 バイト整列の保ち方は同 §11。
 /// 名前・順序・型は common.wgsl の struct と一致させる(tests/sim_params_layout.rs が検査する)
@@ -147,6 +148,14 @@ impl SimParams {
             return 0.0;
         }
         (water / w_sat).clamp(0.0, 1.0)
+    }
+
+    pub fn brush_dose_for(&self, paper_pigment: f32) -> f32 {
+        let per_dose = self.brush_pigment * SAT_RATIO * SINGLE_PASS_REACH;
+        if per_dose <= 0.0 {
+            return 0.0;
+        }
+        paper_pigment.max(0.0) / per_dose
     }
 
     pub fn line_base_radius(&self) -> f32 {

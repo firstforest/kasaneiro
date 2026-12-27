@@ -242,7 +242,7 @@ pub const SECTIONS: &[Section] = &[
             b(
                 Action::HoldEyedropper,
                 &[hold("I")],
-                "筆へのスポイト(水彩レイヤーのとき)。キャンバスを押すとその色を筆に取る",
+                "筆へのスポイト(水彩レイヤーのとき)。長く押すほど濃く取る",
             ),
             b(Action::HoldErase, &[hold("E")], "いまのレイヤーの消しゴム"),
             b(

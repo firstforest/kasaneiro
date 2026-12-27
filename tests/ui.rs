@@ -773,6 +773,20 @@ fn dried_layer_delete() {
 }
 
 #[test]
+fn holding_colour_speeds_up_beyond_four_doses() {
+    let mut harness = app();
+    harness.key_down(egui::Key::Num2);
+    frames(&mut harness, 240);
+    harness.key_up(egui::Key::Num2);
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    let [_, blue, ..] = Picture::sent_by(&harness)
+        .pigment((0.5, 0.5))
+        .expect("塗った跡");
+    assert!((7.0..9.0).contains(&blue), "4秒押して取った青: {blue}");
+}
+
+#[test]
 fn painting_keys_take_color_dry_and_hide_panels() {
     let mut harness = app();
     harness.key_down(egui::Key::W);

@@ -145,14 +145,21 @@ struct Brush {
     belly_pigment: vec4f,
 };
 
-// WGSL に float の atomic が無いので固定小数点(× FLOW_SCALE)の i32 で足す。穂先へ入った向きが正
+// WGSL に float の atomic が無いので固定小数点(水 × FLOW_SCALE、顔料は筆の回数分に直して × FLOW_DOSE_SCALE)の i32 で足す。穂先へ入った向きが正
 struct BrushFlow {
     amount: array<atomic<i32>, 5>,
 };
 
 // 1セル1フレームの受け渡しは満タン水位(2 前後)までなので、
-// 64px の筆で 1024² のキャンバスを1フレームで横切っても i32 に収まる
+// 既定の水量ならいちばん太い筆でも i32 に収まる
 const FLOW_SCALE: f32 = 4096.0;
+// 回数分は満タン水位 × PIGMENT_MAX まで動くので、水より粗くする。brush_pigment を変えても余裕は変わらない
+const FLOW_DOSE_SCALE: f32 = 300.0;
+
+// 満タンの室の標準の1回分が、紙の上で濃さ brush_pigment ÷ brush_water になる単位
+fn pigment_per_dose_water(brush_pigment: f32, brush_water: f32) -> f32 {
+    return max(brush_pigment, 1e-6) / brush_water;
+}
 
 // 乾いた紙との境界はキャンバス端と同じ「壁」として扱う
 fn is_wet(cell: vec4f) -> bool {
