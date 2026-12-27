@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from compare_images import compare
-from merge_gate import CI_TESTS, decide
+from merge_gate import CI_TESTS, by_claude, decide
 
 HEAD = "abc1234def5678"
 BODY = """## 完了条件
@@ -118,6 +118,31 @@ class Gate(Case):
         docs = {"filename": "docs/status.md", "status": "modified"}
         data = {"body": "", "head": HEAD, "fork": False, "files": [docs], "visual": SAME, "base_dir": "", "head_dir": ""}
         self.assertEqual(decide({**data, "checks": dict.fromkeys(("check", "e2e", "build"), "success")}), [])
+
+    def test_unchanged_behavior(self):
+        body = "判定: 条件どおり(abc1234)\n動き: 変わらない(abc1234)\n"
+        ui = "crates/app/src/ui/tools.rs"
+        self.assertEqual(self.change(ui, "// 古い\n", "", body=body), [])
+        self.assertEqual(self.change("tests/e2e_watercolor.rs", E2E, "use common::*;\n", body=body), [])
+        for path in (".github/scripts/merge_gate.py", ".claude/agents/acceptance-reviewer.md"):
+            self.flagged("決まり", self.change(path, "a\n", "b\n", body=body))
+        self.flagged("e2e", self.reasons(body=body, e2e="failure"))
+        self.flagged("画像", self.reasons(body=body, visual={**SAME, "changed": ["e2e/a.png"]}))
+        for other in (
+            body.replace("動き: 変わらない(abc1234)", "動き: 変わらない(0000000)"),
+            body.replace("動き: 変わらない(abc1234)", "動き: 変わる"),
+            body + "動き: 変わる\n",
+            body.replace("条件どおり(abc1234)", "直しが必要"),
+        ):
+            with self.subTest(other):
+                self.flagged("見た目や操作", self.change(ui, "// 古い\n", "", body=other))
+
+    def test_who_merges(self):
+        body = "判定: 条件どおり(abc1234)\n動き: 変わらない(abc1234)\n"
+        code, docs = {"filename": "crates/gpu/src/lib.rs"}, {"filename": "docs/status.md"}
+        self.assertTrue(by_claude({"body": body, "head": HEAD, "files": [code]}))
+        self.assertTrue(by_claude({"body": "", "head": HEAD, "files": [docs]}))
+        self.assertFalse(by_claude({"body": BODY, "head": HEAD, "files": [code, docs]}))
 
     def test_checks_must_pass(self):
         self.flagged("e2e", self.reasons(e2e="failure"))
