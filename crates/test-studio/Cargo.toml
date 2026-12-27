@@ -1,0 +1,30 @@
+[package]
+name = "test-studio"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1.0.150"
+brush = { path = "../brush" }
+canvas = { path = "../canvas" }
+cue = { path = "../cue" }
+draw = { path = "../draw" }
+gpu = { path = "../gpu" }
+journal = { path = "../journal" }
+lineart = { path = "../lineart" }
+params = { path = "../params" }
+replay = { path = "../replay" }
+script = { path = "../script" }
+store = { path = "../store" }
+studio = { path = "../studio" }
+test-engine = { path = "../test-engine" }
+tool = { path = "../tool" }
+usage = { path = "../usage" }
+video = { path = "../video" }
+work = { path = "../work" }
+
+[lints]
+workspace = true

@@ -2127,6 +2127,7 @@ dependencies = [
  "serde_json",
  "store",
  "studio",
+ "test-engine",
  "tool",
  "usage",
  "video",
@@ -3835,6 +3836,54 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "test-changed"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "test-engine"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "canvas",
+ "gpu",
+ "lineart",
+ "params",
+ "pigment",
+ "png",
+ "pollster",
+ "replay",
+ "store",
+ "tool",
+]
+
+[[package]]
+name = "test-studio"
+version = "0.1.0"
+dependencies = [
+ "brush",
+ "canvas",
+ "cue",
+ "draw",
+ "gpu",
+ "journal",
+ "lineart",
+ "params",
+ "replay",
+ "script",
+ "serde_json",
+ "store",
+ "studio",
+ "test-engine",
+ "tool",
+ "usage",
+ "video",
+ "work",
 ]
 
 [[package]]

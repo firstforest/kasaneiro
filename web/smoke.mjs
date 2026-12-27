@@ -13,9 +13,9 @@ const out = resolve(process.argv[3] ?? "target/web-smoke");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
 
 // 900×600 の窓での位置。パネルの配置を変えて外れたら、スクショを見て直す
-const BLUE = { x: 632, y: 155 };
+const BLUE = { x: 649, y: 186 };
 const STROKE = { x0: 330, x1: 510, y: 165 };
-const CANVAS = { x: 290, y: 33, width: 268, height: 268 };
+const CANVAS = { x: 308, y: 33, width: 268, height: 268 };
 const MIN_BLUE = 500;
 // 「名前を付けて保存」のモーダル(窓の中央に出る)とファイルメニューの部品
 const WORK = { name: { x: 420, y: 296 }, save: { x: 543, y: 296 } };

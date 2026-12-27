@@ -2,18 +2,16 @@
 //! 落ちたらまず target/tmp/e2e/*.png を見る。
 //! 既定パレット: 0=ハンザイエロー / 1=フタロブルー / 2=キナクリドンマゼンタ / 3=バーントシェンナ
 
-mod common;
-
 use ::brush::Splat;
 use ::brush::load::BrushLoad;
 use ::replay::RecordedStroke;
 use ::tool::WetTool;
 use canvas::CanvasSpec;
-use common::*;
-use kasaneiro::headless::{HeadlessCanvas, Image};
+use gpu::headless::{HeadlessCanvas, Image};
 use lineart::LineLayer;
 use lineart::LineTransform;
 use params::SimParams;
+use test_engine::*;
 
 const YELLOW: u32 = 0;
 const BLUE: u32 = 1;
@@ -1318,7 +1316,7 @@ fn fast_thick_stroke_has_no_beads() {
 
 #[test]
 fn wet_state_roundtrip_keeps_wet_paint() {
-    let mut a = canvas_with(kasaneiro::gpu::MIX_CANVAS);
+    let mut a = canvas_with(gpu::MIX_CANVAS);
     a.play(recording(vec![hstroke(
         WetTool::Paint,
         YELLOW,
@@ -1332,7 +1330,7 @@ fn wet_state_roundtrip_keeps_wet_paint() {
         wet[0].iter().any(|&w| w > 0.0),
         "塗った直後なのに水が読み戻せない"
     );
-    let mut b = canvas_with(kasaneiro::gpu::MIX_CANVAS);
+    let mut b = canvas_with(gpu::MIX_CANVAS);
     b.import_wet(&wet).unwrap();
     let diff = |a: &HeadlessCanvas, b: &HeadlessCanvas| {
         let (ia, ib) = (a.snapshot().unwrap(), b.snapshot().unwrap());
@@ -2027,7 +2025,7 @@ fn diff_255(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// 0.002 は common.wgsl の EDGE_AA_PRESENCE と同じ値。[層][テクセル]
-fn presence(state: &kasaneiro::gpu::WorkTextures, density: f32) -> Vec<Vec<bool>> {
+fn presence(state: &gpu::WorkTextures, density: f32) -> Vec<Vec<bool>> {
     let mark = |conc: &dyn Fn(usize) -> f32, n: usize| -> Vec<bool> {
         (0..n).map(|i| density * conc(i) > 0.002).collect()
     };
@@ -2203,9 +2201,7 @@ fn a4_export_has_print_size_and_resolution() {
     let img = c.export_image().unwrap();
     assert_eq!([img.width, img.height], [2496, 3528]);
     let ppm = canvas::print_pixels_per_meter(&spec);
-    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("e2e")
-        .join("a4_export.png");
+    let path = e2e_dir().join("a4_export.png");
     save_png(&img, &path, ppm);
     println!("{}", path.display());
 

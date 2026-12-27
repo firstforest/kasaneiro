@@ -54,6 +54,10 @@ fn main_screens() {
 }
 
 fn layers() {
+    let mut h = dark();
+    click(&mut h, "パレット(4色一式)");
+    shoot(&mut h, "palette-list");
+
     for (name, layer) in [
         ("layer-highlight", "ハイライト(白)"),
         ("layer-pen", "清書(ペン)"),
