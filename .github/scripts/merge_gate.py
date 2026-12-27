@@ -43,8 +43,10 @@ DOCUMENTS = ("README.md", "docs/")
 RULES = (".claude/agents/acceptance-reviewer.md", ".github/", "mise.toml", "web/smoke.mjs")
 RULES_SECTION = re.compile(r"^## PR の出し方$.*?(?=^## |\Z)", re.S | re.M)
 
-# CI が名前を挙げて回すテスト(mise.toml の test:unit と test:e2e)。crates/ の中のテストはすべて回る
+# CI が名前を挙げて回すテスト(mise.toml の test:unit と test:e2e)。crates/ の中は、GPU_CRATES のほかはすべて回る
 CI_TESTS = ("e2e_draw", "e2e_journal", "e2e_studio", "e2e_ui", "e2e_video", "e2e_watercolor", "shader_compile", "sim_params_layout")
+# mise.toml の test:unit が外す crate。名前を挙げたテストだけが回る
+GPU_CRATES = ("test-engine", "test-studio")
 
 # 「要確認」の理由の書き分け。上から順に見る
 REASONS = (
@@ -186,8 +188,9 @@ def condition_reasons(body: str, head_dir: Path) -> list[str]:
 
 def test_names(root: Path) -> set[str]:
     """CI で回るテストの名前"""
-    sources = [p for name in CI_TESTS if (p := root / "tests" / f"{name}.rs").is_file()]
-    sources += (root / "crates").rglob("*.rs")
+    named_dirs = [root / "tests", *(root / "crates" / name / "tests" for name in GPU_CRATES)]
+    sources = [p for d in named_dirs for name in CI_TESTS if (p := d / f"{name}.rs").is_file()]
+    sources += (p for p in (root / "crates").rglob("*.rs") if p.relative_to(root / "crates").parts[0] not in GPU_CRATES)
     return {m[2] for p in sources for m in TEST_FN.finditer(p.read_text("utf-8"))}
 
 

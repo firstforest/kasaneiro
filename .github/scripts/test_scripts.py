@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from compare_images import compare
-from merge_gate import CI_TESTS, by_claude, decide, report
+from merge_gate import CI_TESTS, GPU_CRATES, by_claude, decide, report
 
 HEAD = "abc1234def5678"
 BODY = """## 完了条件
@@ -197,7 +197,7 @@ class Gate(Case):
 
     def test_named_test_must_run_in_ci(self):
         body = BODY.replace("opens_hidden", "only_here")
-        for path in ("tests/perf_bench.rs", "tests/new_file.rs"):
+        for path in ("tests/perf_bench.rs", "tests/new_file.rs", "crates/test-engine/tests/new_file.rs", "crates/test-studio/tests/e2e_new.rs", "crates/test-engine/src/lib.rs"):
             with self.subTest(path):
                 added = self.file(path, None, NEW_TEST.replace("opens_hidden", "only_here"))
                 self.flagged("見つからない", self.reasons(added, body=body))
@@ -207,6 +207,10 @@ class Gate(Case):
         tasks = re.findall(r'^\[tasks\."test:(?:unit|e2e)"\]$(.*?)(?=^\[|\Z)', mise, flags=re.S | re.M)
         self.assertEqual(len(tasks), 2)
         self.assertEqual(sorted(re.findall(r"--test (\w+)", "".join(tasks))), sorted(CI_TESTS))
+
+    def test_gpu_crates_match_mise(self):
+        mise = (Path(__file__).parents[2] / "mise.toml").read_text("utf-8")
+        self.assertEqual(sorted(re.findall(r"--exclude (\S+?)[\s\"]", mise)), sorted((*GPU_CRATES, "kasaneiro")))
 
     def test_skipped_check_is_not_passed(self):
         self.flagged("e2e", self.reasons(e2e="skipped"))
