@@ -180,3 +180,92 @@ fn dense_sheet() {
         save(&img, &format!("dense-sheet/{name}"));
     }
 }
+
+const GREY: [f32; 4] = [0.0, 1.0, 0.0, 1.3];
+
+fn grey(dose: f32) -> BrushLoad {
+    let mut load = BrushLoad::uniform(Chamber {
+        water: 1.0,
+        pigment: [0.0; 4],
+    });
+    load.take_mix(GREY, dose);
+    load
+}
+
+fn unorm_canvas(side: u32, radius: f32) -> gpu::headless::HeadlessCanvas {
+    let gpu = test_gpu();
+    let mut c = gpu::headless::HeadlessCanvas::with_format(
+        gpu.device.clone(),
+        gpu.queue.clone(),
+        store::assets::shader_dir(),
+        canvas::CanvasSpec::square(side),
+        TARGET_FORMAT,
+    )
+    .unwrap();
+    c.params.brush_radius = radius;
+    c
+}
+
+fn zigzag(load: BrushLoad, x: [f32; 2], y0: f32, step: f32, rows: u32) -> RecordedStroke {
+    let mut whole: Option<RecordedStroke> = None;
+    for row in 0..rows {
+        let y = y0 + step * row as f32;
+        let (a, b) = if row % 2 == 0 { (x[0], x[1]) } else { (x[1], x[0]) };
+        let start = whole
+            .as_ref()
+            .map_or(0, |w| w.points.last().unwrap().frame + 4);
+        let line = hstroke(WetTool::Paint, 1, a, b, y, start);
+        match &mut whole {
+            Some(w) => w.points.extend(line.points),
+            None => whole = Some(line),
+        }
+    }
+    let mut whole = whole.unwrap();
+    whole.load = Some(load);
+    whole
+}
+
+/// 混ぜたグレーを太い筆の一筆で広く塗る
+#[test]
+#[ignore]
+fn grey_sheet() {
+    const RADIUS: f32 = 50.0;
+    let mut dish = unorm_canvas(256, RADIUS);
+    dish.play(recording(vec![zigzag(grey(4.0), [70.0, 186.0], 80.0, 60.0, 3)]));
+    dish.idle(30);
+    let rub = |c: &mut gpu::headless::HeadlessCanvas| {
+        c.play(recording(vec![zigzag(
+            BrushLoad::empty(),
+            [70.0, 186.0],
+            80.0,
+            30.0,
+            5,
+        )]));
+        c.brush_load().unwrap()
+    };
+    save(&dish.snapshot().unwrap(), "grey-sheet/dish");
+    let absorbed = rub(&mut dish);
+    println!("absorbed: {absorbed:?}");
+    for (name, load) in [
+        ("eyedropper-1", grey(1.0)),
+        ("absorbed", absorbed),
+        ("now-4", grey(4.0)),
+        ("cap-8", grey(8.0)),
+        ("cap-12", grey(12.0)),
+    ] {
+        let mut c = unorm_canvas(512, RADIUS);
+        c.play(recording(vec![zigzag(load, [80.0, 432.0], 80.0, 70.0, 6)]));
+        c.idle(120);
+        println!("{name} left: {:?}", c.brush_load().unwrap());
+        c.bake_dry().unwrap();
+        c.idle(2);
+        let img = c.snapshot().unwrap();
+        for y in [80u32, 220, 430] {
+            let rgb = img
+                .mean_rgb(236, y - 10, 276, y + 10)
+                .map(|v| (v * 255.0).round());
+            println!("{name},{y},{rgb:?}");
+        }
+        save(&img, &format!("grey-sheet/{name}"));
+    }
+}
