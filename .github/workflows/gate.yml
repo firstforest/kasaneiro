@@ -72,7 +72,7 @@ jobs:
         run: |
           verdict="$(python3 .github/scripts/merge_gate.py input.json reasons.md)"
           mark="<!-- merge-gate -->"
-          { echo "$mark"; cat reasons.md; echo; echo "コミット $SHORT の判定です。試用中なので、マージは手で行います。"; } > comment.md
+          { echo "$mark"; cat reasons.md; echo; echo "コミット $SHORT の判定です。"; } > comment.md
           cat reasons.md >> "$GITHUB_STEP_SUMMARY"
 
           id="$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$mark\"))) | .id" | head -1)"
