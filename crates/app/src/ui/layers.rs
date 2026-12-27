@@ -181,7 +181,13 @@ impl PaintApp {
             ui.label(egui::RichText::new(label).weak());
         });
 
-        ui.separator();
+        if self.dev_mode {
+            ui.separator();
+            self.compose_mode_choice(ui);
+        }
+    }
+
+    fn compose_mode_choice(&mut self, ui: &mut egui::Ui) {
         // 1行に並べると左パネルが広がってキャンバスが狭まるので、パネル幅で折り返す
         ui.horizontal_wrapped(|ui| {
             ui.label("合成:");

@@ -1,4 +1,5 @@
 mod brush_cursor;
+mod brush_gauge;
 mod canvas;
 mod file_menu;
 mod layers;

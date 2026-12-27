@@ -43,8 +43,11 @@ impl PaintApp {
     pub(crate) fn palette_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         self.pigment_library_section(ui);
+        self.previous_palette_button(ui);
         ui.separator();
-        self.palette_file_section(ui);
+        egui::CollapsingHeader::new("パレット(4色一式)")
+            .default_open(false)
+            .show(ui, |ui| self.palette_file_section(ui));
     }
 
     pub(crate) fn keep_previous_palette(&mut self) {
@@ -372,24 +375,21 @@ impl PaintApp {
             .iter()
             .find(|(n, _)| *n == current_name)
             .map(|(_, pal)| pal);
-        ui.horizontal(|ui| {
-            ui.strong("パレット(4色一式)");
-            match saved {
-                Some(pal) if pal == self.studio.palette() => {
-                    ui.label(egui::RichText::new("保存済み").weak().small());
-                }
-                Some(_) => {
-                    ui.label(
-                        egui::RichText::new("変更あり")
-                            .color(ui.visuals().warn_fg_color)
-                            .small(),
-                    );
-                }
-                None if !current_name.is_empty() => {
-                    ui.label(egui::RichText::new("未保存").weak().small());
-                }
-                None => {}
+        ui.horizontal(|ui| match saved {
+            Some(pal) if pal == self.studio.palette() => {
+                ui.label(egui::RichText::new("保存済み").weak().small());
             }
+            Some(_) => {
+                ui.label(
+                    egui::RichText::new("変更あり")
+                        .color(ui.visuals().warn_fg_color)
+                        .small(),
+                );
+            }
+            None if !current_name.is_empty() => {
+                ui.label(egui::RichText::new("未保存").weak().small());
+            }
+            None => {}
         });
 
         ui.horizontal(|ui| {
@@ -482,7 +482,6 @@ impl PaintApp {
             None => {}
         }
 
-        self.previous_palette_button(ui);
         if ui.button("既定のパレットに戻す").clicked() {
             self.keep_previous_palette();
             self.studio.set_palette(pigment::Palette::default_palette());
