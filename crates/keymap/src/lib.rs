@@ -3,7 +3,9 @@ pub enum Action {
     ToggleHelp,
     Mark,
     Cancel,
+    Open,
     Save,
+    SaveAs,
     Undo,
     Redo,
     HoldEyedropper,
@@ -28,11 +30,13 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 26] = [
         Action::ToggleHelp,
         Action::Mark,
         Action::Cancel,
+        Action::Open,
         Action::Save,
+        Action::SaveAs,
         Action::Undo,
         Action::Redo,
         Action::HoldEyedropper,
@@ -196,10 +200,16 @@ pub const SECTIONS: &[Section] = &[
                 &[press(Mods::NONE, "F1")],
                 "この操作説明を開く / 閉じる",
             ),
+            b(Action::Open, &[press(Mods::CTRL, "O")], "作品を開く"),
             b(
                 Action::Save,
                 &[press(Mods::CTRL, "S")],
                 "開いている作品へ上書き保存(名前がなければ付けて保存)",
+            ),
+            b(
+                Action::SaveAs,
+                &[press(Mods::CTRL_SHIFT, "S")],
+                "作品に名前を付けて保存",
             ),
             b(
                 Action::Cancel,
@@ -232,7 +242,7 @@ pub const SECTIONS: &[Section] = &[
             b(
                 Action::HoldEyedropper,
                 &[hold("I")],
-                "筆へのスポイト(水彩レイヤーのとき)。キャンバスを押すとその色を筆に取る",
+                "筆へのスポイト(水彩レイヤーのとき)。長く押すほど濃く取る",
             ),
             b(Action::HoldErase, &[hold("E")], "いまのレイヤーの消しゴム"),
             b(

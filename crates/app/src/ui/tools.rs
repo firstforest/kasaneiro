@@ -533,6 +533,21 @@ impl PaintApp {
         }
     }
 
+    pub(crate) fn keep_taking_picked_color(&mut self, ctx: &egui::Context) {
+        let Some(mix) = self.picked_mix else {
+            return;
+        };
+        let (down, held_secs, dt) = ctx.input(|i| {
+            let pressed_at = i.pointer.press_start_time().unwrap_or(i.time);
+            (i.pointer.primary_down(), i.time - pressed_at, i.stable_dt)
+        });
+        if down {
+            self.studio.keep_taking(mix, held_secs as f32, dt);
+        } else {
+            self.picked_mix = None;
+        }
+    }
+
     /// 押している間は、描いている筆の中身を変えないよう受けない
     fn brush_keys_free(&self, ctx: &egui::Context) -> bool {
         crate::keys_free(self, ctx)
@@ -586,7 +601,7 @@ impl PaintApp {
                 }
                 b.take_pigment(color as u32, load::TAKE_DOSE);
             }
-            (color, false) => b.take_pigment(color as u32, load::TAKE_DOSE_PER_SEC * dt),
+            (color, false) => b.take_pigment(color as u32, b.dose_while_held(dt)),
         });
         if first && idx < SWATCH_WATER {
             self.studio.params_mut().brush_channel = idx as u32;

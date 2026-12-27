@@ -36,7 +36,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     ("tool", Domain, &["lineart", "params"]),
     ("history", Domain, &["lineart", "params"]),
     ("replay", Domain, &["tool", "brush", "params", "pigment"]),
-    ("script", Domain, &["canvas", "layers", "params"]),
+    ("script", Domain, &["brush", "canvas", "layers", "params"]),
     ("cue", Domain, &[]),
     (
         "cue-track",

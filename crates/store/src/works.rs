@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use work::{EXT, WorkFile, decode, encode};
 
 pub fn works_dir() -> PathBuf {
@@ -6,23 +6,21 @@ pub fn works_dir() -> PathBuf {
     crate::assets::base_dir().join("works")
 }
 
-pub fn list() -> Vec<String> {
-    crate::assets::list_names(&works_dir(), EXT)
-}
-
-pub fn exists(name: &str) -> bool {
-    crate::assets::named_exists(&works_dir(), name, EXT)
+pub fn file_named(name: &str) -> PathBuf {
+    works_dir().join(format!("{name}.{EXT}"))
 }
 
 /// 書き込み途中で落ちても既存の作品が壊れないよう、別名で書いてから rename で置き換える
-pub fn save(name: &str, work: &WorkFile) -> Result<PathBuf, String> {
-    let bytes = encode(work)?;
-    crate::assets::save_named(&works_dir(), name, EXT, &bytes)
+pub fn save(path: &Path, work: &WorkFile) -> Result<(), String> {
+    crate::assets::write_atomic(path, &encode(work)?)
 }
 
-pub fn load(name: &str) -> Result<WorkFile, String> {
-    let bytes = crate::assets::read_named(&works_dir(), name, EXT)?;
-    parse(&format!("{name}.{EXT}"), &bytes)
+pub fn load(path: &Path) -> Result<WorkFile, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{} を読めません: {e}", path.display()))?;
+    parse(
+        &path.file_name().unwrap_or_default().to_string_lossy(),
+        &bytes,
+    )
 }
 
 pub fn parse(file_name: &str, bytes: &[u8]) -> Result<WorkFile, String> {

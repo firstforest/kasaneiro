@@ -14,6 +14,7 @@ impl PaintApp {
     pub(crate) fn brush_gauge(&self, ui: &mut egui::Ui) {
         let load = self.brush_in_hand();
         let pigment = load.tip_after_refill(self.studio.params()).pigment;
+        let total: f32 = pigment.iter().sum();
         let colors = self.studio.palette().pigments.iter().zip(pigment);
         ui.horizontal(|ui| {
             let sample = named_space(ui, egui::vec2(SAMPLE_SIDE, SAMPLE_SIDE), "筆の中身");
@@ -28,7 +29,10 @@ impl PaintApp {
                 let width = ui.available_width();
                 let segments = colors.map(|(p, amount)| {
                     let [r, g, b] = p.rgb;
-                    (egui::Color32::from_rgb(r, g, b), amount / PIGMENT_MAX)
+                    (
+                        egui::Color32::from_rgb(r, g, b),
+                        filled_width(total) * amount / total.max(f32::EPSILON),
+                    )
                 });
                 let bar = named_space(ui, egui::vec2(width, PIGMENT_HEIGHT), "筆の色");
                 draw_bar(ui, bar, segments);
@@ -37,6 +41,10 @@ impl PaintApp {
             });
         });
     }
+}
+
+fn filled_width(total: f32) -> f32 {
+    (total / PIGMENT_MAX).clamp(0.0, 1.0).sqrt()
 }
 
 fn named_space(ui: &mut egui::Ui, size: egui::Vec2, name: &str) -> egui::Rect {

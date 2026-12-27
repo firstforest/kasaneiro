@@ -29,12 +29,12 @@ fn clamp_pigment(p: vec4f) -> vec4f {
 @compute @workgroup_size(1)
 fn main() {
     let flow_water = f32(atomicLoad(&flow.amount[0])) / FLOW_SCALE;
-    let flow_pigment = vec4f(
+    let flow_dose = vec4f(
         f32(atomicLoad(&flow.amount[1])),
         f32(atomicLoad(&flow.amount[2])),
         f32(atomicLoad(&flow.amount[3])),
         f32(atomicLoad(&flow.amount[4])),
-    ) / FLOW_SCALE;
+    ) / FLOW_DOSE_SCALE;
     for (var i = 0u; i < 5u; i++) {
         atomicStore(&flow.amount[i], 0);
     }
@@ -45,11 +45,9 @@ fn main() {
     }
     let tip_cap = capacity(params.brush_tip, w_sat);
     let belly_cap = capacity(params.brush_hold, w_sat);
-    // 満タンの室の標準の1回分が、紙の上で濃さ brush_pigment ÷ brush_water になる単位
-    let pigment_per_water = max(params.brush_pigment, 1e-6) / params.brush_water;
 
     var tip_water = brush.tip_water + flow_water / tip_cap;
-    var tip_pigment = brush.tip_pigment + flow_pigment / (tip_cap * pigment_per_water);
+    var tip_pigment = brush.tip_pigment + flow_dose / tip_cap;
     // BrushFrame::drag の予測が出しすぎを防ぐが、丸めではみ出した分は 0 で止める
     if (tip_water <= 0.0) {
         tip_water = 0.0;

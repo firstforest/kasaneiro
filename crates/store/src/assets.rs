@@ -18,6 +18,15 @@ pub fn base_dir() -> &'static Path {
     })
 }
 
+/// 無いフォルダはそのまま返す
+pub fn real_dir(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned())
+}
+
+pub fn is_same_dir(a: &Path, b: &Path) -> bool {
+    real_dir(a) == real_dir(b)
+}
+
 pub fn asset_dir(sub: &str) -> PathBuf {
     base_dir().join("assets").join(sub)
 }
@@ -144,10 +153,6 @@ pub fn save_named(dir: &Path, name: &str, ext: &str, bytes: &[u8]) -> Result<Pat
     let path = dir.join(format!("{name}.{ext}"));
     write_atomic(&path, bytes)?;
     Ok(path)
-}
-
-pub fn named_exists(dir: &Path, name: &str, ext: &str) -> bool {
-    sanitize_name(name).is_ok_and(|n| dir.join(format!("{n}.{ext}")).is_file())
 }
 
 /// 名前は一覧から来たもの(保存時の正規化はかけない)
@@ -283,7 +288,6 @@ mod tests {
         let path = json_save(&dir, "a/b", &vec![1u32, 2, 3], true).unwrap();
         assert_eq!(path, dir.join("a_b.json"));
         assert_eq!(json_list(&dir), vec!["a_b".to_owned()]);
-        assert!(named_exists(&dir, "a/b", "json"));
         let back: Vec<u32> = json_load(&dir, "a_b").unwrap();
         assert_eq!(back, vec![1, 2, 3]);
         json_save(&dir, "a_b", &vec![4u32], false).unwrap();

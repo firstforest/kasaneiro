@@ -3,7 +3,14 @@ use crate::{FileModal, PaintApp};
 use canvas::CANVAS_PRESETS;
 use canvas::CanvasSpec;
 use eframe::egui;
+use keymap::Action;
 use store::backup;
+
+const EXPORT_IMAGE: &str = if cfg!(target_arch = "wasm32") {
+    "画像を書き出す (PNG)"
+} else {
+    "画像を書き出す (PNG)…"
+};
 
 impl PaintApp {
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
@@ -14,17 +21,14 @@ impl PaintApp {
                     self.pending_canvas = self.studio.canvas_spec();
                     self.file_modal = Some(FileModal::NewCanvas);
                 }
-                if ui.button("作品…").clicked() {
-                    self.open_work_modal();
+                if keyed_button(ui, "開く…", Action::Open).clicked() {
+                    self.ask_open_work();
                 }
-                if ui
-                    .add(
-                        egui::Button::new("上書き保存")
-                            .shortcut_text(keymap::binding(keymap::Action::Save).chords[0].label()),
-                    )
-                    .clicked()
-                {
+                if keyed_button(ui, "上書き保存", Action::Save).clicked() {
                     self.save_current();
+                }
+                if keyed_button(ui, "名前を付けて保存…", Action::SaveAs).clicked() {
+                    self.ask_save_work();
                 }
                 let found = backup::latest();
                 if ui
@@ -41,8 +45,8 @@ impl PaintApp {
                     self.file_modal = Some(FileModal::Preset);
                 }
                 ui.separator();
-                if ui.button("画像を書き出す (PNG)").clicked() {
-                    self.save_snapshot();
+                if ui.button(EXPORT_IMAGE).clicked() {
+                    self.ask_save_image();
                 }
                 if ui
                     .add_enabled(
@@ -65,23 +69,13 @@ impl PaintApp {
                 } else {
                     "左右のパネルを隠す"
                 };
-                if ui
-                    .add(egui::Button::new(label).shortcut_text(
-                        keymap::binding(keymap::Action::TogglePanels).chords[0].label(),
-                    ))
-                    .clicked()
-                {
+                if keyed_button(ui, label, Action::TogglePanels).clicked() {
                     self.set_panels_hidden(!self.panels_hidden);
                 }
             });
             ui.menu_button("ヘルプ", |ui| {
                 menu_spacing(ui);
-                if ui
-                    .add(egui::Button::new("操作説明…").shortcut_text(
-                        keymap::binding(keymap::Action::ToggleHelp).chords[0].label(),
-                    ))
-                    .clicked()
-                {
+                if keyed_button(ui, "操作説明…", Action::ToggleHelp).clicked() {
                     self.file_modal = Some(FileModal::Shortcuts);
                 }
                 if ui.button("かさねいろについて…").clicked() {
@@ -92,9 +86,19 @@ impl PaintApp {
     }
 
     pub(crate) fn file_modals(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.file_dialog.is_open() {
+            egui::Modal::new(egui::Id::new("file_dialog_open")).show(ctx, |ui| {
+                ui.label("ファイルを選んでいます…");
+            });
+            return;
+        }
         match self.file_modal {
-            Some(FileModal::Work) => self.work_modal(ctx),
-            Some(FileModal::WorkOverwrite) => self.work_overwrite_modal(ctx),
+            #[cfg(target_arch = "wasm32")]
+            Some(FileModal::WorkName) => self.work_name_modal(ctx),
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(FileModal::FileOverwrite) => self.file_overwrite_modal(ctx),
+            Some(FileModal::FileError) => self.file_error_modal(ctx),
             Some(FileModal::WorkLoad) => self.work_load_modal(ctx),
             Some(FileModal::Preset) => self.preset_modal(ctx),
             Some(FileModal::PaletteOverwrite) => self.palette_overwrite_modal(ctx),
@@ -111,43 +115,16 @@ impl PaintApp {
         }
     }
 
-    pub(crate) fn open_work_modal(&mut self) {
-        self.work_ui.store.list = store::works::list();
-        self.work_ui.store.error = None;
-        self.file_modal = Some(FileModal::Work);
-    }
-
-    fn work_modal(&mut self, ctx: &egui::Context) {
-        let response = egui::Modal::new(egui::Id::new("file_modal_work")).show(ctx, |ui| {
-            ui.heading("作品");
-
-            let named = self
-                .work_ui
-                .store
-                .name_row(ui, "作品名", store::works::list);
-            if let Some(name) = named {
-                if store::works::exists(&name) {
-                    self.work_ui.pending = Some(name);
-                    self.file_modal = Some(FileModal::WorkOverwrite);
-                } else if self.save_work_with_status(&name) {
-                    self.file_modal = None;
-                }
+    #[cfg(target_arch = "wasm32")]
+    fn work_name_modal(&mut self, ctx: &egui::Context) {
+        let response = egui::Modal::new(egui::Id::new("file_modal_work_name")).show(ctx, |ui| {
+            ui.heading("名前を付けて保存");
+            if let Some(name) = self.work_name.name_row(ui, "作品名", Vec::new) {
+                self.file_modal = None;
+                self.save_work(&store::works::file_named(&name));
             }
-
             ui.separator();
-
-            if let Some(name) = self.pick_work(ui) {
-                if self.studio.has_picture() {
-                    self.work_ui.pending = Some(name);
-                    self.file_modal = Some(FileModal::WorkLoad);
-                } else {
-                    self.load_work(&name);
-                    self.file_modal = None;
-                }
-            }
-
-            ui.separator();
-            if ui.button("閉じる").clicked() {
+            if ui.button("キャンセル").clicked() {
                 self.file_modal = None;
             }
         });
@@ -157,74 +134,59 @@ impl PaintApp {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn pick_work(&mut self, ui: &mut egui::Ui) -> Option<String> {
-        ui.label("保存済みの作品");
-        let mut picked = None;
-        egui::ScrollArea::vertical()
-            .max_height(240.0)
-            .show(ui, |ui| {
-                if self.work_ui.store.list.is_empty() {
-                    ui.label(egui::RichText::new("まだありません").weak());
-                } else {
-                    picked = self.work_ui.store.list_rows(ui, "開く");
-                }
-            });
-        picked
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn pick_work(&mut self, ui: &mut egui::Ui) -> Option<String> {
-        if ui.button("ファイルを開く…").clicked() {
-            self.work_ui.store.error = self.web_files.pick_work().err();
-        }
-        None
-    }
-
-    pub(crate) fn save_work_with_status(&mut self, name: &str) -> bool {
-        let result = self.save_work(name);
-        let saved = result.is_ok();
-        self.status_msg = Some(match result {
-            Ok(status) => {
-                self.work_ui.store.list = store::works::list();
-                self.work_ui.store.error = None;
-                status
-            }
-            Err(e) => {
-                self.work_ui.store.error = Some(e.clone());
-                e
-            }
-        });
-        saved
-    }
-
-    fn work_overwrite_modal(&mut self, ctx: &egui::Context) {
-        let name = self.work_ui.pending.clone().unwrap_or_default();
-        let text = format!("作品「{name}」は既にあります。いまのキャンバスで上書きしますか?");
-        if let Some(ok) = confirm_modal(ctx, "work_overwrite", "上書き保存", &text, "上書きする")
+    fn file_overwrite_modal(&mut self, ctx: &egui::Context) {
+        let Some((kind, path)) = self.overwriting.clone() else {
+            self.file_modal = None;
+            return;
+        };
+        let text = format!(
+            "「{}」は既にあります。上書きしますか?",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        if let Some(ok) = confirm_modal(ctx, "file_overwrite", "上書き保存", &text, "上書きする")
         {
-            self.work_ui.pending = None;
-            let saved = ok && self.save_work_with_status(&name);
-            self.file_modal = (!saved).then_some(FileModal::Work);
+            self.overwriting = None;
+            self.file_modal = None;
+            if ok {
+                self.save_file(kind, &path);
+            } else {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.file_dialog
+                    .ask_save(kind, Some(&path), name.into_owned());
+            }
+        }
+    }
+
+    fn file_error_modal(&mut self, ctx: &egui::Context) {
+        let response = egui::Modal::new(egui::Id::new("file_error")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.colored_label(ui.visuals().error_fg_color, &self.file_error);
+            ui.button("閉じる").clicked()
+        });
+        if response.inner || response.should_close() {
+            self.file_modal = None;
         }
     }
 
     fn work_load_modal(&mut self, ctx: &egui::Context) {
-        let name = self.work_ui.pending.clone().unwrap_or_default();
-        let text = format!("「{name}」を開くと、いまの絵は消えます(元に戻せません)");
-        let decided = confirm_modal(ctx, "work_load", "作品を開く", &text, "破棄して開く");
-        match decided {
-            Some(true) => {
-                self.work_ui.pending = None;
-                self.load_work(&name);
-                self.file_modal = None;
-            }
-            Some(false) => {
-                self.work_ui.pending = None;
+        let Some(path) = self.opening.clone() else {
+            self.file_modal = None;
+            return;
+        };
+        let text = format!(
+            "「{}」を開くと、いまの絵は消えます(元に戻せません)",
+            path.file_stem().unwrap_or_default().to_string_lossy()
+        );
+        if let Some(ok) = confirm_modal(ctx, "work_load", "作品を開く", &text, "破棄して開く")
+        {
+            self.opening = None;
+            self.file_modal = None;
+            if ok {
+                self.open_work(&path);
+            } else {
                 #[cfg(target_arch = "wasm32")]
                 self.web_files.forget_opened();
-                self.file_modal = Some(FileModal::Work);
             }
-            None => {}
         }
     }
 
@@ -296,7 +258,7 @@ impl PaintApp {
             });
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(steps.is_some(), egui::Button::new("書き出す"))
+                    .add_enabled(steps.is_some(), egui::Button::new("書き出す…"))
                     .clicked()
                 {
                     start = true;
@@ -307,8 +269,8 @@ impl PaintApp {
             });
         });
         if start {
-            self.start_timelapse_export();
             self.file_modal = None;
+            self.ask_save_timelapse();
         } else if response.should_close() {
             self.file_modal = None;
         }
@@ -611,6 +573,10 @@ impl PaintApp {
 /// ペンで押せるよう、メニューの項目の高さを確保する
 fn menu_spacing(ui: &mut egui::Ui) {
     ui.spacing_mut().button_padding.y = 4.0;
+}
+
+fn keyed_button(ui: &mut egui::Ui, label: &str, action: Action) -> egui::Response {
+    ui.add(egui::Button::new(label).shortcut_text(keymap::binding(action).chords[0].label()))
 }
 
 fn canvas_title(spec: CanvasSpec) -> String {
