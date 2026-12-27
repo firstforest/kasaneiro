@@ -130,3 +130,53 @@ fn dense_options() {
         }
     }
 }
+
+/// 1枚に4色の一筆を並べる。表示先を画面と同じ Unorm にする(既定の headless は sRGB を二重に掛けて淡く出る)
+#[test]
+#[ignore]
+fn dense_sheet() {
+    let columns = [
+        ("now-1", 1.0, false, 1),
+        ("now-4", 4.0, false, 1),
+        ("now-4-glaze2", 4.0, false, 2),
+        ("cap-8", 8.0, false, 1),
+        ("cap-12", 12.0, false, 1),
+        ("tube-16", 16.0, true, 1),
+    ];
+    let gpu = test_gpu();
+    println!("adapter: {:?}", gpu.adapter.get_info().name);
+    for (name, dose, wipe, glazes) in columns {
+        let mut c = gpu::headless::HeadlessCanvas::with_format(
+            gpu.device.clone(),
+            gpu.queue.clone(),
+            store::assets::shader_dir(),
+            canvas::CanvasSpec::square(512),
+            TARGET_FORMAT,
+        )
+        .unwrap();
+        c.params.brush_radius = 24.0;
+        for _ in 0..glazes {
+            for channel in 0..4usize {
+                let y = 80.0 + 110.0 * channel as f32;
+                let mut s = hstroke(WetTool::Paint, 1, 150.0, 370.0, y, 0);
+                for p in &mut s.points {
+                    p.pos[1] += 18.0 * ((p.pos[0] - 150.0) / 35.0).sin();
+                }
+                s.load = Some(load(channel, dose, wipe));
+                c.play(recording(vec![s]));
+            }
+            c.idle(120);
+            c.bake_dry().unwrap();
+        }
+        c.idle(2);
+        let img = c.snapshot().unwrap();
+        for channel in 0..4u32 {
+            let y = 80 + 110 * channel;
+            let rgb = img
+                .mean_rgb(256, y - 4, 264, y + 4)
+                .map(|v| (v * 255.0).round());
+            println!("{name},{channel},{rgb:?}");
+        }
+        save(&img, &format!("dense-sheet/{name}"));
+    }
+}
