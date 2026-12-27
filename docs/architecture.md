@@ -131,6 +131,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │           ├─ panels.rs  表示 / 記録再生 / シェーダー状態 / ステータスバー(パネルを隠している間は重ねて出す)
 │           ├─ file_menu.rs  メニューバー(ファイル・表示・ヘルプ)とそのモーダル(操作説明は keymap の表を描く)
 │           ├─ mixpad.rs  右パネルの混色皿(皿のストローク・スポイト・洗う)
+│           ├─ brush_cursor.rs カーソルの輪と、筆の色・残りの水の帯(キャンバスと混色皿で共用)
 │           └─ canvas.rs  キャンバス描画・エラーオーバーレイ
 ├─ tests/
 │  ├─ shader_compile.rs     全シェーダーをプレリュード付きで naga 検証

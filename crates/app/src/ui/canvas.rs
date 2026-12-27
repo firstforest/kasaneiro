@@ -116,7 +116,6 @@ impl PaintApp {
             ui.ctx().set_cursor_icon(self.line_select_cursor(pos, rect));
         }
 
-        // 明暗どちらの下地でも見えるよう黒→白の二重リングにする
         let show_cursor = over_canvas
             && select_target.is_none()
             && (resizing
@@ -128,11 +127,10 @@ impl PaintApp {
             let scale = rect.width() / self.studio.canvas_spec().width as f32 * self.view.zoom();
             let r = (base * scale).max(1.5);
             let painter = ui.painter();
-            painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));
-            painter.circle_stroke(pos, r, (1.0, egui::Color32::from_white_alpha(210)));
+            let outer = self.draw_brush_cursor(painter, pos, r);
             if resizing {
                 let text = format!("{base:.0} px");
-                let anchor = pos + egui::vec2(r + 8.0, 0.0);
+                let anchor = pos + egui::vec2(outer + 8.0, 0.0);
                 let font = egui::FontId::proportional(13.0);
                 for (off, col) in [
                     (egui::vec2(1.0, 1.0), egui::Color32::from_black_alpha(180)),

@@ -1825,6 +1825,317 @@ fn canvas_stays_put_when_tools_change() {
     );
 }
 
+fn hover_at(harness: &mut Harness<'_, PaintApp>, rect: egui::Rect, u: f32, v: f32) {
+    let pos = rect.lerp_inside(egui::vec2(u, v));
+    harness.event(egui::Event::PointerMoved(pos));
+    frames(harness, 2);
+}
+
+/// 上から時計回りに `turns` 周した所の、筆の輪の外側の帯の色
+fn band_colors(
+    harness: &mut Harness<'_, PaintApp>,
+    rect: egui::Rect,
+    name: &str,
+    at: (f32, f32),
+    brush_radius: f32,
+    turns: &[f32],
+) -> Vec<[f32; 3]> {
+    let radius = (brush_radius + 6.0).max(15.0);
+    let points: Vec<_> = turns
+        .iter()
+        .map(|t| {
+            let d = radius * egui::Vec2::angled((t - 0.25) * std::f32::consts::TAU) / rect.size();
+            (at.0 + d.x, at.1 + d.y)
+        })
+        .collect();
+    rect_color(harness, rect, name, &points)
+}
+
+fn canvas_brush_radius(rect: egui::Rect) -> f32 {
+    16.0 * rect.width() / 512.0
+}
+
+fn is_blue(c: [f32; 3]) -> bool {
+    (190.0..260.0).contains(&hsv(c).0) && hsv(c).1 > 0.25
+}
+
+fn is_colorless(c: [f32; 3]) -> bool {
+    hsv(c).1 < 0.12
+}
+
+/// 何も描かれていない紙の明度は 0.94
+fn is_thin_track(c: [f32; 3]) -> bool {
+    is_colorless(c) && lightness(c) < 0.9
+}
+
+/// 右下はマウスの矢印に隠れる
+const AROUND: [f32; 4] = [0.125, 0.5, 0.625, 0.875];
+
+#[test]
+fn brush_band_shows_color_and_shrinks_while_painting() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    let r = canvas_brush_radius(rect);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    hover_at(&mut harness, rect, 0.5, 0.8);
+    let full = band_colors(&mut harness, rect, "band-full", (0.5, 0.8), r, &AROUND);
+    assert!(full.iter().all(|c| is_blue(*c)), "満タンの青: {full:?}");
+
+    for v in [0.1, 0.25] {
+        mouse_drag(&mut harness, 0.1, 0.9, v);
+    }
+    hover_at(&mut harness, rect, 0.5, 0.8);
+    let used = band_colors(
+        &mut harness,
+        rect,
+        "band-used",
+        (0.5, 0.8),
+        r,
+        &[0.06, 0.875],
+    );
+    assert!(
+        hsv(used[0]).1 > 0.15 && is_thin_track(used[1]),
+        "塗っても帯が短くならない: {used:?}"
+    );
+    let painted = canvas_color(&mut harness, "band-painted", &[(0.11, 0.1)])[0];
+    assert!(
+        (hsv(painted).0 - hsv(full[0]).0).abs() < 15.0
+            && (lightness(painted) - lightness(full[0])).abs() < 0.12,
+        "帯の色が塗った色と違う: 帯 {:?} / 紙 {painted:?}",
+        full[0]
+    );
+}
+
+fn brush_sample(harness: &mut Harness<'_, PaintApp>, name: &str) -> [f32; 3] {
+    let rect = harness.get_by_label("筆の中身").rect();
+    rect_color(harness, rect, name, &[(0.5, 0.5)])[0]
+}
+
+fn quick_drag(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32) {
+    let rect = canvas_rect(harness);
+    let at = |t: f32| rect.lerp_inside(egui::vec2(u0 + (u1 - u0) * t, v));
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(at(0.0)));
+    harness.event(button(at(0.0), true));
+    frame(harness);
+    for i in 1..=4 {
+        harness.event(egui::Event::PointerMoved(at(i as f32 / 4.0)));
+        frame(harness);
+    }
+    harness.event(button(at(1.0), false));
+    frame(harness);
+}
+
+#[test]
+fn brush_band_and_sample_match_next_stroke_after_quick_stroke() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    let r = canvas_brush_radius(rect);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    quick_drag(&mut harness, 0.1, 0.9, 0.2);
+    hover_at(&mut harness, rect, 0.5, 0.8);
+    let band = band_colors(&mut harness, rect, "band-quick", (0.5, 0.8), r, &[0.125])[0];
+    let sample = brush_sample(&mut harness, "band-quick");
+    mouse_drag(&mut harness, 0.1, 0.9, 0.5);
+    let next = canvas_color(&mut harness, "band-quick-next", &[(0.11, 0.5)])[0];
+    let ctx = format!("帯 {band:?} / 見本 {sample:?} / 次の線 {next:?}");
+    assert!(
+        (0..3).all(|c| (band[c] - sample[c]).abs() < 0.02),
+        "見本が帯と違う: {ctx}"
+    );
+    assert!(
+        (hsv(band).0 - hsv(next).0).abs() < 15.0 && (lightness(band) - lightness(next)).abs() < 0.1,
+        "帯の色が次の線と違う: {ctx}"
+    );
+}
+
+#[test]
+fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    let r = canvas_brush_radius(rect);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    click_in_panel(&mut harness, "筆を下ろすたびに含み直す");
+    frames(&mut harness, 2);
+    hover_at(&mut harness, rect, 0.5, 0.9);
+    let full = band_colors(&mut harness, rect, "band-refill", (0.5, 0.9), r, &AROUND);
+    let sample_full = brush_sample(&mut harness, "band-refill");
+    for v in [0.1, 0.3] {
+        mouse_drag(&mut harness, 0.1, 0.9, v);
+    }
+    hover_at(&mut harness, rect, 0.5, 0.9);
+    let refilled = band_colors(&mut harness, rect, "band-refilled", (0.5, 0.9), r, &AROUND);
+    assert!(is_blue(full[0]), "{full:?}");
+    assert_eq!(refilled, full, "離した後の帯が、含み直した筆になっていない");
+    assert_eq!(
+        brush_sample(&mut harness, "band-refilled"),
+        sample_full,
+        "離した後の見本が、含み直した筆になっていない"
+    );
+    let mut unused = app();
+    unused.get_by_label("水").click();
+    unused.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut unused, 2);
+    for button in ["水", HANSA_YELLOW] {
+        let [got, expected] = [&mut harness, &mut unused].map(|h| {
+            match button {
+                "水" => h.get_by_label("水").click(),
+                color => h.get_by_label_contains(color).click(),
+            }
+            frames(h, 2);
+            brush_sample(h, "band-refill-edited")
+        });
+        assert!(
+            (0..3).all(|c| (got[c] - expected[c]).abs() < 0.02),
+            "{button} が、見えている筆ではなく減った筆に効いた: {got:?} / {expected:?}"
+        );
+    }
+    harness.get_by_label("拭う").click();
+    frames(&mut harness, 2);
+    assert_eq!(
+        harness.query_all_by_label("50%").count(),
+        2,
+        "拭うが、見えている満タンの筆ではなく減った筆に効いた"
+    );
+}
+
+#[test]
+fn eyedropper_adds_to_refilled_brush_when_auto_refill_is_on() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    click_in_panel(&mut harness, "筆を下ろすたびに含み直す");
+    frames(&mut harness, 2);
+    for v in [0.1, 0.3] {
+        mouse_drag(&mut harness, 0.1, 0.9, v);
+    }
+    eyedropper_click(&mut harness, rect, (0.5, 0.3), egui::Modifiers::NONE);
+    frames(&mut harness, 2);
+    assert_eq!(
+        harness.query_all_by_label("100%").count(),
+        2,
+        "拾った色が、見えている満タンの筆ではなく減った筆に足された"
+    );
+}
+
+#[test]
+fn brush_band_tells_water_only_from_empty() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    let r = canvas_brush_radius(rect);
+    let at = (0.5, 0.5);
+    harness.get_by_label("水").click();
+    hover_at(&mut harness, rect, at.0, at.1);
+    let water = band_colors(&mut harness, rect, "band-water", at, r, &AROUND);
+    let edge = band_colors(&mut harness, rect, "band-water", at, r + 2.2, &AROUND);
+    harness.get_by_label("洗う").click();
+    hover_at(&mut harness, rect, at.0, at.1);
+    let empty = band_colors(&mut harness, rect, "band-empty", at, r, &AROUND);
+    assert!(
+        water.iter().all(|c| is_blue(*c)) && edge.iter().all(|c| is_colorless(*c)),
+        "水だけの筆が、色のない帯と青い線で出ていない: 中央 {water:?} / 縁 {edge:?}"
+    );
+    assert!(
+        empty.iter().all(|c| is_thin_track(*c)),
+        "空の筆に色が出ているか、帯の跡がない: {empty:?}"
+    );
+}
+
+#[test]
+fn brush_band_takes_color_soaked_up_from_paper() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    let r = canvas_brush_radius(rect);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(HANSA_YELLOW).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.3);
+    harness.get_by_label("洗う").click();
+    mouse_drag(&mut harness, 0.3, 0.7, 0.3);
+    hover_at(&mut harness, rect, 0.5, 0.8);
+    let band = band_colors(&mut harness, rect, "band-soaked", (0.5, 0.8), r, &[0.06]);
+    assert!(
+        (40.0..75.0).contains(&hsv(band[0]).0) && hsv(band[0]).1 > 0.15,
+        "吸った色が帯に出ない: {band:?}"
+    );
+}
+
+#[test]
+fn brush_band_stays_readable_on_thin_brush() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    resize_drag(&mut harness, -0.2);
+    hover_at(&mut harness, rect, 0.5, 0.5);
+    let band = band_colors(&mut harness, rect, "band-thin", (0.5, 0.5), 1.5, &AROUND);
+    assert!(band.iter().all(|c| is_blue(*c)), "細い筆の帯: {band:?}");
+}
+
+#[test]
+fn brush_band_appears_on_mixpad() {
+    let mut harness = app();
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    let pad = mixpad_rect(&harness);
+    let r = 16.0 * pad.width() / 256.0;
+    hover_at(&mut harness, pad, 0.5, 0.5);
+    let band = band_colors(&mut harness, pad, "band-mixpad", (0.5, 0.5), r, &AROUND);
+    assert!(band.iter().all(|c| is_blue(*c)), "混色皿の帯: {band:?}");
+}
+
+#[test]
+fn brush_band_of_huge_brush_fits_in_mixpad() {
+    let mut harness = app();
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    resize_drag(&mut harness, 0.45);
+    let pad = mixpad_rect(&harness);
+    hover_at(&mut harness, pad, 0.5, 0.5);
+    let band = band_colors(&mut harness, pad, "band-huge", (0.5, 0.5), 94.0, &AROUND);
+    assert!(band.iter().all(|c| is_blue(*c)), "太い筆の帯: {band:?}");
+}
+
+#[test]
+fn brush_band_is_only_for_painting_tool() {
+    let mut harness = app();
+    let rect = canvas_rect(&harness);
+    let r = canvas_brush_radius(rect);
+    harness.get_by_label("水").click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    let check = |harness: &mut Harness<'_, PaintApp>, shown: bool, name: &str| {
+        hover_at(harness, rect, 0.5, 0.5);
+        let band = band_colors(harness, rect, name, (0.5, 0.5), r, &AROUND);
+        assert!(
+            band.iter().all(|c| is_blue(*c) == shown),
+            "{name}: {band:?}"
+        );
+    };
+    check(&mut harness, true, "band-paint");
+    for tool in ["削り", "消す", "吸い取り"] {
+        harness.get_by_label(tool).click();
+        check(&mut harness, false, &format!("band-{tool}"));
+    }
+    click_in_panel(&mut harness, "清書(ペン)");
+    check(&mut harness, false, "band-pen");
+}
+
 #[test]
 fn undo_redo_keys_follow_keymap() {
     let mut harness = app();

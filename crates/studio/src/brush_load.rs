@@ -9,6 +9,14 @@ impl Studio {
         self.brush
     }
 
+    pub fn brush_for_next_stroke(&self) -> BrushLoad {
+        if self.auto_refill {
+            self.brush_refill
+        } else {
+            self.brush
+        }
+    }
+
     pub fn brush_refill(&self) -> BrushLoad {
         self.brush_refill
     }
@@ -40,7 +48,11 @@ impl Studio {
     }
 
     pub fn prepare_brush(&mut self, edit: impl FnOnce(&mut BrushLoad)) {
-        let mut load = self.sync_brush();
+        let mut load = if self.auto_refill && !self.painting {
+            self.brush_refill
+        } else {
+            self.sync_brush()
+        };
         edit(&mut load);
         self.set_brush(load);
         self.edit_tools(|t| t.select_wet(WetTool::Paint));

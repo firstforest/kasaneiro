@@ -31,7 +31,9 @@ pub fn palette_data(palette: &Palette) -> [[f32; 4]; PIGMENT_VEC4S] {
     out
 }
 
-pub fn mix_rgb(palette: &Palette, amounts: &[f32; PIGMENT_COUNT]) -> Option<[u8; 3]> {
+type Latent = [f32; mixbox::LATENT_SIZE];
+
+fn mix_latent(palette: &Palette, amounts: &[f32; PIGMENT_COUNT]) -> Option<Latent> {
     let total: f32 = amounts.iter().map(|a| a.max(0.0)).sum();
     if total <= 0.0 {
         return None;
@@ -44,12 +46,40 @@ pub fn mix_rgb(palette: &Palette, amounts: &[f32; PIGMENT_COUNT]) -> Option<[u8;
             *acc += w * v;
         }
     }
-    Some(mixbox::latent_to_rgb(&z))
+    Some(z)
+}
+
+pub fn mix_rgb(palette: &Palette, amounts: &[f32; PIGMENT_COUNT]) -> Option<[u8; 3]> {
+    mix_latent(palette, amounts).map(|z| mixbox::latent_to_rgb(&z))
+}
+
+/// [`SHADER`] の `mix_color` を紙の地で引いたときと同じ式
+pub fn rgb_on_paper(
+    palette: &Palette,
+    amounts: &[f32; PIGMENT_COUNT],
+    pigment_density: f32,
+) -> [u8; 3] {
+    let paper = mixbox::float_rgb_to_latent(&PAPER_RGB);
+    let total: f32 = amounts.iter().map(|a| a.max(0.0)).sum();
+    let cover = 1.0 - (-pigment_density * total).exp();
+    let mixed = mix_latent(palette, amounts).unwrap_or(paper);
+    mixbox::latent_to_rgb(&std::array::from_fn(|i| {
+        paper[i] + (mixed[i] - paper[i]) * cover
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgb_on_paper_goes_from_paper_to_pigment() {
+        let pal = Palette::default_palette();
+        let blue = |amount| rgb_on_paper(&pal, &[0.0, amount, 0.0, 0.0], 1.0);
+        assert_close(blue(0.0), PAPER_RGB.map(|c| (c * 255.0).round() as u8));
+        assert!(blue(0.2)[0] > blue(1.0)[0]);
+        assert_close(blue(20.0), pal.pigments[1].rgb);
+    }
 
     fn rgb_of(pair: &[[f32; 4]]) -> [u8; 3] {
         let [a, b] = [pair[0], pair[1]];
