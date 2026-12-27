@@ -147,6 +147,10 @@ impl BrushLoad {
         self.tip().concentration()
     }
 
+    pub fn water_left(&self) -> f32 {
+        self.tip().water.max(self.water).clamp(0.0, 1.0)
+    }
+
     fn each(&mut self, op: impl Fn(&mut Chamber)) {
         let (mut tip, mut belly) = (self.tip(), self.belly());
         op(&mut tip);
@@ -310,6 +314,18 @@ mod tests {
         assert_eq!(load.water, 1.0);
         assert_eq!(load.pigment, [0.0, 0.0, 1.0, 0.0]);
         assert_eq!(load.concentration(), 1.0);
+    }
+
+    #[test]
+    fn water_left_counts_water_soaked_up_by_tip() {
+        let chamber = |water| Chamber {
+            water,
+            pigment: [0.0; 4],
+        };
+        let left = |tip, belly| BrushLoad::from_chambers(chamber(tip), chamber(belly)).water_left();
+        assert_eq!(left(0.2, 0.7), 0.7);
+        assert_eq!(left(0.4, 0.0), 0.4);
+        assert_eq!(left(0.0, 0.0), 0.0);
     }
 
     #[test]

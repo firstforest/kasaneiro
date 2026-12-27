@@ -593,16 +593,7 @@ impl PaintApp {
     fn brush_load_view(&self, ui: &mut egui::Ui) {
         let load = self.studio.brush();
         let tip = load.tip();
-        let paper = pigment::PAPER_RGB.map(|c| c * 255.0);
-        let shown = match mix::mix_rgb(self.studio.palette(), &tip.pigment) {
-            Some(rgb) => {
-                // 濃さ 1 で 7 割、2 で 9 割ほど
-                let t = 1.0 - (-1.2 * load.concentration()).exp();
-                let ch = |k: usize| (paper[k] + (rgb[k] as f32 - paper[k]) * t).round() as u8;
-                egui::Color32::from_rgb(ch(0), ch(1), ch(2))
-            }
-            None => egui::Color32::from_rgb(paper[0] as u8, paper[1] as u8, paper[2] as u8),
-        };
+        let shown = self.next_paint_color();
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
         let track = ui.visuals().extreme_bg_color;
         egui::Frame::group(ui.style()).show(ui, |ui| {

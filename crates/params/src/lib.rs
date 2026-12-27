@@ -164,6 +164,11 @@ impl SimParams {
         self.radius_at_base(self.brush_radius, pressure)
     }
 
+    /// 穂先の顔料が、乾いた紙を1回なぞった跡に残る量
+    pub fn pigment_on_dry_paper(&self, tip_pigment: [f32; 4]) -> [f32; 4] {
+        tip_pigment.map(|p| p * self.brush_pigment * SAT_RATIO)
+    }
+
     /// brush.wgsl の capacity と同じ式
     pub fn brush_length(&self, half_length: f32) -> f32 {
         let base = self.brush_radius.max(0.5);

@@ -55,8 +55,7 @@ impl PaintApp {
             let scale = rect.width() / MIX_CANVAS_SIZE as f32;
             let r = (self.studio.params().brush_radius * scale).max(1.5);
             let painter = ui.painter().with_clip_rect(rect);
-            painter.circle_stroke(pos, r + 0.5, (1.5, egui::Color32::from_black_alpha(140)));
-            painter.circle_stroke(pos, r, (1.0, egui::Color32::from_white_alpha(210)));
+            self.draw_brush_cursor(&painter, pos, r);
         }
     }
 
