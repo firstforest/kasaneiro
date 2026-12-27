@@ -28,6 +28,10 @@ impl Splat {
         }
     }
 
+    pub fn starts_chunk(&self) -> bool {
+        self.chunk > 0.5
+    }
+
     pub fn feed_at(pos: [f32; 2], pressure: f32) -> Self {
         Self {
             feed: 1.0,

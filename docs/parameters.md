@@ -114,7 +114,7 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `SAT_RATIO` | 4.3 | [params](../crates/params/src/lib.rs)(プレリュードで WGSL へ) | 紙が満タンに濡れた水位 = `brush_water` × これ。満タンの筆で乾いた紙を1回なぞり、筆跡の幅の中で均された後の水位の計測値([memo](memo/2026-11-01-brush-exchange.md) §6) |
 | `SPLAT_SPACING` | 0.25 | [params](../crates/params/src/lib.rs) | splat の間隔 = 実効半径 × これ(下限 0.25px。`SimParams::splat_spacing`)。ポインタ点の間の1区間でも、各地点の補間した筆圧の半径で間隔を決める(筆圧が大きく変わる払いの区間で、太い所に細い筆用の間隔で splat が詰まらない)。ライブ描画・記録の再生・ラスタ線画の履歴のストローク補間が使う。下限を 1px にすると細い線ほど1セルをなぞる回数が減り、紙が穂先の濡れ具合まで濡れきらず線だけ薄くなる |
 | `CHUNK_MIN_SCALE` | 0.9 | [load.rs](../crates/brush/src/load.rs) | 塗る筆の受け渡しの塊を切る、穂先の残りの予測の下限。予測がこれを下回る splat から新しい塊にし、GPU はその前までの受け渡しを穂先へ集計してから置く(`BrushFrame::drag`)。上げるほど塊が細かくなり、太い筆を速く動かしたときのフレームごとの濃淡(数珠)が消えるが、塊ごとに splat / brush パスが増える |
-| `MAX_BRUSH_CHUNKS` | 16 | [load.rs](../crates/brush/src/load.rs) | 1フレームの受け渡しの塊の数の上限。超える分は最後の塊に入れる(予測はそのまま減っていく) |
+| `MAX_BRUSH_CHUNKS` | 16 | [load.rs](../crates/brush/src/load.rs) | 1回の submit の受け渡しの塊の数の上限。超えたら隣どうしを均等にまとめる(`merge_chunks_to_limit`)。上げるほど速く長い線の減り方がなめらかになるが、重いフレームで splat / brush パスが増える |
 | `DEPOSIT_WET_FLOOR` | 0.1 | [transfer.wgsl](../assets/shaders/transfer.wgsl) | 水膜がある間(w ≥ DRY_POINT)の吸着倍率。0 にすると濡れている間は全く沈まない |
 | `DEPOSIT_DRY_POINT` | 0.35 | [transfer.wgsl](../assets/shaders/transfer.wgsl) | 吸着が立ち上がる水量しきい値(=水膜が切れる点)。上げるほど早く沈み始め、下げるほど流れている間は浮遊し続ける |
 | `DRIFT_MAX` | 0.25 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 顔料の寄り(φ の差)による流束の偏り d の上限。陽解法の安定条件(4 近傍 × 0.2 × (1+d) ≦ 1)から決まる |
