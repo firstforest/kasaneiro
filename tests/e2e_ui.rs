@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::task::Poll;
 
 const HANSA_YELLOW: &str = "塗る色 1:";
 const PHTHALO_BLUE: &str = "塗る色 2:";
@@ -39,10 +40,13 @@ impl FakeDialog {
 impl AskFile for FakeDialog {
     fn ask(&mut self, question: &FileQuestion, _window: &eframe::Frame) -> Answer {
         self.questions.borrow_mut().push(question.clone());
-        if self.stays_open.get() {
-            return Box::pin(std::future::pending());
-        }
-        Box::pin(std::future::ready(self.answers.borrow_mut().pop_front()))
+        let dialog = self.clone();
+        Box::pin(std::future::poll_fn(move |_| {
+            if dialog.stays_open.get() {
+                return Poll::Pending;
+            }
+            Poll::Ready(dialog.answers.borrow_mut().pop_front())
+        }))
     }
 }
 
@@ -2637,6 +2641,10 @@ fn app_ignores_input_while_choosing_a_file() {
     frames(&mut harness, 5);
     harness.get_by_label("にじみを止める").click();
     frames(&mut harness, 5);
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.2), (0.8, 0.25)], 0.6);
+    frames(&mut harness, 2);
     let picture = |h: &Harness<'_, PaintApp>| h.state().debug_journal().unwrap().textures;
     let before = picture(&harness);
     dialog.stays_open.set(true);
@@ -2645,13 +2653,28 @@ fn app_ignores_input_while_choosing_a_file() {
 
     mouse_drag(&mut harness, 0.2, 0.8, 0.3);
     pen_stroke(&mut harness, 0.2, 0.8, 0.7, 0.8);
+    assert!(before == picture(&harness), "選んでいる間に描けた");
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 3);
-    harness.key_press(egui::Key::F1);
-    press_ctrl_s(&mut harness);
-    assert!(before == picture(&harness), "選んでいる間に絵が変わった");
-    assert!(harness.query_by_label("操作説明").is_none());
+    assert!(before == picture(&harness), "ボタンで元に戻った");
+    for (mods, key) in [
+        (egui::Modifiers::COMMAND, egui::Key::Z),
+        (egui::Modifiers::SHIFT, egui::Key::D),
+        (egui::Modifiers::NONE, egui::Key::F1),
+        (egui::Modifiers::COMMAND, egui::Key::S),
+    ] {
+        harness.key_press_modifiers(mods, key);
+        frames(&mut harness, 3);
+        assert!(before == picture(&harness), "{key:?} で絵が変わった");
+    }
     assert!(!dialog.was_asked(), "二重に開いた");
+
+    dialog.stays_open.set(false);
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("操作説明").is_none());
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    frames(&mut harness, 3);
+    assert!(before != picture(&harness), "閉じた後も操作できない");
 }
 
 #[test]
