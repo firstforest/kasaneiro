@@ -1,5 +1,4 @@
 use crate::{Studio, Surface};
-use ::brush::load::TAKE_DOSE;
 use gpu::ViewUniform;
 use usage::Refusal;
 
@@ -12,10 +11,15 @@ const MIN_SHARE: f32 = 0.02;
 
 impl Studio {
     /// 乾いた層は、乾かした時点のパレットの色で今の4スロットへ写せないので拾わない
-    pub fn pick_to_brush(&mut self, surface: Surface, [x, y]: [f32; 2], replace: bool) {
+    pub fn pick_to_brush(
+        &mut self,
+        surface: Surface,
+        [x, y]: [f32; 2],
+        replace: bool,
+    ) -> Option<[f32; 4]> {
         let spec = self.surface(surface).read().unwrap().spec();
         if !(0.0..spec.width as f32).contains(&x) || !(0.0..spec.height as f32).contains(&y) {
-            return;
+            return None;
         }
         let sample = self.surface(surface).read().unwrap().read_wet_sample(
             x as u32,
@@ -26,7 +30,7 @@ impl Studio {
             Ok(sample) => sample,
             Err(e) => {
                 self.report_status(e);
-                return;
+                return None;
             }
         };
         let mut amounts = sample.pigment;
@@ -34,7 +38,7 @@ impl Studio {
         if total < MIN_PIGMENT {
             self.report_refusal(Refusal::NothingToPick);
             self.report_status("スポイト: 濡れた絵の具がありません");
-            return;
+            return None;
         }
         for amount in &mut amounts {
             if *amount < total * MIN_SHARE {
@@ -42,11 +46,12 @@ impl Studio {
             }
         }
         let wetness = self.params.paper_wetness(sample.water);
+        let dose = self.params.brush_dose_for(total);
         self.prepare_brush(|b| {
             if replace {
                 b.clear_pigment();
             }
-            b.take_mix(amounts, TAKE_DOSE);
+            b.take_mix(amounts, dose);
             b.fill_water_to(wetness);
         });
         self.params.brush_channel = (0..4)
@@ -55,6 +60,11 @@ impl Studio {
         let picked = self.describe_mix(&amounts);
         let verb = if replace { "持ち替え" } else { "足す" };
         self.report_status(format!("スポイト: 筆に{verb} ← {picked}"));
+        Some(amounts)
+    }
+
+    pub fn keep_taking(&mut self, mix: [f32; 4], dt: f32) {
+        self.prepare_brush(|b| b.take_mix(mix, b.dose_while_held(dt)));
     }
 
     fn describe_mix(&self, amounts: &[f32; 4]) -> String {

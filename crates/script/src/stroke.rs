@@ -1,4 +1,5 @@
 use crate::motion;
+use brush::load::PIGMENT_MAX;
 use canvas::CanvasSpec;
 use params::{BRUSH_RADIUS_MAX, LINE_RADIUS_MAX};
 use serde::Deserialize;
@@ -7,7 +8,6 @@ use std::ops::RangeInclusive;
 
 const MIN_RADIUS: f32 = 1.0;
 const MAX_WATER: f32 = 1.0;
-const MAX_COLOR: f32 = 4.0;
 const DEFAULT_SPEED: f32 = 600.0;
 const SPEEDS: RangeInclusive<f32> = 1.0..=20_000.0;
 const COORDINATES: RangeInclusive<f32> = -10_000.0..=10_000.0;
@@ -201,8 +201,8 @@ impl Paint {
             if !palette.is_some_and(|names| names.contains(name)) {
                 return Err(format!("「{name}」がパレットにありません"));
             }
-            if !(0.0..=MAX_COLOR).contains(amount) {
-                return Err(format!("「{name}」の量は 0〜{MAX_COLOR} です({amount})"));
+            if !(0.0..=PIGMENT_MAX).contains(amount) {
+                return Err(format!("「{name}」の量は 0〜{PIGMENT_MAX} です({amount})"));
             }
         }
         Ok(())

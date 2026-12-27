@@ -134,6 +134,7 @@ pub struct PaintApp {
     studio: Studio,
     usage: Option<usage_log::UsageLog>,
     eyedropper_hold: bool,
+    picked_mix: Option<[f32; 4]>,
     wet_stroke: WetStroke,
     line_stroke: Option<LineStroke>,
     brush_frame: BrushFrame,
@@ -294,6 +295,7 @@ impl PaintApp {
             studio,
             usage: None,
             eyedropper_hold: false,
+            picked_mix: None,
             wet_stroke: WetStroke::default(),
             line_stroke: None,
             brush_frame: BrushFrame::default(),
@@ -735,7 +737,8 @@ impl PaintApp {
                     Surface::Canvas => self.screen_to_texel(pos, rect),
                     Surface::MixPad => mixpad_texel(pos, rect),
                 };
-                self.studio
+                self.picked_mix = self
+                    .studio
                     .pick_to_brush(surface, [texel.x, texel.y], switch);
             }
             Eyedropper::Slot => {
@@ -1299,6 +1302,7 @@ impl eframe::App for PaintApp {
         self.handle_tool_shortcuts(ui.ctx());
         self.handle_panel_shortcuts(ui.ctx());
         self.handle_brush_keys(ui.ctx());
+        self.keep_taking_picked_color(ui.ctx());
         self.studio.apply_tools();
         self.show_studio_events();
 

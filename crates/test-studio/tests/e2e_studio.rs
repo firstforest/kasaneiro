@@ -1,9 +1,9 @@
 use brush::WetStroke;
-use brush::load::{BrushFrame, BrushLoad, TAKE_DOSE};
+use brush::load::{BrushFrame, BrushLoad, PIGMENT_MAX, TAKE_DOSE};
 use cue::DryAction;
 use gpu::{Frame, MAX_SPLATS, ViewUniform};
 use lineart::{LineLayer, LineStroke};
-use studio::{Event, GpuHandles, Settings, Studio};
+use studio::{Event, GpuHandles, Settings, Studio, Surface};
 use tool::ActiveLayer;
 use usage::{Refusal, Undone};
 
@@ -51,6 +51,87 @@ fn paint(studio: &mut Studio) {
         step(studio, splats, brush);
     }
     studio.end_stroke();
+}
+
+const GREY: [f32; 4] = [0.0, 1.0, 0.0, 1.3];
+
+fn paint_row(studio: &mut Studio, y: f32) {
+    studio.begin_stroke([100.0, y], 1.0);
+    let mut stroke = WetStroke::default();
+    stroke.begin();
+    for i in 0..=30 {
+        let pos = [100.0 + 10.0 * i as f32, y];
+        let (mut splats, mut brush) = (Vec::new(), BrushFrame::default());
+        studio.move_stroke(pos, 1.0);
+        stroke.push(pos, 1.0, studio.params(), Some(&mut brush), &mut splats);
+        step(studio, splats, brush);
+    }
+    studio.end_stroke();
+}
+
+fn darkness_at(studio: &Studio, y: usize) -> f32 {
+    let picture = picture(studio);
+    let sum: u32 = (240..272)
+        .flat_map(|x| {
+            let i = (y * 512 + x) * 4;
+            picture[i..i + 3].iter().map(|v| u32::from(*v))
+        })
+        .sum();
+    255.0 - sum as f32 / (32.0 * 3.0)
+}
+
+fn grey_brush(dose: f32) -> BrushLoad {
+    let mut load = BrushLoad::water_only();
+    load.take_mix(GREY, dose);
+    load
+}
+
+#[test]
+fn eyedropper_takes_mixed_grey_as_dense_as_picked() {
+    for dose in [0.5, 3.5] {
+        let mut studio = studio();
+        studio.prepare_brush(|b| *b = grey_brush(dose));
+        paint_row(&mut studio, 150.0);
+        studio.prepare_brush(|b| *b = BrushLoad::water_only());
+        let mix = studio.pick_to_brush(Surface::Canvas, [150.0, 150.0], false);
+        assert!(mix.is_some());
+        paint_row(&mut studio, 350.0);
+        let (source, painted) = (darkness_at(&studio, 150), darkness_at(&studio, 350));
+        assert!(
+            (source - painted).abs() < 12.0,
+            "{dose} 回分のグレーを拾って塗った濃さ {painted} が元の {source} と違う"
+        );
+    }
+}
+
+#[test]
+fn holding_eyedropper_enriches_mixed_grey_up_to_limit() {
+    let mut studio = studio();
+    studio.prepare_brush(|b| *b = grey_brush(1.0));
+    paint_row(&mut studio, 150.0);
+    studio.prepare_brush(|b| *b = BrushLoad::water_only());
+    let mix = studio
+        .pick_to_brush(Surface::Canvas, [150.0, 150.0], false)
+        .unwrap();
+    for _ in 0..360 {
+        studio.keep_taking(mix, 1.0 / 60.0);
+    }
+    let load = studio.brush();
+    assert!(
+        (load.pigment_total() - PIGMENT_MAX).abs() < 0.01,
+        "{load:?}"
+    );
+    let ratio = load.pigment[3] / load.pigment[1];
+    assert!(
+        (ratio - mix[3] / mix[1]).abs() < 0.02,
+        "混ぜた割合が変わった: {ratio}"
+    );
+    paint_row(&mut studio, 350.0);
+    let (source, painted) = (darkness_at(&studio, 150), darkness_at(&studio, 350));
+    assert!(
+        painted > source + 80.0,
+        "押し続けて取ったグレー {painted} が元の {source} より濃くない"
+    );
 }
 
 fn draw_pen_line(studio: &mut Studio) {

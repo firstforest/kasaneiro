@@ -374,6 +374,45 @@ fn eyedropper_click(
     uv: (f32, f32),
     modifiers: egui::Modifiers,
 ) {
+    eyedropper_hold(harness, rect, uv, modifiers, 1);
+}
+
+#[test]
+fn holding_eyedropper_takes_denser_mix() {
+    let mut harness = app();
+    harness.get_by_label_contains(HANSA_YELLOW).click();
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.2);
+    frames(&mut harness, 30);
+    let rect = canvas_rect(&harness);
+    for (held_frames, y) in [(1, 0.5), (240, 0.8)] {
+        harness.get_by_label("洗う").click();
+        eyedropper_hold(
+            &mut harness,
+            rect,
+            (0.5, 0.2),
+            egui::Modifiers::NONE,
+            held_frames,
+        );
+        mouse_drag(&mut harness, 0.2, 0.8, y);
+    }
+    frames(&mut harness, 60);
+    let colors = canvas_color(&mut harness, "eyedropper-hold", &[(0.5, 0.5), (0.5, 0.8)]);
+    let (clicked, held) = (hsv(colors[0]), hsv(colors[1]));
+    assert!(
+        held.2 < clicked.2 - 0.15,
+        "押し続けて取った色が濃くない: 1回 {clicked:?} / 押し続け {held:?}"
+    );
+}
+
+fn eyedropper_hold(
+    harness: &mut Harness<'_, PaintApp>,
+    rect: egui::Rect,
+    uv: (f32, f32),
+    modifiers: egui::Modifiers,
+    held_frames: usize,
+) {
     harness.get_by_label("💧 スポイト").click();
     frames(harness, 2);
     let at = rect.lerp_inside(egui::vec2(uv.0, uv.1));
@@ -385,7 +424,7 @@ fn eyedropper_click(
     };
     harness.event(egui::Event::PointerMoved(at));
     harness.event_modifiers(button(true), modifiers);
-    frame(harness);
+    frames(harness, held_frames);
     harness.event(button(false));
     frames(harness, 2);
 }
