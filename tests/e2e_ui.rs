@@ -414,6 +414,39 @@ fn holding_eyedropper_takes_denser_mix() {
     );
 }
 
+fn hold_key(harness: &mut Harness<'_, PaintApp>, key: egui::Key, held_frames: usize) {
+    harness.key_down(key);
+    frames(harness, held_frames);
+    harness.key_up(key);
+    frames(harness, 2);
+}
+
+/// 濃い色どうしは見分けにくいので、水で同じだけ薄めて比べる。
+/// 4秒で取れる量は、4回分から速くなれば約8回分、ずっと同じ速さなら約5回分
+#[test]
+fn holding_colour_speeds_up_beyond_four_doses() {
+    const DIP_FRAMES: usize = 10;
+    let mut harness = app();
+    for (held_frames, dip_frames, y) in [(240, DIP_FRAMES, 0.3), (40, 0, 0.7)] {
+        harness.get_by_label("洗う").click();
+        frames(&mut harness, 2);
+        hold_key(&mut harness, egui::Key::W, 1);
+        hold_key(&mut harness, egui::Key::Num2, held_frames);
+        if dip_frames > 0 {
+            hold_key(&mut harness, egui::Key::W, dip_frames);
+        }
+        mouse_drag(&mut harness, 0.2, 0.8, y);
+    }
+    frames(&mut harness, 60);
+    let colors = canvas_color(&mut harness, "colour-hold", &[(0.5, 0.3), (0.5, 0.7)]);
+    let (rich, reference) = (colors[0], colors[1]);
+    eprintln!("4秒押して薄めた青 {rich:?} / 基準 {reference:?}");
+    assert!(
+        rich[0] < reference[0] - 0.02,
+        "4回分から先が速く濃くならない: {rich:?} / {reference:?}"
+    );
+}
+
 fn eyedropper_hold(
     harness: &mut Harness<'_, PaintApp>,
     rect: egui::Rect,
