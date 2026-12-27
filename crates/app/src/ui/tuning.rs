@@ -193,6 +193,10 @@ impl PaintApp {
                         .text("混ざりムラ(全顔料)"),
                 );
                 ui.add(
+                    egui::Slider::new(&mut self.studio.params_mut().wet_paths, 0.0..=3.0)
+                        .text("染み込みのふぞろい"),
+                );
+                ui.add(
                     egui::Slider::new(&mut self.studio.params_mut().edge_eta, 0.0..=0.2)
                         .text("エッジダークニング η(0=無効)"),
                 );

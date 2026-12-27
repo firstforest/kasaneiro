@@ -33,9 +33,17 @@ pub struct JournalHeader {
     pub canvas: CanvasSpec,
     pub palette: Palette,
     pub brush: BrushLoad,
+    #[serde(deserialize_with = "recorded_params")]
     pub params: SimParams,
     /// true なら再生に起点の作品ファイルが要る
     pub base: bool,
+}
+
+/// `wet_paths` ができる前の記録は、前の広がり方(0)で流し直す
+fn recorded_params<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SimParams, D::Error> {
+    let mut fields = serde_json::Map::deserialize(d)?;
+    fields.entry("wet_paths").or_insert_with(|| 0.0.into());
+    SimParams::deserialize(serde_json::Value::Object(fields)).map_err(serde::de::Error::custom)
 }
 
 /// `GpuCanvas` への操作。線画の描画先は [`LineLayer::index`] の番号
@@ -464,6 +472,27 @@ mod tests {
             params: SimParams::default(),
             base: false,
         }
+    }
+
+    #[test]
+    fn journal_from_before_wet_paths_keeps_even_spreading() {
+        let before = SimParams {
+            wet_paths: 0.0,
+            ..SimParams::default()
+        };
+        let mut json = serde_json::to_value(header()).unwrap();
+        json["params"].as_object_mut().unwrap().remove("wet_paths");
+        let json = serde_json::to_vec(&json).unwrap();
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&json);
+        assert_eq!(read(&bytes).unwrap().0.params, before);
+
+        let journal = Journal::new(&header());
+        assert_eq!(
+            read(&journal.to_bytes()).unwrap().0.params,
+            SimParams::default()
+        );
     }
 
     #[test]

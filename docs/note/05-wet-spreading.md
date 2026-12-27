@@ -77,6 +77,7 @@ splat はポインタが動いたときにしか生まれないので、その�
 |---|---|
 | 広がる**距離** | 紙を濡らす水位(`brush_water`)・置いたままの時間。毛細管の速さは `WATER_DIFFUSE` / `WATER_GAMMA` / `diffuse_iters` |
 | 下の色との**馴染み** | 下の色を溶かす(`paint_pickup`)・脱着(`lift_rate`) |
+| 境目の**いびつさ** | 染み込みのふぞろい(`wet_paths`、開発モード → 紙・エッジ)。0 でなめらかなぼけ |
 | 混ざる**速さ・自由さ** | 拡散率×反復(`pigment_diffuse` / `diffuse_iters`、開発モード → 味付け) |
 | たっぷり/乾きかけの**メリハリ** | `DIFFUSE_GAMMA`(顔料)・`WATER_GAMMA`(水) |
 | 定着の**タイミング**・乾きかけの**ざらつき** | `DEPOSIT_WET_FLOOR` / `DEPOSIT_DRY_POINT`(transfer.wgsl)・`FLOW_MIN`(velocity.wgsl)。順序を崩さない |

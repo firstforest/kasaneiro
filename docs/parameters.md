@@ -89,13 +89,14 @@ transfer.wgsl の実効式(per-channel):
 diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 
 ```
-流束 = (水量平均)^DIFFUSE_GAMMA × 透水率 × (c_n × (1+d) − c × (1−d))
+流束 = (水量平均)^DIFFUSE_GAMMA × 透水率 × 染み込みやすさ × (c_n × (1+d) − c × (1−d))
+       染み込みやすさ = clamp(exp(wet_paths × PATH_CONTRAST × (2セルの斑の場 g の平均 − 0.5)), PATH_MIN, PATH_MAX)
        d = clamp(½ × (φ_n − φ), ±DRIFT_MAX)
        φ = paper_drift × γ × 紙ハイト + mix_mottle × (斑の場 g, b を顔料ごとの向きで組み合わせた値)
-係数 = min(pigment_diffuse × dt × μ, 0.2)
+係数 = min(pigment_diffuse × dt × μ, 0.2)。染み込みやすさを掛けた後も 0.2 を超えない
 ```
 
-濡れている間、顔料は c ∝ exp(−φ) の分布へ向かう(φ が小さい所に溜まる)。乾くと重みが消えて止まる。
+水の毛細管拡散の流束にも同じ染み込みやすさを掛ける。濡れている間、顔料は c ∝ exp(−φ) の分布へ向かう(φ が小さい所に溜まる)。乾くと重みが消えて止まる。
 
 ### 調整済みの WGSL 定数(SimParams ではない)
 
@@ -118,13 +119,14 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `DEPOSIT_WET_FLOOR` | 0.1 | [transfer.wgsl](../assets/shaders/transfer.wgsl) | 水膜がある間(w ≥ DRY_POINT)の吸着倍率。0 にすると濡れている間は全く沈まない |
 | `DEPOSIT_DRY_POINT` | 0.35 | [transfer.wgsl](../assets/shaders/transfer.wgsl) | 吸着が立ち上がる水量しきい値(=水膜が切れる点)。上げるほど早く沈み始め、下げるほど流れている間は浮遊し続ける |
 | `DRIFT_MAX` | 0.25 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 顔料の寄り(φ の差)による流束の偏り d の上限。陽解法の安定条件(4 近傍 × 0.2 × (1+d) ≦ 1)から決まる |
+| `PATH_CONTRAST` / `PATH_MIN` / `PATH_MAX` | 5 / 0.05 / 2.2 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 染み込みやすさの差の強さと下限・上限(`wet_paths`、式は上) |
 | `MOTTLE_MIX` | 0°/90°/45°/135° | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 混ざりムラの場2枚 (g, b) を顔料スロットごとに組み合わせる向き。どの2顔料も向きが違うので混ぜた色の比率が揺れる |
 
 ## 5. 紙([crates/paper/src/lib.rs](../crates/paper/src/lib.rs))
 
 紙は起動時に CPU 生成する静的な rgba32float テクスチャ。r = 紙ハイト(値ノイズ4成分: 低周波の沈殿ムラ+中周波の紙目+微細なざらつき+横方向の繊維ストリーク)、g, b = 混ざりムラの場2枚(グラディエントノイズ3オクターブ、周期 48 / 21 / 9px、オクターブごとに座標を回して格子の向きを散らす)。
 
-濡れている間の顔料の寄り(`paper_drift` / `mix_mottle`、diffuse.wgsl、式は §4)は既定で効かせている。それ以外の紙の質感(`paper_amp` / `paper_gran` / `paper_wet`)は既定 0 で、スライダー(開発モードの「紙・エッジ」)で値を上げれば効く。線画の鉛筆粒状感(`pencil_gran`、§10)と、リフトの紙凸部変調(顔料 γ 依存、splat.wgsl)は紙ハイトをそのまま使う。
+濡れている間の顔料の寄り(`paper_drift` / `mix_mottle`)と染み込みのふぞろい(`wet_paths`)(diffuse.wgsl、式は §4)は既定で効かせている。それ以外の紙の質感(`paper_amp` / `paper_gran` / `paper_wet`)は既定 0 で、スライダー(開発モードの「紙・エッジ」)で値を上げれば効く。線画の鉛筆粒状感(`pencil_gran`、§10)と、リフトの紙凸部変調(顔料 γ 依存、splat.wgsl)は紙ハイトをそのまま使う。
 
 | パラメータ | 既定値 | UI 範囲 | 意味 |
 |---|---|---|---|
@@ -133,6 +135,7 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `paper_wet` | 0.0 | 0〜1 | にじみ拡張の紙目変調: 濡れ前線が谷を選んで進む度合い(縁が不規則に。0=一様) |
 | `paper_drift` | 1.0 | 0〜8 | 紙の谷への寄り: 濡れている間に浮遊顔料が紙ハイトの谷へ集まる強さ(顔料の γ と乗算)。紙目の細かさの粒状感になり、γ の高い顔料(バーントシェンナ等)だけが谷に溜まるので、混ぜると色が紙目で分かれる |
 | `mix_mottle` | 0.3 | 0〜4 | 混ざりムラ: 濡れている間に浮遊顔料が数十 px 規模の斑へ集まる強さ(全顔料)。顔料ごとに斑の場の組み合わせが違うので、混ぜた色の比率が場所で揺れる。効きは指数的で、2 ではっきり、4 では色が分かれて白い隙間ができる |
+| `wet_paths` | 1.5 | 0〜3(開発モード) | 染み込みのふぞろい: 濡れた所どうしの広がりやすさ(水と顔料)を、紙の斑の場 g で場所ごとに変える強さ。通りやすい所は先へ進み、通りにくい所は手前で止まるので、色の境目がいびつになり元の色が残る。0 = どこも同じ速さで広がり、なめらかにぼける。この項目ができる前の制作過程の記録は 0 として流し直す |
 
 ## 6. エッジダークニング
 
@@ -232,7 +235,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 2. [crates/app/src/ui/](../crates/app/src/ui/) の該当パネルにスライダー1行
 3. [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) の `struct SimParams` に1行(Rust 側と同レイアウト。名前・順序・型の不一致は [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) が検出する)
 
-**現在のレイアウト**: `SimParams` は 71 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 1]` = 288 バイト(16×18)。次に足すときは `_pad` を1つずつ実フィールドに置き換え、使い切ったらその次は末尾に `_pad: [f32; 3]` を置き直す。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
+**現在のレイアウト**: `SimParams` は 72 フィールド(全て f32 / u32 の 4 バイト)= 288 バイト(16×18)で、末尾パディングは無い。次に足すときは末尾に `_pad: [f32; 3]` を置き、以降は `_pad` を1つずつ実フィールドに置き換える。制作過程の記録は `SimParams` を生バイトで持つので、全体の大きさが変わると前の記録を読めなくなる。`_pad` を実フィールドに替えたときは、前の記録ではその値が 0 になる。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
 
 **16 バイト整列の保ち方**: uniform buffer は Rust の構造体を bytemuck で生バイトのまま渡すので、全体サイズを 16 の倍数に保つ(`params_size_aligned` テスト)。次にフィールドを足すとき 16 の倍数から外れるなら、Rust 側の末尾に `#[serde(skip)]` のパディング(例: 1個足すなら `_pad: [f32; 3]`)を置き、以降はそのパディングを1つずつ実フィールドへ置き換えていく。パディングは WGSL 側の struct には書かない([tests/sim_params_layout.rs](../tests/sim_params_layout.rs) は直列化されるフィールドの名前・順序・型を common.wgsl と突き合わせ、直列化されない末尾 16 バイト未満だけをパディングとして許す)。
 

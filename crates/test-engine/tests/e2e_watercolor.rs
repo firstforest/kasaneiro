@@ -1120,6 +1120,47 @@ fn color_blends_over_dried_paint_but_not_onto_bare_paper() {
     );
 }
 
+#[test]
+fn wet_colors_meet_at_uneven_border() {
+    let run = |wet_paths: Option<f32>, name: &str| {
+        let mut c = canvas();
+        if let Some(v) = wet_paths {
+            c.params.wet_paths = v;
+        }
+        c.params.brush_radius = 40.0;
+        c.play(recording(vec![
+            hstroke(WetTool::Paint, BLUE, 80.0, 430.0, 220.0, 0),
+            hstroke(WetTool::Paint, YELLOW, 80.0, 430.0, 290.0, 60),
+        ]));
+        c.idle(900);
+        let img = c.snapshot().unwrap();
+        save(&img, name);
+        let border: Vec<f32> = (120..392)
+            .step_by(4)
+            .map(|x| {
+                let warmth = |y: u32| {
+                    let m = img.mean_rgb(x, y, x + 4, y + 2);
+                    m[0] - m[2]
+                };
+                let (cool, warm) = (warmth(200), warmth(308));
+                let half = 0.5 * (cool + warm);
+                (200..308)
+                    .step_by(2)
+                    .find(|&y| warmth(y) > half)
+                    .expect("青と黄の境目がない") as f32
+            })
+            .collect();
+        border.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>() / (border.len() - 1) as f32
+    };
+    let uneven = run(None, "wet_border_uneven");
+    let even = run(Some(0.0), "wet_border_even");
+    eprintln!("4px ごとの境目のずれの平均: 既定 {uneven:.2}px / ふぞろいなし {even:.2}px");
+    assert!(
+        uneven > even * 1.5,
+        "境目がふぞろいになっていない: 既定 {uneven:.2}px / ふぞろいなし {even:.2}px"
+    );
+}
+
 /// 往復は x = 200 / 230 / 260。半径 16 なので縁が 2px 重なる
 #[test]
 fn wiped_brush_zigzag_has_no_white_seams() {
