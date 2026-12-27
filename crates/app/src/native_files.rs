@@ -71,10 +71,10 @@ impl PaintApp {
     }
 
     fn show_saved(&mut self, path: &Path, result: Result<(), String>) {
-        self.status_msg = Some(match result {
-            Ok(()) => format!("保存: {}", path.display()),
-            Err(e) => format!("保存に失敗: {e}"),
-        });
+        match result {
+            Ok(()) => self.status_msg = Some(format!("保存: {}", path.display())),
+            Err(e) => self.show_file_error(format!("保存に失敗: {e}")),
+        }
     }
 
     pub(crate) fn save_work(&mut self, path: &Path) {
@@ -127,7 +127,7 @@ impl PaintApp {
         }
         match store::works::load(path) {
             Ok(file) => self.show_work(path, file),
-            Err(e) => self.status_msg = Some(e),
+            Err(e) => self.show_file_error(e),
         }
     }
 

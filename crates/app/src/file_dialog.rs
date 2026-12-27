@@ -1,4 +1,3 @@
-use eframe::egui;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -186,12 +185,6 @@ impl FileDialog {
             self.chosen_folders.push((question.kind, folder.to_owned()));
         }
         Some((question, path))
-    }
-
-    pub(crate) fn block_ui_while_open(&self, ui: &mut egui::Ui) {
-        if self.is_open() {
-            ui.disable();
-        }
     }
 }
 

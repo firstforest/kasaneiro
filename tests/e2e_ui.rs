@@ -6,7 +6,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, wgpu::WgpuTestRenderer};
 use kasaneiro::app::PaintApp;
 use kasaneiro::app::file_dialog::{Answer, AskFile, FileKind, FileQuestion, Purpose};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -18,6 +18,7 @@ const PHTHALO_BLUE: &str = "塗る色 2:";
 struct FakeDialog {
     questions: Rc<RefCell<Vec<FileQuestion>>>,
     answers: Rc<RefCell<VecDeque<PathBuf>>>,
+    stays_open: Rc<Cell<bool>>,
 }
 
 impl FakeDialog {
@@ -38,6 +39,9 @@ impl FakeDialog {
 impl AskFile for FakeDialog {
     fn ask(&mut self, question: &FileQuestion, _window: &eframe::Frame) -> Answer {
         self.questions.borrow_mut().push(question.clone());
+        if self.stays_open.get() {
+            return Box::pin(std::future::pending());
+        }
         Box::pin(std::future::ready(self.answers.borrow_mut().pop_front()))
     }
 }
@@ -2614,14 +2618,40 @@ fn name_typed_without_extension_asks_before_overwriting() {
     std::fs::write(&existing, b"old").unwrap();
     let (mut harness, dialog) = app_with_dialog();
     paint_blue_line(&mut harness, 0.5);
-    for (button, overwritten) in [("キャンセル", false), ("上書きする", true)] {
-        save_work_as(&mut harness, &dialog, &dir.join("夕焼け.v2"));
-        assert_eq!(std::fs::read(&existing).unwrap(), b"old");
-        harness.get_by_label(button).click();
-        frames(&mut harness, 3);
-        assert_eq!(std::fs::read(&existing).unwrap() != b"old", overwritten);
-    }
+    save_work_as(&mut harness, &dialog, &dir.join("夕焼け.v2"));
+    dialog.will_pick(&dir.join("夕焼け.v2"));
+    harness.get_by_label("キャンセル").click();
+    frames(&mut harness, 3);
+    assert_eq!(dialog.take_question().file_name, "夕焼け.v2.kasane");
+    assert_eq!(std::fs::read(&existing).unwrap(), b"old");
+    harness.get_by_label("上書きする").click();
+    frames(&mut harness, 3);
+    assert_ne!(std::fs::read(&existing).unwrap(), b"old");
     remove_outside_records("夕焼け.v2");
+}
+
+#[test]
+fn app_ignores_input_while_choosing_a_file() {
+    let (mut harness, dialog) = app_with_dialog();
+    paint_blue_line(&mut harness, 0.5);
+    frames(&mut harness, 5);
+    harness.get_by_label("にじみを止める").click();
+    frames(&mut harness, 5);
+    let picture = |h: &Harness<'_, PaintApp>| h.state().debug_journal().unwrap().textures;
+    let before = picture(&harness);
+    dialog.stays_open.set(true);
+    press_ctrl_s(&mut harness);
+    dialog.take_question();
+
+    mouse_drag(&mut harness, 0.2, 0.8, 0.3);
+    pen_stroke(&mut harness, 0.2, 0.8, 0.7, 0.8);
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    harness.key_press(egui::Key::F1);
+    press_ctrl_s(&mut harness);
+    assert!(before == picture(&harness), "選んでいる間に絵が変わった");
+    assert!(harness.query_by_label("操作説明").is_none());
+    assert!(!dialog.was_asked(), "二重に開いた");
 }
 
 #[test]
@@ -2657,6 +2687,9 @@ fn backup_picked_as_a_work_is_restored_instead() {
     std::fs::create_dir_all(backup.parent().unwrap()).unwrap();
     save_work_as(&mut harness, &dialog, &backup);
     assert!(!backup.exists(), "自動バックアップのフォルダへ保存した");
+    harness.get_by_label_contains("保存に失敗");
+    harness.get_by_label("閉じる").click();
+    frames(&mut harness, 3);
     save_work_as(&mut harness, &dialog, &work);
     std::fs::rename(&work, &backup).unwrap();
 

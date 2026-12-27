@@ -111,15 +111,16 @@ impl PaintApp {
             let result = result
                 .and_then(|w| work::encode(&w))
                 .and_then(|bytes| download(&file_name, "application/octet-stream", &bytes));
-            self.status_msg = Some(match result {
-                Ok(()) => format!("保存: {file_name}"),
+            match result {
+                Ok(()) => self.status_msg = Some(format!("保存: {file_name}")),
                 Err(e) => {
                     self.studio.document_mut().save_failed();
                     // 保存できていない絵を、選んであったファイルで置き換えない
                     self.web_files.picked = Picked::default();
-                    format!("保存に失敗: {e}")
+                    self.status_msg = None;
+                    self.show_file_error(format!("保存に失敗: {e}"));
                 }
-            });
+            }
         }
         if let Some((file_name, canvas, image)) = &mut self.web_files.image
             && let Some(result) = image.poll()
@@ -173,7 +174,7 @@ impl PaintApp {
                     self.open_work(&path);
                 }
             }
-            Err(e) => self.status_msg = Some(e),
+            Err(e) => self.show_file_error(e),
         }
     }
 }

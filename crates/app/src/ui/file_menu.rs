@@ -6,10 +6,14 @@ use eframe::egui;
 use keymap::Action;
 use store::backup;
 
+const EXPORT_IMAGE: &str = if cfg!(target_arch = "wasm32") {
+    "画像を書き出す (PNG)"
+} else {
+    "画像を書き出す (PNG)…"
+};
+
 impl PaintApp {
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        #[cfg(not(target_arch = "wasm32"))]
-        self.file_dialog.block_ui_while_open(ui);
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("ファイル", |ui| {
                 menu_spacing(ui);
@@ -41,7 +45,7 @@ impl PaintApp {
                     self.file_modal = Some(FileModal::Preset);
                 }
                 ui.separator();
-                if ui.button("画像を書き出す (PNG)…").clicked() {
+                if ui.button(EXPORT_IMAGE).clicked() {
                     self.ask_save_image();
                 }
                 if ui
@@ -82,11 +86,19 @@ impl PaintApp {
     }
 
     pub(crate) fn file_modals(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.file_dialog.is_open() {
+            egui::Modal::new(egui::Id::new("file_dialog_open")).show(ctx, |ui| {
+                ui.label("ファイルを選んでいます…");
+            });
+            return;
+        }
         match self.file_modal {
             #[cfg(target_arch = "wasm32")]
             Some(FileModal::WorkName) => self.work_name_modal(ctx),
             #[cfg(not(target_arch = "wasm32"))]
             Some(FileModal::FileOverwrite) => self.file_overwrite_modal(ctx),
+            Some(FileModal::FileError) => self.file_error_modal(ctx),
             Some(FileModal::WorkLoad) => self.work_load_modal(ctx),
             Some(FileModal::Preset) => self.preset_modal(ctx),
             Some(FileModal::PaletteOverwrite) => self.palette_overwrite_modal(ctx),
@@ -137,7 +149,22 @@ impl PaintApp {
             self.file_modal = None;
             if ok {
                 self.save_file(kind, &path);
+            } else {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.file_dialog
+                    .ask_save(kind, Some(&path), name.into_owned());
             }
+        }
+    }
+
+    fn file_error_modal(&mut self, ctx: &egui::Context) {
+        let response = egui::Modal::new(egui::Id::new("file_error")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.colored_label(ui.visuals().error_fg_color, &self.file_error);
+            ui.button("閉じる").clicked()
+        });
+        if response.inner || response.should_close() {
+            self.file_modal = None;
         }
     }
 

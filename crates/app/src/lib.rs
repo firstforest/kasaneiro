@@ -120,6 +120,7 @@ pub(crate) enum FileModal {
     WorkName,
     #[cfg(not(target_arch = "wasm32"))]
     FileOverwrite,
+    FileError,
     WorkLoad,
     Preset,
     PaletteOverwrite,
@@ -158,6 +159,7 @@ pub struct PaintApp {
     fast_forward_button: bool,
     preset_ui: PresetUi,
     opening: Option<PathBuf>,
+    file_error: String,
     #[cfg(not(target_arch = "wasm32"))]
     file_dialog: file_dialog::FileDialog,
     #[cfg(not(target_arch = "wasm32"))]
@@ -327,6 +329,7 @@ impl PaintApp {
                 previous: None,
             },
             opening: None,
+            file_error: String::new(),
             #[cfg(not(target_arch = "wasm32"))]
             file_dialog: file_dialog::FileDialog::new(cc.storage),
             #[cfg(not(target_arch = "wasm32"))]
@@ -501,6 +504,7 @@ impl PaintApp {
             return;
         }
         match self.file_modal {
+            None if self.modal_open() => {}
             None => self.file_modal = Some(FileModal::Shortcuts),
             Some(FileModal::Shortcuts) => self.file_modal = None,
             Some(_) => {}
@@ -870,6 +874,11 @@ impl PaintApp {
             Ok(path) => format!("UI スクショ保存(AI 用): {}", path.display()),
             Err(e) => e,
         });
+    }
+
+    fn show_file_error(&mut self, error: String) {
+        self.file_error = error;
+        self.file_modal = Some(FileModal::FileError);
     }
 
     fn begin_journal(&mut self, base: Option<PathBuf>) {
