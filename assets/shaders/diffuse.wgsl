@@ -57,7 +57,7 @@ const PATH_MAX: f32 = 2.2;
 
 // 色が出会う所を探す距離。TILE_SIZE 以上にすると、計算していないタイルの古い値を読む
 const MEET_REACH: i32 = 12;
-const MEET_FULL: f32 = 0.1;
+const MEET_FULL: f32 = 0.03;
 
 // 出会う色は片方が増えると片方が減る。水へ広がる色はどの顔料も同じ向きに減るので 0 になる
 fn meeting(a: vec4f, b: vec4f) -> f32 {

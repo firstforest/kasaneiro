@@ -127,7 +127,7 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `DRIFT_MAX` | 0.25 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 顔料の寄り(φ の差)による流束の偏り d の上限。陽解法の安定条件(4 近傍 × 0.2 × (1+d) ≦ 1)から決まる |
 | `PATH_CONTRAST` / `PATH_MIN` / `PATH_MAX` | 5 / 0.05 / 2.2 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 染み込みやすさの差の強さと下限・上限(`wet_paths`、式は上) |
 | `MEET_REACH` | 12 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 違う色が出会う所を探す距離(セル)。計算していないタイルの古い値を読まないよう `TILE_SIZE`(16)より小さくする |
-| `MEET_FULL` | 0.1 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 出会いの度合いがこの値になると、染み込みのふぞろいが全部効く。下げるほど、混ざりが進んだ後まで境目がいびつに広がる |
+| `MEET_FULL` | 0.03 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 出会いの度合いがこの値になると、染み込みのふぞろいが全部効く。下げるほど、混ざりが進んだ後まで境目がいびつに広がる |
 | `MOTTLE_MIX` | 0°/90°/45°/135° | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 混ざりムラの場2枚 (g, b) を顔料スロットごとに組み合わせる向き。どの2顔料も向きが違うので混ぜた色の比率が揺れる |
 
 ## 5. 紙([crates/paper/src/lib.rs](../crates/paper/src/lib.rs))
