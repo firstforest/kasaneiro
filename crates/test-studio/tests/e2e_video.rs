@@ -1,14 +1,12 @@
 //! ffmpeg が起動できない環境では何もせず通す
 
-mod common;
-
 use ::tool::WetTool;
-use common::*;
-use kasaneiro::video::{self, Progress, VideoSettings};
 use params::SimParams;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
+use test_engine::*;
+use video::{Progress, VideoSettings};
 
 fn ffmpeg_available() -> bool {
     let ok = Command::new(video::ffmpeg_path())
@@ -24,9 +22,7 @@ fn ffmpeg_available() -> bool {
 }
 
 fn out_path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("e2e")
-        .join(format!("{name}.mp4"))
+    e2e_dir().join(format!("{name}.mp4"))
 }
 
 fn settings() -> VideoSettings {
@@ -109,13 +105,13 @@ fn exports_journal_timelapse() {
     let stride = video::timelapse_stride(total, 2);
     assert_eq!(stride, total.div_ceil(60));
 
-    let state = render_state();
+    let shared = test_gpu();
     let path = out_path("journal_timelapse");
     let progress = Progress::default();
     video::encode_journal(
-        state.device.clone(),
-        state.queue.clone(),
-        state.target_format,
+        shared.device.clone(),
+        shared.queue.clone(),
+        TARGET_FORMAT,
         &journal,
         None,
         2,
@@ -131,9 +127,9 @@ fn exports_journal_timelapse() {
     let cancelled = Progress::default();
     cancelled.cancel.store(true, Ordering::Relaxed);
     let err = video::encode_journal(
-        state.device.clone(),
-        state.queue.clone(),
-        state.target_format,
+        shared.device.clone(),
+        shared.queue.clone(),
+        TARGET_FORMAT,
         &journal,
         None,
         2,

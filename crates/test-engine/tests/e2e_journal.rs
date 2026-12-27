@@ -1,6 +1,4 @@
-mod common;
-
-use common::*;
+use test_engine::*;
 use tool::WetTool;
 
 #[test]
@@ -46,11 +44,11 @@ fn same_input_gives_identical_state() {
 
 #[test]
 fn failed_line_redraw_is_not_recorded() {
-    let rs = render_state();
+    let shared = test_gpu();
     let mut gpu = gpu::GpuCanvas::new(
-        rs.device,
-        rs.queue,
-        rs.target_format,
+        shared.device.clone(),
+        shared.queue.clone(),
+        TARGET_FORMAT,
         store::assets::shader_dir(),
         canvas::CanvasSpec::square(512),
     );

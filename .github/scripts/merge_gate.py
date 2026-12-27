@@ -32,6 +32,8 @@ AUTOMATIC = (
     "crates/km/",
     "crates/mix/",
     "crates/paper/",
+    "crates/test-engine/tests/",
+    "crates/test-studio/tests/",
     "crates/usage-report/",
     "tests/",
 )
@@ -41,14 +43,14 @@ DOCUMENTS = ("README.md", "docs/")
 RULES = (".claude/agents/acceptance-reviewer.md", ".github/", "mise.toml", "web/smoke.mjs")
 RULES_SECTION = re.compile(r"^## PR の出し方$.*?(?=^## |\Z)", re.S | re.M)
 
-# CI が回すルートのテスト(mise.toml の test:unit と test:e2e)。crates/ の中のテストはすべて回る
+# CI が名前を挙げて回すテスト(mise.toml の test:unit と test:e2e)。crates/ の中のテストはすべて回る
 CI_TESTS = ("e2e_draw", "e2e_journal", "e2e_studio", "e2e_ui", "e2e_video", "e2e_watercolor", "shader_compile", "sim_params_layout")
 
 # 「要確認」の理由の書き分け。上から順に見る
 REASONS = (
     (
         "検査の基準が変わる",
-        (".github/", ".claude/", ".cargo/", "CLAUDE.md", "mise.toml", "clippy.toml", "crates/arch-check/", "tests/common/", "web/smoke.mjs"),
+        (".github/", ".claude/", ".cargo/", "CLAUDE.md", "mise.toml", "clippy.toml", "crates/arch-check/", "crates/test-changed/", "crates/test-engine/src/", "crates/test-studio/src/", "tests/common/", "web/smoke.mjs"),
     ),
     (
         "ファイルの形式が変わりうる",

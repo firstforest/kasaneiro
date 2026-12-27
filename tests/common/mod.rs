@@ -1,187 +1,24 @@
-#![allow(dead_code)] // テストファイルごとに使う部品が違う
+#![allow(dead_code, unused_imports)] // テストファイルごとに使う部品が違う
 
-use ::tool::WetTool;
-use brush::load::BrushFrame;
-use canvas::CanvasSpec;
-use eframe::egui::mutex::RwLock;
 use eframe::egui_wgpu;
-use kasaneiro::headless::{HeadlessCanvas, Image};
-use replay::{Player, RecordedStroke, Recording, TimedPoint};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+pub(crate) use test_engine::*;
 
-/// テストごとに Device を作ると、並列実行で Device の作成と別スレッドの終了が重なったとき、
-/// NVIDIA の Vulkan ドライバの中でデッドロックしてテストが止まるので、プロセス全体で1つを使い回す
 pub(crate) fn render_state() -> egui_wgpu::RenderState {
-    let shared = shared_render_state();
-    let renderer = egui_wgpu::Renderer::new(
-        &shared.device,
-        shared.target_format,
+    let gpu = test_gpu();
+    egui_kittest::wgpu::create_render_state(
+        egui_wgpu::WgpuSetup::Existing(egui_wgpu::WgpuSetupExisting {
+            instance: gpu.instance.clone(),
+            adapter: gpu.adapter.clone(),
+            device: gpu.device.clone(),
+            queue: gpu.queue.clone(),
+        }),
         egui_wgpu::RendererOptions::PREDICTABLE,
-    );
-    egui_wgpu::RenderState {
-        renderer: Arc::new(RwLock::new(renderer)),
-        ..shared.clone()
-    }
-}
-
-fn shared_render_state() -> &'static egui_wgpu::RenderState {
-    static SHARED: OnceLock<egui_wgpu::RenderState> = OnceLock::new();
-    SHARED.get_or_init(create_render_state)
+    )
 }
 
 pub(crate) fn wait_for_gpu() {
-    shared_render_state()
+    test_gpu()
         .device
         .poll(egui_wgpu::wgpu::PollType::wait_indefinitely())
         .expect("GPU の完了待ち");
-}
-
-/// egui_kittest の既定は CPU アダプタを優先するが、流体シミュレーションが数十倍遅くなるので実 GPU を選ぶ。
-/// `KASANEIRO_TEST_ADAPTER=cpu` で既定に戻せる
-fn create_render_state() -> egui_wgpu::RenderState {
-    let mut setup = egui_kittest::wgpu::default_wgpu_setup();
-    let use_cpu = std::env::var("KASANEIRO_TEST_ADAPTER").is_ok_and(|v| v == "cpu");
-    if let egui_wgpu::WgpuSetup::CreateNew(create) = &mut setup
-        && !use_cpu
-    {
-        create.native_adapter_selector = Some(std::sync::Arc::new(|adapters, _surface| {
-            adapters
-                .iter()
-                .min_by_key(|a| match a.get_info().device_type {
-                    egui_wgpu::wgpu::DeviceType::DiscreteGpu => 0,
-                    egui_wgpu::wgpu::DeviceType::IntegratedGpu => 1,
-                    egui_wgpu::wgpu::DeviceType::VirtualGpu => 2,
-                    egui_wgpu::wgpu::DeviceType::Other => 3,
-                    egui_wgpu::wgpu::DeviceType::Cpu => 4,
-                })
-                .cloned()
-                .ok_or_else(|| "wgpu アダプタが見つからない".to_owned())
-        }));
-    }
-    egui_kittest::wgpu::create_render_state(setup, egui_wgpu::RendererOptions::PREDICTABLE)
-}
-
-pub(crate) fn canvas() -> HeadlessCanvas {
-    canvas_with(CanvasSpec::square(512))
-}
-
-pub(crate) fn canvas_with(spec: CanvasSpec) -> HeadlessCanvas {
-    let rs = render_state();
-    HeadlessCanvas::new(rs.device, rs.queue, store::assets::shader_dir(), spec)
-        .expect("シェーダーのビルドに失敗")
-}
-
-pub(crate) const PORTRAIT: CanvasSpec = CanvasSpec::same_grid(256, 384);
-
-pub(crate) fn save(image: &Image, name: &str) -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("e2e")
-        .join(format!("{name}.png"));
-    save_png(image, &path, None);
-    path
-}
-
-pub(crate) fn save_png(image: &Image, path: &Path, pixels_per_meter: Option<u32>) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    store::export::save_png(
-        path,
-        image.width,
-        image.height,
-        &image.rgba,
-        pixels_per_meter,
-    )
-    .expect("PNG 書き出し");
-}
-
-/// 再生が終わらない記録(壊れたフレーム番号など)でテストが止まらないための上限
-const MAX_REPLAY_FRAMES: u32 = 100_000;
-
-pub(crate) trait Play {
-    fn play(&mut self, recording: Recording) -> u32;
-}
-
-impl Play for HeadlessCanvas {
-    fn play(&mut self, recording: Recording) -> u32 {
-        let mut player = Player::new(recording);
-        for n in 1..=MAX_REPLAY_FRAMES {
-            let mut splats = Vec::new();
-            let mut brush = BrushFrame::default();
-            let more = player.advance(&mut self.params, &mut splats, &mut brush);
-            self.frame(splats, brush);
-            if !more {
-                return n;
-            }
-        }
-        panic!("記録の再生が {MAX_REPLAY_FRAMES} フレームで終わりません");
-    }
-}
-
-pub(crate) fn hstroke(
-    tool: WetTool,
-    channel: u32,
-    x0: f32,
-    x1: f32,
-    y: f32,
-    start_frame: u32,
-) -> RecordedStroke {
-    stroke(tool, channel, [x0, y], [x1, y], start_frame)
-}
-
-pub(crate) fn stroke(
-    tool: WetTool,
-    channel: u32,
-    a: [f32; 2],
-    b: [f32; 2],
-    start_frame: u32,
-) -> RecordedStroke {
-    const STEP: f32 = 10.8;
-    let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-    let n = (len / STEP).ceil().max(1.0) as u32;
-    let points = (0..=n)
-        .map(|i| {
-            let t = i as f32 / n as f32;
-            TimedPoint {
-                frame: start_frame + i * 2,
-                pos: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
-                pressure: 1.0,
-            }
-        })
-        .collect();
-    RecordedStroke {
-        channel,
-        tool: tool.gpu_id(),
-        load: None,
-        points,
-    }
-}
-
-pub(crate) fn recording(strokes: Vec<RecordedStroke>) -> Recording {
-    Recording { strokes }
-}
-
-pub(crate) fn hsv(rgb: [f32; 3]) -> (f32, f32, f32) {
-    let [r, g, b] = rgb;
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let d = max - min;
-    let h = if d <= f32::EPSILON {
-        0.0
-    } else if max == r {
-        60.0 * ((g - b) / d).rem_euclid(6.0)
-    } else if max == g {
-        60.0 * ((b - r) / d + 2.0)
-    } else {
-        60.0 * ((r - g) / d + 4.0)
-    };
-    let s = if max <= f32::EPSILON { 0.0 } else { d / max };
-    (h, s, max)
-}
-
-pub(crate) fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-}
-
-pub(crate) fn lightness(rgb: [f32; 3]) -> f32 {
-    (rgb[0] + rgb[1] + rgb[2]) / 3.0
 }

@@ -34,20 +34,24 @@ run = "cargo test --workspace"
 [tasks."test:quick"]
 description = "GPU 不要のテストだけ(純関数クレート + シェーダー検証 + SimParams レイアウト)"
 run = [
-  "cargo test -p km -p pigment -p mix -p canvas -p params -p tool -p brush -p paper -p clock -p keymap -p document -p usage -p replay -p script -p lineart -p geom -p layers -p history -p gpu-wire -p work -p journal -p store -p cue -p cue-track -p cue-link -p music -p synth -p kasaneoto -p arch-check",
+  "cargo test -p km -p pigment -p mix -p canvas -p params -p tool -p brush -p paper -p clock -p keymap -p document -p usage -p replay -p script -p lineart -p geom -p layers -p history -p gpu-wire -p work -p journal -p store -p cue -p cue-track -p cue-link -p music -p synth -p kasaneoto -p arch-check -p test-changed",
   "cargo test --workspace --test shader_compile --test sim_params_layout",
 ]
 
 [tasks."test:unit"]
 description = "e2e 以外の全テスト(GPU 不要。test:quick に、wgpu をリンクする app / gpu などの単体テストを足したもの。CI で回す)"
 run = [
-  "cargo test --workspace --exclude kasaneiro",
+  "cargo test --workspace --exclude kasaneiro --exclude test-engine --exclude test-studio",
   "cargo test --test shader_compile --test sim_params_layout",
 ]
 
 [tasks."test:e2e"]
 description = "e2e テスト(GPU 必須。失敗時は target/tmp/e2e/*.png を確認)"
 run = "cargo test --workspace --test e2e_watercolor --test e2e_ui --test e2e_studio --test e2e_draw --test e2e_video --test e2e_journal"
+
+[tasks."test:changed"]
+description = "origin/main から変えた所に関わる e2e だけ(GPU 必須。画面だけの変更ならエンジンのテストを飛ばす。`-- --list` で一覧だけ)"
+run = "cargo run -p test-changed --"
 
 [tasks."ui:gallery"]
 description = "主な画面の PNG と部品表を target/tmp/ui-gallery/ に書き出す(UI レビュー用。GPU 必須)"
