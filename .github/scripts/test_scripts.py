@@ -117,7 +117,12 @@ class Gate(Case):
     def test_documents_need_no_conditions(self):
         docs = {"filename": "docs/status.md", "status": "modified"}
         data = {"body": "", "head": HEAD, "fork": False, "files": [docs], "visual": SAME, "base_dir": "", "head_dir": ""}
-        self.assertEqual(decide({**data, "checks": dict.fromkeys(("check", "e2e", "build"), "success")}), [])
+        data["checks"] = dict.fromkeys(("check", "e2e", "build"), "success")
+        self.assertEqual(decide(data), [])
+        table = BODY.split("## 照らし")[0]
+        self.assertEqual(decide({**data, "body": table}), [])
+        self.flagged("実機", decide({**data, "body": table.replace("`opens_hidden`", "実機")}))
+        self.flagged("完了条件", decide({**data, "body": table.replace("`opens_hidden`", "")}))
 
     def test_unchanged_behavior(self):
         body = BODY + "動き: 変わらない(abc1234)\n"

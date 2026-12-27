@@ -246,8 +246,10 @@ def decide(data: dict) -> list[str]:
             rules.append("CLAUDE.md")
         if rules:
             reasons.append(f"振り分けの決まりか CI が変わる: {summary(rules)}")
-        if not all(path.startswith(DOCUMENTS) for path in paths):
-            reasons += table_reasons(condition_rows(without_comments(data["body"])))
+        body = without_comments(data["body"])
+        # 文書だけの PR は完了条件を省けるが、書いてあれば見る
+        if "完了条件" in body or not all(path.startswith(DOCUMENTS) for path in paths):
+            reasons += table_reasons(condition_rows(body))
     else:
         body, head_dir = without_comments(data["body"]), Path(data["head_dir"])
         reasons += condition_reasons(body, head_dir)
