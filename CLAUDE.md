@@ -14,6 +14,7 @@
 | [docs/design.md](docs/design.md) | **「なぜそうしたか」の正典**(設計原則・試行錯誤ループ H1〜H6 の狙い・サブシステムごとの設計判断と理由・先送り判断 §4) |
 | [docs/architecture.md](docs/architecture.md) | **「どうなっているか」の正典**(スタック・モジュール構成・GPU リソースと binding・パス順序・シェーダー一覧・保存形式)。理由は書かず design.md へリンクする |
 | [docs/parameters.md](docs/parameters.md) | 全パラメータ(`SimParams`)と顔料個性 ρ/ω/γ/μ のリファレンス(既定値・UI 範囲・意味・実効式) |
+| [docs/script.md](docs/script.md) | 台本(`mise run draw` で描く絵の筆の動き)の書き方 |
 | [docs/note/00-overview.md](docs/note/00-overview.md) | 技術ノートの起点。再利用できる知見と最新の情報だけを置く(要素技術の調査・実装で確かめた仕組み)。設計判断に迷ったら参照 |
 | [docs/memo/](docs/memo/) | 時系列が意味を持つ記録(その時点の検討・比較・試行錯誤の経緯)。ファイル名は `YYYY-MM-DD-<内容>.md` |
 
@@ -40,6 +41,7 @@
 - **Web 版(試作)**: `mise run web` で wasm にビルドして 0.0.0.0 の https(自己署名証明書)で配信し、LAN の IP の URL を表示する。`mise run web:build` はリリースビルド(`target/web-dist-release/` に静的ファイル一式)で、main への push で GitHub Pages に公開される(`.github/workflows/pages.yml`)。作品と PNG はダウンロードで保存し、作品はファイルを選んで開く([crates/app/src/web_files.rs](crates/app/src/web_files.rs))。GPU の読み戻しは同期で待てないので `gpu::Readback` の `poll` で受け取る。スポイトは同期の読み戻しのままなので失敗し、動画・ホットリロードも無い。詰まった点と残課題は [docs/memo/2026-12-21-web-prototype.md](docs/memo/2026-12-21-web-prototype.md)
 - 絞って回す: `cargo test -p layers` など crate 単位(ドメイン crate と gpu-wire / work / journal / store は wgpu をリンクしないので数秒。まとめて回すのは `mise run test:quick`)/ `cargo test --workspace --test shader_compile` / `cargo test --workspace --test e2e_watercolor wet_on_wet`(テスト名の部分一致)。`--test` で絞るときも `--workspace` を付ける(外すと依存 crate の機能の組み合わせが変わり、`mise run test` との間で作り直しが起きる)
 - **かさねおと**(描く操作で音を鳴らす別の実行ファイル): `mise run oto` で待ち受け、かさねいろの左下の「🎵 かさねおとへ送る」を入れて描く。音の調整は `mise run oto -- --play two-color-adjacent`(記録を繰り返し流す。`--layers 4` で乾いた層が4枚ある所から始まる)のまま `assets/music/default.json` を保存する(人に見せるときの設定は `--settings live`)。耳で聴けないときは `mise run oto -- --render <記録> <wav>` で書き出して確かめる
+- **台本から絵を描く**: 絵を頼まれたら [docs/script.md](docs/script.md) の形で筆の動きを書き、`mise run draw -- <台本.json> --draft` で下描きして画像を Read で見て直し、最後に `--draft` を外して仕上げる。GPU が無いと何分もかかるので裏で走らせる
 - リリース配布だけ `cargo build --release --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
 - コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1、デバッグ情報を行番号だけにしている(profile はルートでのみ有効)。デバッガで変数を見るときは `CARGO_PROFILE_DEV_DEBUG=full` を付ける。Windows のリンカは `.cargo/config.toml` で `rust-lld` にしている
 - `crates/km`(Kubelka-Munk 純関数)と `crates/mix`(mixbox 混色)は CPU 参照実装 + `cargo test` の対象
@@ -79,7 +81,7 @@
 - **WGSL はビルドに埋め込まず `assets/shaders/` から実行時ロード**(ホットリロード H1)。シェーダーのコンパイルエラーでクラッシュさせず、オーバーレイ表示して直前の正常なパイプラインで続行する
 - 全シミュレーションパラメータは単一の `SimParams` 構造体に集約し uniform buffer 化。**パラメータ追加 = フィールド1行 + スライダー1行 + WGSL 1行**の定型作業を維持する(手順と 16 バイト整列の保ち方は parameters.md §11)
 - シェーダーは「Rust が生成する共有定数(`crates/gpu/src/prelude.rs` の `shader_prelude`)+ `common.wgsl`(`SimParams` / `Splat` の struct)+ 本体」を連結してコンパイルする(display だけ本体の前に混色エンジンの `mix_mixbox.wgsl` が入る)。compute シェーダーの追加は `crates/gpu/src/lib.rs` の `COMPUTE_SHADERS` 表に1行、パスの実行順は `crates/gpu/src/frame.rs` の `encode_frame()` が正典(headless の e2e も同じ経路を通る)
-- `assets/presets/*.json`(SimParams プリセット)・`assets/palettes/*.json`(パレット=4色一式)・`assets/pigments/*.json`(色単体ライブラリ)・`assets/strokes/*.json`(テストストローク)・`assets/music/*.json`(かさねおとの演奏の設定)は **git にコミットする**
+- `assets/presets/*.json`(SimParams プリセット)・`assets/palettes/*.json`(パレット=4色一式)・`assets/pigments/*.json`(色単体ライブラリ)・`assets/strokes/*.json`(テストストローク)・`assets/music/*.json`(かさねおとの演奏の設定)・`assets/scripts/*.json`(台本)は **git にコミットする**
 - マイルストーンの完了条件は数値ではなく「目で見て判定できる体験」(例: 黄+青を隣接させて緑に馴染むか)
 
 ## 先送り済みの判断(再検討トリガーが来るまで蒸し返さない)

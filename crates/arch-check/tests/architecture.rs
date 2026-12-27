@@ -36,6 +36,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     ("tool", Domain, &["lineart", "params"]),
     ("history", Domain, &["lineart", "params"]),
     ("replay", Domain, &["tool", "brush", "params", "pigment"]),
+    ("script", Domain, &["canvas", "layers"]),
     ("cue", Domain, &[]),
     (
         "cue-track",
@@ -123,6 +124,14 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
             "usage",
         ],
     ),
+    (
+        "draw",
+        Infra,
+        &[
+            "studio", "gpu", "store", "script", "cue", "tool", "lineart", "brush", "canvas",
+            "params", "pigment", "work",
+        ],
+    ),
     ("usage-report", Entry, &["store", "usage"]),
     ("app", Infra, ANY),
     ("kasaneiro", Entry, ANY),
@@ -196,6 +205,7 @@ const DATA_TYPES: &[(&str, &[&str])] = &[
     ("usage", &["Entry"]),
     ("canvas", &["CanvasSpec", "CanvasPreset"]),
     ("brush", &["Splat", "Chamber", "BrushLoad", "BrushFrame"]),
+    ("script", &["Dip"]),
     ("layers", &["DriedLayer", "SlotMoves"]),
     ("lineart", &["LineTransform", "RasterStroke"]),
     (
