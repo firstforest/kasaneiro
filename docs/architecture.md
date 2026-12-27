@@ -142,11 +142,15 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 ├─ tests/
 │  ├─ shader_compile.rs     全シェーダーをプレリュード付きで naga 検証
 │  ├─ sim_params_layout.rs  SimParams の Rust 定義と common.wgsl の struct の一致検査
-│  ├─ e2e_ui.rs             egui_kittest で PaintApp を実入力で操作 → 画面と UI 状態を判定
+│  ├─ ui.rs                 GPU なしで PaintApp を実入力で操作 → エンジンへ渡した命令と UI 状態を判定
+│  ├─ e2e.rs                画面の操作から本物の絵までの、最低限の通しの確認
+│  ├─ screen/mod.rs         ui と e2e が共用する画面の操作(ドラッグ・ペン・ボタン)
+│  ├─ picture/mod.rs        渡した命令から、どこに何を描かせたかを組み立てる(ui が使う)
+│  ├─ shapes/mod.rs         画面の図形の色を CPU で求める(ui が使う)
 │  ├─ ui_gallery.rs         主な画面の PNG と部品表の書き出し(#[ignore])
 │  ├─ capture_replay.rs     解析用キャプチャの headless 再生(#[ignore])
 │  ├─ perf_bench.rs         GPU の所要時間の計測(#[ignore])
-│  └─ common/mod.rs         test-engine の部品に、egui へ渡す RenderState を足したもの
+│  └─ common/mod.rs         test-engine の部品に、ダミーの GPU と egui へ渡す RenderState を足したもの
 ├─ web/                 Web 版: index.html・Trunk.toml(trunk のビルド)・serve.sh / https_server.py(mise run web の https 配信)
 └─ assets/
    ├─ shaders/*.wgsl      実行時ロード(配布ビルドのみ埋め込み)
@@ -485,7 +489,7 @@ paint:
 | [crates/test-studio/tests/studio_operations.rs](../crates/test-studio/tests/studio_operations.rs) | `Studio` をウィンドウも egui のコンテキストもなしで操作し、描く・乾かす・層の並べ替えと統合・スポイト・作品の往復と、水彩と線画(清書ペンの重なり・途中で消した線・範囲の変形・クリア)が元に戻す/やり直しで同じ絵に戻ること、描いている途中の操作が効かないこと、失敗が結果に残ること、範囲選択が縦長のキャンバスの中に収まることを確かめる |
 | [crates/test-studio/tests/studio_draw.rs](../crates/test-studio/tests/studio_draw.rs) | 台本を半分の大きさで描き、塗る・消す・線画の色、続きの筆の減り、途中の画像、作品を開き直した絵と制作過程の記録を流し直した絵の一致、描けない手順で番号を出して止まることを確かめる |
 | [tests/ui.rs](../tests/ui.rs) | GPU 不要。egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧付き Touch)・ツールボタン・モーダル・乾かすを実入力で送って、エンジンへ渡した命令(どこに・どの太さと顔料で描いたか、線画の消去・変形・取り消し)・筆の輪とゲージの色・部品の状態を判定 |
-| [tests/e2e.rs](../tests/e2e.rs) | 画面の操作から本物の絵までを通す最低限の確認: ドラッグした所に色が付く、線画の元に戻す、スポイト(紙・混色皿)、塗った後の筆の輪、保存して開き直した絵と制作過程の記録の一致、動画の書き出し |
+| [tests/e2e.rs](../tests/e2e.rs) | 画面の操作から本物の絵までを通す最低限の確認: ドラッグした所に色が付く(表示を回したときも)、線画の元に戻す、スポイト(紙・混色皿)、塗った後の筆の輪、保存して開き直した絵と制作過程の記録の一致、動画の書き出し |
 | [tests/ui_gallery.rs](../tests/ui_gallery.rs)(ignore) | 主な画面(レイヤーごとのパネル・モーダル・メニュー・明暗のテーマ・小さい窓)を `target/tmp/ui-gallery/` に PNG と部品表(名前・寸法・コントラストの概算)で書き出す。合否は判定せず、[ui-reviewer](../.claude/agents/ui-reviewer.md) が読む |
 | [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。キャンバスの作り直しの時間を、パイプラインを引き継ぐときとコンパイルし直すときで比べる(`perf_new_canvas`)。`cargo test --workspace --test perf_bench -- --ignored --nocapture` |
 

@@ -28,8 +28,6 @@ work = { path = "../work" }
 
 # Web 版(wasm32)はファイル監視とブロッキング待ちを持たない。シェーダーは常に埋め込む
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# noop は画面のテストが使うダミーの GPU。dev-dependencies で付けると、cargo run とテストで wgpu を2回作ることになる
-wgpu = { version = "29.0", features = ["noop"] }
 notify = "8.2.0"
 pollster = "0.4.0"
 

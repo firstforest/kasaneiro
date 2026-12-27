@@ -66,6 +66,8 @@ naga = { version = "29.0", features = ["wgsl-in"] }
 # 画面のテスト(tests/ui.rs・tests/e2e.rs): UI 操作の駆動と、テスト用 wgpu デバイス。
 # egui / eframe と同じバージョンに揃えること
 pollster = "0.4.0"
+# noop = 画面のテスト(tests/ui.rs)が使う、計算をしないダミーの GPU
+wgpu = { version = "29.0", features = ["noop"] }
 egui_kittest = { version = "0.35.0", features = ["eframe", "wgpu"] }
 
 # コンパイル時間対策(docs/design.md §3.1): 依存クレートだけ最適化し、自前コードは軽い最適化に留める。

@@ -1,6 +1,7 @@
 use brush::WetStroke;
 use brush::load::{BrushFrame, BrushLoad, DIP_PIGMENT_KEEP, TAKE_DOSE};
 use cue::DryAction;
+use gpu::journal_replay::Replay;
 use gpu::{Frame, MAX_SPLATS, ViewUniform};
 use lineart::select::Grab;
 use lineart::{LineLayer, LineStroke};
@@ -396,15 +397,15 @@ fn paint_slowly(studio: &mut Studio, from: [f32; 2], to: [f32; 2]) {
     studio.end_stroke();
 }
 
-fn draw_line(studio: &mut Studio, layer: ActiveLayer, path: &[[f32; 2]]) {
+fn draw_line(studio: &mut Studio, layer: ActiveLayer, path: &[[f32; 2]], pressure: f32) {
     studio.select_layer(layer);
     let target = studio.tools().line_target().expect("線画レイヤー");
-    studio.begin_stroke(path[0], 1.0);
+    studio.begin_stroke(path[0], pressure);
     let mut line = LineStroke::new(target, studio.params());
     for pos in path {
         let mut splats = Vec::new();
-        studio.move_stroke(*pos, 1.0);
-        line.push(*pos, 1.0, studio.params(), &mut splats);
+        studio.move_stroke(*pos, pressure);
+        line.push(*pos, pressure, studio.params(), &mut splats);
         step(studio, splats, BrushFrame::default());
     }
     let mut splats = Vec::new();
@@ -480,7 +481,7 @@ fn pen_strokes_darken_where_they_cross() {
             &[[256.0, 150.0], [256.0, 350.0]],
             &[[100.0, 128.0], [400.0, 128.0], [100.0, 128.0]],
         ] {
-            draw_line(&mut studio, ActiveLayer::Pen, path);
+            draw_line(&mut studio, ActiveLayer::Pen, path, 1.0);
         }
         let ink = |at| 1.0 - lightness(colour_at(&studio, at));
         let paper = ink([25.0, 25.0]);
@@ -499,6 +500,28 @@ fn pen_strokes_darken_where_they_cross() {
     }
 }
 
+#[test]
+fn light_pressure_pen_line_is_continuous_and_even() {
+    let mut studio = studio();
+    draw_line(&mut studio, ActiveLayer::Pen, &[FROM, TO], 0.15);
+    let picture = picture(&studio);
+    let ink = |x: usize, y: usize| {
+        let i = (y * 512 + x) * 4;
+        255 - picture[i]
+    };
+    let paper = ink(25, 25);
+    let row = FROM[1] as usize;
+    let along: Vec<u8> = (150..350)
+        .map(|x| (row - 2..row + 2).map(|y| ink(x, y)).max().unwrap())
+        .collect();
+    let (faintest, darkest) = (along.iter().min().unwrap(), along.iter().max().unwrap());
+    assert!(
+        *faintest > paper + 8,
+        "途切れた所がある: {along:?} 紙 {paper}"
+    );
+    assert!(darkest - faintest < 25, "濃さがまだら: {along:?}");
+}
+
 fn assert_undo_and_redo_restore(studio: &mut Studio, pictures: &[Vec<u8>]) {
     for (i, expected) in pictures.iter().enumerate().rev().skip(1) {
         studio.undo();
@@ -514,9 +537,9 @@ fn assert_undo_and_redo_restore(studio: &mut Studio, pictures: &[Vec<u8>]) {
 fn line_operations_undo_and_redo_to_the_same_picture() {
     let mut studio = studio();
     let mut pictures = vec![picture(&studio)];
-    draw_line(&mut studio, ActiveLayer::Pen, &[[100.0, 400.0], TO]);
+    draw_line(&mut studio, ActiveLayer::Pen, &[[100.0, 400.0], TO], 1.0);
     pictures.push(picture(&studio));
-    draw_line(&mut studio, ActiveLayer::Pencil, &[FROM, TO]);
+    draw_line(&mut studio, ActiveLayer::Pencil, &[FROM, TO], 1.0);
     pictures.push(picture(&studio));
     let transforms = [
         (Grab::Inside, [250.0, 256.0], [270.0, 300.0]),
@@ -542,7 +565,7 @@ fn line_operations_undo_and_redo_to_the_same_picture() {
     studio.clear_active_layer();
     pictures.push(picture(&studio));
     assert_same_picture(&pictures[1], pictures.last().unwrap(), "ペンまで消えた");
-    draw_line(&mut studio, ActiveLayer::Pencil, &[[50.0, 50.0], TO]);
+    draw_line(&mut studio, ActiveLayer::Pencil, &[[50.0, 50.0], TO], 1.0);
     pictures.push(picture(&studio));
     assert_undo_and_redo_restore(&mut studio, &pictures);
 }
@@ -550,7 +573,7 @@ fn line_operations_undo_and_redo_to_the_same_picture() {
 #[test]
 fn cancelled_selection_leaves_the_picture() {
     let mut studio = studio();
-    draw_line(&mut studio, ActiveLayer::Pencil, &[FROM, TO]);
+    draw_line(&mut studio, ActiveLayer::Pencil, &[FROM, TO], 1.0);
     let drawn = picture(&studio);
     studio.press_selection(LineLayer::Pencil, None, [80.0, 200.0].into());
     studio.drag_selection([420.0, 330.0].into(), false);
@@ -564,14 +587,32 @@ fn cancelled_selection_leaves_the_picture() {
     assert_same_picture(&picture(&studio), &drawn, "取り消しても戻らない");
 }
 
+fn replayed_picture(studio: &Studio) -> Vec<u8> {
+    let gpu = test_engine::test_gpu();
+    let journal = studio.journal_bytes().expect("記録");
+    let (mut replay, mut canvas) = Replay::start(
+        &journal,
+        gpu.device.clone(),
+        gpu.queue.clone(),
+        test_engine::TARGET_FORMAT,
+        store::assets::shader_dir(),
+        None,
+    )
+    .expect("再生の準備");
+    replay.run(&mut canvas).expect("再生");
+    canvas.snapshot().expect("再生した絵").rgba
+}
+
 #[test]
 fn line_erased_midway_undoes_and_redoes_to_the_same_picture() {
     let mut studio = studio();
+    studio.start_journal(false);
     let mut pictures = vec![picture(&studio)];
     draw_line(
         &mut studio,
         ActiveLayer::Pen,
         &[[350.0, 100.0], [350.0, 400.0]],
+        1.0,
     );
     pictures.push(picture(&studio));
 
@@ -598,6 +639,11 @@ fn line_erased_midway_undoes_and_redoes_to_the_same_picture() {
     studio.edit_tools(|t| t.hold_erase(false));
     pictures.push(picture(&studio));
     assert_undo_and_redo_restore(&mut studio, &pictures);
+    assert_same_picture(
+        &replayed_picture(&studio),
+        pictures.last().unwrap(),
+        "記録を流し直した絵が違う",
+    );
 }
 
 #[test]

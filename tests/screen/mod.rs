@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 pub(crate) const HANSA_YELLOW: &str = "塗る色 1:";
 pub(crate) const PHTHALO_BLUE: &str = "塗る色 2:";
+pub(crate) const A6: &str = "A6 縦(768×1088 → 1152×1632)";
 
 pub(crate) fn app() -> Harness<'static, PaintApp> {
     let mut harness = Harness::builder()
@@ -169,4 +170,17 @@ pub(crate) fn gauge_points() -> Vec<(f32, f32)> {
 
 pub(crate) fn filled(colors: &[[f32; 3]]) -> usize {
     colors.iter().filter(|c| hsv(**c).1 > 0.25).count()
+}
+
+pub(crate) fn replace_default_canvas(harness: &mut Harness<'_, PaintApp>, preset: &str) {
+    harness.get_by_label("ファイル").click();
+    frames(harness, 2);
+    harness.get_by_label("新規キャンバス…").click();
+    frames(harness, 2);
+    harness.get_by_value("正方形 512(512×512)").click();
+    frames(harness, 2);
+    harness.get_by_label(preset).click();
+    frames(harness, 2);
+    harness.get_by_label("作成する").click();
+    frames(harness, 3);
 }

@@ -1292,19 +1292,6 @@ fn app_with_canvas(preset: &str) -> Harness<'static, PaintApp> {
     harness
 }
 
-fn replace_default_canvas(harness: &mut Harness<'_, PaintApp>, preset: &str) {
-    harness.get_by_label("ファイル").click();
-    frames(harness, 2);
-    harness.get_by_label("新規キャンバス…").click();
-    frames(harness, 2);
-    harness.get_by_value("正方形 512(512×512)").click();
-    frames(harness, 2);
-    harness.get_by_label(preset).click();
-    frames(harness, 2);
-    harness.get_by_label("作成する").click();
-    frames(harness, 3);
-}
-
 #[test]
 fn new_canvas_reuses_compiled_shaders() {
     let started = app().state().debug_display_pipelines();
@@ -1319,8 +1306,6 @@ fn new_canvas_reuses_compiled_shaders() {
     assert!(rect.height() > rect.width(), "A6 縦になっていない");
     assert_eq!(before, harness.state().debug_display_pipelines());
 }
-
-const A6: &str = "A6 縦(768×1088 → 1152×1632)";
 
 fn resize_drag(harness: &mut Harness<'_, PaintApp>, du: f32) {
     let rect = canvas_rect(harness);

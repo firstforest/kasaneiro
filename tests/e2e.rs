@@ -170,6 +170,39 @@ fn mouse_drag_paints_on_canvas() {
 }
 
 #[test]
+fn rotated_canvas_shows_paint_where_dragged() {
+    let mut harness = app();
+    replace_default_canvas(&mut harness, A6);
+    click_in_panel(&mut harness, "回転");
+    frames(&mut harness, 2);
+    for _ in 0..6 {
+        harness.get_by_label("+15°").click_accesskit();
+        frames(&mut harness, 2);
+    }
+    click_in_panel(&mut harness, "水");
+    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    frames(&mut harness, 5);
+    let colors = canvas_color(
+        &mut harness,
+        "rotated",
+        &[(0.4, 0.5), (0.5, 0.5), (0.6, 0.5), (0.5, 0.62)],
+    );
+    assert!(
+        colors[..3].iter().all(|c| {
+            let (hue, saturation, _) = hsv(*c);
+            (170.0..260.0).contains(&hue) && saturation > 0.15
+        }),
+        "ドラッグした位置が青くない: {colors:?}"
+    );
+    assert!(
+        lightness(colors[3]) > 0.9,
+        "線から離れた位置に色が付いた: {colors:?}"
+    );
+}
+
+#[test]
 fn pen_undo_redo_restores_same_lines() {
     let mut harness = app();
     click_in_panel(&mut harness, "清書(ペン)");
