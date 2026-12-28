@@ -17,6 +17,8 @@ pub const BRUSH_REF_RADIUS: f32 = 16.0;
 
 pub const BRUSH_RADIUS_MAX: f32 = 256.0;
 
+pub const LINE_RADIUS_MIN: f32 = 1.0;
+pub const PEN_RADIUS_MIN: f32 = 0.3;
 pub const LINE_RADIUS_MAX: f32 = 64.0;
 
 /// 描いても線が見えず、気づかないまま残るのを防ぐ
@@ -187,6 +189,14 @@ impl SimParams {
             return 0.0;
         }
         paper_pigment.max(0.0) / per_dose
+    }
+
+    pub fn line_radius_range(mode: u32, eraser: bool) -> std::ops::RangeInclusive<f32> {
+        let min = match (mode, eraser) {
+            (1, false) => PEN_RADIUS_MIN,
+            _ => LINE_RADIUS_MIN,
+        };
+        min..=LINE_RADIUS_MAX
     }
 
     pub fn line_base_radius(&self) -> f32 {

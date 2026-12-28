@@ -787,19 +787,19 @@ impl PaintApp {
     }
 
     fn adjust_active_radius(&mut self, delta: f32) {
-        let (r, max) = match self.studio.tools().tool() {
+        let (r, range) = match self.studio.tools().tool() {
             Tool::Raster { kind, eraser } => (
                 self.studio
                     .params_mut()
                     .line_radius_mut(kind.line_mode(), eraser),
-                params::LINE_RADIUS_MAX,
+                params::SimParams::line_radius_range(kind.line_mode(), eraser),
             ),
             Tool::Wet(_) | Tool::Select { .. } => (
                 &mut self.studio.params_mut().brush_radius,
-                params::BRUSH_RADIUS_MAX,
+                1.0..=params::BRUSH_RADIUS_MAX,
             ),
         };
-        *r = (*r + delta).clamp(1.0, max);
+        *r = (*r + delta).clamp(*range.start(), *range.end());
     }
 
     fn line_target(&self) -> Option<LineLayer> {

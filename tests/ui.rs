@@ -1395,7 +1395,7 @@ fn new_canvas_reuses_compiled_shaders() {
     assert_eq!(before, harness.state().debug_display_pipelines());
 }
 
-fn resize_drag(harness: &mut Harness<'_, PaintApp>, du: f32) {
+fn resize_drag(harness: &mut Harness<'_, PaintApp>, du: f32) -> Vec<String> {
     let rect = canvas_rect(harness);
     let modifiers = egui::Modifiers::CTRL | egui::Modifiers::ALT | egui::Modifiers::COMMAND;
     let button = |pos, pressed| egui::Event::PointerButton {
@@ -1413,11 +1413,13 @@ fn resize_drag(harness: &mut Harness<'_, PaintApp>, du: f32) {
     harness.input_mut().modifiers = modifiers;
     harness.event(egui::Event::PointerMoved(to));
     frame(harness);
+    let during = shown_texts(harness);
     harness.input_mut().modifiers = modifiers;
     harness.event(button(to, false));
     frame(harness);
     harness.input_mut().modifiers = egui::Modifiers::NONE;
     frames(harness, 3);
+    during
 }
 
 #[test]
@@ -1445,6 +1447,58 @@ fn slow_resize_drag_changes_line_radius() {
         .filter_map(|n| n.accesskit_node().value())
         .collect();
     assert!(shown.contains(&format!("{after:.1} px")), "{shown:?}");
+}
+
+#[test]
+fn only_pen_can_be_thinner_than_one_pixel() {
+    let mut harness = app();
+    let thinnest = |h: &mut Harness<'_, PaintApp>, label: &str| -> f64 {
+        resize_drag(h, -0.4);
+        h.get_all_by_label(label)
+            .find_map(|n| n.accesskit_node().numeric_value())
+            .expect("太さの値")
+    };
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let pen = thinnest(&mut harness, "太さ");
+    assert!((pen - 0.3).abs() < 1e-3, "清書ペンの最小の太さ: {pen}");
+    harness.key_down(egui::Key::E);
+    frames(&mut harness, 3);
+    assert_eq!(thinnest(&mut harness, "消しゴムの太さ"), 1.0);
+    harness.key_up(egui::Key::E);
+    for layer in ["下書き(鉛筆)", "ハイライト(白)"] {
+        click_in_panel(&mut harness, layer);
+        frames(&mut harness, 3);
+        assert_eq!(thinnest(&mut harness, "太さ"), 1.0, "{layer}");
+    }
+}
+
+fn shown_texts(harness: &Harness<'_, PaintApp>) -> Vec<String> {
+    let shapes = &harness.output().shapes;
+    shapes
+        .iter()
+        .filter_map(|s| {
+            let egui::Shape::Text(t) = &s.shape else {
+                return None;
+            };
+            Some(t.galley.text().to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn thin_pen_size_is_shown_beside_cursor_while_resizing() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let during = resize_drag(&mut harness, -0.4);
+    let count = |texts: &[String], size: &str| texts.iter().filter(|t| *t == size).count();
+    let after = shown_texts(&harness);
+    assert!(
+        count(&during, "0.3 px") > count(&after, "0.3 px"),
+        "{during:?}"
+    );
+    assert_eq!(count(&during, "0 px"), 0, "{during:?}");
 }
 
 fn wheel(harness: &mut Harness<'_, PaintApp>, at: (f32, f32), points: f32) {
