@@ -189,11 +189,6 @@ fn video_export() {
 #[ignore = "書き出し中の表示だけの撮影"]
 fn capture_video_export() {
     video_export();
-    let mut h = dark();
-    drag(&mut h, (0.2, 0.3), (0.8, 0.3));
-    click(&mut h, "ファイル");
-    click(&mut h, "制作過程の動画を書き出す (MP4)…");
-    shoot(&mut h, "modal-timelapse");
 }
 
 fn out_dir() -> PathBuf {
