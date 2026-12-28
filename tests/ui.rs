@@ -979,6 +979,33 @@ fn eyedropper_can_be_cancelled() {
 }
 
 #[test]
+fn press_that_closes_menu_does_not_pick_color() {
+    let mut harness = app();
+    let armed = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label("💧 スポイト").accesskit_node().toggled()
+            == Some(egui::accesskit::Toggled::True)
+    };
+    harness.get_by_label("💧 スポイト").click();
+    frames(&mut harness, 2);
+    harness.get_by_label_contains(BLUE_SLOT).click_secondary();
+    frames(&mut harness, 2);
+    assert!(egui::Popup::is_any_open(&harness.ctx));
+
+    let paper = canvas_rect(&harness).center();
+    let mut press = || {
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerMoved(paper));
+            harness.event(primary_button(paper, pressed));
+            frame(&mut harness);
+        }
+        frames(&mut harness, 2);
+        (egui::Popup::is_any_open(&harness.ctx), armed(&harness))
+    };
+    assert_eq!(press(), (false, true), "閉じる押下で色を拾った");
+    assert_eq!(press(), (false, false), "閉じた後に拾えない");
+}
+
+#[test]
 fn merge_into_base_asks_first() {
     let mut harness = app();
     harness.get_by_label_contains(BLUE_SLOT).click();
@@ -1910,6 +1937,158 @@ fn line_layer_clear_undo_redo() {
         [false, true, false],
         "クリア後の線を戻したらクリア前の線まで戻った"
     );
+}
+
+fn drag_slider_to(harness: &mut Harness<'_, PaintApp>, name: &str, ratio: f32) {
+    let rect = harness
+        .get_all_by_label(name)
+        .find(|n| n.accesskit_node().numeric_value().is_some())
+        .expect("スライダー")
+        .rect();
+    let at = rect.lerp_inside(egui::vec2(ratio, 0.5));
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerMoved(at));
+        harness.event(primary_button(at, pressed));
+        frame(harness);
+    }
+    frames(harness, 2);
+}
+
+fn primary_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+const PENCIL_COLOR: &str = "下書きの色";
+const BACK_TO_GRAY: &str = "グレーに戻す";
+
+#[test]
+fn pencil_color_and_opacity_change_drawn_lines() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
+    let (gray, opaque) = Picture::sent_by(&harness).pencil_look();
+    assert_eq!((gray, opaque), ([107, 107, 112], 1.0));
+
+    drag_slider_to(&mut harness, "不透明度", 0.3);
+    let faded = Picture::sent_by(&harness).pencil_look();
+    assert_eq!(faded.0, gray);
+    assert!((0.1..0.5).contains(&faded.1), "{}", faded.1);
+
+    click_in_panel(&mut harness, PENCIL_COLOR);
+    frames(&mut harness, 3);
+    let button = harness.get_by_label(PENCIL_COLOR).rect();
+    let in_picker = button.left_top() + egui::vec2(200.0, -150.0);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerMoved(in_picker));
+        harness.event(primary_button(in_picker, pressed));
+        frames(&mut harness, 2);
+    }
+    let (picked, opacity) = Picture::sent_by(&harness).pencil_look();
+    assert_ne!(picked, gray, "色が変わらない");
+    assert_eq!(opacity, faded.1);
+
+    harness.key_press(egui::Key::Escape);
+    frames(&mut harness, 3);
+    click_in_panel(&mut harness, BACK_TO_GRAY);
+    frames(&mut harness, 2);
+    let picture = Picture::sent_by(&harness);
+    assert_eq!(picture.pencil_look(), (gray, faded.1));
+    assert!(picture.has_line(LineLayer::Pencil, (0.5, 0.5)));
+}
+
+#[test]
+fn preset_keeps_pencil_look() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
+    drag_slider_to(&mut harness, "不透明度", 0.3);
+    let faded = Picture::sent_by(&harness).pencil_look();
+    assert!(faded.1 < 0.5);
+
+    let paper_streak = |h: &Harness<'_, PaintApp>| Picture::sent_by(h).paper_grain();
+    let before = paper_streak(&harness);
+    click_menu(&mut harness, "設定プリセット…");
+    harness.get_by_label("読込: m1d-paper-streak-only").click();
+    frames(&mut harness, 3);
+    assert_ne!(paper_streak(&harness), before, "プリセットが読めていない");
+    assert_eq!(Picture::sent_by(&harness).pencil_look(), faded);
+
+    drag_slider_to(&mut harness, "不透明度", 0.8);
+    let adjusted = Picture::sent_by(&harness).pencil_look();
+    assert_ne!(adjusted, faded);
+    click_menu(&mut harness, "設定プリセット…");
+    harness.get_by_label("前の設定に戻す").click();
+    frames(&mut harness, 3);
+    assert_eq!(paper_streak(&harness), before, "前の設定に戻らない");
+    assert_eq!(Picture::sent_by(&harness).pencil_look(), adjusted);
+}
+
+#[test]
+fn press_outside_color_popup_only_closes_it() {
+    for pen in [false, true] {
+        let mut harness = app();
+        click_in_panel(&mut harness, "下書き(鉛筆)");
+        frames(&mut harness, 2);
+        click_in_panel(&mut harness, PENCIL_COLOR);
+        frames(&mut harness, 3);
+        assert!(egui::Popup::is_any_open(&harness.ctx));
+
+        let mut draw = |v: f32| {
+            if pen {
+                pen_path(&mut harness, &[(0.7, v), (0.9, v)], 1.0);
+            } else {
+                mouse_drag(&mut harness, 0.7, 0.9, v);
+            }
+            frames(&mut harness, 2);
+            let open = egui::Popup::is_any_open(&harness.ctx);
+            let drawn = Picture::sent_by(&harness).has_line(LineLayer::Pencil, (0.8, v));
+            (open, drawn)
+        };
+        assert_eq!(draw(0.8), (false, false), "pen={pen}");
+        assert_eq!(draw(0.9), (false, true), "pen={pen}");
+    }
+}
+
+#[test]
+fn pen_tap_within_one_frame_closes_popup_without_dot() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    click_in_panel(&mut harness, PENCIL_COLOR);
+    frames(&mut harness, 3);
+    assert!(egui::Popup::is_any_open(&harness.ctx));
+
+    let at = (0.8, 0.8);
+    let pos = canvas_rect(&harness).lerp_inside(egui::Vec2::from(at));
+    let mut tap = || {
+        let touch = |phase| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos,
+            force: Some(1.0),
+        };
+        harness.input_mut().events.extend([
+            touch(egui::TouchPhase::Start),
+            egui::Event::PointerMoved(pos),
+            primary_button(pos, true),
+            touch(egui::TouchPhase::End),
+            primary_button(pos, false),
+        ]);
+        frames(&mut harness, 3);
+        let open = egui::Popup::is_any_open(&harness.ctx);
+        let drawn = Picture::sent_by(&harness).has_line(LineLayer::Pencil, at);
+        (open, drawn)
+    };
+    assert_eq!(tap(), (false, false));
+    assert_eq!(tap(), (false, true));
 }
 
 #[test]

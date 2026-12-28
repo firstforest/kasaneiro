@@ -70,5 +70,9 @@
   "pen_tail": 0.5,
   "brush_contact": 1.0,
   "brush_size_hold": 1.0,
-  "wet_paths": 1.5
+  "wet_paths": 1.5,
+  "pencil_red": 0.42,
+  "pencil_green": 0.42,
+  "pencil_blue": 0.44,
+  "pencil_opacity": 1.0
 }

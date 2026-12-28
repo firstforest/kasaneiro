@@ -2,6 +2,7 @@ use crate::Studio;
 use ::tool::ActiveLayer;
 use layers::DriedLayer;
 use lineart::LineLayer;
+use params::SimParams;
 use pigment::Palette;
 
 impl Studio {
@@ -61,6 +62,29 @@ impl Studio {
             log::info!("{name}をクリア");
             self.history.line_cleared(target);
             self.report_status(format!("{name}をクリアしました"));
+        }
+    }
+
+    pub fn set_pencil_rgb(&mut self, rgb: [u8; 3]) {
+        self.change_pencil_look(|p| p.set_pencil_rgb(rgb));
+    }
+
+    pub fn reset_pencil_color(&mut self) {
+        self.change_pencil_look(SimParams::reset_pencil_color);
+    }
+
+    pub fn set_pencil_opacity(&mut self, opacity: f32) {
+        self.change_pencil_look(|p| {
+            p.pencil_opacity = opacity.clamp(params::PENCIL_OPACITY_MIN, 1.0);
+        });
+    }
+
+    fn change_pencil_look(&mut self, change: impl FnOnce(&mut SimParams)) {
+        let before = self.params;
+        change(&mut self.params);
+        // 白紙の間に選んだだけで、未保存の印と自動バックアップを出さない
+        if self.params != before && self.document.is_painted() {
+            self.document.picture_changed();
         }
     }
 

@@ -187,6 +187,8 @@ pub struct PaintApp {
     frame_ticks: u32,
     frame_sim_steps: u32,
     main_frame: Option<gpu::Frame>,
+    /// 1フレームで終わるタップでは、キャンバスより先に描くパネルがポップアップを閉じてしまうので、フレーム頭で見ておく
+    popup_was_open: bool,
     mixpad_frame: Option<gpu::Frame>,
     auto_backup: bool,
     backup_job: Option<std::thread::JoinHandle<Result<PathBuf, String>>>,
@@ -382,6 +384,7 @@ impl PaintApp {
             frame_ticks: 0,
             frame_sim_steps: 0,
             main_frame: None,
+            popup_was_open: false,
             mixpad_frame: None,
             auto_backup: mixpad_persist,
             backup_job: None,
@@ -1275,6 +1278,7 @@ impl eframe::App for PaintApp {
         self.studio.reload_changed_shaders();
         self.poll_video_export();
         self.studio.pull_brush();
+        self.popup_was_open = egui::Popup::is_any_open(ui.ctx());
         self.advance_clock(ui.ctx());
 
         self.usage_keys(ui.ctx());

@@ -189,6 +189,9 @@ impl PaintApp {
         } else {
             self.mouse.poll(response)
         };
+        let pressed_paper = ui.input(|i| i.pointer.primary_pressed())
+            && response.hover_pos().is_some_and(|p| rect.contains(p));
+        let pressed = pressed_paper || events.iter().any(|e| e.phase == PointerPhase::Down);
 
         let mut splats: Vec<Splat> = Vec::new();
         // Up を取りこぼすと painting が立ちっぱなしになり、置いたままの色水が出続け、線画は履歴に載らない
@@ -207,19 +210,16 @@ impl PaintApp {
             };
             self.apply_pointer_events(&[up], rect, &mut splats);
         }
-        if let Some(target) = self.palette_ui.eyedropper {
-            let pressed = ui.input(|i| i.pointer.primary_pressed());
-            if pressed
-                && let Some(pos) = response.hover_pos()
-                && rect.contains(pos)
-            {
+        if pressed && self.popup_was_open {
+            egui::Popup::close_all(ui.ctx());
+        } else if let Some(target) = self.palette_ui.eyedropper {
+            if pressed_paper && let Some(pos) = response.hover_pos() {
                 self.palette_ui.eyedropper = None;
                 let switch = ui.input(|i| keys::mouse_mods(i.modifiers, Action::SwitchColor));
                 self.pick(target, Surface::Canvas, pos, rect, switch);
             }
         } else if self.studio.tools().drawing_locked() {
-            let pressed = ui.input(|i| i.pointer.primary_pressed());
-            if pressed && response.hover_pos().is_some_and(|p| rect.contains(p)) {
+            if pressed_paper {
                 self.usage_refused(usage::Refusal::DriedLayer);
                 self.status_msg = Some("乾いた層には描けません".to_owned());
             }

@@ -340,6 +340,7 @@ impl PaintApp {
     }
 
     fn replace_preset(&mut self, params: params::SimParams, name: String) {
+        let params = params.with_pencil_look_of(self.studio.params());
         let old_params = std::mem::replace(self.studio.params_mut(), params);
         let old_name = std::mem::replace(&mut self.preset_ui.store.name, name);
         self.preset_ui.previous = Some((old_params, old_name));

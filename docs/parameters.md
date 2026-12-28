@@ -221,6 +221,8 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 | `highlight_radius` | 6.0 | 1〜64 px | ハイライト(不透明白)の半径。筆圧で締められる |
 | `highlight_eraser_radius` | 12.0 | 1〜64 px | ハイライトレイヤーの消しゴムの半径。描く太さ(`highlight_radius`)とは別に持つ |
 | `highlight_strength` | 0.85 | 0〜1 | ハイライトの不透明度の基準(筆圧で変調) |
+| `pencil_red` / `pencil_green` / `pencil_blue` | 0.42 / 0.42 / 0.44 | 色ボタン(0〜1) | 下書きの線の色(sRGB の値)。display 合成時に参照するので、描き終えた線にもまとめて効く |
+| `pencil_opacity` | 1.0 | 0.1〜1 | 下書きレイヤー全体の不透明度。下限は、描いた線に気づける薄さ(隠すのはレイヤーの表示の切り替えで行う)。線ごとの濃さ(`pencil_strength`)に掛かり、描き終えた線にもまとめて効く |
 | `show_pencil` | 1 | チェックボックス | 下書き(鉛筆)レイヤーの表示(display 合成時に参照) |
 | `show_pen` | 1 | チェックボックス | 清書(ペン)レイヤーの表示 |
 | `show_highlight` | 1 | チェックボックス | ハイライト(白)レイヤーの表示 |
@@ -243,7 +245,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 2. [crates/app/src/ui/](../crates/app/src/ui/) の該当パネルにスライダー1行
 3. [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) の `struct SimParams` に1行(Rust 側と同レイアウト。名前・順序・型の不一致は [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) が検出する)
 
-**現在のレイアウト**: `SimParams` は 72 フィールド(全て f32 / u32 の 4 バイト)= 288 バイト(16×18)で、末尾パディングは無い。次に足すときは末尾に `_pad: [f32; 3]` を置き、以降は `_pad` を1つずつ実フィールドに置き換える。制作過程の記録は `SimParams` を生バイトで持つので、全体の大きさが変わると前の記録を読めなくなる。`_pad` を実フィールドに替えたときは、前の記録ではその値が 0 になる。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
+**現在のレイアウト**: `SimParams` は 76 フィールド(全て f32 / u32 の 4 バイト)= 304 バイト(16×19)で、末尾パディングは無い。次に足すときは末尾に `_pad: [f32; 3]` を置き、以降は `_pad` を1つずつ実フィールドに置き換える。制作過程の記録は `SimParams` を長さつきの生バイトで持ち、記録より後に末尾へ増えた分は既定値で読むので、フィールドは末尾に足し、消したり並べ替えたりしない。`_pad` を実フィールドに替えたときは、前の記録ではその値が 0 になる。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
 
 **16 バイト整列の保ち方**: uniform buffer は Rust の構造体を bytemuck で生バイトのまま渡すので、全体サイズを 16 の倍数に保つ(`params_size_aligned` テスト)。次にフィールドを足すとき 16 の倍数から外れるなら、Rust 側の末尾に `#[serde(skip)]` のパディング(例: 1個足すなら `_pad: [f32; 3]`)を置き、以降はそのパディングを1つずつ実フィールドへ置き換えていく。パディングは WGSL 側の struct には書かない([tests/sim_params_layout.rs](../tests/sim_params_layout.rs) は直列化されるフィールドの名前・順序・型を common.wgsl と突き合わせ、直列化されない末尾 16 バイト未満だけをパディングとして許す)。
 

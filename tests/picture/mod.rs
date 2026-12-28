@@ -106,6 +106,18 @@ impl Picture {
         from_top.find(|p| p.dab.covers(at)).map(|p| p.pigment)
     }
 
+    pub(crate) fn pencil_look(&self) -> ([u8; 3], f32) {
+        (self.params.pencil_rgb(), self.params.pencil_opacity)
+    }
+
+    pub(crate) fn paper_grain(&self) -> [f32; 3] {
+        [
+            self.params.paper_amp,
+            self.params.paper_gran,
+            self.params.paper_wet,
+        ]
+    }
+
     pub(crate) fn drying_commands(&self) -> usize {
         self.drying_commands
     }
