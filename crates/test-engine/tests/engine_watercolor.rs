@@ -1575,7 +1575,13 @@ fn line_strokes(base: &SimParams) -> Vec<(LineLayer, SimParams, Vec<Splat>)> {
 #[test]
 fn thin_lines_stay_even_when_zoomed_out() {
     const SCREEN: u32 = 512;
-    for (side, radius) in [(512, 1.0), (1216, 1.0), (1216, 2.0), (1216, 4.0)] {
+    for (side, radius) in [
+        (512, 1.0),
+        (1216, 1.0),
+        (1216, 2.0),
+        (1216, 4.0),
+        (1984, 1.0),
+    ] {
         let texels_per_pixel = side as f32 / SCREEN as f32;
         let mut c = canvas_with(CanvasSpec::square(side));
         let mut pen = line_params(&c.params, LineLayer::Pen);

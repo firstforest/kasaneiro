@@ -102,21 +102,6 @@ impl View {
         texel.distance(texel.clamp(Vec2::splat(0.0), self.size))
     }
 
-    /// 線分上の距離は谷が1つなので、3分探索で一番近い所に行き着く
-    pub fn segment_texels_off_paper(&self, from: Vec2, to: Vec2) -> f32 {
-        let off_paper = |t: f32| self.texels_off_paper(from + (to - from) * t);
-        let (mut lo, mut hi) = (0.0, 1.0);
-        for _ in 0..32 {
-            let third = (hi - lo) / 3.0;
-            if off_paper(lo + third) <= off_paper(hi - third) {
-                hi -= third;
-            } else {
-                lo += third;
-            }
-        }
-        off_paper((lo + hi) / 2.0)
-    }
-
     pub fn texel_to_screen(&self, texel: Vec2) -> Vec2 {
         self.canvas_uv_to_screen(texel / self.size)
     }
@@ -247,11 +232,6 @@ mod tests {
         view.zoom_at(vec2(0.5, 0.5), 0.5);
         assert_eq!(view.texels_off_paper(vec2(0.3, 0.7)), 0.0);
         assert_eq!(view.texels_off_paper(vec2(0.125, 0.5)), 128.0);
-        let nearest = |from, to| view.segment_texels_off_paper(from, to);
-        assert_eq!(nearest(vec2(0.05, 0.5), vec2(0.95, 0.5)), 0.0);
-        assert!((nearest(vec2(0.125, 0.0), vec2(0.125, 1.0)) - 128.0).abs() < 0.1);
-        assert!((nearest(vec2(0.05, 0.5), vec2(0.125, 0.5)) - 128.0).abs() < 0.1);
-        assert!(nearest(vec2(0.2, 0.4), vec2(0.4, 0.2)) < 0.1);
     }
 
     #[test]

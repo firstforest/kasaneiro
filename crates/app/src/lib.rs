@@ -649,12 +649,7 @@ impl PaintApp {
                 PointerPhase::Move if waiting.is_none() => {}
                 PointerPhase::Down | PointerPhase::Move => {
                     let start = waiting.unwrap_or(*ev);
-                    let [from, to] = [start.pos, ev.pos].map(|pos| geom_vec(screen_uv(pos, rect)));
-                    let reach = self
-                        .studio
-                        .params()
-                        .radius_at_base(self.active_base_radius(), start.pressure.max(ev.pressure));
-                    if self.view.segment_texels_off_paper(from, to) > reach {
+                    if !self.touches_paper(&start, ev, rect) {
                         self.outside_paper = Some(*ev);
                         continue;
                     }
@@ -668,6 +663,22 @@ impl PaintApp {
                 self.extend_stroke(ev, rect, splats);
             }
         }
+    }
+
+    fn touches_paper(&self, from: &PointerEvent, to: &PointerEvent, rect: egui::Rect) -> bool {
+        const STEP_TEXELS: f32 = 0.5;
+        let length = self
+            .screen_to_texel(from.pos, rect)
+            .to_pos2()
+            .distance(self.screen_to_texel(to.pos, rect).to_pos2());
+        let steps = (length / STEP_TEXELS).ceil().max(1.0) as u32;
+        let base = self.active_base_radius();
+        (0..=steps).any(|i| {
+            let t = i as f32 / steps as f32;
+            let pressure = egui::lerp(from.pressure..=to.pressure, t);
+            let radius = self.studio.params().radius_at_base(base, pressure);
+            self.texels_off_paper(from.pos.lerp(to.pos, t), rect) <= radius
+        })
     }
 
     /// 記録は params.tool = WetTool の gpu_id を前提に再生するため、流体ストロークだけを対象にする

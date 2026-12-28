@@ -1477,7 +1477,30 @@ fn stroke_outside_paper_keeps_previous_stroke_undoable() {
     let far_with_mouse: fn(&mut Harness<'_, PaintApp>) = |h| mouse_drag(h, 0.1, 0.9, 0.05);
     let along_edge_with_light_pen: fn(&mut Harness<'_, PaintApp>) =
         |h| pen_stroke(h, 0.3, 0.7, 0.25 - 4.0 / 512.0, 0.2);
-    for stroke_outside in [far_with_mouse, along_edge_with_light_pen] {
+    let leaving_edge_while_pressing_harder: fn(&mut Harness<'_, PaintApp>) = |h| {
+        let rect = canvas_rect(h);
+        let steps = [
+            (4.0, 0.0, egui::TouchPhase::Start),
+            (24.0, 0.5, egui::TouchPhase::Move),
+            (40.0, 0.5, egui::TouchPhase::End),
+        ];
+        for (texels_outside, force, phase) in steps {
+            let v = 0.25 - texels_outside / 1024.0;
+            h.event(egui::Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(1),
+                phase,
+                pos: rect.lerp_inside(egui::vec2(0.5, v)),
+                force: Some(force),
+            });
+            frame(h);
+        }
+    };
+    for stroke_outside in [
+        far_with_mouse,
+        along_edge_with_light_pen,
+        leaving_edge_while_pressing_harder,
+    ] {
         let mut harness = app();
         harness.get_by_label_contains(BLUE_SLOT).click();
         frames(&mut harness, 2);
