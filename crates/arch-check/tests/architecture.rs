@@ -635,7 +635,7 @@ fn app_and_tests_share_dependency_features() {
 #[test]
 fn every_crate_is_built_with_shared_dependency_features() {
     let m = metadata();
-    let ids = |key: &str| strs(&m[key]).cloned().map(|v| v.to_string()).collect();
+    let ids = |key: &str| strs(&m[key]).map(|v| v.to_string()).collect();
     let (default, members): (BTreeSet<String>, BTreeSet<String>) =
         (ids("workspace_default_members"), ids("workspace_members"));
     assert_eq!(default, members);
