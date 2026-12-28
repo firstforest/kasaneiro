@@ -1836,6 +1836,41 @@ fn press_outside_color_popup_only_closes_it() {
 }
 
 #[test]
+fn pen_tap_within_one_frame_closes_popup_without_dot() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    click_in_panel(&mut harness, PENCIL_COLOR);
+    frames(&mut harness, 3);
+    assert!(egui::Popup::is_any_open(&harness.ctx));
+
+    let at = (0.8, 0.8);
+    let pos = canvas_rect(&harness).lerp_inside(egui::Vec2::from(at));
+    let mut tap = || {
+        let touch = |phase| egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos,
+            force: Some(1.0),
+        };
+        harness.input_mut().events.extend([
+            touch(egui::TouchPhase::Start),
+            egui::Event::PointerMoved(pos),
+            primary_button(pos, true),
+            touch(egui::TouchPhase::End),
+            primary_button(pos, false),
+        ]);
+        frames(&mut harness, 3);
+        let open = egui::Popup::is_any_open(&harness.ctx);
+        let drawn = Picture::sent_by(&harness).has_line(LineLayer::Pencil, at);
+        (open, drawn)
+    };
+    assert_eq!(tap(), (false, false));
+    assert_eq!(tap(), (false, true));
+}
+
+#[test]
 fn pen_eraser_keeps_own_radius() {
     let mut harness = app();
     click_in_panel(&mut harness, "清書(ペン)");

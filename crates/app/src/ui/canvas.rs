@@ -184,7 +184,7 @@ impl PaintApp {
             self.mouse.poll(response)
         };
         let pressed = events.iter().any(|e| e.phase == PointerPhase::Down);
-        if pressed && egui::Popup::is_any_open(ui.ctx()) {
+        if pressed && self.popup_was_open {
             egui::Popup::close_all(ui.ctx());
             events.clear();
         }
