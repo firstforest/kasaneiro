@@ -527,7 +527,7 @@ mod tests {
             wet_paths: 0.0,
             ..SimParams::default()
         };
-        let raw = &bytemuck::bytes_of(&recorded)[..UNSIZED_PARAMS_LEN];
+        let raw = &bytemuck::bytes_of(&recorded)[..288];
         let mut bytes = Journal::new(&header()).to_bytes();
         let mut frame = 1u32.to_le_bytes().to_vec();
         frame.extend_from_slice(&[0, FLAG_PARAMS]);

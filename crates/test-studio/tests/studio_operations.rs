@@ -864,3 +864,28 @@ fn picked_colour_goes_into_the_refilled_brush() {
     studio.pick_to_brush(Surface::Canvas, [250.0, 256.0], false);
     assert_eq!(studio.brush().water, 1.0, "減った筆に足された");
 }
+
+#[test]
+fn pencil_look_marks_drawn_picture_unsaved() {
+    let mut studio = studio();
+    studio.set_pencil_rgb([40, 90, 220]);
+    assert!(!studio.document().is_unsaved(), "白紙なのに未保存になった");
+    draw_line(&mut studio, ActiveLayer::Pencil, &[FROM, TO], 1.0);
+
+    let changes: [fn(&mut Studio); 3] = [
+        |s| s.set_pencil_opacity(0.4),
+        |s| s.set_pencil_rgb([220, 40, 40]),
+        Studio::reset_pencil_color,
+    ];
+    for change in changes {
+        studio
+            .document_mut()
+            .saved_as(std::path::Path::new("a.kasane"));
+        change(&mut studio);
+        assert!(studio.document().is_unsaved());
+        assert!(studio.document().needs_backup());
+    }
+
+    studio.set_pencil_opacity(0.0);
+    assert_eq!(studio.params().pencil_opacity, params::PENCIL_OPACITY_MIN);
+}

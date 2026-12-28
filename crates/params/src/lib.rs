@@ -19,6 +19,9 @@ pub const BRUSH_RADIUS_MAX: f32 = 256.0;
 
 pub const LINE_RADIUS_MAX: f32 = 64.0;
 
+/// 描いても線が見えず、気づかないまま残るのを防ぐ
+pub const PENCIL_OPACITY_MIN: f32 = 0.1;
+
 /// 満タンの筆で乾いた紙を1回なぞった水位の計測値 ÷ brush_water(docs/memo/2026-11-01-brush-exchange.md §6)
 pub const SAT_RATIO: f32 = 4.3;
 pub const SINGLE_PASS_REACH: f32 = 0.82;

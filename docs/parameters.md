@@ -222,7 +222,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 | `highlight_eraser_radius` | 12.0 | 1〜64 px | ハイライトレイヤーの消しゴムの半径。描く太さ(`highlight_radius`)とは別に持つ |
 | `highlight_strength` | 0.85 | 0〜1 | ハイライトの不透明度の基準(筆圧で変調) |
 | `pencil_red` / `pencil_green` / `pencil_blue` | 0.42 / 0.42 / 0.44 | 色ボタン(0〜1) | 下書きの線の色(sRGB の値)。display 合成時に参照するので、描き終えた線にもまとめて効く |
-| `pencil_opacity` | 1.0 | 0〜1 | 下書きレイヤー全体の不透明度。線ごとの濃さ(`pencil_strength`)に掛かり、描き終えた線にもまとめて効く |
+| `pencil_opacity` | 1.0 | 0.1〜1 | 下書きレイヤー全体の不透明度。下限は、描いた線に気づける薄さ(隠すのはレイヤーの表示の切り替えで行う)。線ごとの濃さ(`pencil_strength`)に掛かり、描き終えた線にもまとめて効く |
 | `show_pencil` | 1 | チェックボックス | 下書き(鉛筆)レイヤーの表示(display 合成時に参照) |
 | `show_pen` | 1 | チェックボックス | 清書(ペン)レイヤーの表示 |
 | `show_highlight` | 1 | チェックボックス | ハイライト(白)レイヤーの表示 |
