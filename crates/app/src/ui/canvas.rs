@@ -135,7 +135,8 @@ impl PaintApp {
             let painter = ui.painter();
             let outer = self.draw_brush_cursor(painter, pos, r);
             if resizing {
-                let text = format!("{base:.0} px");
+                let decimals = if base < 10.0 { 1 } else { 0 };
+                let text = format!("{base:.decimals$} px");
                 let anchor = pos + egui::vec2(outer + 8.0, 0.0);
                 let font = egui::FontId::proportional(13.0);
                 for (off, col) in [
