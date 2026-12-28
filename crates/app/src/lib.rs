@@ -29,6 +29,7 @@ use ::brush::WetStroke;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
 use ::clock::{FAST_FORWARD_SPEED, SimClock};
 use ::replay::{Player, Recording};
+use ::timer::Countdown;
 use ::tool::{ActiveLayer, Tool, WetTool};
 use canvas::CanvasSpec;
 use canvas::DEFAULT_CANVAS;
@@ -197,6 +198,7 @@ pub struct PaintApp {
     /// 記録が白紙から始まっていれば None
     journal_base: Option<PathBuf>,
     timelapse_secs: u32,
+    timer: Countdown,
     #[cfg(target_arch = "wasm32")]
     web_files: web_files::WebFiles,
 }
@@ -285,6 +287,11 @@ impl PaintApp {
             .and_then(|s| s.get_string("brush_load"))
             .and_then(|json| serde_json::from_str::<BrushLoad>(&json).ok())
             .unwrap_or_default();
+        let timer_minutes = cc
+            .storage
+            .and_then(|s| s.get_string("timer_minutes"))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(::timer::DEFAULT_MINUTES);
         if JOURNALING {
             store::journals::clean_sessions();
         }
@@ -392,6 +399,7 @@ impl PaintApp {
             window_title: String::new(),
             journal_base: None,
             timelapse_secs: 60,
+            timer: Countdown::new(timer_minutes),
             #[cfg(target_arch = "wasm32")]
             web_files: web_files::WebFiles::default(),
         };
@@ -1261,6 +1269,7 @@ impl eframe::App for PaintApp {
         if let Ok(json) = serde_json::to_string(&self.studio.brush_refill()) {
             storage.set_string("brush_load", json);
         }
+        storage.set_string("timer_minutes", self.timer.minutes().to_string());
         #[cfg(not(target_arch = "wasm32"))]
         self.file_dialog.save_folders(storage);
         if self.mixpad_persist {

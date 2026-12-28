@@ -294,6 +294,7 @@ dependencies = [
  "serde_json",
  "store",
  "studio",
+ "timer",
  "tool",
  "usage",
  "video",
@@ -3943,6 +3944,10 @@ dependencies = [
  "weezl",
  "zune-jpeg",
 ]
+
+[[package]]
+name = "timer"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

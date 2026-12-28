@@ -45,6 +45,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │                      筆の中身 load::BrushLoad(穂先と腹の2室。取る・浸す・拭う・洗う)・BrushFrame / BrushClock
 │  ├─ paper/              紙テクスチャの CPU 生成(紙ハイト = 値ノイズ4成分、混ざりムラの場2枚 = グラディエントノイズ)
 │  ├─ clock/              SimClock(フレームの経過時間 → 固定刻みの数)
+│  ├─ timer/              Countdown(残り時間・超過の表示・一時停止)。絵の具の時間とは独立
 │  ├─ keymap/             キー・マウスの割り当ての表(Action ↔ Chord の SECTIONS。修飾キーの一致規則と表示の文字もここ)
 │  ├─ usage/              使い方のログ: 出来事の型 Event / Entry・続きものを1件にまとめる Recorder・部品の名前から
 │  │                      ユーザーの付けた名前を落とす op_name(キーと同じ操作のボタンは Action の名前にそろえる)・集計 report
@@ -136,6 +137,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │           ├─ layers.rs  左パネル上部のレイヤースタック(選択・可視性・並べ替え・合成方式)
 │           ├─ tuning.rs  調整・診断・シミュ制御(開発モード時のみ)
 │           ├─ panels.rs  表示 / 記録再生 / シェーダー状態 / ステータスバー(パネルを隠している間は重ねて出す)
+│           ├─ timer.rs      メニューバー右端のタイマー
 │           ├─ file_menu.rs  メニューバー(ファイル・表示・ヘルプ)とそのモーダル(操作説明は keymap の表を描く)
 │           ├─ mixpad.rs  右パネルの混色皿(皿のストローク・スポイト・洗う)
 │           ├─ brush_cursor.rs カーソルの輪と、筆の色・残りの水の帯(キャンバスと混色皿で共用)

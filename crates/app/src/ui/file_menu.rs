@@ -82,6 +82,9 @@ impl PaintApp {
                     self.file_modal = Some(FileModal::About);
                 }
             });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.timer_menu(ui);
+            });
         });
     }
 
