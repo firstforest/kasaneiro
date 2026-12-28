@@ -57,6 +57,7 @@ replay = { path = "crates/replay" }
 script = { path = "crates/script" }
 studio = { path = "crates/studio" }
 test-engine = { path = "crates/test-engine" }
+timelapse = { path = "crates/timelapse" }
 tool = { path = "crates/tool" }
 usage = { path = "crates/usage" }
 work = { path = "crates/work" }

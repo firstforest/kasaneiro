@@ -22,6 +22,18 @@ fn ffmpeg_available() -> bool {
     ok
 }
 
+/// コマ1つにつき1行出る形式へ流して数える
+fn video_frames(path: &std::path::Path) -> u64 {
+    let out = Command::new(video::ffmpeg_path())
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "framecrc", "-"])
+        .output()
+        .unwrap();
+    let lines = String::from_utf8(out.stdout).unwrap();
+    lines.lines().filter(|l| !l.starts_with('#')).count() as u64
+}
+
 fn out_path(name: &str) -> PathBuf {
     e2e_dir().join(format!("{name}.mp4"))
 }
@@ -100,6 +112,15 @@ fn exports_journal_timelapse() {
         0,
     )]));
     c.idle(200);
+    c.steps_per_frame = 7;
+    c.play(recording(vec![hstroke(
+        WetTool::Paint,
+        1,
+        150.0,
+        350.0,
+        300.0,
+        0,
+    )]));
     let journal = c.journal_bytes().unwrap();
     let total = ::journal::outline(&journal).unwrap().steps();
     assert!(total > 300, "記録が短すぎる: {total}");
@@ -125,6 +146,14 @@ fn exports_journal_timelapse() {
     assert_eq!(progress.done.load(Ordering::Relaxed) as u64, total);
     let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     assert!(len > 0, "{} が空", path.display());
+    let shots = ::journal::outline(&journal)
+        .unwrap()
+        .plan(settings.pace, settings.shorten_waits)
+        .into_shutter()
+        .advance(total);
+    let first_picture = 1;
+    let hold = u64::from(timelapse::HOLD_SECS * timelapse::FPS);
+    assert_eq!(video_frames(&path), first_picture + shots + hold);
 
     let cancel_path = out_path("journal_timelapse_cancel");
     let cancelled = Progress::default();

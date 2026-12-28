@@ -2132,6 +2132,7 @@ dependencies = [
  "store",
  "studio",
  "test-engine",
+ "timelapse",
  "tool",
  "usage",
  "video",
