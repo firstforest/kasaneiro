@@ -8,6 +8,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, wgpu::WgpuTestRenderer};
 use kasaneiro::app::PaintApp;
 use kasaneiro::headless::Image;
+use kasaneiro::video::VideoJob;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -35,6 +36,7 @@ fn capture_all() {
     dev_mode();
     menus_and_modals();
     timer();
+    video_export();
     println!("{}", dir.display());
 }
 
@@ -151,6 +153,42 @@ fn timer() {
             shoot(&mut h, &format!("timer-{name}-{theme:?}"));
         }
     }
+}
+
+fn video_export() {
+    for (name, size, theme) in [
+        ("video-export", NORMAL, egui::Theme::Dark),
+        ("video-export-light", NORMAL, egui::Theme::Light),
+        ("video-export-small-window", SMALL, egui::Theme::Dark),
+    ] {
+        let mut h = app(size, theme);
+        let (finish, wait) = std::sync::mpsc::channel::<()>();
+        h.state_mut().watch_video_export(VideoJob::run(
+            "絵.mp4".into(),
+            100,
+            move |_, progress| {
+                progress
+                    .done
+                    .store(35, std::sync::atomic::Ordering::Relaxed);
+                let _ = wait.recv();
+                Ok(())
+            },
+        ));
+        frames(&mut h, 5);
+        let now = h.ctx.input(|i| i.time);
+        h.input_mut().time = Some(now + 60.0);
+        frames(&mut h, 1);
+        h.input_mut().time = None;
+        frames(&mut h, 2);
+        shoot(&mut h, name);
+        drop(finish);
+    }
+}
+
+#[test]
+#[ignore = "書き出し中の表示だけの撮影"]
+fn capture_video_export() {
+    video_export();
 }
 
 fn out_dir() -> PathBuf {

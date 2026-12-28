@@ -86,6 +86,7 @@ impl PaintApp {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.timer_menu(ui);
+                self.video_progress(ui);
             });
         });
     }

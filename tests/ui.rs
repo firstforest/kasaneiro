@@ -9,12 +9,15 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, wgpu::WgpuTestRenderer};
 use kasaneiro::app::PaintApp;
 use kasaneiro::app::file_dialog::{FileKind, Purpose};
+use kasaneiro::video::VideoJob;
 use lineart::LineLayer;
 use picture::Picture;
 use screen::*;
 use shapes::rect_colors;
 use std::path::PathBuf;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 fn gpu() -> &'static TestGpu {
     dummy_gpu()
@@ -2722,6 +2725,88 @@ fn minimized_window_stops_time() {
     minimize(&mut harness, false);
     frames(&mut harness, 5);
     assert_ne!(before, sim_steps(&harness), "元に戻しても絵の具が進まない");
+}
+
+struct FakeExport {
+    steps: std::sync::mpsc::Sender<u32>,
+}
+
+impl FakeExport {
+    const TOTAL: u32 = 100;
+
+    fn start(harness: &mut Harness<'_, PaintApp>) -> Self {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (steps, received) = std::sync::mpsc::channel();
+        harness.state_mut().watch_video_export(VideoJob::run(
+            "絵.mp4".into(),
+            Self::TOTAL,
+            move |_, p| {
+                loop {
+                    if p.cancel.load(Relaxed) {
+                        return Err("動画の書き出しを取り消しました".to_owned());
+                    }
+                    match received.recv_timeout(Duration::from_millis(1)) {
+                        Ok(steps) => p.done.fetch_add(steps, Relaxed),
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                    };
+                }
+            },
+        ));
+        frames(harness, 2);
+        Self { steps }
+    }
+
+    fn advance(&self, steps: u32) {
+        self.steps.send(steps).unwrap();
+    }
+}
+
+fn wait_for_text(harness: &mut Harness<'_, PaintApp>, text: &str) {
+    for _ in 0..200 {
+        frame(harness);
+        if shown_texts(harness).iter().any(|t| t.contains(text)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("「{text}」が出ない: {:?}", shown_texts(harness));
+}
+
+#[test]
+fn video_export_shows_progress_until_saved_even_with_panels_hidden() {
+    for hidden in [false, true] {
+        let mut harness = app();
+        if hidden {
+            harness.key_press(egui::Key::P);
+            frames(&mut harness, 5);
+        }
+        let canvas = canvas_rect(&harness);
+        let export = FakeExport::start(&mut harness);
+        wait_for_text(&mut harness, "動画 0%");
+        assert_eq!(canvas_rect(&harness), canvas, "キャンバスが動く");
+
+        export.advance(25);
+        wait_for_text(&mut harness, "動画 25%");
+        pass_secs(&mut harness, 50.0);
+        wait_for_text(&mut harness, "残り約3分");
+
+        export.advance(75);
+        wait_for_text(&mut harness, "動画 仕上げ中…");
+
+        drop(export);
+        wait_for_text(&mut harness, "動画を保存: 絵.mp4");
+        assert!(!shown_texts(&harness).iter().any(|t| t.contains("仕上げ中")));
+    }
+}
+
+#[test]
+fn video_export_can_be_cancelled_from_the_menu_bar() {
+    let mut harness = app();
+    let _export = FakeExport::start(&mut harness);
+    harness.get_by_label("動画の書き出しを取り消し").click();
+    wait_for_text(&mut harness, "動画の書き出しを取り消しました");
+    assert!(harness.query_by_label("動画の書き出しを取り消し").is_none());
 }
 
 fn open_timer(harness: &mut Harness<'_, PaintApp>) {

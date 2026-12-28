@@ -11,20 +11,18 @@ impl PaintApp {
             ui.add(egui::Label::new(msg.clone()).wrap());
             ui.add_space(2.0);
         }
-        self.video_progress(ui);
     }
 
     /// 場所を取るとキャンバスの大きさが変わって次の一筆の狙いがずれるので、重ねて出す
     pub(crate) fn status_overlay(&mut self, ctx: &egui::Context) {
-        let exporting = self.replay_ui.video.is_some();
-        if self.status_msg.is_none() && !exporting {
+        if self.status_msg.is_none() {
             return;
         }
         egui::Area::new(egui::Id::new("status_overlay"))
             .order(egui::Order::Middle)
             .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(8.0, -8.0))
-            // 押すものがなければ、下の紙にそのまま描ける
-            .interactable(exporting)
+            // 下の紙にそのまま描ける
+            .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(420.0);
@@ -37,28 +35,6 @@ impl PaintApp {
         if self.panels_hidden {
             self.status_msg = None;
         }
-    }
-
-    fn video_progress(&mut self, ui: &mut egui::Ui) {
-        let Some(job) = &self.replay_ui.video else {
-            return;
-        };
-        ui.horizontal(|ui| {
-            let done = job.done().min(job.total);
-            ui.add(
-                egui::ProgressBar::new(done as f32 / job.total.max(1) as f32)
-                    .desired_width(150.0)
-                    .text(format!(
-                        "{} {:.0}%",
-                        job.name,
-                        done as f32 / job.total.max(1) as f32 * 100.0
-                    )),
-            );
-            if ui.button("取り消し").clicked() {
-                job.cancel();
-            }
-        });
-        ui.add_space(2.0);
     }
 
     fn save_strokes(&mut self, name: &str) {
@@ -192,29 +168,14 @@ impl PaintApp {
         };
         let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
         let path = video::videos_dir().join(format!("{stamp}_{name}.mp4"));
-        self.replay_ui.video = Some(VideoJob::spawn(
+        self.watch_video_export(VideoJob::spawn(
             self.render_state.device.clone(),
             self.render_state.queue.clone(),
-            name,
             stored.recording,
             stored.palette,
             settings,
             path,
         ));
-    }
-
-    /// 開発モードでパネルを閉じていても拾えるよう、毎フレーム ui() から呼ぶ
-    pub(crate) fn poll_video_export(&mut self) {
-        let Some(job) = &mut self.replay_ui.video else {
-            return;
-        };
-        if let Some(result) = job.poll() {
-            self.status_msg = Some(match result {
-                Ok(path) => format!("動画を保存: {}", path.display()),
-                Err(e) => e,
-            });
-            self.replay_ui.video = None;
-        }
     }
 
     pub(crate) fn view_panel(&mut self, ui: &mut egui::Ui) {

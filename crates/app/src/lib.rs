@@ -1347,7 +1347,7 @@ impl PaintApp {
             .show(ui, |ui| {
                 // スクロール域より先に確保しないと、スクロール域が残りの高さを取り切って下端の帯に重なる
                 egui::Panel::bottom("dev_toggle").show(ui, |ui| self.dev_mode_toggle(ui));
-                if self.status_msg.is_some() || self.replay_ui.video.is_some() {
+                if self.status_msg.is_some() {
                     egui::Panel::bottom("status_bar").show(ui, |ui| self.status_bar(ui));
                 }
                 self.undo_controls(ui);

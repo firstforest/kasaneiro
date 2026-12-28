@@ -101,7 +101,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     └─ headless.rs   ウィンドウなしの GPU 駆動(HeadlessCanvas: step → snapshot / export_image。
 │  │                      作品ファイルの encode / 読込も同じ経路で持つ)
 │  ├─ video/              動画書き出し(HeadlessCanvas で再生 → snapshot → ffmpeg)。ストローク記録のリプレイと、
-│  │                      制作過程の記録の早回し。VideoJob = 別スレッド実行・進捗・取り消し
+│  │                      制作過程の記録の早回し。VideoJob = 別スレッド実行・取り消し。progress.rs = 進捗と残り時間の見積もり
 │  ├─ arch-check/         crate 構成の検査とコードの規則の検査(tests/architecture.rs の CRATES 表が依存の向きの正典)
 │  ├─ studio/             画面を持たないアプリの中身。Studio = キャンバス2枚・ツール・パレット・筆・履歴・保存の状態と、それを変える操作
 │  │  └─ src/
@@ -138,6 +138,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │           ├─ tuning.rs  調整・診断・シミュ制御(開発モード時のみ)
 │           ├─ panels.rs  表示 / 記録再生 / シェーダー状態 / ステータスバー(パネルを隠している間は重ねて出す)
 │           ├─ timer.rs      メニューバー右端のタイマー
+│           ├─ video_export.rs  メニューバーの動画の書き出しの進み具合と、書き終わりの知らせ
 │           ├─ file_menu.rs  メニューバー(ファイル・表示・ヘルプ)とそのモーダル(操作説明は keymap の表を描く)
 │           ├─ mixpad.rs  右パネルの混色皿(皿のストローク・スポイト・洗う)
 │           ├─ brush_cursor.rs カーソルの輪と、筆の色・残りの水の帯(キャンバスと混色皿で共用)
@@ -442,7 +443,7 @@ paint:
 - **PNG 書き出し**(`PaintApp::save_file`): `export_image` で読み戻したレンダ格子そのまま(A4 縦は 2496×3528。切り抜かない)を `export::save_png` が書く。キャンバスの仕様が紙の判のある選択肢(A6 縦・A4 縦)に一致すれば pHYs に 1 メートルあたりの画素数(レンダ幅 ÷ 紙の横幅)を書き、正方形や選択肢にない仕様では書かない
 - **リプレイ動画**(`videos/*.mp4`、[crates/video/src/lib.rs](../crates/video/src/lib.rs)): 画面と同じ Device / Queue で別の `HeadlessCanvas` を作り、別スレッドで `Player` → `encode_frame` → `snapshot` を1フレームずつ回す。読み戻した RGBA8(幅×高さ)を ffmpeg(`-f rawvideo -pix_fmt rgba` → libx264 / yuv420p / crf 18)の stdin へ書く。再生が終わってから `TAIL_FRAMES`(2 秒)だけ入力なしで撮り続ける
   - ffmpeg の場所: 環境変数 `KASANEIRO_FFMPEG` → `base_dir()` 直下の ffmpeg(.exe) → PATH。Windows では `CREATE_NO_WINDOW` で起動する
-  - UI は `VideoJob` の進捗(書き終えたフレーム数 / 再生 + 余韻の予定数)を出す。取り消しは次のフレームの前で打ち切り、ffmpeg を止めて書きかけを消す。完了は `ui()` が毎フレーム `poll_video_export` で拾う(同時に1本)
+  - UI は `VideoJob::stage` の進捗(制作過程の動画では流し終えたステップ数、リプレイ動画では書き終えたフレーム数 ÷ 予定数。すべて流し終えると仕上げ中)と、かかった時間から見積もった残り時間を出す([crates/video/src/progress.rs](../crates/video/src/progress.rs))。取り消しは次のフレームの前で打ち切り、ffmpeg を止めて書きかけを消す。完了は `ui()` が毎フレーム `poll_video_export` で拾う(同時に1本)
 
 ## 11. ホットリロードとパラメータ反映
 

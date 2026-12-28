@@ -136,11 +136,10 @@ impl PaintApp {
             self.status_msg = Some("制作過程の記録がありません".to_owned());
             return;
         };
-        self.replay_ui.video = Some(video::VideoJob::spawn_journal(
+        self.watch_video_export(video::VideoJob::spawn_journal(
             self.render_state.device.clone(),
             self.render_state.queue.clone(),
             self.render_state.target_format,
-            format!("制作過程「{}」", self.picture_name()),
             journal,
             self.journal_base.clone(),
             self.timelapse_secs,

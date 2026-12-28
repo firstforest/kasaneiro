@@ -1,3 +1,5 @@
+mod progress;
+
 use ::brush::load::BrushFrame;
 use ::replay::{Player, Recording};
 use canvas::CanvasSpec;
@@ -6,11 +8,12 @@ use gpu::journal_replay::Replay;
 use gpu::wgpu;
 use params::SimParams;
 use pigment::Palette;
+pub use progress::{Progress, Stage};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 
 /// 記録のフレーム番号はシミュの刻み(1/60 秒)
@@ -57,12 +60,6 @@ pub fn replay_frames(recording: &Recording) -> u32 {
         .map(|p| p.frame + 1)
         .max()
         .unwrap_or(0)
-}
-
-#[derive(Default)]
-pub struct Progress {
-    pub done: AtomicU32,
-    pub cancel: AtomicBool,
 }
 
 /// `canvas` は白紙・記録時パレット設定済みのもの
@@ -291,43 +288,48 @@ pub fn encode_journal(
 }
 
 pub struct VideoJob {
-    pub name: String,
-    pub path: PathBuf,
-    pub total: u32,
+    path: PathBuf,
+    total: u32,
     progress: Arc<Progress>,
     handle: Option<JoinHandle<Result<(), String>>>,
 }
 
 impl VideoJob {
+    /// `write` は進捗を `total` まで進めながら `path` へ書く
+    pub fn run(
+        path: PathBuf,
+        total: u32,
+        write: impl FnOnce(&Path, &Progress) -> Result<(), String> + Send + 'static,
+    ) -> Self {
+        let progress = Arc::new(Progress::default());
+        let shared = Arc::clone(&progress);
+        let out = path.clone();
+        Self {
+            path,
+            total,
+            progress,
+            handle: Some(std::thread::spawn(move || write(&out, &shared))),
+        }
+    }
+
     /// `device` / `queue` は画面と共有してよい(キャンバスは別に作る)
     pub fn spawn(
         device: wgpu::Device,
         queue: wgpu::Queue,
-        name: String,
         recording: Recording,
         palette: Palette,
         settings: VideoSettings,
         path: PathBuf,
     ) -> Self {
         let total = replay_frames(&recording) + settings.tail_frames;
-        let progress = Arc::new(Progress::default());
-        let shared = Arc::clone(&progress);
-        let out = path.clone();
-        let handle = std::thread::spawn(move || {
+        Self::run(path, total, move |out, progress| {
             let mut canvas =
                 HeadlessCanvas::new(device, queue, store::assets::shader_dir(), settings.canvas)?;
             canvas.params = settings.params;
             canvas.steps_per_frame = settings.steps_per_frame;
             canvas.set_palette(palette);
-            encode(&mut canvas, recording, &settings, &out, &shared)
-        });
-        Self {
-            name,
-            path,
-            total,
-            progress,
-            handle: Some(handle),
-        }
+            encode(&mut canvas, recording, &settings, out, progress)
+        })
     }
 
     /// 進捗の単位はシミュレーションのステップ数
@@ -336,7 +338,6 @@ impl VideoJob {
         device: wgpu::Device,
         queue: wgpu::Queue,
         format: wgpu::TextureFormat,
-        name: String,
         journal: Vec<u8>,
         base: Option<PathBuf>,
         secs: u32,
@@ -345,10 +346,7 @@ impl VideoJob {
         let total = journal::total_steps(&journal)
             .unwrap_or(0)
             .min(u32::MAX as u64) as u32;
-        let progress = Arc::new(Progress::default());
-        let shared = Arc::clone(&progress);
-        let out = path.clone();
-        let handle = std::thread::spawn(move || {
+        Self::run(path, total, move |out, progress| {
             let base = match &base {
                 Some(p) => Some(
                     std::fs::read(p).map_err(|e| format!("{} を読めません: {e}", p.display()))?,
@@ -365,28 +363,20 @@ impl VideoJob {
                 base.as_deref(),
                 secs,
                 &unfinished,
-                &shared,
+                progress,
             )
             .and_then(|()| {
-                std::fs::rename(&unfinished, &out)
+                std::fs::rename(&unfinished, out)
                     .map_err(|e| format!("{} へ置き換えられません: {e}", out.display()))
             })
             .inspect_err(|_| {
                 let _ = std::fs::remove_file(&unfinished);
             })
-        });
-        Self {
-            name,
-            path,
-            total,
-            progress,
-            handle: Some(handle),
-        }
+        })
     }
 
-    /// 制作過程の動画では流し終えたステップ数
-    pub fn done(&self) -> u32 {
-        self.progress.done.load(Ordering::Relaxed)
+    pub fn stage(&self) -> Stage {
+        self.progress.at(self.total)
     }
 
     pub fn cancel(&self) {
