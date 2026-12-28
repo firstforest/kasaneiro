@@ -650,7 +650,11 @@ impl PaintApp {
                 PointerPhase::Down | PointerPhase::Move => {
                     let start = waiting.unwrap_or(*ev);
                     let [from, to] = [start.pos, ev.pos].map(|pos| geom_vec(screen_uv(pos, rect)));
-                    if self.view.segment_texels_off_paper(from, to) > self.active_base_radius() {
+                    let reach = self
+                        .studio
+                        .params()
+                        .radius_at_base(self.active_base_radius(), start.pressure.max(ev.pressure));
+                    if self.view.segment_texels_off_paper(from, to) > reach {
                         self.outside_paper = Some(*ev);
                         continue;
                     }

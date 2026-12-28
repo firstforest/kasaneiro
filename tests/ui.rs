@@ -1474,16 +1474,21 @@ fn wheel_stops_at_full_view_before_passing_it() {
 
 #[test]
 fn stroke_outside_paper_keeps_previous_stroke_undoable() {
-    let mut harness = app();
-    harness.get_by_label_contains(BLUE_SLOT).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
-    wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
-    mouse_drag(&mut harness, 0.1, 0.9, 0.05);
-    harness.get_by_label("元に戻す").click();
-    frames(&mut harness, 3);
-    let undone = Picture::sent_by(&harness);
-    assert!(undone.topmost_pigment((0.5, 0.5)).is_none());
+    let far_with_mouse: fn(&mut Harness<'_, PaintApp>) = |h| mouse_drag(h, 0.1, 0.9, 0.05);
+    let along_edge_with_light_pen: fn(&mut Harness<'_, PaintApp>) =
+        |h| pen_stroke(h, 0.3, 0.7, 0.25 - 4.0 / 512.0, 0.2);
+    for stroke_outside in [far_with_mouse, along_edge_with_light_pen] {
+        let mut harness = app();
+        harness.get_by_label_contains(BLUE_SLOT).click();
+        frames(&mut harness, 2);
+        mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+        wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
+        stroke_outside(&mut harness);
+        harness.get_by_label("元に戻す").click();
+        frames(&mut harness, 3);
+        let undone = Picture::sent_by(&harness);
+        assert!(undone.topmost_pigment((0.5, 0.5)).is_none());
+    }
 }
 
 fn drag_through(harness: &mut Harness<'_, PaintApp>, path: &[(f32, f32)]) {
