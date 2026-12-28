@@ -91,7 +91,7 @@ impl Performer {
         self.studio.params_mut().brush_radius = stroke.radius();
         let mut wet = WetStroke::default();
         let ticks = stroke.turns_per_tick().into_iter();
-        for (i, (points, progress)) in ticks.zip(stroke.progress_per_tick()).enumerate() {
+        for (i, (points, progress)) in ticks.zip(stroke.travel_fraction_per_tick()).enumerate() {
             let mut splats = Vec::new();
             for point in points {
                 let (pos, pressure) = (point.pos(), point.pressure());

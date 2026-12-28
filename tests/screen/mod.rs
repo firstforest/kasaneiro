@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::task::Poll;
 
-pub(crate) const HANSA_YELLOW: &str = "塗る色 1:";
-pub(crate) const PHTHALO_BLUE: &str = "塗る色 2:";
+pub(crate) const YELLOW_SLOT: &str = "塗る色 1:";
+pub(crate) const BLUE_SLOT: &str = "塗る色 2:";
 pub(crate) const A6: &str = "A6 縦(768×1088 → 1152×1632)";
 
 #[derive(Clone, Default)]
@@ -169,9 +169,10 @@ pub(crate) fn is_colorless(c: [f32; 3]) -> bool {
     hsv(c).1 < 0.12
 }
 
-/// 何も描かれていない紙の明度は 0.94
+const DARKER_THAN_BLANK_PAPER: f32 = 0.9;
+
 pub(crate) fn is_thin_track(c: [f32; 3]) -> bool {
-    is_colorless(c) && lightness(c) < 0.9
+    is_colorless(c) && lightness(c) < DARKER_THAN_BLANK_PAPER
 }
 
 pub(crate) fn work_files(name: &str) -> [PathBuf; 3] {
@@ -244,15 +245,14 @@ pub(crate) fn remove_outside_records(name: &str) {
     }
 }
 
-/// 上から時計回りに `turns` 周した所の、筆の輪の外側の帯の位置
-pub(crate) fn band_points(
+pub(crate) fn cursor_band_points(
     rect: egui::Rect,
     at: (f32, f32),
     brush_radius: f32,
-    turns: &[f32],
+    turns_clockwise_from_top: &[f32],
 ) -> Vec<(f32, f32)> {
     let radius = (brush_radius + 6.0).max(15.0);
-    turns
+    turns_clockwise_from_top
         .iter()
         .map(|t| {
             let d = radius * egui::Vec2::angled((t - 0.25) * std::f32::consts::TAU) / rect.size();
@@ -264,8 +264,7 @@ pub(crate) fn band_points(
 /// 右下はマウスの矢印に隠れる
 pub(crate) const AROUND: [f32; 4] = [0.125, 0.5, 0.625, 0.875];
 
-/// ゲージの左端から右端までを20等分した所
-pub(crate) fn gauge_points() -> Vec<(f32, f32)> {
+pub(crate) fn gauge_points_left_to_right() -> Vec<(f32, f32)> {
     (0..20).map(|i| ((i as f32 + 0.5) / 20.0, 0.5)).collect()
 }
 

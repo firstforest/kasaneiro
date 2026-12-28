@@ -24,8 +24,7 @@ enum Affected<'a> {
 }
 
 impl Workspace {
-    /// `cargo metadata --no-deps` の出力から作る
-    pub(crate) fn from_metadata(metadata: &Value) -> Result<Self, String> {
+    pub(crate) fn from_cargo_metadata(metadata: &Value) -> Result<Self, String> {
         let packages = metadata["packages"].as_array().ok_or("packages が無い")?;
         let root_manifest = format!(
             "{}/Cargo.toml",
@@ -62,8 +61,7 @@ impl Workspace {
         })
     }
 
-    /// (回すテスト, 飛ばすテスト)
-    pub(crate) fn split_tests(&self, changed_files: &[String]) -> (Vec<&str>, Vec<&str>) {
+    pub(crate) fn tests_to_run_and_skip(&self, changed_files: &[String]) -> (Vec<&str>, Vec<&str>) {
         let affected: Vec<_> = changed_files.iter().map(|f| self.affected_by(f)).collect();
         let (mut run, mut skip) = (Vec::new(), Vec::new());
         for (name, member) in &self.members {
@@ -140,8 +138,8 @@ mod tests {
 
     fn tests_for(files: &[&str]) -> Vec<String> {
         let files: Vec<String> = files.iter().map(|f| (*f).to_owned()).collect();
-        let workspace = Workspace::from_metadata(&crate::metadata().unwrap()).unwrap();
-        let (run, skip) = workspace.split_tests(&files);
+        let workspace = Workspace::from_cargo_metadata(&crate::metadata().unwrap()).unwrap();
+        let (run, skip) = workspace.tests_to_run_and_skip(&files);
         assert_eq!(
             run.len() + skip.len(),
             ENGINE.len() + STUDIO.len() + SCREEN.len()

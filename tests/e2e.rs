@@ -1,6 +1,3 @@
-//! アプリの操作から本物のエンジンの絵までを通す、最低限の確認。
-//! 画面だけで分かることは tests/ui.rs、絵の出来は crates/test-engine、操作の結果は crates/test-studio に足す
-
 mod common;
 mod screen;
 
@@ -59,7 +56,7 @@ fn band_colors(
         harness,
         rect,
         name,
-        &band_points(rect, at, brush_radius, turns),
+        &cursor_band_points(rect, at, brush_radius, turns),
     )
 }
 
@@ -123,7 +120,7 @@ fn quick_drag(harness: &mut Harness<'_, PaintApp>, u0: f32, u1: f32, v: f32) {
 #[test]
 fn mouse_drag_paints_on_canvas() {
     let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
@@ -152,7 +149,7 @@ fn rotated_canvas_shows_paint_where_dragged() {
         frames(&mut harness, 2);
     }
     click_in_panel(&mut harness, "水");
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 5);
@@ -178,7 +175,7 @@ fn rotated_canvas_shows_paint_where_dragged() {
 fn dried_paint_and_every_line_layer_show_on_canvas() {
     let mut harness = app();
     let paper = canvas_color(&mut harness, "layers-paper", &[(0.5, 0.5)])[0];
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
@@ -244,7 +241,7 @@ fn pen_undo_redo_restores_same_lines() {
 fn eyedropper_adds_and_shift_switches() {
     let mut harness = app();
     harness
-        .get_by_label_contains(PHTHALO_BLUE)
+        .get_by_label_contains(BLUE_SLOT)
         .click_modifiers(egui::Modifiers::SHIFT);
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.2);
@@ -252,13 +249,13 @@ fn eyedropper_adds_and_shift_switches() {
     let rect = canvas_rect(&harness);
 
     harness
-        .get_by_label_contains(HANSA_YELLOW)
+        .get_by_label_contains(YELLOW_SLOT)
         .click_modifiers(egui::Modifiers::SHIFT);
     eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::NONE);
     mouse_drag(&mut harness, 0.2, 0.8, 0.5);
 
     harness
-        .get_by_label_contains(HANSA_YELLOW)
+        .get_by_label_contains(YELLOW_SLOT)
         .click_modifiers(egui::Modifiers::SHIFT);
     eyedropper_click(&mut harness, rect, (0.5, 0.2), egui::Modifiers::SHIFT);
     mouse_drag(&mut harness, 0.2, 0.8, 0.8);
@@ -291,8 +288,8 @@ fn eyedropper_adds_and_shift_switches() {
 #[test]
 fn holding_eyedropper_takes_denser_mix() {
     let mut harness = app();
-    harness.get_by_label_contains(HANSA_YELLOW).click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(YELLOW_SLOT).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.2);
     frames(&mut harness, 30);
@@ -330,12 +327,12 @@ fn mixpad_mixes_and_eyedropper_picks() {
     let mut harness = app();
     let pad = mixpad_rect(&harness);
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(HANSA_YELLOW).click();
+    harness.get_by_label_contains(YELLOW_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag_in(&mut harness, pad, 0.2, 0.8, 0.5);
     harness.get_by_label("水").click();
     harness
-        .get_by_label_contains(PHTHALO_BLUE)
+        .get_by_label_contains(BLUE_SLOT)
         .click_modifiers(egui::Modifiers::SHIFT);
     frames(&mut harness, 2);
     mouse_drag_in(&mut harness, pad, 0.2, 0.8, 0.5);
@@ -377,7 +374,7 @@ fn brush_band_shows_color_and_shrinks_while_painting() {
     let rect = canvas_rect(&harness);
     let r = canvas_brush_radius(rect);
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     hover_at(&mut harness, rect, 0.5, 0.8);
     let full = band_colors(&mut harness, rect, "band-full", (0.5, 0.8), r, &AROUND);
     assert!(full.iter().all(|c| is_blue(*c)), "満タンの青: {full:?}");
@@ -385,7 +382,7 @@ fn brush_band_shows_color_and_shrinks_while_painting() {
     let gauges = |h: &mut Harness<'_, PaintApp>, name: &str| {
         ["筆の色", "筆の水"].map(|label| {
             let rect = h.get_by_label(label).rect();
-            filled(&rect_color(h, rect, name, &gauge_points()))
+            filled(&rect_color(h, rect, name, &gauge_points_left_to_right()))
         })
     };
     let [full_pigment, full_water] = gauges(&mut harness, "gauge-full");
@@ -426,7 +423,7 @@ fn brush_band_and_sample_match_next_stroke_after_quick_stroke() {
     let rect = canvas_rect(&harness);
     let r = canvas_brush_radius(rect);
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     quick_drag(&mut harness, 0.1, 0.9, 0.2);
     hover_at(&mut harness, rect, 0.5, 0.8);
@@ -451,7 +448,7 @@ fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
     let rect = canvas_rect(&harness);
     let r = canvas_brush_radius(rect);
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     harness.get_by_label("🔧 開発モード").click();
     frames(&mut harness, 2);
@@ -474,9 +471,9 @@ fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
     );
     let mut unused = app();
     unused.get_by_label("水").click();
-    unused.get_by_label_contains(PHTHALO_BLUE).click();
+    unused.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut unused, 2);
-    for button in ["水", HANSA_YELLOW] {
+    for button in ["水", YELLOW_SLOT] {
         let [got, expected] = [&mut harness, &mut unused].map(|h| {
             match button {
                 "水" => h.get_by_label("水").click(),
@@ -493,7 +490,12 @@ fn brush_band_shows_refilled_brush_when_auto_refill_is_on() {
     harness.get_by_label("拭う").click();
     frames(&mut harness, 2);
     let gauge = harness.get_by_label("筆の水").rect();
-    let water = rect_color(&mut harness, gauge, "band-refill-wiped", &gauge_points());
+    let water = rect_color(
+        &mut harness,
+        gauge,
+        "band-refill-wiped",
+        &gauge_points_left_to_right(),
+    );
     assert_eq!(
         filled(&water),
         10,
@@ -507,7 +509,7 @@ fn brush_band_takes_color_soaked_up_from_paper() {
     let rect = canvas_rect(&harness);
     let r = canvas_brush_radius(rect);
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(HANSA_YELLOW).click();
+    harness.get_by_label_contains(YELLOW_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.3);
     harness.get_by_label("洗う").click();
@@ -569,12 +571,12 @@ fn assert_journal_reproduces_canvas(harness: &Harness<'_, PaintApp>, name: &str)
 fn journal_replay_matches_canvas() {
     let mut harness = app();
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 20);
     let pad = mixpad_rect(&harness);
-    harness.get_by_label_contains(HANSA_YELLOW).click();
+    harness.get_by_label_contains(YELLOW_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag_in(&mut harness, pad, 0.2, 0.8, 0.5);
     mouse_drag(&mut harness, 0.3, 0.7, 0.45);
@@ -624,7 +626,7 @@ fn journal_continues_across_save_and_load() {
     let work = temp_dir("journal-resume").join(format!("{name}.kasane"));
     let (mut harness, dialog) = app_with_dialog();
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 10);
@@ -664,7 +666,7 @@ fn journal_starts_from_opened_work_without_record() {
     let [work, rec, base] = work_files(name);
     let (mut harness, dialog) = app_with_dialog();
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 10);
@@ -720,7 +722,7 @@ fn timelapse_export_from_menu() {
     std::fs::write(&path, b"old").unwrap();
     let (mut harness, dialog) = app_with_dialog();
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);

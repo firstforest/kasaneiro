@@ -60,7 +60,6 @@ pub struct FileQuestion {
     pub file_name: String,
 }
 
-/// 取り消したら None
 pub type Answer = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
 
 pub trait AskFile {

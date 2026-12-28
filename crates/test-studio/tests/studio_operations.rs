@@ -550,8 +550,8 @@ fn drying_keeps_the_colour() {
     assert!(lightness(wet) < 0.9, "描けていない: {context}");
     assert!((hsv(wet).0 - hsv(dry).0).abs() < 10.0, "{context}");
     assert!(hsv(dry).1 > 0.3, "色が抜けた: {context}");
-    // 濡れている間は最大で 0.88 倍まで暗く見せる
-    let brightest = lightness(wet) / 0.88 + 0.02;
+    let darkest_wet_shade = 0.88;
+    let brightest = lightness(wet) / darkest_wet_shade + 0.02;
     assert!(
         (lightness(wet)..brightest).contains(&lightness(dry)),
         "乾いて明るくなる幅が、濡れ色の分を超えている: {context}"

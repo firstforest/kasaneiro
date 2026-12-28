@@ -72,14 +72,12 @@ impl Stroke {
         self.radius
     }
 
-    /// 1px おきの点。線画に使う
     pub fn points_per_tick(&self) -> Vec<Vec<Point>> {
         motion::points_per_tick(&self.path, self.speed)
     }
 
-    /// 刻みごとに、1刻みで進むはずの距離のうち進んだ割合。角の手前と終わりの刻みは半端になる
-    pub fn progress_per_tick(&self) -> Vec<f32> {
-        motion::progress_per_tick(&self.points_per_tick(), self.speed)
+    pub fn travel_fraction_per_tick(&self) -> Vec<f32> {
+        motion::travel_fraction_per_tick(&self.points_per_tick(), self.speed)
     }
 
     pub fn turns_per_tick(&self) -> Vec<Vec<Point>> {
@@ -171,7 +169,6 @@ impl Paint {
         }
     }
 
-    /// None なら前のストロークの続きの筆で塗る
     pub fn dip(&self, palette: &[String; 4]) -> Option<Dip> {
         if self.colors.is_none() && self.water.is_none() {
             return None;

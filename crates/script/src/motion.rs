@@ -15,7 +15,7 @@ pub(crate) fn points_per_tick(path: &[Point], speed: f32) -> Vec<Vec<Point>> {
     let step = speed / TICKS_PER_SEC;
     let per_tick = (step / POINT_GAP).ceil().max(1.0) as usize;
     let mut ticks: Vec<Vec<Point>> = Vec::new();
-    for section in sections_between_corners(path) {
+    for section in sections_split_at_repeated_points(path) {
         let points = evenly_spaced(&smooth_curve(section), step / per_tick as f32);
         let Some((first, rest)) = points.split_first() else {
             continue;
@@ -28,7 +28,7 @@ pub(crate) fn points_per_tick(path: &[Point], speed: f32) -> Vec<Vec<Point>> {
     ticks
 }
 
-pub(crate) fn progress_per_tick(ticks: &[Vec<Point>], speed: f32) -> Vec<f32> {
+pub(crate) fn travel_fraction_per_tick(ticks: &[Vec<Point>], speed: f32) -> Vec<f32> {
     let mut last: Option<Point> = None;
     ticks
         .iter()
@@ -111,8 +111,7 @@ fn evenly_spaced(curve: &[Point], step: f32) -> Vec<Point> {
     points
 }
 
-/// 同じ点を続けて2回書いた所は角にする
-fn sections_between_corners(path: &[Point]) -> impl Iterator<Item = &[Point]> {
+fn sections_split_at_repeated_points(path: &[Point]) -> impl Iterator<Item = &[Point]> {
     path.chunk_by(|a, b| a.pos() != b.pos())
 }
 
@@ -238,7 +237,7 @@ mod tests {
     #[test]
     fn last_tick_goes_only_the_remaining_way() {
         let ticks = points_per_tick(&path(&[[0.0, 0.0, 1.0], [250.0, 0.0, 1.0]]), 6000.0);
-        let progress = progress_per_tick(&ticks, 6000.0);
+        let progress = travel_fraction_per_tick(&ticks, 6000.0);
         for (progress, expected) in progress.iter().zip([1.0, 1.0, 1.0, 0.5]) {
             assert!(
                 (progress - expected).abs() < 0.01,

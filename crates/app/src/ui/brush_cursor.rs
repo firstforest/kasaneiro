@@ -77,7 +77,7 @@ impl PaintApp {
 
     pub(crate) fn paint_color(&self, load: &BrushLoad) -> egui::Color32 {
         let params = self.studio.params();
-        let on_paper = params.pigment_on_dry_paper(load.tip_after_refill(params).pigment);
+        let on_paper = params.pigment_left_on_dry_paper(load.tip_after_refill(params).pigment);
         let [r, g, b] = mix::rgb_on_paper(self.studio.palette(), &on_paper, params.pigment_density);
         egui::Color32::from_rgb(r, g, b)
     }

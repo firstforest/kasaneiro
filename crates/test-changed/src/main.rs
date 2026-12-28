@@ -46,8 +46,8 @@ fn changed_files() -> Result<Vec<String>, String> {
 }
 
 fn run() -> Result<bool, String> {
-    let workspace = Workspace::from_metadata(&metadata()?)?;
-    let (run, skip) = workspace.split_tests(&changed_files()?);
+    let workspace = Workspace::from_cargo_metadata(&metadata()?)?;
+    let (run, skip) = workspace.tests_to_run_and_skip(&changed_files()?);
     println!("回す: {}", run.join(" "));
     println!("{TESTED} から変わっていないので飛ばす: {}", skip.join(" "));
     if run.is_empty() || std::env::args().any(|a| a == "--list") {
