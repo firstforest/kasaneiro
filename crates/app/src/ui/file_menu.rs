@@ -1,3 +1,4 @@
+use crate::ui::timer::MENU_BAR_HEIGHT;
 use crate::ui::{confirm_modal, danger_button};
 use crate::{FileModal, PaintApp};
 use canvas::CANVAS_PRESETS;
@@ -15,6 +16,7 @@ const EXPORT_IMAGE: &str = if cfg!(target_arch = "wasm32") {
 impl PaintApp {
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
+            ui.set_min_height(MENU_BAR_HEIGHT);
             ui.menu_button("ファイル", |ui| {
                 menu_spacing(ui);
                 if ui.button("新規キャンバス…").clicked() {
@@ -81,6 +83,9 @@ impl PaintApp {
                 if ui.button("かさねいろについて…").clicked() {
                     self.file_modal = Some(FileModal::About);
                 }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.timer_menu(ui);
             });
         });
     }
@@ -572,7 +577,7 @@ impl PaintApp {
 }
 
 /// ペンで押せるよう、メニューの項目の高さを確保する
-fn menu_spacing(ui: &mut egui::Ui) {
+pub(super) fn menu_spacing(ui: &mut egui::Ui) {
     ui.spacing_mut().button_padding.y = 4.0;
 }
 

@@ -13,15 +13,15 @@ const out = resolve(process.argv[3] ?? "target/web-smoke");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
 
 // 900×600 の窓での位置。パネルの配置を変えて外れたら、スクショを見て直す
-const BLUE = { x: 649, y: 186 };
-const STROKE = { x0: 330, x1: 510, y: 165 };
-const CANVAS = { x: 308, y: 33, width: 268, height: 268 };
+const BLUE = { x: 649, y: 195 };
+const STROKE = { x0: 330, x1: 510, y: 174 };
+const CANVAS = { x: 308, y: 42, width: 268, height: 268 };
 const MIN_BLUE = 500;
 // 「名前を付けて保存」のモーダル(窓の中央に出る)とファイルメニューの部品
 const WORK = { name: { x: 420, y: 296 }, save: { x: 543, y: 296 } };
-const FILE_MENU = { x: 35, y: 12 };
-const OPEN = { x: 60, y: 62 };
-const EXPORT_PNG = { x: 75, y: 227 };
+const FILE_MENU = { x: 35, y: 16 };
+const OPEN = { x: 60, y: 76 };
+const EXPORT_PNG = { x: 75, y: 235 };
 
 /** アプリは常に描き直すので、遅いソフトウェア描画では撮影の番が回ってこない。requestAnimationFrame を止められるようにする */
 function holdableFrames() {

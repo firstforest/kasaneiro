@@ -2723,3 +2723,122 @@ fn minimized_window_stops_time() {
     frames(&mut harness, 5);
     assert_ne!(before, sim_steps(&harness), "元に戻しても絵の具が進まない");
 }
+
+fn open_timer(harness: &mut Harness<'_, PaintApp>) {
+    harness.get_by_label_contains("タイマー").click();
+    frames(harness, 3);
+}
+
+fn choose_in_timer(harness: &mut Harness<'_, PaintApp>, item: &str) {
+    harness.get_by_label(item).click();
+    frames(harness, 3);
+}
+
+fn pass_secs(harness: &mut Harness<'_, PaintApp>, secs: f64) {
+    let now = harness.ctx.input(|i| i.time);
+    harness.input_mut().time = Some(now + secs);
+    frame(harness);
+    harness.input_mut().time = None;
+    frames(harness, 2);
+}
+
+fn timer_shows(harness: &Harness<'_, PaintApp>, time: &str) -> bool {
+    harness
+        .query_by_label(&format!("タイマー {time}"))
+        .is_some()
+}
+
+#[test]
+fn timer_counts_down_while_painting_and_panels_hidden() {
+    let mut harness = app();
+    let canvas = canvas_rect(&harness);
+    open_timer(&mut harness);
+    choose_in_timer(&mut harness, "スタート");
+    assert!(timer_shows(&harness, "15:00"));
+    assert_eq!(
+        canvas_rect(&harness),
+        canvas,
+        "数え始めるとキャンバスが動く"
+    );
+
+    harness.get_by_label_contains(BLUE_SLOT).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.5);
+    let picture = Picture::sent_by(&harness);
+    assert!(picture.topmost_pigment((0.5, 0.5)).is_some());
+
+    harness.key_press(egui::Key::P);
+    pass_secs(&mut harness, 61.0);
+    assert!(harness.query_by_label("元に戻す").is_none());
+    assert!(timer_shows(&harness, "13:59"));
+    pass_secs(&mut harness, 14.0 * 60.0);
+    assert!(timer_shows(&harness, "+0:01"));
+    pass_secs(&mut harness, 60.0);
+    assert!(timer_shows(&harness, "+1:01"));
+    mouse_drag(&mut harness, 0.2, 0.8, 0.3);
+    let picture = Picture::sent_by(&harness);
+    assert!(picture.topmost_pigment((0.5, 0.3)).is_some());
+}
+
+#[test]
+fn timer_pauses_resumes_and_resets() {
+    let mut harness = app();
+    open_timer(&mut harness);
+    choose_in_timer(&mut harness, "5分");
+    choose_in_timer(&mut harness, "スタート");
+    pass_secs(&mut harness, 61.0);
+    open_timer(&mut harness);
+    choose_in_timer(&mut harness, "一時停止");
+    assert!(timer_shows(&harness, "3:59"));
+    pass_secs(&mut harness, 100.0);
+    assert!(timer_shows(&harness, "3:59"));
+    open_timer(&mut harness);
+    choose_in_timer(&mut harness, "再開");
+    pass_secs(&mut harness, 60.0);
+    assert!(timer_shows(&harness, "2:59"));
+    open_timer(&mut harness);
+    choose_in_timer(&mut harness, "リセット");
+    assert!(harness.query_by_label("タイマー").is_some());
+}
+
+#[derive(Default)]
+struct MemoryStorage(std::collections::HashMap<String, String>);
+
+impl eframe::Storage for MemoryStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_owned(), value);
+    }
+
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+
+    fn flush(&mut self) {}
+}
+
+#[test]
+fn timer_minutes_survive_restart() {
+    let mut harness = app();
+    open_timer(&mut harness);
+    choose_in_timer(&mut harness, "30分");
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(harness.state_mut(), &mut storage);
+
+    let storage: &'static MemoryStorage = Box::leak(Box::new(storage));
+    let mut restarted = Harness::builder()
+        .with_size(egui::vec2(1100.0, 780.0))
+        .with_step_dt(1.0 / 60.0)
+        .renderer(WgpuTestRenderer::from_render_state(render_state_on(gpu())))
+        .build_eframe(|cc| {
+            cc.storage = Some(storage);
+            PaintApp::new(cc)
+        });
+    frames(&mut restarted, 3);
+    open_timer(&mut restarted);
+    choose_in_timer(&mut restarted, "スタート");
+    assert!(timer_shows(&restarted, "30:00"));
+}

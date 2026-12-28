@@ -6,6 +6,7 @@ mod layers;
 mod mixpad;
 mod palette;
 mod panels;
+mod timer;
 mod tools;
 mod tuning;
 
@@ -51,8 +52,8 @@ pub(crate) fn tool_button(ui: &mut egui::Ui, selected: bool, label: &str) -> egu
     ui.add(button)
 }
 
-pub(crate) fn danger_button(label: impl Into<String>) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(label.into()).color(egui::Color32::WHITE))
+pub(crate) fn danger_button(label: impl Into<egui::RichText>) -> egui::Button<'static> {
+    egui::Button::new(label.into().color(egui::Color32::WHITE))
         .fill(egui::Color32::from_rgb(200, 60, 60))
 }
 
