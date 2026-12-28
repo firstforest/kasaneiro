@@ -142,7 +142,7 @@ impl PaintApp {
             self.render_state.target_format,
             journal,
             self.journal_base.clone(),
-            self.timelapse_secs,
+            self.timelapse.settings,
             path,
         ));
     }

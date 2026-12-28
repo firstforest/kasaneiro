@@ -197,7 +197,7 @@ pub struct PaintApp {
     window_title: String,
     /// 記録が白紙から始まっていれば None
     journal_base: Option<PathBuf>,
-    timelapse_secs: u32,
+    timelapse: ui::timelapse::TimelapseUi,
     timer: Countdown,
     #[cfg(target_arch = "wasm32")]
     web_files: web_files::WebFiles,
@@ -398,7 +398,7 @@ impl PaintApp {
             backup_found: None,
             window_title: String::new(),
             journal_base: None,
-            timelapse_secs: 60,
+            timelapse: ui::timelapse::TimelapseUi::default(),
             timer: Countdown::new(timer_minutes),
             #[cfg(target_arch = "wasm32")]
             web_files: web_files::WebFiles::default(),

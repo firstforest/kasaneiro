@@ -46,6 +46,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ paper/              紙テクスチャの CPU 生成(紙ハイト = 値ノイズ4成分、混ざりムラの場2枚 = グラディエントノイズ)
 │  ├─ clock/              SimClock(フレームの経過時間 → 固定刻みの数)
 │  ├─ timer/              Countdown(残り時間・超過の表示・一時停止)。絵の具の時間とは独立
+│  ├─ timelapse/          制作過程の動画のコマ割り(長さ・倍速・待ち時間の短縮 → 撮るステップ)。Outline → Plan → Shutter
 │  ├─ keymap/             キー・マウスの割り当ての表(Action ↔ Chord の SECTIONS。修飾キーの一致規則と表示の文字もここ)
 │  ├─ usage/              使い方のログ: 出来事の型 Event / Entry・続きものを1件にまとめる Recorder・部品の名前から
 │  │                      ユーザーの付けた名前を落とす op_name(キーと同じ操作のボタンは Action の名前にそろえる)・集計 report
@@ -137,6 +138,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │           ├─ layers.rs  左パネル上部のレイヤースタック(選択・可視性・並べ替え・合成方式)
 │           ├─ tuning.rs  調整・診断・シミュ制御(開発モード時のみ)
 │           ├─ panels.rs  表示 / 記録再生 / シェーダー状態 / ステータスバー(パネルを隠している間は重ねて出す)
+│           ├─ timelapse.rs  「制作過程の動画」の画面(長さか速さ・待ち時間の短縮)
 │           ├─ timer.rs      メニューバー右端のタイマー
 │           ├─ video_export.rs  メニューバーの動画の書き出しの進み具合と、書き終わりの知らせ
 │           ├─ file_menu.rs  メニューバー(ファイル・表示・ヘルプ)とそのモーダル(操作説明は keymap の表を描く)
@@ -438,7 +440,7 @@ paint:
   - 流し直し: `journal_replay::Replay::start`([crates/gpu/src/journal_replay.rs](../crates/gpu/src/journal_replay.rs)) がヘッダの寸法で `HeadlessCanvas` を作り(起点が作品ならそれを読み込み)、パレット・筆・params を起点の値にして、`Replay::step` がレコードを順に同じメソッドへ流す
   - Web 版では記録しない(`JOURNALING`。起点の筆の中身を GPU から同期で読み戻せず、動画にも書き出せない)
 - **ファイルの選択**([crates/app/src/file_dialog.rs](../crates/app/src/file_dialog.rs)): `FileDialog::ask_open` / `ask_save` が質問を置き、`PaintApp::poll_files` が次のフレームの頭で OS の画面を開いて(`AskFile`。親ウィンドウに `eframe::Frame` を渡す)、答えの Future を毎フレーム1回ずつ見る。待っている間は `modal_open` が true になる。e2e は `PaintApp::with_file_dialog` で答えを決めた `AskFile` に差し替える
-- **制作過程の動画**(`video::encode_journal`): 選んだファイルの隣の `<名前>.part.mp4` へ書き、できたら置き換える。別スレッドで記録を流し直し、`timelapse_stride`(記録のステップ数 ÷ (動画の秒数 × 30fps)、最小 1)ステップごとに `snapshot` を ffmpeg へ流す。最後に仕上がりを 2 秒分重ねる。`HeadlessCanvas::with_format` にアプリの表示先フォーマットを渡すので、画面と同じ色で焼かれる。ffmpeg の scale フィルタで長辺を 1920px に収める
+- **制作過程の動画**(`video::encode_journal`): 選んだファイルの隣の `<名前>.part.mp4` へ書き、できたら置き換える。別スレッドで記録を流し直し、`journal::outline` が記録を「描いている間」と「待っている間」に分け、`timelapse::Outline::plan` が選んだ長さか速さからコマの間隔を決める。`Shutter::advance` が撮ると答えたステップで `snapshot` を ffmpeg へ流す。最後に仕上がりを 2 秒分重ねる。`HeadlessCanvas::with_format` にアプリの表示先フォーマットを渡すので、画面と同じ色で焼かれる。ffmpeg の scale フィルタで長辺を 1920px に収める
 - **混色皿**([crates/app/src/mixpad_store.rs](../crates/app/src/mixpad_store.rs)): `eframe::storage_dir(APP_ID)` の `mixpad.bin` に `MAGIC "KSM1"` + 1辺(u32 LE)+ f32 LE の湿レイヤー [水, 浮遊, 沈着]。`PaintApp` は eframe の保存先があるときだけ(`mixpad_persist`)、起動時に `import_wet` で戻し、`eframe::App::save` で `export_wet` して書く(アトミック書き込み)
 - **PNG 書き出し**(`PaintApp::save_file`): `export_image` で読み戻したレンダ格子そのまま(A4 縦は 2496×3528。切り抜かない)を `export::save_png` が書く。キャンバスの仕様が紙の判のある選択肢(A6 縦・A4 縦)に一致すれば pHYs に 1 メートルあたりの画素数(レンダ幅 ÷ 紙の横幅)を書き、正方形や選択肢にない仕様では書かない
 - **リプレイ動画**(`videos/*.mp4`、[crates/video/src/lib.rs](../crates/video/src/lib.rs)): 画面と同じ Device / Queue で別の `HeadlessCanvas` を作り、別スレッドで `Player` → `encode_frame` → `snapshot` を1フレームずつ回す。読み戻した RGBA8(幅×高さ)を ffmpeg(`-f rawvideo -pix_fmt rgba` → libx264 / yuv420p / crf 18)の stdin へ書く。再生が終わってから `TAIL_FRAMES`(2 秒)だけ入力なしで撮り続ける

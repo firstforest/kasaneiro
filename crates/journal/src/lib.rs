@@ -12,6 +12,7 @@ use pigment::Palette;
 use serde::{Deserialize, Serialize};
 use std::hash::Hasher;
 use std::io::{Read, Write};
+use timelapse::{Activity, Outline};
 
 const MAGIC: &[u8; 4] = b"KSJ1";
 
@@ -468,20 +469,32 @@ fn decode(tag: u8, body: &[u8]) -> Result<Event, String> {
     }
 }
 
-pub fn total_steps(bytes: &[u8]) -> Result<u64, String> {
+pub fn outline(bytes: &[u8]) -> Result<Outline, String> {
     let (_, events) = read(bytes)?;
-    let mut steps = 0u64;
+    let mut outline = Outline::default();
     for event in events {
         match event? {
-            Event::Frame { sim_steps, .. } => steps += sim_steps as u64,
-            Event::Idle { sim_steps, count } => steps += sim_steps as u64 * count as u64,
-            Event::Op(_)
-            | Event::RasterizeLine { .. }
-            | Event::Blob(_)
-            | Event::WriteLine { .. } => {}
+            Event::Frame {
+                splats, sim_steps, ..
+            } => {
+                let activity = if splats.is_empty() {
+                    Activity::Waiting
+                } else {
+                    Activity::Working
+                };
+                outline.push(activity, u64::from(sim_steps));
+            }
+            Event::Idle { sim_steps, count } => {
+                outline.push(Activity::Waiting, u64::from(sim_steps) * u64::from(count));
+            }
+            Event::Op(Op::SetBrush(_) | Op::BackupWet | Op::SnapshotLineBase(_))
+            | Event::Blob(_) => {}
+            Event::Op(_) | Event::RasterizeLine { .. } | Event::WriteLine { .. } => {
+                outline.mark_change();
+            }
         }
     }
-    Ok(steps)
+    Ok(outline)
 }
 
 #[cfg(test)]
@@ -564,6 +577,43 @@ mod tests {
             })
             .collect();
         assert_eq!(params, [recorded, recorded, recorded, blue, blue]);
+    }
+
+    #[test]
+    fn outline_waits_while_only_the_brush_is_prepared() {
+        use timelapse::Pace;
+        let params = SimParams::default();
+        let splat = Splat::new([10.0, 20.0], [1.0, 0.0], 0.5);
+        let idle = BrushFrame::default();
+        let dip = BrushFrame {
+            set: Some(BrushLoad::standard(2)),
+            ..BrushFrame::default()
+        };
+        let secs = |change: Option<Op>| {
+            let mut journal = Journal::new(&header());
+            for _ in 0..600 {
+                journal.frame(&params, &[splat], 1, None, &idle);
+            }
+            for wait in 0..4 {
+                for _ in 0..3600 {
+                    journal.frame(&params, &[], 1, None, &idle);
+                }
+                if wait < 3 {
+                    journal.frame(&params, &[], 1, None, &dip);
+                    if let Some(op) = &change {
+                        journal.op(op);
+                    }
+                }
+            }
+            let outline = outline(&journal.to_bytes()).unwrap();
+            assert_eq!(outline.steps(), journal.steps());
+            outline.plan(Pace::Speed(2), true).video_secs()
+        };
+        let brush_only = secs(Some(Op::SetBrush(BrushLoad::standard(1))));
+        assert_eq!(brush_only, 5 + 1 + 2);
+        let split = Op::Layers(Vec::new());
+        assert_eq!(secs(Some(split)), 5 + 2 + 2);
+        assert_eq!(secs(None), brush_only);
     }
 
     #[test]
@@ -656,7 +706,7 @@ mod tests {
                 count: 1
             }
         ));
-        assert_eq!(total_steps(&bytes).unwrap(), 8);
+        assert_eq!(outline(&bytes).unwrap().steps(), 8);
 
         let mut resumed = Journal::resume(bytes).unwrap();
         assert_eq!(resumed.steps(), 8);

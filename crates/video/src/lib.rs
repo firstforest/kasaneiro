@@ -15,6 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
+use timelapse::Pace;
 
 /// 記録のフレーム番号はシミュの刻み(1/60 秒)
 pub const VIDEO_FPS: u32 = 60;
@@ -214,17 +215,12 @@ impl Ffmpeg {
     }
 }
 
-pub const TIMELAPSE_FPS: u32 = 30;
-
-pub const TIMELAPSE_HOLD_SECS: u32 = 2;
-
 const TIMELAPSE_MAX_SIDE: u32 = 1920;
 
-/// 短い記録は等速より遅くしない
-pub fn timelapse_stride(total_steps: u64, secs: u32) -> u64 {
-    total_steps
-        .div_ceil((secs.max(1) * TIMELAPSE_FPS) as u64)
-        .max(1)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimelapseSettings {
+    pub pace: Pace,
+    pub shorten_waits: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -234,14 +230,16 @@ pub fn encode_journal(
     format: wgpu::TextureFormat,
     journal: &[u8],
     base: Option<&[u8]>,
-    secs: u32,
+    settings: TimelapseSettings,
     path: &Path,
     progress: &Progress,
 ) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
     }
-    let stride = timelapse_stride(journal::total_steps(journal)?, secs);
+    let mut shutter = journal::outline(journal)?
+        .plan(settings.pace, settings.shorten_waits)
+        .into_shutter();
     let (mut replay, mut canvas) = Replay::start(
         journal,
         device,
@@ -256,23 +254,20 @@ pub fn encode_journal(
         "scale='if(gt(iw,ih),min(iw,{m}),-2)':'if(gt(iw,ih),-2,min(ih,{m}))'",
         m = TIMELAPSE_MAX_SIDE
     );
-    let mut ffmpeg = Ffmpeg::spawn(spec.width, spec.height, TIMELAPSE_FPS, Some(&filter), path)?;
+    let mut ffmpeg = Ffmpeg::spawn(spec.width, spec.height, timelapse::FPS, Some(&filter), path)?;
     let result = (|| {
         ffmpeg.write_frame(&canvas.snapshot()?.rgba)?;
-        let mut since_shot = 0u64;
         while let Some(steps) = replay.step(&mut canvas)? {
             if progress.cancel.load(Ordering::Relaxed) {
                 return Err("動画の書き出しを取り消しました".to_owned());
             }
-            since_shot += steps as u64;
-            if since_shot >= stride {
-                since_shot = 0;
+            if shutter.advance(u64::from(steps)) {
                 ffmpeg.write_frame(&canvas.snapshot()?.rgba)?;
             }
             progress.done.fetch_add(steps, Ordering::Relaxed);
         }
         let last = canvas.snapshot()?;
-        for _ in 0..TIMELAPSE_HOLD_SECS * TIMELAPSE_FPS {
+        for _ in 0..timelapse::HOLD_SECS * timelapse::FPS {
             ffmpeg.write_frame(&last.rgba)?;
         }
         Ok(())
@@ -340,11 +335,11 @@ impl VideoJob {
         format: wgpu::TextureFormat,
         journal: Vec<u8>,
         base: Option<PathBuf>,
-        secs: u32,
+        settings: TimelapseSettings,
         path: PathBuf,
     ) -> Self {
-        let total = journal::total_steps(&journal)
-            .unwrap_or(0)
+        let total = journal::outline(&journal)
+            .map_or(0, |outline| outline.steps())
             .min(u32::MAX as u64) as u32;
         Self::run(path, total, move |out, progress| {
             let base = match &base {
@@ -361,7 +356,7 @@ impl VideoJob {
                 format,
                 &journal,
                 base.as_deref(),
-                secs,
+                settings,
                 &unfinished,
                 progress,
             )

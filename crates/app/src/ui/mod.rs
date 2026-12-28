@@ -6,6 +6,7 @@ mod layers;
 mod mixpad;
 mod palette;
 mod panels;
+pub(crate) mod timelapse;
 mod timer;
 mod tools;
 mod tuning;

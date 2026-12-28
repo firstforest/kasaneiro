@@ -12,6 +12,9 @@ pub struct Progress {
 
 impl Progress {
     pub fn at(&self, total: u32) -> Stage {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Stage::Cancelling;
+        }
         Stage::at(self.done.load(Ordering::Relaxed), total)
     }
 }
@@ -20,6 +23,7 @@ impl Progress {
 pub enum Stage {
     Drawing { ratio: f64 },
     Finishing,
+    Cancelling,
 }
 
 impl Stage {
@@ -37,12 +41,15 @@ impl Stage {
         match self {
             Stage::Drawing { ratio } => ratio,
             Stage::Finishing => 1.0,
+            Stage::Cancelling => 0.0,
         }
     }
 
     pub fn label(self, elapsed_secs: f64) -> String {
-        let Stage::Drawing { ratio } = self else {
-            return "動画 仕上げ中…".to_owned();
+        let ratio = match self {
+            Stage::Drawing { ratio } => ratio,
+            Stage::Finishing => return "動画 仕上げ中…".to_owned(),
+            Stage::Cancelling => return "動画 取り消し中…".to_owned(),
         };
         let percent = (ratio * 100.0).floor();
         match remaining_secs(ratio, elapsed_secs) {
@@ -82,7 +89,10 @@ mod tests {
     #[test]
     fn remaining_time_is_hidden_until_the_pace_is_known() {
         assert_eq!(Stage::at(0, 100).label(60.0), "動画 0%");
-        assert_eq!(Stage::at(25, 100).label(1.0), "動画 25%");
+        assert_eq!(Stage::at(25, 100).label(2.9), "動画 25%");
+        assert_eq!(Stage::at(25, 100).label(3.0), "動画 25% 残り約10秒");
+        assert_eq!(Stage::at(9, 1000).label(60.0), "動画 0%");
+        assert_eq!(Stage::at(10, 1000).label(60.0), "動画 1% 残り約99分");
     }
 
     #[test]
@@ -90,5 +100,13 @@ mod tests {
         assert_eq!(Stage::at(100, 100).label(60.0), "動画 仕上げ中…");
         assert_eq!(Stage::at(101, 100), Stage::Finishing);
         assert_eq!(Stage::at(0, 0).ratio(), 1.0);
+    }
+
+    #[test]
+    fn cancelling_is_shown_until_the_export_stops() {
+        let progress = Progress::default();
+        progress.done.store(25, Ordering::Relaxed);
+        progress.cancel.store(true, Ordering::Relaxed);
+        assert_eq!(progress.at(100).label(60.0), "動画 取り消し中…");
     }
 }

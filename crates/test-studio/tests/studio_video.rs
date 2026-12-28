@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use test_engine::*;
-use video::{Progress, VideoSettings};
+use timelapse::Pace;
+use video::{Progress, TimelapseSettings, VideoSettings};
 
 fn ffmpeg_available() -> bool {
     let ok = Command::new(video::ffmpeg_path())
@@ -100,10 +101,12 @@ fn exports_journal_timelapse() {
     )]));
     c.idle(200);
     let journal = c.journal_bytes().unwrap();
-    let total = ::journal::total_steps(&journal).unwrap();
+    let total = ::journal::outline(&journal).unwrap().steps();
     assert!(total > 300, "記録が短すぎる: {total}");
-    let stride = video::timelapse_stride(total, 2);
-    assert_eq!(stride, total.div_ceil(60));
+    let settings = TimelapseSettings {
+        pace: Pace::Speed(2),
+        shorten_waits: true,
+    };
 
     let shared = test_gpu();
     let path = out_path("journal_timelapse");
@@ -114,7 +117,7 @@ fn exports_journal_timelapse() {
         TARGET_FORMAT,
         &journal,
         None,
-        2,
+        settings,
         &path,
         &progress,
     )
@@ -132,7 +135,7 @@ fn exports_journal_timelapse() {
         TARGET_FORMAT,
         &journal,
         None,
-        2,
+        settings,
         &cancel_path,
         &cancelled,
     )

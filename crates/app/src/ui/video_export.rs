@@ -38,21 +38,23 @@ impl PaintApp {
         let now = ui.input(|i| i.time);
         let elapsed = now - *export.started_at.get_or_insert(now);
         let stage = export.job.stage();
+        ui.add(
+            egui::ProgressBar::new(stage.ratio() as f32)
+                .desired_width(BAR_WIDTH)
+                .text(stage.label(elapsed)),
+        );
+        // 帯を挟んで、描きながら押すタイマーから離す
         let cancel = ui
             .scope(|ui| {
                 // メニューの見た目のままだと、押せる所がただの文字に見える
                 ui.reset_style();
-                ui.add_enabled(stage != Stage::Finishing, egui::Button::new("取り消し"))
+                let drawing = matches!(stage, Stage::Drawing { .. });
+                ui.add_enabled(drawing, egui::Button::new("取り消し"))
             })
             .inner;
         super::name_button(&cancel, "動画の書き出しを取り消し");
         if cancel.clicked() {
             export.job.cancel();
         }
-        ui.add(
-            egui::ProgressBar::new(stage.ratio() as f32)
-                .desired_width(BAR_WIDTH)
-                .text(stage.label(elapsed)),
-        );
     }
 }

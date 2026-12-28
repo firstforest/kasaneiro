@@ -2663,7 +2663,9 @@ fn app_with_wet_stroke(prepare: impl FnOnce(&Harness<'_, PaintApp>)) -> Harness<
 }
 
 fn sim_steps(harness: &Harness<'_, PaintApp>) -> u64 {
-    journal::total_steps(&harness.state().debug_journal().unwrap().journal).unwrap()
+    journal::outline(&harness.state().debug_journal().unwrap().journal)
+        .unwrap()
+        .steps()
 }
 
 #[test]
@@ -2727,6 +2729,8 @@ fn minimized_window_stops_time() {
     assert_ne!(before, sim_steps(&harness), "元に戻しても絵の具が進まない");
 }
 
+const CANCEL_EXPORT: &str = "動画の書き出しを取り消し";
+
 struct FakeExport {
     steps: std::sync::mpsc::Sender<u32>,
 }
@@ -2775,6 +2779,7 @@ fn wait_for_text(harness: &mut Harness<'_, PaintApp>, text: &str) {
 
 #[test]
 fn video_export_shows_progress_until_saved_even_with_panels_hidden() {
+    let mut bar_place = None;
     for hidden in [false, true] {
         let mut harness = app();
         if hidden {
@@ -2784,6 +2789,11 @@ fn video_export_shows_progress_until_saved_even_with_panels_hidden() {
         let canvas = canvas_rect(&harness);
         let export = FakeExport::start(&mut harness);
         wait_for_text(&mut harness, "動画 0%");
+        let cancel = harness.get_by_label(CANCEL_EXPORT).rect();
+        let bar = harness.get_by_label("動画 0%").rect();
+        let timer = harness.get_by_label("タイマー").rect();
+        assert!(cancel.right() < bar.left() && bar.right() < timer.left());
+        assert_eq!(*bar_place.get_or_insert(bar), bar, "パネルを隠すと帯が動く");
         assert_eq!(canvas_rect(&harness), canvas, "キャンバスが動く");
 
         export.advance(25);
@@ -2793,6 +2803,8 @@ fn video_export_shows_progress_until_saved_even_with_panels_hidden() {
 
         export.advance(75);
         wait_for_text(&mut harness, "動画 仕上げ中…");
+        let cancel = harness.get_by_label(CANCEL_EXPORT);
+        assert!(cancel.accesskit_node().is_disabled());
 
         drop(export);
         wait_for_text(&mut harness, "動画を保存: 絵.mp4");
@@ -2804,9 +2816,31 @@ fn video_export_shows_progress_until_saved_even_with_panels_hidden() {
 fn video_export_can_be_cancelled_from_the_menu_bar() {
     let mut harness = app();
     let _export = FakeExport::start(&mut harness);
-    harness.get_by_label("動画の書き出しを取り消し").click();
+    harness.get_by_label(CANCEL_EXPORT).click();
     wait_for_text(&mut harness, "動画の書き出しを取り消しました");
-    assert!(harness.query_by_label("動画の書き出しを取り消し").is_none());
+    assert!(harness.query_by_label(CANCEL_EXPORT).is_none());
+}
+
+#[test]
+fn timelapse_modal_offers_speeds_and_shorter_waits() {
+    let mut harness = app();
+    harness.get_by_label_contains(BLUE_SLOT).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.2, 0.8, 0.5);
+    frames(&mut harness, 1200);
+    click_menu(&mut harness, "制作過程の動画を書き出す (MP4)…");
+    frames(&mut harness, 5);
+    for speed in ["2倍速", "4倍速", "6倍速", "8倍速", "10倍速"] {
+        assert!(harness.query_by_label(speed).is_some(), "{speed} が無い");
+    }
+    harness.get_by_label("2倍速").click();
+    wait_for_text(&mut harness, "できあがり: 約0分03秒");
+    harness
+        .get_by_label("何も描いていない時間を短くする")
+        .click();
+    wait_for_text(&mut harness, "できあがり: 約0分13秒");
+    harness.get_by_label("10倍速").click();
+    wait_for_text(&mut harness, "できあがり: 約0分05秒");
 }
 
 fn open_timer(harness: &mut Harness<'_, PaintApp>) {
