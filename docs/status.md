@@ -59,7 +59,7 @@
 | 自動バックアップ | `works/backup/<作品名>.kasane`(git 管理外) | 作品と同じ形式。1ファイルだけ(書くたびに他を消す)。ファイル名 = 取ったときに開いていた作品の名前(まだ名前がなければ `無題`)、更新時刻 = 取った時刻。元の作品の場所は `<作品名>.path` に書く(無ければ `works/<作品名>.kasane` とみなす) |
 | 制作過程の記録 | `works/rec/<作品名>.rec`、`works/` の外の作品では `works/rec/<作品名>@<フォルダのハッシュ>.rec`(git 管理外。作品を動かすか名前を変えると見つからなくなり、開いた時点から記録し直す) | `MAGIC "KSJ1"` + ヘッダ長 + ヘッダ JSON(記録したバージョン・キャンバスの寸法・起点のパレット / 筆の中身 / パラメータ・起点が作品かどうか)+ レコード列(種別 u8 + 長さ u32 + 本体。フレーム = 変わったときだけの SimParams・splat 列・ステップ数・線画の描画先・筆への指示 / 入力のないフレームの連なり = ステップ数と回数 / フレームの外の操作 = JSON / 線画の引き直し / 線画の書き戻し = 圧縮した絵と参照)。作品の保存のたびに全体を書き直す。作品ファイルより古い記録は読まない([crates/store/src/journals.rs](../crates/store/src/journals.rs)) |
 | 記録の起点 | `works/rec/<記録と同じ名前>.base`、未保存の間は `works/rec/_session-<プロセス番号>-<連番>.base`(git 管理外) | 記録が白紙から始まっていないときの、起点の作品ファイル(作品と同じ形式)。開いた作品ファイルへのハードリンク(できなければコピー)。未保存の起点は終了時と次の起動時に消す |
-| 設定プリセット | `assets/presets/*.json`(git 管理) | SimParams の JSON。`#[serde(default)]` で足したパラメータは既定値で埋まる |
+| 設定プリセット | `assets/presets/*.json`(git 管理) | SimParams の JSON。`#[serde(default)]` で足したパラメータは既定値で埋まる。下書きの色と不透明度は、読み込んでもいまの絵のまま変えない |
 | パレット(4色一式) | `assets/palettes/*.json`(git 管理) | `pigment::Palette`。同梱 4件(`default` は `default_palette()` と同値=テストで検査) |
 | 色ライブラリ | `assets/pigments/*.json`(git 管理) | `pigment::Pigment` 1個 = 1ファイル、保存名 = 顔料名。同梱 24色 |
 | ストローク記録 | `assets/strokes/*.json`(git 管理) | 生ポインタ入力+記録時パレット(`StoredRecording`)。同梱 [two-color-adjacent.json](../assets/strokes/two-color-adjacent.json)・[washed-brush-over-dense.json](../assets/strokes/washed-brush-over-dense.json)・[dark-pool-notches.json](../assets/strokes/dark-pool-notches.json)(e2e の再現用) |

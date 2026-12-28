@@ -157,10 +157,19 @@ impl SimParams {
     }
 
     pub fn reset_pencil_color(&mut self) {
-        let default = Self::default();
-        self.pencil_red = default.pencil_red;
-        self.pencil_green = default.pencil_green;
-        self.pencil_blue = default.pencil_blue;
+        self.copy_pencil_color(&Self::default());
+    }
+
+    pub fn with_pencil_look_of(mut self, other: &Self) -> Self {
+        self.copy_pencil_color(other);
+        self.pencil_opacity = other.pencil_opacity;
+        self
+    }
+
+    fn copy_pencil_color(&mut self, other: &Self) {
+        self.pencil_red = other.pencil_red;
+        self.pencil_green = other.pencil_green;
+        self.pencil_blue = other.pencil_blue;
     }
 
     /// splat.wgsl の s_p と同じ式

@@ -1780,6 +1780,36 @@ fn pencil_color_and_opacity_change_drawn_lines() {
 }
 
 #[test]
+fn preset_keeps_pencil_look() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
+    drag_slider_to(&mut harness, "不透明度", 0.3);
+    let faded = Picture::sent_by(&harness).pencil_look();
+    assert!(faded.1 < 0.5);
+
+    let paper_streak = |h: &Harness<'_, PaintApp>| Picture::sent_by(h).paper_grain();
+    let before = paper_streak(&harness);
+    click_menu(&mut harness, "設定プリセット…");
+    harness
+        .get_by_label("読込: m1d-paper-streak-only")
+        .click();
+    frames(&mut harness, 3);
+    assert_ne!(paper_streak(&harness), before, "プリセットが読めていない");
+    assert_eq!(Picture::sent_by(&harness).pencil_look(), faded);
+
+    drag_slider_to(&mut harness, "不透明度", 0.8);
+    let adjusted = Picture::sent_by(&harness).pencil_look();
+    assert_ne!(adjusted, faded);
+    click_menu(&mut harness, "設定プリセット…");
+    harness.get_by_label("前の設定に戻す").click();
+    frames(&mut harness, 3);
+    assert_eq!(paper_streak(&harness), before, "前の設定に戻らない");
+    assert_eq!(Picture::sent_by(&harness).pencil_look(), adjusted);
+}
+
+#[test]
 fn press_outside_color_popup_only_closes_it() {
     for pen in [false, true] {
         let mut harness = app();
