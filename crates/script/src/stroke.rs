@@ -1,12 +1,12 @@
 use crate::motion;
 use brush::load::PIGMENT_MAX;
 use canvas::CanvasSpec;
-use params::{BRUSH_RADIUS_MAX, LINE_RADIUS_MAX};
+use params::{BRUSH_RADIUS_MAX, LINE_RADIUS_MAX, LINE_RADIUS_MIN, PEN_RADIUS_MIN};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
-const MIN_RADIUS: f32 = 1.0;
+pub(crate) const BRUSH_RADII: RangeInclusive<f32> = 1.0..=BRUSH_RADIUS_MAX;
 const MAX_WATER: f32 = 1.0;
 const DEFAULT_SPEED: f32 = 600.0;
 const SPEEDS: RangeInclusive<f32> = 1.0..=20_000.0;
@@ -84,10 +84,16 @@ impl Stroke {
         motion::only_turns(self.points_per_tick())
     }
 
-    pub(crate) fn check(&self, canvas: CanvasSpec, max_radius: f32) -> Result<(), String> {
-        if !(MIN_RADIUS..=max_radius).contains(&self.radius) {
+    pub(crate) fn check(
+        &self,
+        canvas: CanvasSpec,
+        radii: RangeInclusive<f32>,
+    ) -> Result<(), String> {
+        if !radii.contains(&self.radius) {
             return Err(format!(
-                "太さ(radius)は {MIN_RADIUS}〜{max_radius} です({})",
+                "太さ(radius)は {}〜{} です({})",
+                radii.start(),
+                radii.end(),
                 self.radius
             ));
         }
@@ -185,7 +191,7 @@ impl Paint {
         canvas: CanvasSpec,
         palette: Option<&[String; 4]>,
     ) -> Result<(), String> {
-        self.stroke().check(canvas, BRUSH_RADIUS_MAX)?;
+        self.stroke().check(canvas, BRUSH_RADII)?;
         if let Some(water) = self.water
             && !(0.0..=MAX_WATER).contains(&water)
         {
@@ -259,7 +265,11 @@ impl Line {
     }
 
     pub(crate) fn check(&self, canvas: CanvasSpec) -> Result<(), String> {
-        self.stroke().check(canvas, LINE_RADIUS_MAX)
+        let thinnest = match (self.kind, self.eraser) {
+            (LineKind::Pen, false) => PEN_RADIUS_MIN,
+            _ => LINE_RADIUS_MIN,
+        };
+        self.stroke().check(canvas, thinnest..=LINE_RADIUS_MAX)
     }
 
     pub(crate) fn scaled(&self, scale: f32) -> Self {

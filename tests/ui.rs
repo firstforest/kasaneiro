@@ -1447,6 +1447,30 @@ fn slow_resize_drag_changes_line_radius() {
     assert!(shown.contains(&format!("{after:.1} px")), "{shown:?}");
 }
 
+#[test]
+fn only_pen_can_be_thinner_than_one_pixel() {
+    let mut harness = app();
+    let thinnest = |h: &mut Harness<'_, PaintApp>, label: &str| -> f64 {
+        resize_drag(h, -0.4);
+        h.get_all_by_label(label)
+            .find_map(|n| n.accesskit_node().numeric_value())
+            .expect("太さの値")
+    };
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let pen = thinnest(&mut harness, "太さ");
+    assert!((pen - 0.3).abs() < 1e-3, "清書ペンの最小の太さ: {pen}");
+    harness.key_down(egui::Key::E);
+    frames(&mut harness, 3);
+    assert_eq!(thinnest(&mut harness, "消しゴムの太さ"), 1.0);
+    harness.key_up(egui::Key::E);
+    for layer in ["下書き(鉛筆)", "ハイライト(白)"] {
+        click_in_panel(&mut harness, layer);
+        frames(&mut harness, 3);
+        assert_eq!(thinnest(&mut harness, "太さ"), 1.0, "{layer}");
+    }
+}
+
 fn wheel(harness: &mut Harness<'_, PaintApp>, at: (f32, f32), points: f32) {
     let pos = canvas_rect(harness).lerp_inside(egui::vec2(at.0, at.1));
     harness.event(egui::Event::PointerMoved(pos));
