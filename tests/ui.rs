@@ -1486,17 +1486,58 @@ fn stroke_outside_paper_keeps_previous_stroke_undoable() {
     assert!(undone.topmost_pigment((0.5, 0.5)).is_none());
 }
 
+fn drag_through(harness: &mut Harness<'_, PaintApp>, path: &[(f32, f32)]) {
+    let rect = canvas_rect(harness);
+    let at = |&(u, v): &(f32, f32)| rect.lerp_inside(egui::vec2(u, v));
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let (first, last) = (at(&path[0]), at(&path[path.len() - 1]));
+    harness.event(egui::Event::PointerMoved(first));
+    harness.event(button(first, true));
+    frame(harness);
+    for point in &path[1..] {
+        harness.event(egui::Event::PointerMoved(at(point)));
+        frame(harness);
+    }
+    harness.event(button(last, false));
+    frames(harness, 3);
+}
+
 #[test]
-fn stroke_entering_from_outside_paints_from_the_edge() {
-    let mut harness = app();
-    wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
-    harness.get_by_label_contains(BLUE_SLOT).click();
-    frames(&mut harness, 2);
-    mouse_drag(&mut harness, 0.05, 0.5, 0.5);
-    frames(&mut harness, 3);
-    let picture = Picture::sent_by(&harness);
-    for u in [0.01, 0.2, 0.45] {
-        assert!(picture.topmost_pigment((u, 0.5)).is_some(), "色がない: {u}");
+fn quick_strokes_from_outside_paint_wherever_they_cross_the_paper() {
+    type Points = &'static [(f32, f32)];
+    let cases: [(f32, Points, Points); 3] = [
+        (
+            0.5,
+            &[(0.1, 0.5), (0.18, 0.5), (0.4, 0.5), (0.5, 0.5)],
+            &[(0.01, 0.5), (0.1, 0.5), (0.2, 0.5)],
+        ),
+        (
+            0.1,
+            &[(0.3, 0.5), (0.41, 0.5), (0.59, 0.5), (0.7, 0.5)],
+            &[(0.5, 0.5)],
+        ),
+        (
+            0.5,
+            &[(0.16, 0.42), (0.21, 0.37), (0.37, 0.21), (0.42, 0.16)],
+            &[(0.08, 0.08)],
+        ),
+    ];
+    for (zoom, path, painted) in cases {
+        let mut harness = app();
+        wheel(&mut harness, (0.5, 0.5), zoom.ln() / 0.0015);
+        harness.get_by_label_contains(BLUE_SLOT).click();
+        frames(&mut harness, 2);
+        drag_through(&mut harness, path);
+        let picture = Picture::sent_by(&harness);
+        for &at in painted {
+            let pigment = picture.topmost_pigment(at);
+            assert!(pigment.is_some(), "{path:?} で色がない: {at:?}");
+        }
     }
 }
 

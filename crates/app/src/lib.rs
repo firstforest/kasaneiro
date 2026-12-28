@@ -648,11 +648,12 @@ impl PaintApp {
                 PointerPhase::Down if !rect.contains(ev.pos) => continue,
                 PointerPhase::Move if waiting.is_none() => {}
                 PointerPhase::Down | PointerPhase::Move => {
-                    if self.texels_off_paper(ev.pos, rect) > self.active_base_radius() {
+                    let start = waiting.unwrap_or(*ev);
+                    let [from, to] = [start.pos, ev.pos].map(|pos| geom_vec(screen_uv(pos, rect)));
+                    if self.view.segment_texels_off_paper(from, to) > self.active_base_radius() {
                         self.outside_paper = Some(*ev);
                         continue;
                     }
-                    let start = waiting.unwrap_or(*ev);
                     self.start_stroke(&start, rect);
                     if waiting.is_some() {
                         self.extend_stroke(&start, rect, splats);
