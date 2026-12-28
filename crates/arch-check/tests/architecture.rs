@@ -582,3 +582,61 @@ fn crates_inherit_workspace_lints() {
         );
     }
 }
+
+const APP_TARGETS: &[&str] = &["x86_64-pc-windows-msvc", "aarch64-apple-darwin"];
+
+fn dependency_features(target: &str, selection: &[&str]) -> BTreeMap<String, String> {
+    let out = std::process::Command::new(env!("CARGO"))
+        .args(["tree", "--locked", "--prefix", "none", "--no-dedupe"])
+        .args(["--format", "{p}|{f}", "--target", target])
+        .arg("--manifest-path")
+        .arg(workspace_root().join("Cargo.toml"))
+        .args(selection)
+        .output()
+        .expect("cargo tree を起動できません");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.split_once('|'))
+        .map(|(package, features)| (package.to_string(), features.to_string()))
+        .collect()
+}
+
+#[test]
+fn app_and_tests_share_dependency_features() {
+    let mut errors = Vec::new();
+    for target in APP_TARGETS {
+        let tests = dependency_features(
+            target,
+            &["--workspace", "--edges", "normal,dev,no-proc-macro"],
+        );
+        let app = dependency_features(target, &["--edges", "normal,no-proc-macro"]);
+        assert!(app.len() > 100, "cargo tree の出力を読めていません");
+        for (package, features) in &app {
+            if features != &tests[package] {
+                errors.push(format!(
+                    "{target} {package}: アプリ [{features}] / テスト [{}]",
+                    tests[package]
+                ));
+            }
+        }
+    }
+    assert!(
+        errors.is_empty(),
+        "機能が違うので、アプリとテストで二重にビルドされます\n{}",
+        errors.join("\n")
+    );
+}
+
+#[test]
+fn every_crate_is_built_with_shared_dependency_features() {
+    let m = metadata();
+    let ids = |key: &str| strs(&m[key]).map(|v| v.to_string()).collect();
+    let (default, members): (BTreeSet<String>, BTreeSet<String>) =
+        (ids("workspace_default_members"), ids("workspace_members"));
+    assert_eq!(default, members);
+}

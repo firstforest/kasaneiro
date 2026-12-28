@@ -7,7 +7,6 @@ edition = "2024"
 embed-assets = ["store/embed-assets"]
 
 [dependencies]
-cpal = "0.18.2"
 env_logger = "0.11.11"
 hound = "3.5.1"
 log = "0.4.33"
@@ -24,6 +23,10 @@ params = { path = "../params" }
 replay = { path = "../replay" }
 store = { path = "../store" }
 synth = { path = "../synth" }
+
+# wasm32 で引くと、Web 版の web-sys に使わない音声の機能が加わる(Web 版のビルドは全 crate で機能を決めるため)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = "0.18.2"
 
 [lints]
 workspace = true

@@ -35,6 +35,8 @@ video = { path = "../video" }
 work = { path = "../work" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# accesskit は egui_kittest が有効にする。揃えておかないと、テストとアプリで wgpu などを二重にビルドする
+eframe = { version = "0.35.0", default-features = false, features = ["accesskit"] }
 notify = "8.2.0"
 # OS 標準の「開く」「名前を付けて保存」
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
@@ -43,11 +45,12 @@ rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSEvent", "NSGraphicsContext", "NSResponder", "NSTouch"] }
+# 使うのはテストだけ。dev-dependencies に置くと、テストとアプリで機能が変わり wgpu を二重にビルドする
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["objc2-core-graphics"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
-objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes"] }
 
 # Web 版(wasm32): chrono の現在時刻をブラウザの Date から取る
 [target.'cfg(target_arch = "wasm32")'.dependencies]
