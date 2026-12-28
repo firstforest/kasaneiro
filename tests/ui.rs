@@ -1420,6 +1420,202 @@ fn slow_resize_drag_changes_line_radius() {
     assert!(shown.contains(&format!("{after:.1} px")), "{shown:?}");
 }
 
+fn wheel(harness: &mut Harness<'_, PaintApp>, at: (f32, f32), points: f32) {
+    let pos = canvas_rect(harness).lerp_inside(egui::vec2(at.0, at.1));
+    harness.event(egui::Event::PointerMoved(pos));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, points),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    });
+    frames(harness, 40);
+}
+
+#[test]
+fn wheel_shrinks_canvas_and_paint_lands_under_cursor() {
+    let mut harness = app();
+    wheel(&mut harness, (0.7, 0.4), -100_000.0);
+    assert!(harness.query_by_label("倍率 10%").is_some());
+
+    harness.key_press(egui::Key::V);
+    frames(&mut harness, 2);
+    assert!(harness.query_by_label("倍率 100%").is_some());
+
+    wheel(&mut harness, (0.7, 0.4), 0.5_f32.ln() / 0.0015);
+    assert!(harness.query_by_label("倍率 50%").is_some());
+    harness.get_by_label_contains(BLUE_SLOT).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.4);
+    frames(&mut harness, 5);
+    let picture = Picture::sent_by(&harness);
+    for u in [0.12, 0.5, 0.88] {
+        assert!(picture.topmost_pigment((u, 0.3)).is_some(), "色がない: {u}");
+    }
+    assert!(picture.topmost_pigment((0.5, 0.4)).is_none());
+}
+
+#[test]
+fn wheel_stops_at_full_view_before_passing_it() {
+    let mut harness = app();
+    for (away, back) in [(600.0, -5000.0), (-600.0, 5000.0)] {
+        wheel(&mut harness, (0.5, 0.5), away);
+        assert!(harness.query_by_label("倍率 100%").is_none());
+        wheel(&mut harness, (0.5, 0.5), back);
+        assert!(harness.query_by_label("倍率 100%").is_some());
+        let reset = harness.get_by_label("全体表示に戻す");
+        assert!(reset.accesskit_node().is_disabled());
+        wheel(&mut harness, (0.5, 0.5), back / 10.0);
+        assert!(harness.query_by_label("倍率 100%").is_none());
+        harness.key_press(egui::Key::V);
+        frames(&mut harness, 2);
+    }
+}
+
+#[test]
+fn stroke_outside_paper_keeps_previous_stroke_undoable() {
+    let far_with_mouse: fn(&mut Harness<'_, PaintApp>) = |h| mouse_drag(h, 0.1, 0.9, 0.05);
+    let along_edge_with_light_pen: fn(&mut Harness<'_, PaintApp>) =
+        |h| pen_stroke(h, 0.3, 0.7, 0.25 - 4.0 / 512.0, 0.2);
+    let leaving_edge_while_pressing_harder: fn(&mut Harness<'_, PaintApp>) = |h| {
+        let rect = canvas_rect(h);
+        let steps = [
+            (4.0, 0.0, egui::TouchPhase::Start),
+            (24.0, 0.5, egui::TouchPhase::Move),
+            (40.0, 0.5, egui::TouchPhase::End),
+        ];
+        for (texels_outside, force, phase) in steps {
+            let v = 0.25 - texels_outside / 1024.0;
+            h.event(egui::Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(1),
+                phase,
+                pos: rect.lerp_inside(egui::vec2(0.5, v)),
+                force: Some(force),
+            });
+            frame(h);
+        }
+    };
+    for stroke_outside in [
+        far_with_mouse,
+        along_edge_with_light_pen,
+        leaving_edge_while_pressing_harder,
+    ] {
+        let mut harness = app();
+        harness.get_by_label_contains(BLUE_SLOT).click();
+        frames(&mut harness, 2);
+        mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+        wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
+        stroke_outside(&mut harness);
+        harness.get_by_label("元に戻す").click();
+        frames(&mut harness, 3);
+        let undone = Picture::sent_by(&harness);
+        assert!(undone.topmost_pigment((0.5, 0.5)).is_none());
+    }
+}
+
+fn drag_through(harness: &mut Harness<'_, PaintApp>, path: &[(f32, f32)]) {
+    let rect = canvas_rect(harness);
+    let at = |&(u, v): &(f32, f32)| rect.lerp_inside(egui::vec2(u, v));
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let (first, last) = (at(&path[0]), at(&path[path.len() - 1]));
+    harness.event(egui::Event::PointerMoved(first));
+    harness.event(button(first, true));
+    frame(harness);
+    for point in &path[1..] {
+        harness.event(egui::Event::PointerMoved(at(point)));
+        frame(harness);
+    }
+    harness.event(button(last, false));
+    frames(harness, 3);
+}
+
+#[test]
+fn quick_strokes_from_outside_paint_wherever_they_cross_the_paper() {
+    type Points = &'static [(f32, f32)];
+    let cases: [(f32, Points, Points); 3] = [
+        (
+            0.5,
+            &[(0.1, 0.5), (0.18, 0.5), (0.4, 0.5), (0.5, 0.5)],
+            &[(0.01, 0.5), (0.1, 0.5), (0.2, 0.5)],
+        ),
+        (
+            0.1,
+            &[(0.3, 0.5), (0.41, 0.5), (0.59, 0.5), (0.7, 0.5)],
+            &[(0.5, 0.5)],
+        ),
+        (
+            0.5,
+            &[(0.16, 0.42), (0.21, 0.37), (0.37, 0.21), (0.42, 0.16)],
+            &[(0.08, 0.08)],
+        ),
+    ];
+    for (zoom, path, painted) in cases {
+        let mut harness = app();
+        wheel(&mut harness, (0.5, 0.5), zoom.ln() / 0.0015);
+        harness.get_by_label_contains(BLUE_SLOT).click();
+        frames(&mut harness, 2);
+        drag_through(&mut harness, path);
+        let picture = Picture::sent_by(&harness);
+        for &at in painted {
+            let pigment = picture.topmost_pigment(at);
+            assert!(pigment.is_some(), "{path:?} で色がない: {at:?}");
+        }
+    }
+}
+
+#[test]
+fn press_outside_paper_does_not_join_the_next_stroke() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
+    let pos = canvas_rect(&harness).lerp_inside(egui::vec2(0.1, 0.5));
+    let touch = |phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: Some(1.0),
+    };
+    harness.event(touch(egui::TouchPhase::Start));
+    frame(&mut harness);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 3);
+    harness.event(touch(egui::TouchPhase::End));
+    frames(&mut harness, 2);
+    harness.get_by_label("描く").click();
+    frames(&mut harness, 3);
+    pen_stroke(&mut harness, 0.6, 0.65, 0.5, 1.0);
+    let picture = Picture::sent_by(&harness);
+    assert!(picture.has_line(LineLayer::Pen, (0.75, 0.5)));
+    assert!(!picture.has_line(LineLayer::Pen, (0.3, 0.5)));
+}
+
+#[test]
+fn picking_outside_paper_keeps_slot_color() {
+    let mut harness = app();
+    wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
+    for (at, changes) in [((0.05, 0.05), false), ((0.5, 0.5), true)] {
+        harness.get_by_label("色をつくる(#1)…").click();
+        frames(&mut harness, 2);
+        harness.get_by_label("キャンバスから拾う").click();
+        frames(&mut harness, 2);
+        mouse_drag(&mut harness, at.0, at.0, at.1);
+        frames(&mut harness, 2);
+        harness.get_by_label("閉じる").click();
+        frames(&mut harness, 3);
+        let revert = harness.get_by_label("前の4色に戻す");
+        let changed = !revert.accesskit_node().is_disabled();
+        assert_eq!(changed, changes, "{at:?}");
+    }
+}
+
 #[test]
 fn canvas_stays_put_when_tools_change() {
     let mut harness = app();

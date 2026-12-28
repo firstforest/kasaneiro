@@ -74,8 +74,14 @@ impl PaintApp {
             && let Some(cursor) = hover
         {
             let at = crate::screen_uv(cursor, rect);
-            self.view
-                .zoom_at(geom::vec2(at.x, at.y), (scroll_y * 0.0015).exp());
+            if !self.zoom_held_at_fit {
+                self.zoom_held_at_fit = self
+                    .view
+                    .zoom_at(geom::vec2(at.x, at.y), (scroll_y * 0.0015).exp());
+            }
+        }
+        if scroll_y == 0.0 {
+            self.zoom_held_at_fit = false;
         }
         let space_hold = space && !typing;
         let panning = (middle_down || (space_hold && primary_down)) && over_canvas;
@@ -190,6 +196,9 @@ impl PaintApp {
             && !self.studio.tools().drawing_locked()
             && !panning
             && !resizing;
+        if !drawing || select_target.is_some() {
+            self.outside_paper = None;
+        }
         if !drawing && self.studio.is_painting() {
             let up = PointerEvent {
                 phase: PointerPhase::Up,
