@@ -6,7 +6,7 @@ use egui::containers::menu::{MenuButton, MenuConfig};
 const PRESET_MINUTES: [u32; 5] = [5, 10, 15, 30, 60];
 const TIME_FONT_SIZE: f32 = 18.0;
 /// 数え始めたときにメニューの帯が高くなって、キャンバスが動かないようにする
-const BUTTON_HEIGHT: f32 = 28.0;
+pub(super) const MENU_BAR_HEIGHT: f32 = 28.0;
 
 impl PaintApp {
     pub(crate) fn timer_menu(&mut self, ui: &mut egui::Ui) {
@@ -21,7 +21,7 @@ impl PaintApp {
     fn timer_button(&self, ui: &egui::Ui, now: f64) -> (egui::Button<'static>, String) {
         let phase = self.timer.phase();
         if phase == Phase::Ready {
-            let button = egui::Button::new("⏱ タイマー").min_size(egui::vec2(0.0, BUTTON_HEIGHT));
+            let button = egui::Button::new("⏱ タイマー").min_size(egui::vec2(0.0, MENU_BAR_HEIGHT));
             return (button, "タイマー".to_owned());
         }
         let time = self.timer.label(now);
@@ -33,7 +33,7 @@ impl PaintApp {
             Urgency::Over => super::danger_button(text),
         };
         (
-            button.min_size(egui::vec2(0.0, BUTTON_HEIGHT)),
+            button.min_size(egui::vec2(0.0, MENU_BAR_HEIGHT)),
             format!("タイマー {time}"),
         )
     }
@@ -41,6 +41,7 @@ impl PaintApp {
     fn timer_controls(&mut self, ui: &mut egui::Ui, now: f64) {
         // メニューの見た目のままだと、押せる所と分の欄がただの文字に見える
         ui.reset_style();
+        super::file_menu::menu_spacing(ui);
         match self.timer.phase() {
             Phase::Ready => {
                 let mut minutes = self.timer.minutes();
@@ -60,7 +61,7 @@ impl PaintApp {
                         egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, "タイマーの分")
                     });
                     self.timer.set_minutes(minutes);
-                    if ui.button("スタート").clicked() {
+                    if ui.add(start_button(ui)).clicked() {
                         self.timer.start(now);
                         ui.close();
                     }
@@ -84,9 +85,16 @@ impl PaintApp {
     }
 
     fn timer_reset_button(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
         if ui.button("リセット").clicked() {
             self.timer.reset();
             ui.close();
         }
     }
+}
+
+fn start_button(ui: &egui::Ui) -> egui::Button<'static> {
+    let selection = &ui.visuals().selection;
+    egui::Button::new(egui::RichText::new("スタート").color(selection.stroke.color))
+        .fill(selection.bg_fill)
 }

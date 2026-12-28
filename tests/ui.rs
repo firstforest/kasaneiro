@@ -2715,11 +2715,15 @@ fn timer_counts_down_while_painting_and_panels_hidden() {
 
     harness.key_press(egui::Key::P);
     pass_secs(&mut harness, 61.0);
+    assert!(harness.query_by_label("元に戻す").is_none());
     assert!(timer_shows(&harness, "13:59"));
     pass_secs(&mut harness, 14.0 * 60.0);
     assert!(timer_shows(&harness, "+0:01"));
     pass_secs(&mut harness, 60.0);
     assert!(timer_shows(&harness, "+1:01"));
+    mouse_drag(&mut harness, 0.2, 0.8, 0.3);
+    let picture = Picture::sent_by(&harness);
+    assert!(picture.topmost_pigment((0.5, 0.3)).is_some());
 }
 
 #[test]

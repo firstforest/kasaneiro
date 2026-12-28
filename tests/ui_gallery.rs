@@ -136,6 +136,12 @@ fn timer() {
         click(&mut h, "5分");
         click(&mut h, "スタート");
         shoot(&mut h, &format!("timer-running-{theme:?}"));
+        click(&mut h, "タイマー");
+        shoot(&mut h, &format!("timer-running-menu-{theme:?}"));
+        click(&mut h, "一時停止");
+        shoot(&mut h, &format!("timer-paused-{theme:?}"));
+        click(&mut h, "タイマー");
+        click(&mut h, "再開");
         for (name, secs) in [("last-minute", 250.0), ("over", 60.0)] {
             let now = h.ctx.input(|i| i.time);
             h.input_mut().time = Some(now + secs);
