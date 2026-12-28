@@ -263,7 +263,11 @@ impl HeadlessCanvas {
     }
 
     pub fn snapshot(&self) -> Result<Image, String> {
-        let rgba = self.canvas.snapshot(&ViewUniform::default())?;
+        self.snapshot_view(&ViewUniform::default())
+    }
+
+    pub fn snapshot_view(&self, view: &ViewUniform) -> Result<Image, String> {
+        let rgba = self.canvas.snapshot(view)?;
         let spec = self.canvas.spec();
         Ok(Image {
             width: spec.width,

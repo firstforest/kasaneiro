@@ -1,6 +1,7 @@
 use crate::CanvasSpec;
 use geom::{Vec2, vec2};
 
+pub const MIN_ZOOM: f32 = 0.1;
 pub const MAX_ZOOM: f32 = 32.0;
 pub const ROTATE_STEP: f32 = std::f32::consts::PI / 12.0;
 
@@ -40,7 +41,7 @@ impl View {
     }
 
     pub fn is_moved(&self) -> bool {
-        self.zoom > 1.0 || self.angle != 0.0
+        self.zoom != 1.0 || self.angle != 0.0
     }
 
     pub fn reset(&mut self) {
@@ -67,7 +68,7 @@ impl View {
     pub fn zoom_at(&mut self, at: Vec2, factor: f32) {
         let dr = self.rotate(at - vec2(0.5, 0.5));
         let anchor = self.center + dr / self.zoom;
-        self.zoom = (self.zoom * factor).clamp(1.0, MAX_ZOOM);
+        self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
         self.center = anchor - dr / self.zoom;
         self.clamp();
     }
@@ -101,7 +102,7 @@ impl View {
     }
 
     fn clamp(&mut self) {
-        self.zoom = self.zoom.clamp(1.0, MAX_ZOOM);
+        self.zoom = self.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         let half = 0.5 / self.zoom;
         let (lo, hi) = if self.angle == 0.0 {
             (half.min(0.5), (1.0 - half).max(0.5))
@@ -185,6 +186,34 @@ mod tests {
         assert_eq!(view.zoom(), 4.0);
         view.zoom_at(at, 1000.0);
         assert_eq!(view.zoom(), MAX_ZOOM);
+    }
+
+    #[test]
+    fn zooming_out_shrinks_canvas_and_keeps_it_centered() {
+        let mut view = View::new(&CanvasSpec::same_grid(1664, 2352));
+        view.zoom_at(vec2(0.9, 0.2), 0.5);
+        assert_eq!(view.zoom(), 0.5);
+        assert!(view.is_moved());
+        view.pan(vec2(0.3, -0.2));
+        assert_eq!(view.canvas_uv_to_screen(vec2(0.0, 0.0)), vec2(0.25, 0.25));
+        assert_eq!(view.canvas_uv_to_screen(vec2(1.0, 1.0)), vec2(0.75, 0.75));
+        view.zoom_at(vec2(0.5, 0.5), 0.001);
+        assert_eq!(view.zoom(), MIN_ZOOM);
+        view.reset();
+        assert_eq!(view.zoom(), 1.0);
+    }
+
+    #[test]
+    fn rotated_portrait_canvas_fits_when_zoomed_out() {
+        let mut view = View::new(&CanvasSpec::same_grid(1664, 2352));
+        view.set_angle(std::f32::consts::FRAC_PI_2);
+        view.zoom_at(vec2(0.5, 0.5), 0.7);
+        for x in [0.0, 1.0] {
+            for y in [0.0, 1.0] {
+                let corner = view.canvas_uv_to_screen(vec2(x, y));
+                assert_eq!(corner, corner.clamp(Vec2::splat(0.0), Vec2::splat(1.0)));
+            }
+        }
     }
 
     #[test]

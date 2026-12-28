@@ -1420,6 +1420,41 @@ fn slow_resize_drag_changes_line_radius() {
     assert!(shown.contains(&format!("{after:.1} px")), "{shown:?}");
 }
 
+fn wheel(harness: &mut Harness<'_, PaintApp>, at: (f32, f32), points: f32) {
+    let pos = canvas_rect(harness).lerp_inside(egui::vec2(at.0, at.1));
+    harness.event(egui::Event::PointerMoved(pos));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, points),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    });
+    frames(harness, 40);
+}
+
+#[test]
+fn wheel_shrinks_canvas_and_paint_lands_under_cursor() {
+    let mut harness = app();
+    wheel(&mut harness, (0.7, 0.4), -100_000.0);
+    assert!(harness.query_by_label("倍率 10%").is_some());
+
+    harness.key_press(egui::Key::V);
+    frames(&mut harness, 2);
+    assert!(harness.query_by_label("倍率 100%").is_some());
+
+    wheel(&mut harness, (0.7, 0.4), 0.5_f32.ln() / 0.0015);
+    assert!(harness.query_by_label("倍率 50%").is_some());
+    harness.get_by_label_contains(BLUE_SLOT).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.4);
+    frames(&mut harness, 5);
+    let picture = Picture::sent_by(&harness);
+    for u in [0.12, 0.5, 0.88] {
+        assert!(picture.topmost_pigment((u, 0.3)).is_some(), "色がない: {u}");
+    }
+    assert!(picture.topmost_pigment((0.5, 0.4)).is_none());
+}
+
 #[test]
 fn canvas_stays_put_when_tools_change() {
     let mut harness = app();

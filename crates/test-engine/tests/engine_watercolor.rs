@@ -1192,12 +1192,18 @@ fn mixed_color_spreads_evenly_into_water() {
         .step_by(4)
         .flat_map(|y| (120..392).step_by(4).map(move |x| (x, y)))
         .map(|(x, y)| {
-            let (a, b) = (uneven.mean_rgb(x, y, x + 4, y + 4), even.mean_rgb(x, y, x + 4, y + 4));
+            let (a, b) = (
+                uneven.mean_rgb(x, y, x + 4, y + 4),
+                even.mean_rgb(x, y, x + 4, y + 4),
+            );
             (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max)
         })
         .fold(0.0, f32::max);
     eprintln!("ふぞろいなしとの色の差の最大: {gap:.4}");
-    assert!(gap < 0.004, "水だけの所への広がりがふぞろいになっている: 色の差 {gap:.4}");
+    assert!(
+        gap < 0.004,
+        "水だけの所への広がりがふぞろいになっている: 色の差 {gap:.4}"
+    );
 }
 
 /// 往復は x = 200 / 230 / 260。半径 16 なので縁が 2px 重なる
@@ -1564,6 +1570,43 @@ fn line_strokes(base: &SimParams) -> Vec<(LineLayer, SimParams, Vec<Splat>)> {
             line_splats(&highlight, &[[60.0, 300.0], [200.0, 330.0]], 0.7),
         ),
     ]
+}
+
+#[test]
+fn thin_lines_stay_even_when_zoomed_out() {
+    let mut c = canvas();
+    let mut pen = line_params(&c.params, LineLayer::Pen);
+    *pen.line_radius_mut(pen.line_mode, false) = 1.0;
+    let lines: Vec<f32> = (0..14).map(|i| 40.0 + 31.0 * i as f32).collect();
+    for &x in &lines {
+        let splats = line_splats(&pen, &[[x, 100.0], [x, 400.0]], 1.0);
+        c.line_stroke(LineLayer::Pen, &pen, &splats);
+    }
+    let mut view = canvas::View::new(&c.spec());
+    view.zoom_at(geom::vec2(0.5, 0.5), 0.2);
+    let image = c.snapshot_view(&(&view).into()).unwrap();
+    save(&image, "zoomed_out_lines");
+    let width = image.width as usize;
+    let light = |x: usize| {
+        let at = (width / 2 * width + x) * 4;
+        lightness([0, 1, 2].map(|i| image.rgba[at + i] as f32 / 255.0))
+    };
+    let between = light(width / 2 + 3);
+    let darkness: Vec<f32> = lines
+        .iter()
+        .map(|&x| {
+            let uv = view.texel_to_screen(geom::vec2(x, 256.0));
+            let px = (uv.x * width as f32) as usize;
+            (px - 2..=px + 2).map(|x| between - light(x)).sum()
+        })
+        .collect();
+    let (min, max) = darkness
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), &d| (lo.min(d), hi.max(d)));
+    assert!(
+        min > 0.03 && max < min * 1.5,
+        "縮小すると線が欠ける: {darkness:?}"
+    );
 }
 
 #[test]
