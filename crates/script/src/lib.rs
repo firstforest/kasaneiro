@@ -6,9 +6,9 @@ pub use stroke::{Dip, Line, LineKind, Paint, Point, Stroke};
 
 use canvas::{CANVAS_PRESETS, CanvasSpec};
 use layers::MAX_LAYERS;
-use params::BRUSH_RADIUS_MAX;
 use serde::Deserialize;
 use std::collections::BTreeSet;
+use stroke::BRUSH_RADII;
 
 const MAX_WAIT_SECS: f32 = 600.0;
 const DRAFT_DIVISOR: u32 = 2;
@@ -74,7 +74,7 @@ impl Script {
                 }
                 Step::Paint(paint) => paint.check(canvas, palette),
                 Step::Lift(stroke) | Step::Erase(stroke) | Step::Absorb(stroke) => {
-                    stroke.check(canvas, BRUSH_RADIUS_MAX)
+                    stroke.check(canvas, BRUSH_RADII)
                 }
                 Step::Line(line) => line.check(canvas),
                 Step::Wait(secs) => check_wait(*secs),
@@ -193,7 +193,7 @@ mod tests {
             {{"lift": {{"radius": 4, "path": [[0, 0]]}}}},
             {{"erase": {{"radius": 4, "path": [[0, 0]]}}}},
             {{"absorb": {{"radius": 4, "path": [[0, 0]], "speed": 100}}}},
-            {{"line": {{"kind": "pen", "radius": 2, "path": [[0, 0], [9, 9]]}}}},
+            {{"line": {{"kind": "pen", "radius": 0.3, "path": [[0, 0], [9, 9]]}}}},
             {{"line": {{"kind": "highlight", "eraser": true, "radius": 2, "path": [[0, 0]]}}}},
             {{"wait": 1.5}}, {{"dry": "bake"}}, {{"dry": "stop"}}, {{"dry": "rewet"}},
             {{"picture": "空"}}"#
@@ -234,6 +234,14 @@ mod tests {
             ),
             (
                 r#"{"line": {"kind": "pen", "radius": 65, "path": [[0, 0]]}}"#,
+                "0.3〜64",
+            ),
+            (
+                r#"{"line": {"kind": "pen", "eraser": true, "radius": 0.5, "path": [[0, 0]]}}"#,
+                "1〜64",
+            ),
+            (
+                r#"{"line": {"kind": "pencil", "radius": 0.5, "path": [[0, 0]]}}"#,
                 "1〜64",
             ),
             (r#"{"lift": {"radius": 257, "path": [[0, 0]]}}"#, "1〜256"),
