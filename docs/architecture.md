@@ -190,7 +190,8 @@ usage ─→ keymap
 - 時々刻々の状態(ツール・筆の中身の割当て)のうち shader が分岐に使う値は、`SimParams` の該当欄へ `ToolState::write_params` で写してから uniform にする(フレームの頭と、ツールを変えた直後)
 - パスの基準は `store::assets::base_dir()` の1か所: 通常ビルドはリポジトリ直下(store crate の `CARGO_MANIFEST_DIR` の2つ上。どこから起動しても効く)、配布ビルドは exe のあるディレクトリ。assets/ works/ snapshots/ videos/ screenshots/ usage/ はすべてこの直下。works/ snapshots/ videos/ screenshots/ usage/ は git 管理外
 - 層は4つ: Domain(仕様の概念のモデル)・Format(gpu-wire / work / journal)・Infra(store / cue-link / kasaneoto / gpu / video / studio / draw / app)・Entry(ルート)。Domain と Format はファイル・環境・時刻・プロセスに触れず、直接の外部依存は serde / bytemuck(Format はさらに serde_json と flate2、Domain は mix だけ mixbox)、推移的にも wgpu / egui / eframe / winit をリンクしない。studio は Infra だが egui / eframe / winit をリンクしない。ファイルの読み書きは Infra が持つ(gpu の WGSL 読み込み・app のフォントなども含む)
-- これらは `cargo test -p arch-check`(`mise run lint` と `test:quick` に含む)が `cargo metadata` の依存グラフと、構文解析したソースのパスで検査する。crate を足したら `CRATES` 表に層と依存してよい crate を1行足す
+- 外部クレートの機能は、アプリとテストで同じ組にする(理由は [design.md](design.md) §3.1)
+- これらは `cargo test --workspace --test architecture`(`mise run lint` と `test:quick` に含む)が `cargo metadata` の依存グラフと、構文解析したソースのパスで検査する。crate を足したら `CRATES` 表に層と依存してよい crate を1行足す
 - 配布ビルドの埋め込みは、WGSL が gpu の `embed-assets`、既定 JSON が store の `embed-assets` で、ルートの `embed-assets` が両方を有効にする
 
 ## 3. GPU リソース
@@ -447,7 +448,7 @@ paint:
 - compute パイプラインは `COMPUTE_SHADERS` の表(WGSL ファイル名 → レイアウト種別・湿レイヤーのどのテクスチャを書くか)から作る。書くテクスチャの列とシェーダーの `textureStore` の一致は単体テスト `wet_writes_match_shaders` が検査する。参照は名前引き `Pipelines::compute("splat.wgsl")`、実行順は `encode_frame()` のハードコード
 - **パイプラインの共有**: 連結した WGSL はキャンバスの寸法に依らないので、コンパイルは起動時の本体キャンバスとホットリロードの1回ずつだけ。混色皿と作り直したキャンバスは `reuse_pipelines_from` で同じパイプラインを使う(表示先フォーマットは同じであること)。動画の書き出しは別スレッドの `HeadlessCanvas` が自分でコンパイルする
 - `SimParams` は毎フレーム uniform へ書く(スライダー即時反映)。WGSL の uniform 規則(16 バイト整列)に合わせ、サイズと足すときの手順は [parameters.md](parameters.md) §11
-- **配布ビルド**(`cargo build --release --features embed-assets`):
+- **配布ビルド**(`cargo build --release -p kasaneiro --features embed-assets`):
   1. `assets/shaders/` を `include_dir!` で埋め込む(取得元の分岐は `GpuCanvas::shader_source` の1か所。ファイル監視は無効)
   2. 既定 JSON(pigments / palettes / presets / strokes / music)も埋め込み、初回起動時に `assets::seed_default_assets()` が exe 隣へ書き出す(ディレクトリ単位で「無ければ書く」— ユーザーの編集・削除を復活させない)
   3. パス基準が exe のディレクトリになる

@@ -38,14 +38,14 @@
 
 - Rust は mise で管理(`mise.toml`、rust 1.96.0)
 - ビルド・実行は mise タスク: `mise run run` / `test` / `test:quick` / `test:unit` / `test:engine` / `test:e2e` / `test:changed` / `bench` / `lint` / `release` / `web` / `web:build`(定義は `mise.toml`)
-- 直接なら `mise exec -- cargo run` / `cargo test --workspace` / `cargo clippy --workspace`。ルートが同時に package なので、下位 crate のテストまで回すには `--workspace` を付ける
+- 直接なら `mise exec -- cargo run` / `cargo test --workspace` / `cargo clippy --workspace`。別の実行ファイルは `cargo run --bin draw` のように `--bin` で選ぶ(`-p` で選ぶと依存 crate の機能の組み合わせが変わり、wgpu などの作り直しが起きる)
 - workspace 構成(crate の一覧と依存の向き)は [docs/architecture.md](docs/architecture.md) §2
 - **Web 版(試作)**: `mise run web` で wasm にビルドして 0.0.0.0 の https(自己署名証明書)で配信し、LAN の IP の URL を表示する。`mise run web:build` はリリースビルド(`target/web-dist-release/` に静的ファイル一式)で、main への push で GitHub Pages に公開される(`.github/workflows/pages.yml`)。作品と PNG はダウンロードで保存し、作品はファイルを選んで開く([crates/app/src/web_files.rs](crates/app/src/web_files.rs))。GPU の読み戻しは同期で待てないので `gpu::Readback` の `poll` で受け取る。スポイトは同期の読み戻しのままなので失敗し、動画・ホットリロードも無い。詰まった点と残課題は [docs/memo/2026-12-21-web-prototype.md](docs/memo/2026-12-21-web-prototype.md)
 - 絞って回す: `cargo test -p layers` など crate 単位(ドメイン crate と gpu-wire / work / journal / store は wgpu をリンクしないので数秒。まとめて回すのは `mise run test:quick`)/ `cargo test --workspace --test shader_compile` / `cargo test --workspace --test engine_watercolor wet_on_wet`(テスト名の部分一致)。`--test` で絞るときも `--workspace` を付ける(外すと依存 crate の機能の組み合わせが変わり、`mise run test` との間で作り直しが起きる)
 - **コードを変えている間のテストは `mise run test:changed`**。画面・エンジン・E2E のうち、`origin/main` から変えた所に関わるものだけを回し、画面だけの変更ならエンジンのテストを飛ばす(`-- --list` で一覧だけ)。CI は毎回すべて回す
 - **かさねおと**(描く操作で音を鳴らす別の実行ファイル): `mise run oto` で待ち受け、かさねいろの左下の「🎵 かさねおとへ送る」を入れて描く。音の調整は `mise run oto -- --play two-color-adjacent`(記録を繰り返し流す。`--layers 4` で乾いた層が4枚ある所から始まる)のまま `assets/music/default.json` を保存する(人に見せるときの設定は `--settings live`)。耳で聴けないときは `mise run oto -- --render <記録> <wav>` で書き出して確かめる
 - **台本から絵を描く**: 絵を頼まれたら [docs/script.md](docs/script.md) の形で筆の動きを書き、`mise run draw -- <台本.json> --draft` で下描きして画像を Read で見て直し、最後に `--draft` を外して仕上げる。GPU が無いと何分もかかるので裏で走らせる
-- リリース配布だけ `cargo build --release --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
+- リリース配布だけ `cargo build --release -p kasaneiro --features embed-assets`(WGSL と既定 JSON を exe に埋め込み、パス基準が exe 隣になる)。通常ビルドで付けるとホットリロードが無効になるので付けない
 - コンパイル時間対策として、ワークスペースルートの Cargo.toml で依存クレートを opt-level 2・自前コードを opt-level 1、デバッグ情報を行番号だけにしている(profile はルートでのみ有効)。デバッガで変数を見るときは `CARGO_PROFILE_DEV_DEBUG=full` を付ける。Windows のリンカは `.cargo/config.toml` で `rust-lld` にしている
 - `crates/km`(Kubelka-Munk 純関数)と `crates/mix`(mixbox 混色)は CPU 参照実装 + `cargo test` の対象
 - WGSL は `cargo build` では検査されない。[tests/shader_compile.rs](tests/shader_compile.rs) が naga で全シェーダーをパース+検証し、[tests/sim_params_layout.rs](tests/sim_params_layout.rs) が `SimParams` の Rust 定義と `common.wgsl` の struct のフィールド名・順序・型の一致を検査する(uniform は bytemuck で生バイトのまま渡すので、ずれてもコンパイルは通る)

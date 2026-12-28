@@ -12,7 +12,7 @@ color: green
 
 ## 手順
 
-1. `mise run ui:usage` を実行し、`target/usage-report.md` を読む。`mise` がなければ `cargo run -p usage-report --`。期間の指定は `-- --since YYYYMMDD --until YYYYMMDD`、ほかの場所のログは `--dir <フォルダ>`
+1. `mise run ui:usage` を実行し、`target/usage-report.md` を読む。`mise` がなければ `cargo run --bin usage-report --`。期間の指定は `-- --since YYYYMMDD --until YYYYMMDD`、ほかの場所のログは `--dir <フォルダ>`
    - 「ログがありません」なら、そこで止めてそう報告する。ログは git に入らず、アプリを動かした機械の `usage/` にしかない。前に作られた `target/usage-report.md` を代わりに読まない
 2. 印(§1)を1つずつ見る。画像(ログのフォルダからの `shots/…`)を Read で開き、前60秒の操作と合わせて、何をしようとして何が起きたかを組み立てる。「画像なし」の印は前後の操作だけで読み、そう書く
 3. §2〜§7 から気になる行を拾い、「最初の所」の時刻で元の `usage/*.jsonl` を開いて前後を読む。並びの意味は数だけでは決まらない
