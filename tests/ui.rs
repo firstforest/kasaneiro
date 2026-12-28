@@ -1477,9 +1477,11 @@ fn shown_texts(harness: &Harness<'_, PaintApp>) -> Vec<String> {
     let shapes = &harness.output().shapes;
     shapes
         .iter()
-        .filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
-            _ => None,
+        .filter_map(|s| {
+            let egui::Shape::Text(t) = &s.shape else {
+                return None;
+            };
+            Some(t.galley.text().to_owned())
         })
         .collect()
 }
