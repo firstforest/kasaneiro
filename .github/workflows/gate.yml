@@ -54,7 +54,12 @@ jobs:
           git worktree add --quiet --detach "$RUNNER_TEMP/head" "$HEAD"
 
           run="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$HEAD&event=pull_request" --jq '.workflow_runs[0].id')"
-          gh run download "$run" --repo "$REPO" --name visual-diff --dir visual || echo "画像の比較が無い"
+          {
+            artifact="$(gh api "repos/$REPO/actions/runs/$run/artifacts?name=visual-diff&per_page=100" | python3 .github/scripts/newest_artifact.py)" &&
+              [ -n "$artifact" ] &&
+              gh api "repos/$REPO/actions/artifacts/$artifact/zip" > visual.zip &&
+              unzip -q visual.zip -d visual
+          } || echo "画像の比較が無い"
           [ -f visual/visual.json ] || { mkdir -p visual; echo null > visual/visual.json; }
 
           jq -n --slurpfile pr pr.json --slurpfile checks checks.json --slurpfile files files.json \

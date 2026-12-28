@@ -7,6 +7,7 @@ from pathlib import Path
 
 from compare_images import compare
 from merge_gate import CI_TESTS, GPU_CRATES, by_claude, decide, report
+from newest_artifact import newest
 
 HEAD = "abc1234def5678"
 BODY = """## 完了条件
@@ -299,6 +300,17 @@ class Compare(Case):
         self.assertEqual(r["removed"], [])
         self.assertTrue((out / "b.before.png").exists())
         self.assertFalse(compare(self.root / "none", head, out)["compared"])
+
+
+class NewestArtifact(unittest.TestCase):
+    def test_rerun_uses_the_newest_artifact(self):
+        # PR 41 の e2e を回し直したときの一覧。古いほうが先に並び、番号も大きい
+        before = {"id": 18027405443, "created_at": "2026-12-28T06:16:00Z", "expired": False}
+        after = {"id": 18027337173, "created_at": "2026-12-28T06:23:19Z", "expired": False}
+        self.assertEqual(newest([before, after]), after["id"])
+        self.assertEqual(newest([after, before]), after["id"])
+        self.assertEqual(newest([before, {**after, "expired": True}]), before["id"])
+        self.assertIsNone(newest([]))
 
 
 if __name__ == "__main__":
