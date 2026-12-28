@@ -65,12 +65,16 @@ impl View {
         self.clamp();
     }
 
-    pub fn zoom_at(&mut self, at: Vec2, factor: f32) {
+    /// 全体表示をまたぐときは、そこで止めて true を返す
+    pub fn zoom_at(&mut self, at: Vec2, factor: f32) -> bool {
         let dr = self.rotate(at - vec2(0.5, 0.5));
         let anchor = self.center + dr / self.zoom;
-        self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let target = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let crosses_fit = (self.zoom - 1.0) * (target - 1.0) < 0.0;
+        self.zoom = if crosses_fit { 1.0 } else { target };
         self.center = anchor - dr / self.zoom;
         self.clamp();
+        crosses_fit
     }
 
     pub fn pan(&mut self, delta: Vec2) {
@@ -91,6 +95,11 @@ impl View {
 
     pub fn screen_to_texel(&self, uv: Vec2) -> Vec2 {
         self.screen_to_canvas_uv(uv) * self.size
+    }
+
+    pub fn texels_off_paper(&self, uv: Vec2) -> f32 {
+        let texel = self.screen_to_texel(uv);
+        texel.distance(texel.clamp(Vec2::splat(0.0), self.size))
     }
 
     pub fn texel_to_screen(&self, texel: Vec2) -> Vec2 {
@@ -201,6 +210,28 @@ mod tests {
         assert_eq!(view.zoom(), MIN_ZOOM);
         view.reset();
         assert_eq!(view.zoom(), 1.0);
+    }
+
+    #[test]
+    fn zooming_stops_once_at_full_view() {
+        let mut view = View::new(&CanvasSpec::square(512));
+        let at = vec2(0.5, 0.5);
+        for (first, back) in [(4.0, 0.1), (0.3, 10.0)] {
+            assert!(!view.zoom_at(at, first));
+            assert!(view.zoom_at(at, back));
+            assert!(!view.is_moved());
+            assert!(!view.zoom_at(at, back));
+            assert!(view.is_moved());
+            view.reset();
+        }
+    }
+
+    #[test]
+    fn off_paper_distance_is_in_texels() {
+        let mut view = View::new(&CanvasSpec::square(512));
+        view.zoom_at(vec2(0.5, 0.5), 0.5);
+        assert_eq!(view.texels_off_paper(vec2(0.3, 0.7)), 0.0);
+        assert_eq!(view.texels_off_paper(vec2(0.125, 0.5)), 128.0);
     }
 
     #[test]

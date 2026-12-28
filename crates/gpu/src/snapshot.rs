@@ -48,8 +48,17 @@ impl GpuCanvas {
     }
 
     pub fn begin_export_image(&self, view: &ViewUniform) -> Result<Readback<Vec<u8>>, String> {
+        // レンダ幅は 64 の倍数(CanvasSpec::validate)なので 256B 整列を満たす
+        self.begin_display_image(view, self.render_extent())
+    }
+
+    /// 幅は 64 の倍数にする(読み戻しの行の 256B 整列)
+    pub fn begin_display_image(
+        &self,
+        view: &ViewUniform,
+        extent: wgpu::Extent3d,
+    ) -> Result<Readback<Vec<u8>>, String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
-        let extent = self.render_extent();
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("export_target"),
             size: extent,
@@ -61,11 +70,10 @@ impl GpuCanvas {
             view_formats: &[],
         });
         let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // レンダ幅は 64 の倍数(CanvasSpec::validate)なので 256B 整列を満たす
-        let bytes_per_row = self.spec.render_width * 4;
+        let bytes_per_row = extent.width * 4;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("export_readback"),
-            size: u64::from(bytes_per_row) * u64::from(self.spec.render_height),
+            size: u64::from(bytes_per_row) * u64::from(extent.height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });

@@ -262,12 +262,27 @@ impl HeadlessCanvas {
         })
     }
 
-    pub fn snapshot(&self) -> Result<Image, String> {
-        self.snapshot_view(&ViewUniform::default())
+    pub fn display_image(
+        &self,
+        view: &ViewUniform,
+        width: u32,
+        height: u32,
+    ) -> Result<Image, String> {
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let rgba = self.canvas.begin_display_image(view, extent)?.wait()?;
+        Ok(Image {
+            width,
+            height,
+            rgba,
+        })
     }
 
-    pub fn snapshot_view(&self, view: &ViewUniform) -> Result<Image, String> {
-        let rgba = self.canvas.snapshot(view)?;
+    pub fn snapshot(&self) -> Result<Image, String> {
+        let rgba = self.canvas.snapshot(&ViewUniform::default())?;
         let spec = self.canvas.spec();
         Ok(Image {
             width: spec.width,

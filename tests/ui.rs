@@ -1456,6 +1456,70 @@ fn wheel_shrinks_canvas_and_paint_lands_under_cursor() {
 }
 
 #[test]
+fn wheel_stops_at_full_view_before_passing_it() {
+    let mut harness = app();
+    for (away, back) in [(600.0, -5000.0), (-600.0, 5000.0)] {
+        wheel(&mut harness, (0.5, 0.5), away);
+        assert!(harness.query_by_label("倍率 100%").is_none());
+        wheel(&mut harness, (0.5, 0.5), back);
+        assert!(harness.query_by_label("倍率 100%").is_some());
+        let reset = harness.get_by_label("全体表示に戻す");
+        assert!(reset.accesskit_node().is_disabled());
+        wheel(&mut harness, (0.5, 0.5), back / 10.0);
+        assert!(harness.query_by_label("倍率 100%").is_none());
+        harness.key_press(egui::Key::V);
+        frames(&mut harness, 2);
+    }
+}
+
+#[test]
+fn stroke_outside_paper_keeps_previous_stroke_undoable() {
+    let mut harness = app();
+    harness.get_by_label_contains(BLUE_SLOT).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.3, 0.7, 0.5);
+    wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
+    mouse_drag(&mut harness, 0.1, 0.9, 0.05);
+    harness.get_by_label("元に戻す").click();
+    frames(&mut harness, 3);
+    let undone = Picture::sent_by(&harness);
+    assert!(undone.topmost_pigment((0.5, 0.5)).is_none());
+}
+
+#[test]
+fn stroke_entering_from_outside_paints_from_the_edge() {
+    let mut harness = app();
+    wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
+    harness.get_by_label_contains(BLUE_SLOT).click();
+    frames(&mut harness, 2);
+    mouse_drag(&mut harness, 0.05, 0.5, 0.5);
+    frames(&mut harness, 3);
+    let picture = Picture::sent_by(&harness);
+    for u in [0.01, 0.2, 0.45] {
+        assert!(picture.topmost_pigment((u, 0.5)).is_some(), "色がない: {u}");
+    }
+}
+
+#[test]
+fn picking_outside_paper_keeps_slot_color() {
+    let mut harness = app();
+    wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
+    for (at, changes) in [((0.05, 0.05), false), ((0.5, 0.5), true)] {
+        harness.get_by_label("色をつくる(#1)…").click();
+        frames(&mut harness, 2);
+        harness.get_by_label("キャンバスから拾う").click();
+        frames(&mut harness, 2);
+        mouse_drag(&mut harness, at.0, at.0, at.1);
+        frames(&mut harness, 2);
+        harness.get_by_label("閉じる").click();
+        frames(&mut harness, 3);
+        let revert = harness.get_by_label("前の4色に戻す");
+        let changed = !revert.accesskit_node().is_disabled();
+        assert_eq!(changed, changes, "{at:?}");
+    }
+}
+
+#[test]
 fn canvas_stays_put_when_tools_change() {
     let mut harness = app();
     harness.get_by_label_contains(BLUE_SLOT).click();

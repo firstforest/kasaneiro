@@ -172,6 +172,8 @@ pub struct PaintApp {
     file_modal: Option<FileModal>,
     palette_ui: PaletteUi,
     view: canvas::View,
+    zoom_held_at_fit: bool,
+    outside_paper: Option<PointerEvent>,
     pending_canvas: CanvasSpec,
     /// 次フレーム以降に届く `Event::Screenshot` を待っている
     screenshot_pending: bool,
@@ -367,6 +369,8 @@ impl PaintApp {
                 reopen_color_modal: false,
             },
             view: canvas::View::new(&DEFAULT_CANVAS),
+            zoom_held_at_fit: false,
+            outside_paper: None,
             pending_canvas: DEFAULT_CANVAS,
             screenshot_pending: false,
             shot_watcher: ScreenshotWatcher::new(&screenshots_dir()),
@@ -439,6 +443,10 @@ impl PaintApp {
     fn screen_to_texel(&self, pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
         let t = self.view.screen_to_texel(geom_vec(screen_uv(pos, rect)));
         egui::vec2(t.x, t.y)
+    }
+
+    fn texels_off_paper(&self, pos: egui::Pos2, rect: egui::Rect) -> f32 {
+        self.view.texels_off_paper(geom_vec(screen_uv(pos, rect)))
     }
 
     fn texel_to_screen(&self, texel: egui::Pos2, rect: egui::Rect) -> egui::Pos2 {
@@ -630,78 +638,100 @@ impl PaintApp {
         rect: egui::Rect,
         splats: &mut Vec<Splat>,
     ) {
-        // 記録は params.tool = WetTool の gpu_id を前提に再生するため、流体ストロークだけを対象にする
-        let recordable = self.studio.tools().tool().wet().is_some();
-        let line_target = self.line_target();
         for ev in events {
+            let waiting = self.outside_paper.take();
             match ev.phase {
-                PointerPhase::Down => {
-                    if !rect.contains(ev.pos) {
-                        continue;
-                    }
-                    self.dismiss_status_overlay();
-                    let px = self.screen_to_texel(ev.pos, rect);
-                    self.studio.begin_stroke([px.x, px.y], ev.pressure);
-                    self.wet_stroke.begin();
-                    // 自動補充しないときは前のストロークの残りから始まるので、GPU の最新の値を待つ
-                    if (self.replay_ui.recorder.is_some() || self.capture.is_some()) && recordable {
-                        let load = if self.studio.auto_refill() {
-                            self.studio.brush()
-                        } else {
-                            self.studio.sync_brush()
-                        };
-                        let params = self.studio.params();
-                        let (channel, tool) = (params.brush_channel, params.tool);
-                        for recorder in self.recorders() {
-                            recorder.begin_stroke(channel, tool, Some(load));
-                        }
-                        let name = format!("{:?}", self.studio.tools().tool());
-                        if let Some(c) = &mut self.capture {
-                            c.stroke_begin(&name, channel, Some(&load));
-                        }
-                    }
-                    self.line_stroke =
-                        line_target.map(|t| LineStroke::new(t, self.studio.params()));
-                }
-                PointerPhase::Move => {}
                 PointerPhase::Up => {
-                    if self.studio.is_painting() {
-                        if let Some(line) = self.line_stroke.take() {
-                            line.finish(self.studio.params(), splats);
-                        }
-                        self.wet_stroke.end();
-                        if recordable {
-                            for recorder in self.recorders() {
-                                recorder.end_stroke();
-                            }
-                            if let Some(c) = &self.capture {
-                                c.stroke_end(&self.studio.brush());
-                            }
-                        }
-                        self.studio.end_stroke();
-                    }
+                    self.finish_stroke(splats);
                     continue;
                 }
-            }
-            if !self.studio.is_painting() {
-                continue;
-            }
-            let px = self.screen_to_texel(ev.pos, rect);
-            let pos = [px.x, px.y];
-            self.studio.move_stroke(pos, ev.pressure);
-            if let Some(line) = &mut self.line_stroke {
-                line.push(pos, ev.pressure, self.studio.params(), splats);
-            } else {
-                let paint = self.studio.tools().tool() == Tool::Wet(WetTool::Paint);
-                let brush = paint.then_some(&mut self.brush_frame);
-                self.wet_stroke
-                    .push(pos, ev.pressure, self.studio.params(), brush, splats);
-            }
-            // ブラシ半径や筆圧マッピングを変えても同じストロークを引けるよう、補間前の生の点を記録する
-            if recordable {
-                for recorder in self.recorders() {
-                    recorder.add_point([px.x, px.y], ev.pressure);
+                PointerPhase::Down if !rect.contains(ev.pos) => continue,
+                PointerPhase::Move if waiting.is_none() => {}
+                PointerPhase::Down | PointerPhase::Move => {
+                    if self.texels_off_paper(ev.pos, rect) > self.active_base_radius() {
+                        self.outside_paper = Some(*ev);
+                        continue;
+                    }
+                    let start = waiting.unwrap_or(*ev);
+                    self.start_stroke(&start, rect);
+                    if waiting.is_some() {
+                        self.extend_stroke(&start, rect, splats);
+                    }
                 }
+            }
+            if self.studio.is_painting() {
+                self.extend_stroke(ev, rect, splats);
+            }
+        }
+    }
+
+    /// 記録は params.tool = WetTool の gpu_id を前提に再生するため、流体ストロークだけを対象にする
+    fn recordable(&self) -> bool {
+        self.studio.tools().tool().wet().is_some()
+    }
+
+    fn start_stroke(&mut self, ev: &PointerEvent, rect: egui::Rect) {
+        self.dismiss_status_overlay();
+        let px = self.screen_to_texel(ev.pos, rect);
+        self.studio.begin_stroke([px.x, px.y], ev.pressure);
+        self.wet_stroke.begin();
+        // 自動補充しないときは前のストロークの残りから始まるので、GPU の最新の値を待つ
+        if (self.replay_ui.recorder.is_some() || self.capture.is_some()) && self.recordable() {
+            let load = if self.studio.auto_refill() {
+                self.studio.brush()
+            } else {
+                self.studio.sync_brush()
+            };
+            let params = self.studio.params();
+            let (channel, tool) = (params.brush_channel, params.tool);
+            for recorder in self.recorders() {
+                recorder.begin_stroke(channel, tool, Some(load));
+            }
+            let name = format!("{:?}", self.studio.tools().tool());
+            if let Some(c) = &mut self.capture {
+                c.stroke_begin(&name, channel, Some(&load));
+            }
+        }
+        self.line_stroke = self
+            .line_target()
+            .map(|t| LineStroke::new(t, self.studio.params()));
+    }
+
+    fn finish_stroke(&mut self, splats: &mut Vec<Splat>) {
+        if !self.studio.is_painting() {
+            return;
+        }
+        if let Some(line) = self.line_stroke.take() {
+            line.finish(self.studio.params(), splats);
+        }
+        self.wet_stroke.end();
+        if self.recordable() {
+            for recorder in self.recorders() {
+                recorder.end_stroke();
+            }
+            if let Some(c) = &self.capture {
+                c.stroke_end(&self.studio.brush());
+            }
+        }
+        self.studio.end_stroke();
+    }
+
+    fn extend_stroke(&mut self, ev: &PointerEvent, rect: egui::Rect, splats: &mut Vec<Splat>) {
+        let px = self.screen_to_texel(ev.pos, rect);
+        let pos = [px.x, px.y];
+        self.studio.move_stroke(pos, ev.pressure);
+        if let Some(line) = &mut self.line_stroke {
+            line.push(pos, ev.pressure, self.studio.params(), splats);
+        } else {
+            let paint = self.studio.tools().tool() == Tool::Wet(WetTool::Paint);
+            let brush = paint.then_some(&mut self.brush_frame);
+            self.wet_stroke
+                .push(pos, ev.pressure, self.studio.params(), brush, splats);
+        }
+        // ブラシ半径や筆圧マッピングを変えても同じストロークを引けるよう、補間前の生の点を記録する
+        if self.recordable() {
+            for recorder in self.recorders() {
+                recorder.add_point(pos, ev.pressure);
             }
         }
     }
@@ -770,7 +800,9 @@ impl PaintApp {
                     Surface::MixPad => ViewUniform::default(),
                 };
                 let at = screen_uv(pos, rect);
-                if self.studio.pick_to_slot(surface, &view, [at.x, at.y]) {
+                let on_paper =
+                    surface == Surface::MixPad || self.texels_off_paper(pos, rect) == 0.0;
+                if on_paper && self.studio.pick_to_slot(surface, &view, [at.x, at.y]) {
                     self.keep_palette_before_edit();
                 }
                 // 「色をつくる」モーダルから来たので、拾った色を見られるよう開き直す

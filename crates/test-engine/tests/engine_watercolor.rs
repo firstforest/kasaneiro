@@ -1574,39 +1574,45 @@ fn line_strokes(base: &SimParams) -> Vec<(LineLayer, SimParams, Vec<Splat>)> {
 
 #[test]
 fn thin_lines_stay_even_when_zoomed_out() {
-    let mut c = canvas();
-    let mut pen = line_params(&c.params, LineLayer::Pen);
-    *pen.line_radius_mut(pen.line_mode, false) = 1.0;
-    let lines: Vec<f32> = (0..14).map(|i| 40.0 + 31.0 * i as f32).collect();
-    for &x in &lines {
-        let splats = line_splats(&pen, &[[x, 100.0], [x, 400.0]], 1.0);
-        c.line_stroke(LineLayer::Pen, &pen, &splats);
+    const SCREEN: u32 = 512;
+    for (side, radius) in [(512, 1.0), (1216, 1.0), (1216, 2.0), (1216, 4.0)] {
+        let texels_per_pixel = side as f32 / SCREEN as f32;
+        let mut c = canvas_with(CanvasSpec::square(side));
+        let mut pen = line_params(&c.params, LineLayer::Pen);
+        *pen.line_radius_mut(pen.line_mode, false) = radius;
+        let middle = side as f32 / 2.0;
+        let lines: Vec<f32> = (-6..=6)
+            .map(|i| middle + (31.0 * texels_per_pixel).round() * i as f32 + 0.37 * i as f32)
+            .collect();
+        for &x in &lines {
+            let ends = [[x, middle - 80.0], [x, middle + 80.0]];
+            c.line_stroke(LineLayer::Pen, &pen, &line_splats(&pen, &ends, 1.0));
+        }
+        let mut view = canvas::View::new(&c.spec());
+        view.zoom_at(geom::vec2(0.5, 0.5), 0.2);
+        let image = c.display_image(&(&view).into(), SCREEN, SCREEN).unwrap();
+        save(&image, &format!("zoomed_out_lines_{side}_{radius}"));
+        let light = |x: u32| {
+            let at = ((SCREEN / 2 * SCREEN + x) * 4) as usize;
+            lightness([0, 1, 2].map(|i| image.rgba[at + i] as f32 / 255.0))
+        };
+        let paper = light(SCREEN / 2 + 3);
+        let darkness: Vec<f32> = lines
+            .iter()
+            .map(|&x| {
+                let uv = view.texel_to_screen(geom::vec2(x, middle));
+                let px = (uv.x * SCREEN as f32) as u32;
+                (px - 2..=px + 2).map(|x| paper - light(x)).sum()
+            })
+            .collect();
+        let (min, max) = darkness
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &d| (lo.min(d), hi.max(d)));
+        assert!(
+            min > 0.02 && max < min * 1.5,
+            "{side} 角・太さ {radius} の線が縮小で欠ける: {darkness:?}"
+        );
     }
-    let mut view = canvas::View::new(&c.spec());
-    view.zoom_at(geom::vec2(0.5, 0.5), 0.2);
-    let image = c.snapshot_view(&(&view).into()).unwrap();
-    save(&image, "zoomed_out_lines");
-    let width = image.width as usize;
-    let light = |x: usize| {
-        let at = (width / 2 * width + x) * 4;
-        lightness([0, 1, 2].map(|i| image.rgba[at + i] as f32 / 255.0))
-    };
-    let between = light(width / 2 + 3);
-    let darkness: Vec<f32> = lines
-        .iter()
-        .map(|&x| {
-            let uv = view.texel_to_screen(geom::vec2(x, 256.0));
-            let px = (uv.x * width as f32) as usize;
-            (px - 2..=px + 2).map(|x| between - light(x)).sum()
-        })
-        .collect();
-    let (min, max) = darkness
-        .iter()
-        .fold((f32::MAX, f32::MIN), |(lo, hi), &d| (lo.min(d), hi.max(d)));
-    assert!(
-        min > 0.03 && max < min * 1.5,
-        "縮小すると線が欠ける: {darkness:?}"
-    );
 }
 
 #[test]

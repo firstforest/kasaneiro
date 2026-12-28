@@ -317,8 +317,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     let pixel = vec2f(dpdx(in.uv.x), dpdy(in.uv.y));
     let cuv = screen_to_canvas_uv(in.uv);
     let pixel_reach = fwidth(cuv);
-    let n = max(i32(round(view.span)), 1);
-    if (n == 1) {
+    let texels_per_pixel = length(dpdx(cuv) * vec2f(textureDimensions(water_tex)));
+    let n = max(i32(round(texels_per_pixel)), 1);
+    if (view.span <= 1.0 || n == 1) {
         return vec4f(canvas_color(cuv), 1.0);
     }
     if (any(cuv < -pixel_reach) || any(cuv > 1.0 + pixel_reach)) {
