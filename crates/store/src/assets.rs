@@ -18,7 +18,6 @@ pub fn base_dir() -> &'static Path {
     })
 }
 
-/// 無いフォルダはそのまま返す
 pub fn real_dir(dir: &Path) -> PathBuf {
     std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned())
 }

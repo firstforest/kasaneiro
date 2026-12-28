@@ -53,8 +53,7 @@ struct Paint {
     pigment: [f32; 4],
 }
 
-/// エンジンへ送った命令の記録から、どこに何を描かせたかを組み立てる。
-/// にじみ・混ざり・濃さのように、エンジンが計算して決めることは分からない
+/// エンジンへ送った命令だけから組み立てるので、にじみ・混ざり・濃さは分からない
 pub(crate) struct Picture {
     spec: CanvasSpec,
     params: SimParams,
@@ -65,7 +64,7 @@ pub(crate) struct Picture {
     merged: Vec<Paint>,
     lines: [Vec<LineStep>; 3],
     line_base: Vec<LineStep>,
-    dryings: usize,
+    drying_commands: usize,
 }
 
 impl Picture {
@@ -82,7 +81,7 @@ impl Picture {
             merged: Vec::new(),
             lines: Default::default(),
             line_base: Vec::new(),
-            dryings: 0,
+            drying_commands: 0,
         };
         for event in events {
             picture.apply(event.expect("記録"));
@@ -95,8 +94,7 @@ impl Picture {
         has_line(&self.lines[layer.index()], self.texel(at))
     }
 
-    /// いちばん上に塗った筆の顔料
-    pub(crate) fn pigment(&self, at: (f32, f32)) -> Option<[f32; 4]> {
+    pub(crate) fn topmost_pigment(&self, at: (f32, f32)) -> Option<[f32; 4]> {
         let at = self.texel(at);
         let dried = self.dried.iter().rev().flat_map(|l| l.iter().rev());
         let mut from_top = self
@@ -108,9 +106,8 @@ impl Picture {
         from_top.find(|p| p.dab.covers(at)).map(|p| p.pigment)
     }
 
-    /// 乾かす・にじみを止めるを送った回数
-    pub(crate) fn dryings(&self) -> usize {
-        self.dryings
+    pub(crate) fn drying_commands(&self) -> usize {
+        self.drying_commands
     }
 
     fn texel(&self, (u, v): (f32, f32)) -> Pos2 {
@@ -187,10 +184,10 @@ impl Picture {
             Op::BackupWet => self.wet_backup.clone_from(&self.wet),
             Op::RestoreWet => self.wet.clone_from(&self.wet_backup),
             Op::BakeDry(_) => {
-                self.dryings += 1;
+                self.drying_commands += 1;
                 self.dried.push(std::mem::take(&mut self.wet));
             }
-            Op::FastDry => self.dryings += 1,
+            Op::FastDry => self.drying_commands += 1,
             Op::DeleteDried(index) => {
                 self.dried.remove(index);
             }

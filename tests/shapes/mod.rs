@@ -6,7 +6,6 @@ use kasaneiro::app::PaintApp;
 /// キャンバスと混色皿の絵はエンジンが描くので、何も描かれていない紙の明るさとして扱う
 const PAPER: [f32; 4] = [0.94, 0.94, 0.94, 1.0];
 
-/// 画面に置いた図形を、GPU を使わずに指定した点だけ塗って色を調べる
 pub(crate) fn rect_colors(
     harness: &Harness<'_, PaintApp>,
     rect: Rect,

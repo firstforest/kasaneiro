@@ -1,6 +1,3 @@
-//! 画面の操作が、描画エンジンへ正しい値を渡すかを確かめる。GPU は使わない。
-//! エンジンが計算して決める絵の出来は crates/test-engine、通しの確認は tests/e2e.rs に足す
-
 mod common;
 mod picture;
 mod screen;
@@ -158,24 +155,26 @@ fn shortcuts_help_opens_from_menu_and_f1() {
 fn swatch_mixes_and_shift_switches() {
     let mut harness = app();
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(HANSA_YELLOW).click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(YELLOW_SLOT).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.3);
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(HANSA_YELLOW).click();
+    harness.get_by_label_contains(YELLOW_SLOT).click();
     harness
-        .get_by_label_contains(PHTHALO_BLUE)
+        .get_by_label_contains(BLUE_SLOT)
         .click_modifiers(egui::Modifiers::SHIFT);
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.2, 0.8, 0.7);
     let picture = Picture::sent_by(&harness);
-    let [yellow, blue, ..] = picture.pigment((0.5, 0.3)).expect("足した筆の線");
+    let [yellow, blue, ..] = picture.topmost_pigment((0.5, 0.3)).expect("足した筆の線");
     assert!(
         yellow > 0.1 && blue > 0.1,
         "混ざっていない: {yellow} {blue}"
     );
-    let [yellow, blue, ..] = picture.pigment((0.5, 0.7)).expect("持ち替えた筆の線");
+    let [yellow, blue, ..] = picture
+        .topmost_pigment((0.5, 0.7))
+        .expect("持ち替えた筆の線");
     assert!(
         yellow == 0.0 && blue > 0.1,
         "持ち替えた筆に前の黄が残っている: {yellow} {blue}"
@@ -185,7 +184,7 @@ fn swatch_mixes_and_shift_switches() {
 #[test]
 fn pen_pressure_changes_line_width() {
     let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     pen_stroke(&mut harness, 0.2, 0.8, 0.3, 1.0);
     frames(&mut harness, 5);
@@ -193,8 +192,8 @@ fn pen_pressure_changes_line_width() {
     frames(&mut harness, 60);
     let picture = Picture::sent_by(&harness);
     let [strong, weak] = [0.3, 0.7].map(|v| {
-        assert!(picture.pigment((0.5, v)).is_some(), "線がない: {v}");
-        picture.pigment((0.5, v + 0.025)).is_some()
+        assert!(picture.topmost_pigment((0.5, v)).is_some(), "線がない: {v}");
+        picture.topmost_pigment((0.5, v + 0.025)).is_some()
     });
     assert!(
         strong && !weak,
@@ -206,7 +205,7 @@ fn pen_pressure_changes_line_width() {
 #[test]
 fn pen_lift_without_force_does_not_fatten_tail() {
     let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     let rect = canvas_rect(&harness);
     let touch = |u: f32, phase, force| egui::Event::Touch {
@@ -232,8 +231,8 @@ fn pen_lift_without_force_does_not_fatten_tail() {
     frames(&mut harness, 60);
     let picture = Picture::sent_by(&harness);
     for u in [0.4, 0.72] {
-        assert!(picture.pigment((u, 0.5)).is_some(), "線がない: {u}");
-        assert!(picture.pigment((u, 0.525)).is_none(), "太い: {u}");
+        assert!(picture.topmost_pigment((u, 0.5)).is_some(), "線がない: {u}");
+        assert!(picture.topmost_pigment((u, 0.525)).is_none(), "太い: {u}");
     }
 }
 
@@ -453,7 +452,7 @@ fn swatch_context_menu_opens_color_modal() {
 
 fn is_blue_paint(picture: &Picture, at: (f32, f32)) -> bool {
     picture
-        .pigment(at)
+        .topmost_pigment(at)
         .is_some_and(|[yellow, blue, ..]| yellow == 0.0 && blue > 0.1)
 }
 
@@ -478,13 +477,13 @@ fn portrait_canvas_paints_where_dragged() {
     );
 
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.3);
     frames(&mut harness, 30);
     let picture = Picture::sent_by(&harness);
     assert!(is_blue_paint(&picture, (0.5, 0.3)));
-    assert_eq!(picture.pigment((0.5, 0.7)), None);
+    assert_eq!(picture.topmost_pigment((0.5, 0.7)), None);
 
     click_in_panel(&mut harness, "回転");
     frames(&mut harness, 2);
@@ -494,7 +493,7 @@ fn portrait_canvas_paints_where_dragged() {
     }
     frames(&mut harness, 2);
     click_in_panel(&mut harness, "水");
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
@@ -503,14 +502,15 @@ fn portrait_canvas_paints_where_dragged() {
     for u in [0.4, 0.5, 0.6] {
         assert!(is_blue_paint(&picture, turned_quarter(u, 0.5)), "{u}");
     }
-    assert_eq!(picture.pigment(turned_quarter(0.5, 0.62)), None);
+    assert_eq!(picture.topmost_pigment(turned_quarter(0.5, 0.62)), None);
 }
 
 #[test]
 fn clearing_wet_layer_twice_still_undoes() {
     let mut harness = app();
-    let painted = |h: &Harness<'_, PaintApp>| Picture::sent_by(h).pigment((0.5, 0.5)).is_some();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    let painted =
+        |h: &Harness<'_, PaintApp>| Picture::sent_by(h).topmost_pigment((0.5, 0.5)).is_some();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
@@ -549,7 +549,7 @@ fn stop_click_during_stroke_is_ignored() {
 
 fn assert_click_waits_for_stroke_end(button: &str) {
     let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     pen_stroke(&mut harness, 0.2, 0.8, 0.3, 1.0);
     let rect = canvas_rect(&harness);
@@ -565,7 +565,7 @@ fn assert_click_waits_for_stroke_end(button: &str) {
     harness.get_by_label(button).click();
     frames(&mut harness, 2);
     assert_eq!(
-        Picture::sent_by(&harness).dryings(),
+        Picture::sent_by(&harness).drying_commands(),
         0,
         "描いている途中で乾いた"
     );
@@ -574,7 +574,7 @@ fn assert_click_waits_for_stroke_end(button: &str) {
     harness.get_by_label(button).click();
     frames(&mut harness, 2);
     assert_eq!(
-        Picture::sent_by(&harness).dryings(),
+        Picture::sent_by(&harness).drying_commands(),
         1,
         "描き終えても乾かない"
     );
@@ -583,7 +583,7 @@ fn assert_click_waits_for_stroke_end(button: &str) {
 #[test]
 fn layer_click_during_stroke_is_ignored() {
     let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     click_in_panel(&mut harness, "清書(ペン)");
     click_in_panel(&mut harness, "水彩(乾く前)");
     frames(&mut harness, 2);
@@ -609,13 +609,13 @@ fn layer_click_during_stroke_is_ignored() {
     frames(&mut harness, 10);
     let ends = [(0.35, 0.5), (0.7, 0.5)];
     let picture = Picture::sent_by(&harness);
-    assert!(ends.iter().all(|&at| picture.pigment(at).is_some()));
+    assert!(ends.iter().all(|&at| picture.topmost_pigment(at).is_some()));
 
     harness.get_by_label("元に戻す").click();
     frames(&mut harness, 3);
     let picture = Picture::sent_by(&harness);
     assert!(
-        ends.iter().all(|&at| picture.pigment(at).is_none()),
+        ends.iter().all(|&at| picture.topmost_pigment(at).is_none()),
         "1回で戻らない"
     );
 
@@ -752,7 +752,7 @@ fn holding_e_erases_while_drawing_line() {
 #[test]
 fn dried_layer_delete() {
     let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
@@ -768,7 +768,7 @@ fn dried_layer_delete() {
     frames(&mut harness, 2);
     harness.get_by_label("削除する").click();
     frames(&mut harness, 3);
-    assert_eq!(Picture::sent_by(&harness).pigment((0.5, 0.5)), None);
+    assert_eq!(Picture::sent_by(&harness).topmost_pigment((0.5, 0.5)), None);
     assert_eq!(harness.query_all_by_label("乾いた層 1").count(), 0);
 }
 
@@ -781,7 +781,7 @@ fn holding_colour_speeds_up_beyond_four_doses() {
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     let [_, blue, ..] = Picture::sent_by(&harness)
-        .pigment((0.5, 0.5))
+        .topmost_pigment((0.5, 0.5))
         .expect("塗った跡");
     assert!((7.0..9.0).contains(&blue), "4秒押して取った青: {blue}");
 }
@@ -834,7 +834,7 @@ fn painting_keys_take_color_dry_and_hide_panels() {
     }
     mouse_drag(&mut harness, 0.3, 0.7, 0.2);
     frames(&mut harness, 10);
-    let painted = Picture::sent_by(&harness).pigment((0.5, 0.2));
+    let painted = Picture::sent_by(&harness).topmost_pigment((0.5, 0.2));
     let wide = canvas_rect(&harness);
     let at = wide.lerp_inside(egui::vec2(0.5, 0.9));
     harness.key_down(egui::Key::I);
@@ -876,7 +876,7 @@ fn empty_wet_layer_cannot_be_dried() {
     frames(&mut harness, 3);
     assert!(harness.query_by_label("乾いた層 1").is_none());
 
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 2);
@@ -981,7 +981,7 @@ fn eyedropper_can_be_cancelled() {
 #[test]
 fn merge_into_base_asks_first() {
     let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     harness.get_by_label("乾かす(固定)").click();
@@ -999,7 +999,7 @@ fn merge_into_base_asks_first() {
 fn replaced_palette_can_be_swapped_back() {
     let mut harness = app();
     let first = |h: &Harness<'_, PaintApp>| {
-        h.get_by_label_contains(HANSA_YELLOW)
+        h.get_by_label_contains(YELLOW_SLOT)
             .accesskit_node()
             .label()
             .unwrap()
@@ -1022,7 +1022,7 @@ fn replaced_palette_can_be_swapped_back() {
 fn picked_color_can_be_reverted_after_renaming() {
     let mut harness = app();
     let first = |h: &Harness<'_, PaintApp>| {
-        h.get_by_label_contains(HANSA_YELLOW)
+        h.get_by_label_contains(YELLOW_SLOT)
             .accesskit_node()
             .label()
             .unwrap()
@@ -1084,7 +1084,7 @@ fn keys_do_not_reach_canvas_behind_modal() {
 fn replay_keeps_previous_palette_and_can_be_dried_midway() {
     let mut harness = app();
     let first = |h: &Harness<'_, PaintApp>| {
-        h.get_by_label_contains(HANSA_YELLOW)
+        h.get_by_label_contains(YELLOW_SLOT)
             .accesskit_node()
             .label()
             .unwrap()
@@ -1188,7 +1188,7 @@ fn usage_log_keeps_operations_once() {
     harness.key_down_modifiers(egui::Modifiers::SHIFT, egui::Key::D);
     harness.key_up(egui::Key::D);
     frames(&mut harness, 3);
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 3);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 2);
@@ -1289,7 +1289,7 @@ fn capture_writes_session_on_close() {
         .renderer(WgpuTestRenderer::from_render_state(render_state_on(gpu())))
         .build_eframe(move |cc| PaintApp::with_capture(cc, Some(capture_dir.clone())));
     frames(&mut harness, 3);
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 10);
@@ -1423,7 +1423,7 @@ fn slow_resize_drag_changes_line_radius() {
 #[test]
 fn canvas_stays_put_when_tools_change() {
     let mut harness = app();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     harness.get_by_label("乾かす(固定)").click();
@@ -1484,12 +1484,16 @@ fn band_colors(
     brush_radius: f32,
     turns: &[f32],
 ) -> Vec<[f32; 3]> {
-    rect_colors(harness, rect, &band_points(rect, at, brush_radius, turns))
+    rect_colors(
+        harness,
+        rect,
+        &cursor_band_points(rect, at, brush_radius, turns),
+    )
 }
 
 fn gauge_colors(harness: &Harness<'_, PaintApp>, label: &str) -> Vec<[f32; 3]> {
     let rect = harness.get_by_label(label).rect();
-    rect_colors(harness, rect, &gauge_points())
+    rect_colors(harness, rect, &gauge_points_left_to_right())
 }
 
 #[test]
@@ -1574,7 +1578,7 @@ fn brush_band_stays_readable_on_thin_brush() {
     let mut harness = app();
     let rect = canvas_rect(&harness);
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     resize_drag(&mut harness, -0.2);
     hover_at(&mut harness, rect, 0.5, 0.5);
@@ -1586,7 +1590,7 @@ fn brush_band_stays_readable_on_thin_brush() {
 fn brush_band_appears_on_mixpad() {
     let mut harness = app();
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     let pad = mixpad_rect(&harness);
     let r = 16.0 * pad.width() / 256.0;
@@ -1599,7 +1603,7 @@ fn brush_band_appears_on_mixpad() {
 fn brush_band_of_huge_brush_fits_in_mixpad() {
     let mut harness = app();
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     resize_drag(&mut harness, 0.45);
     let pad = mixpad_rect(&harness);
@@ -1614,7 +1618,7 @@ fn brush_band_is_only_for_painting_tool() {
     let rect = canvas_rect(&harness);
     let r = canvas_brush_radius(rect);
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     let check = |harness: &mut Harness<'_, PaintApp>, shown: bool, name: &str| {
         hover_at(harness, rect, 0.5, 0.5);
@@ -1968,7 +1972,7 @@ fn ctrl_s_overwrites_and_backup_restores() {
         .click();
     frames(&mut harness, 3);
     let started_from = |h: &Harness<'_, PaintApp>| h.state().debug_journal().unwrap().base;
-    assert_eq!(Picture::sent_by(&harness).pigment((0.5, 0.5)), None);
+    assert_eq!(Picture::sent_by(&harness).topmost_pigment((0.5, 0.5)), None);
     assert_eq!(started_from(&harness), None);
     assert!(harness.query_by_label("乾いた層 1").is_none());
     harness.get_by_label("ファイル").click();
@@ -1996,7 +2000,7 @@ fn use_backup_dir_alone() -> MutexGuard<'static, ()> {
 }
 
 fn paint_blue_line(harness: &mut Harness<'_, PaintApp>, v: f32) {
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(harness, 2);
     mouse_drag(harness, 0.3, 0.7, v);
 }
@@ -2108,7 +2112,7 @@ fn app_ignores_input_while_choosing_a_file() {
     let picture = |h: &Harness<'_, PaintApp>| {
         let picture = Picture::sent_by(h);
         let lines = [0.225, 0.3, 0.7].map(|v| picture.has_line(LineLayer::Pen, (0.5, v)));
-        (lines, picture.dryings())
+        (lines, picture.drying_commands())
     };
     let before = picture(&harness);
     assert_eq!(before.0, [true, false, false]);
@@ -2219,7 +2223,7 @@ fn journal_does_not_grow_while_idle() {
 fn app_with_wet_stroke(prepare: impl FnOnce(&Harness<'_, PaintApp>)) -> Harness<'static, PaintApp> {
     let mut harness = app();
     harness.get_by_label("水").click();
-    harness.get_by_label_contains(PHTHALO_BLUE).click();
+    harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
     prepare(&harness);
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
