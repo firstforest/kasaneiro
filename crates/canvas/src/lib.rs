@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 mod view;
-pub use view::{MAX_ZOOM, ROTATE_STEP, View};
+pub use view::{MAX_ZOOM, MIN_ZOOM, ROTATE_STEP, View};
 
 /// アプリ側の座標・Splat の位置と半径はすべてシミュ格子の単位
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
