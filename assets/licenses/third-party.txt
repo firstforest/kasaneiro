@@ -5,6 +5,9 @@
 cargo tree -e normal --target x86_64-pc-windows-msvc --prefix none --format "{p}|{l}" --features embed-assets -p kasaneiro -p kasaneoto
 
 accesskit v0.24.1 — MIT OR Apache-2.0
+accesskit_consumer v0.35.0 — MIT OR Apache-2.0
+accesskit_windows v0.32.1 — MIT OR Apache-2.0
+accesskit_winit v0.32.2 — Apache-2.0
 adler2 v2.0.1 — 0BSD OR MIT OR Apache-2.0
 ahash v0.8.12 — MIT OR Apache-2.0
 aho-corasick v1.1.4 — Unlicense OR MIT

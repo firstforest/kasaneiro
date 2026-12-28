@@ -9,11 +9,11 @@ run = "cargo run"
 
 [tasks.oto]
 description = "かさねおと(かさねいろの合図で音を鳴らすツール)を起動する。`mise run oto -- --help` で使い方"
-run = "cargo run -p kasaneoto --"
+run = "cargo run --bin kasaneoto --"
 
 [tasks.draw]
 description = "台本(JSON)のとおりに画面なしで絵を描く。`mise run draw -- assets/scripts/evening-sky.json --draft`(書き方は docs/script.md)"
-run = "cargo run -p draw --"
+run = "cargo run --bin draw --"
 
 [tasks."run:capture"]
 description = "解析用キャプチャ付きで起動する(target/capture/<日時>/ にログ・ストローク・終了時の画面と全状態)"
@@ -25,7 +25,7 @@ run = "cargo test --workspace --test capture_replay -- --ignored --nocapture"
 
 [tasks."ui:usage"]
 description = "使い方のログを数えて target/usage-report.md に書く(期間は `-- --since YYYYMMDD --until YYYYMMDD`)"
-run = "cargo run -p usage-report --"
+run = "cargo run --bin usage-report --"
 
 [tasks.test]
 description = "全テスト(エンジンのテストと E2E は GPU 必須)"
@@ -55,7 +55,7 @@ run = "cargo test --workspace --test e2e"
 
 [tasks."test:changed"]
 description = "画面・エンジン・E2E のうち、origin/main から変えた所に関わるものだけ(GPU 必須。画面だけの変更ならエンジンのテストを飛ばす。`-- --list` で一覧だけ)"
-run = "cargo run -p test-changed --"
+run = "cargo run --bin test-changed --"
 
 [tasks."ui:gallery"]
 description = "主な画面の PNG と部品表を target/tmp/ui-gallery/ に書き出す(UI レビュー用。GPU 必須)"
@@ -68,14 +68,14 @@ run = "cargo test --workspace --test perf_bench -- --ignored --nocapture"
 [tasks.lint]
 description = "crate 構成の検査(依存の向き・層ごとの外部 crate・ドメイン層の純粋さ)+ clippy(警告もエラー)"
 run = [
-  "cargo test -p arch-check",
+  "cargo test --workspace --test architecture",
   "cargo clippy --workspace --all-targets -- -D warnings",
 ]
 
 [tasks.release]
 description = "配布用リリースビルド(WGSL と既定 JSON を exe に埋め込む)"
 run = [
-  "cargo build --release --features embed-assets",
+  "cargo build --release -p kasaneiro --features embed-assets",
   "cargo build --release -p kasaneoto --features embed-assets",
 ]
 
