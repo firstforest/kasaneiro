@@ -70,7 +70,9 @@ impl Outline {
         let stride = match pace {
             Pace::Speed(times) => REAL_TIME_STRIDE * u64::from(times.max(1)),
             Pace::LengthSecs(secs) => {
-                self.stride_to_fit(u64::from(secs.max(1)) * u64::from(FPS), shorten_waits)
+                let drawing_secs = secs.saturating_sub(HOLD_SECS).max(1);
+                // 始めの絵の1コマは、記録を進める前に撮る
+                self.stride_to_fit(u64::from(drawing_secs * FPS - 1), shorten_waits)
             }
         };
         Plan {
@@ -143,8 +145,8 @@ pub struct Shutter {
 }
 
 impl Shutter {
-    /// 記録を `steps` 進めた所でコマを撮るか
-    pub fn advance(&mut self, steps: u64) -> bool {
+    /// 記録を `steps` 進めた所で撮るコマ数。一度に何ステップも進むと2コマ以上になる
+    pub fn advance(&mut self, steps: u64) -> u64 {
         self.in_span += steps;
         while let Some(&(length, shown)) = self.plan.spans.get(self.span)
             && self.in_span >= length
@@ -159,9 +161,9 @@ impl Shutter {
             .get(self.span)
             .map_or(0, |(length, shown)| self.in_span * shown / length);
         let due = (self.shown_before + in_span) / self.plan.stride;
-        let shoot = due > self.shots;
+        let shots = due - self.shots;
         self.shots = due;
-        shoot
+        shots
     }
 }
 
@@ -182,7 +184,7 @@ mod tests {
     fn shot_steps(outline: &Outline, pace: Pace, shorten_waits: bool) -> Vec<u64> {
         let mut shutter = outline.plan(pace, shorten_waits).into_shutter();
         (1..=outline.steps())
-            .filter(|_| shutter.advance(1))
+            .filter(|_| shutter.advance(1) > 0)
             .collect()
     }
 
@@ -232,7 +234,8 @@ mod tests {
         let pace = Pace::LengthSecs(30);
         let even = shot_steps(&outline, pace, false);
         let shortened = shot_steps(&outline, pace, true);
-        let limit = 30 * FPS as usize;
+        let limit = (30 - HOLD_SECS) as usize * FPS as usize - 1;
+        assert_eq!(outline.plan(pace, true).video_secs(), 30);
         assert!((limit - 5..=limit).contains(&even.len()));
         assert!((limit - 5..=limit).contains(&shortened.len()));
         let working = |shots: &[u64]| shots.iter().filter(|s| **s <= MINUTE).count();
@@ -255,6 +258,15 @@ mod tests {
         outline.push(Activity::Waiting, MINUTE);
         let shots = shot_steps(&outline, Pace::Speed(2), true);
         assert_eq!(shots.len() as u64, 2 * WAIT_SHOTS);
+    }
+
+    #[test]
+    fn frames_with_many_steps_do_not_shorten_the_video() {
+        let mut outline = Outline::default();
+        outline.push(Activity::Working, 40 * STEPS_PER_SEC);
+        let mut shutter = outline.plan(Pace::LengthSecs(60), true).into_shutter();
+        let shots: u64 = (0..10 * STEPS_PER_SEC).map(|_| shutter.advance(4)).sum();
+        assert_eq!(shots, 40 * u64::from(FPS));
     }
 
     #[test]

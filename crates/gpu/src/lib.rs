@@ -266,10 +266,6 @@ impl GpuCanvas {
         self.journal.lock().unwrap().as_ref().map(Journal::to_bytes)
     }
 
-    pub fn journal_steps(&self) -> Option<u64> {
-        self.journal.lock().unwrap().as_ref().map(Journal::steps)
-    }
-
     pub fn spec(&self) -> CanvasSpec {
         self.spec
     }

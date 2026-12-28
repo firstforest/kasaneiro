@@ -261,8 +261,12 @@ pub fn encode_journal(
             if progress.cancel.load(Ordering::Relaxed) {
                 return Err("動画の書き出しを取り消しました".to_owned());
             }
-            if shutter.advance(u64::from(steps)) {
-                ffmpeg.write_frame(&canvas.snapshot()?.rgba)?;
+            let shots = shutter.advance(u64::from(steps));
+            if shots > 0 {
+                let image = canvas.snapshot()?;
+                for _ in 0..shots {
+                    ffmpeg.write_frame(&image.rgba)?;
+                }
             }
             progress.done.fetch_add(steps, Ordering::Relaxed);
         }
