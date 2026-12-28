@@ -196,7 +196,7 @@ impl PaintApp {
             && !self.studio.tools().drawing_locked()
             && !panning
             && !resizing;
-        if !drawing {
+        if !drawing || select_target.is_some() {
             self.outside_paper = None;
         }
         if !drawing && self.studio.is_painting() {

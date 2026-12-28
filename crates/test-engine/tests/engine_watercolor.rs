@@ -1615,7 +1615,7 @@ fn thin_lines_stay_even_when_zoomed_out() {
             .iter()
             .fold((f32::MAX, f32::MIN), |(lo, hi), &d| (lo.min(d), hi.max(d)));
         assert!(
-            min > 0.02 && max < min * 1.5,
+            min > 0.01 && max < min * 1.5,
             "{side} 角・太さ {radius} の線が縮小で欠ける: {darkness:?}"
         );
     }

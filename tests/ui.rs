@@ -1570,6 +1570,34 @@ fn quick_strokes_from_outside_paint_wherever_they_cross_the_paper() {
 }
 
 #[test]
+fn press_outside_paper_does_not_join_the_next_stroke() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);
+    let pos = canvas_rect(&harness).lerp_inside(egui::vec2(0.1, 0.5));
+    let touch = |phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: Some(1.0),
+    };
+    harness.event(touch(egui::TouchPhase::Start));
+    frame(&mut harness);
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 3);
+    harness.event(touch(egui::TouchPhase::End));
+    frames(&mut harness, 2);
+    harness.get_by_label("描く").click();
+    frames(&mut harness, 3);
+    pen_stroke(&mut harness, 0.6, 0.65, 0.5, 1.0);
+    let picture = Picture::sent_by(&harness);
+    assert!(picture.has_line(LineLayer::Pen, (0.75, 0.5)));
+    assert!(!picture.has_line(LineLayer::Pen, (0.3, 0.5)));
+}
+
+#[test]
 fn picking_outside_paper_keeps_slot_color() {
     let mut harness = app();
     wheel(&mut harness, (0.5, 0.5), 0.5_f32.ln() / 0.0015);

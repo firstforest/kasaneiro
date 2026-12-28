@@ -639,7 +639,10 @@ impl PaintApp {
         splats: &mut Vec<Splat>,
     ) {
         for ev in events {
-            let waiting = self.outside_paper.take();
+            let waiting = self
+                .outside_paper
+                .take()
+                .filter(|_| ev.phase == PointerPhase::Move);
             match ev.phase {
                 PointerPhase::Up => {
                     self.finish_stroke(splats);
