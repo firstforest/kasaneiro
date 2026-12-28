@@ -255,6 +255,8 @@ mod tests {
                 canvas,
                 params: SimParams {
                     brush_radius: 12.5,
+                    pencil_blue: 0.9,
+                    pencil_opacity: 0.25,
                     ..Default::default()
                 },
                 palette: Palette::default_palette(),

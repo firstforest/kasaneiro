@@ -76,6 +76,10 @@ struct SimParams {
     brush_contact: f32,
     brush_size_hold: f32,
     wet_paths: f32,
+    pencil_red: f32,
+    pencil_green: f32,
+    pencil_blue: f32,
+    pencil_opacity: f32,
 };
 
 fn tile_counts(sim_size: vec2u) -> vec2u {

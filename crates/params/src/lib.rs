@@ -102,6 +102,10 @@ pub struct SimParams {
     pub brush_size_hold: f32,
     /// 制作過程の記録では、この項目ができる前の記録の同じ位置が 0 なので、0 = 前の広がり方のまま
     pub wet_paths: f32,
+    pub pencil_red: f32,
+    pub pencil_green: f32,
+    pub pencil_blue: f32,
+    pub pencil_opacity: f32,
 }
 
 impl SimParams {
@@ -138,6 +142,22 @@ impl SimParams {
             (_, false) => &mut self.pencil_radius,
             (_, true) => &mut self.pencil_eraser_radius,
         }
+    }
+
+    pub fn pencil_rgb(&self) -> [u8; 3] {
+        [self.pencil_red, self.pencil_green, self.pencil_blue]
+            .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
+    }
+
+    pub fn set_pencil_rgb(&mut self, rgb: [u8; 3]) {
+        [self.pencil_red, self.pencil_green, self.pencil_blue] = rgb.map(|c| f32::from(c) / 255.0);
+    }
+
+    pub fn reset_pencil_color(&mut self) {
+        let default = Self::default();
+        self.pencil_red = default.pencil_red;
+        self.pencil_green = default.pencil_green;
+        self.pencil_blue = default.pencil_blue;
     }
 
     /// splat.wgsl の s_p と同じ式
@@ -277,6 +297,10 @@ impl Default for SimParams {
             brush_contact: 1.0,
             brush_size_hold: 1.0,
             wet_paths: 1.5,
+            pencil_red: 0.42,
+            pencil_green: 0.42,
+            pencil_blue: 0.44,
+            pencil_opacity: 1.0,
         }
     }
 }
@@ -297,6 +321,19 @@ mod tests {
         assert_eq!(params.radius_at(0.5), 10.0);
         params.pressure_radius = 0.0;
         assert_eq!(params.radius_at(0.0), 20.0);
+    }
+
+    #[test]
+    fn pencil_rgb_survives_roundtrip_and_reset() {
+        let mut params = SimParams::default();
+        let gray = params.pencil_rgb();
+        for rgb in [[0, 0, 0], [70, 150, 230], [255, 255, 255]] {
+            params.set_pencil_rgb(rgb);
+            assert_eq!(params.pencil_rgb(), rgb);
+        }
+        params.reset_pencil_color();
+        assert_eq!(params, SimParams::default());
+        assert_eq!(params.pencil_rgb(), gray);
     }
 
     #[test]

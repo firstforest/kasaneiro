@@ -22,9 +22,15 @@ const TAG_RASTERIZE: u8 = 4;
 const TAG_BLOB: u8 = 5;
 const TAG_WRITE_LINE: u8 = 6;
 const TAG_CONTINUE_LINE: u8 = 7;
+const TAG_RASTERIZE_SIZED: u8 = 8;
+const TAG_CONTINUE_LINE_SIZED: u8 = 9;
 
 const FLAG_PARAMS: u8 = 1;
 const FLAG_BRUSH_SET: u8 = 2;
+const FLAG_PARAMS_SIZED: u8 = 4;
+
+/// 長さを書かずに `SimParams` を入れていた頃の大きさ。同じファイルに続きを足すので、1つの記録に両方の形が混ざる
+const UNSIZED_PARAMS_LEN: usize = 288;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JournalHeader {
@@ -205,7 +211,7 @@ impl Journal {
         body.push(line_target.map_or(0, |t| t.index() as u8 + 1));
         let mut flags = 0;
         if params_changed {
-            flags |= FLAG_PARAMS;
+            flags |= FLAG_PARAMS | FLAG_PARAMS_SIZED;
         }
         if brush.set.is_some() {
             flags |= FLAG_BRUSH_SET;
@@ -213,7 +219,7 @@ impl Journal {
         body.push(flags);
         body.extend_from_slice(&brush.dt.to_le_bytes());
         if params_changed {
-            body.extend_from_slice(bytemuck::bytes_of(params));
+            push_params(&mut body, params);
             self.last_params = Some(*params);
         }
         if let Some(load) = &brush.set {
@@ -232,17 +238,17 @@ impl Journal {
     }
 
     pub fn rasterize_line(&mut self, target: LineLayer, params: &SimParams, splats: &[Splat]) {
-        self.line(TAG_RASTERIZE, target, params, splats);
+        self.line(TAG_RASTERIZE_SIZED, target, params, splats);
     }
 
     pub fn continue_line(&mut self, target: LineLayer, params: &SimParams, splats: &[Splat]) {
-        self.line(TAG_CONTINUE_LINE, target, params, splats);
+        self.line(TAG_CONTINUE_LINE_SIZED, target, params, splats);
     }
 
     fn line(&mut self, tag: u8, target: LineLayer, params: &SimParams, splats: &[Splat]) {
-        let mut body = Vec::with_capacity(8 + std::mem::size_of::<SimParams>());
+        let mut body = Vec::with_capacity(12 + std::mem::size_of::<SimParams>());
         body.push(target.index() as u8);
-        body.extend_from_slice(bytemuck::bytes_of(params));
+        push_params(&mut body, params);
         body.extend_from_slice(&(splats.len() as u32).to_le_bytes());
         body.extend_from_slice(bytemuck::cast_slice(splats));
         self.record(tag, &body);
@@ -281,6 +287,12 @@ fn push_record(out: &mut Vec<u8>, tag: u8, body: &[u8]) {
     out.push(tag);
     out.extend_from_slice(&(body.len() as u32).to_le_bytes());
     out.extend_from_slice(body);
+}
+
+fn push_params(out: &mut Vec<u8>, params: &SimParams) {
+    let raw = bytemuck::bytes_of(params);
+    out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+    out.extend_from_slice(raw);
 }
 
 fn push_idle(out: &mut Vec<u8>, sim_steps: u32, count: u32) {
@@ -360,10 +372,20 @@ impl<'a> Cursor<'a> {
         Ok(f32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
 
-    fn params(&mut self) -> Result<SimParams, String> {
-        Ok(bytemuck::pod_read_unaligned(
-            self.take(std::mem::size_of::<SimParams>())?,
-        ))
+    /// 記録した後に増えた項目は既定値にする
+    fn params(&mut self, sized: bool) -> Result<SimParams, String> {
+        let len = if sized {
+            self.u32()? as usize
+        } else {
+            UNSIZED_PARAMS_LEN
+        };
+        let raw = self.take(len)?;
+        let mut params = SimParams::default();
+        bytemuck::bytes_of_mut(&mut params)
+            .get_mut(..len)
+            .ok_or("制作過程の記録が、このかさねいろより新しい版で書かれています")?
+            .copy_from_slice(raw);
+        Ok(params)
     }
 
     fn splats(&mut self) -> Result<Vec<Splat>, String> {
@@ -388,7 +410,7 @@ fn decode(tag: u8, body: &[u8]) -> Result<Event, String> {
             let flags = cur.u8()?;
             let brush_dt = cur.f32()?;
             let params = if flags & FLAG_PARAMS != 0 {
-                Some(cur.params()?)
+                Some(cur.params(flags & FLAG_PARAMS_SIZED != 0)?)
             } else {
                 None
             };
@@ -414,12 +436,15 @@ fn decode(tag: u8, body: &[u8]) -> Result<Event, String> {
         TAG_OP => serde_json::from_slice(body)
             .map(Event::Op)
             .map_err(|e| format!("制作過程の記録の操作が不正です: {e}")),
-        TAG_RASTERIZE | TAG_CONTINUE_LINE => Ok(Event::RasterizeLine {
-            target: target_from(cur.u8()?)?,
-            params: cur.params()?,
-            splats: cur.splats()?,
-            continued: tag == TAG_CONTINUE_LINE,
-        }),
+        TAG_RASTERIZE | TAG_CONTINUE_LINE | TAG_RASTERIZE_SIZED | TAG_CONTINUE_LINE_SIZED => {
+            let sized = matches!(tag, TAG_RASTERIZE_SIZED | TAG_CONTINUE_LINE_SIZED);
+            Ok(Event::RasterizeLine {
+                target: target_from(cur.u8()?)?,
+                params: cur.params(sized)?,
+                splats: cur.splats()?,
+                continued: matches!(tag, TAG_CONTINUE_LINE | TAG_CONTINUE_LINE_SIZED),
+            })
+        }
         TAG_BLOB => {
             let len = cur.u32()? as usize;
             let mut raw = Vec::with_capacity(len * 4);
@@ -493,6 +518,52 @@ mod tests {
             read(&journal.to_bytes()).unwrap().0.params,
             SimParams::default()
         );
+    }
+
+    #[test]
+    fn records_without_params_length_stay_readable_before_new_ones() {
+        let recorded = SimParams {
+            brush_radius: 30.0,
+            wet_paths: 0.0,
+            ..SimParams::default()
+        };
+        let raw = &bytemuck::bytes_of(&recorded)[..UNSIZED_PARAMS_LEN];
+        let mut bytes = Journal::new(&header()).to_bytes();
+        let mut frame = 1u32.to_le_bytes().to_vec();
+        frame.extend_from_slice(&[0, FLAG_PARAMS]);
+        frame.extend_from_slice(&0.0f32.to_le_bytes());
+        frame.extend_from_slice(raw);
+        frame.extend_from_slice(&0u32.to_le_bytes());
+        push_record(&mut bytes, TAG_FRAME, &frame);
+        for tag in [TAG_RASTERIZE, TAG_CONTINUE_LINE] {
+            let mut line = vec![LineLayer::Pencil.index() as u8];
+            line.extend_from_slice(raw);
+            line.extend_from_slice(&0u32.to_le_bytes());
+            push_record(&mut bytes, tag, &line);
+        }
+
+        let mut journal = Journal::resume(bytes).unwrap();
+        let blue = SimParams {
+            pencil_blue: 1.0,
+            pencil_opacity: 0.3,
+            ..recorded
+        };
+        journal.frame(&blue, &[], 1, None, &BrushFrame::default());
+        journal.rasterize_line(LineLayer::Pencil, &blue, &[]);
+
+        let bytes = journal.to_bytes();
+        let params: Vec<SimParams> = read(&bytes)
+            .unwrap()
+            .1
+            .filter_map(|event| match event.unwrap() {
+                Event::Frame { params, .. } => params,
+                Event::RasterizeLine { params, .. } => Some(params),
+                Event::Idle { .. } | Event::Op(_) | Event::Blob(_) | Event::WriteLine { .. } => {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(params, [recorded, recorded, recorded, blue, blue]);
     }
 
     #[test]

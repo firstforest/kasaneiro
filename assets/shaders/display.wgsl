@@ -174,7 +174,8 @@ fn apply_lines(color_in: vec3f, p: vec2f) -> vec3f {
     let q = sim_to_render(p);
     let pencil = load_bilinear(pencil_tex, q).r;
     let pen = load_bilinear(pen_tex, q).r;
-    color = mix(color, vec3f(0.42, 0.42, 0.44), pencil * f32(params.show_pencil));
+    let pencil_color = vec3f(params.pencil_red, params.pencil_green, params.pencil_blue);
+    color = mix(color, pencil_color, pencil * params.pencil_opacity * f32(params.show_pencil));
     color = mix(color, vec3f(0.08, 0.08, 0.10), pen * f32(params.show_pen));
     let hi = load_bilinear(highlight_tex, q).r;
     color = mix(color, vec3f(1.0), clamp(hi, 0.0, 1.0) * f32(params.show_highlight));

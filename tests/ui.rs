@@ -1716,6 +1716,95 @@ fn line_layer_clear_undo_redo() {
     );
 }
 
+fn drag_slider_to(harness: &mut Harness<'_, PaintApp>, name: &str, ratio: f32) {
+    let rect = harness
+        .get_all_by_label(name)
+        .find(|n| n.accesskit_node().numeric_value().is_some())
+        .expect("スライダー")
+        .rect();
+    let at = rect.lerp_inside(egui::vec2(ratio, 0.5));
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerMoved(at));
+        harness.event(primary_button(at, pressed));
+        frame(harness);
+    }
+    frames(harness, 2);
+}
+
+fn primary_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+const PENCIL_COLOR: &str = "下書きの色";
+const BACK_TO_GRAY: &str = "グレーに戻す";
+
+#[test]
+fn pencil_color_and_opacity_change_drawn_lines() {
+    let mut harness = app();
+    click_in_panel(&mut harness, "下書き(鉛筆)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.2, 0.5), (0.8, 0.5)], 1.0);
+    let (gray, opaque) = Picture::sent_by(&harness).pencil_look();
+    assert_eq!((gray, opaque), ([107, 107, 112], 1.0));
+
+    drag_slider_to(&mut harness, "不透明度", 0.3);
+    let faded = Picture::sent_by(&harness).pencil_look();
+    assert_eq!(faded.0, gray);
+    assert!((0.1..0.5).contains(&faded.1), "{}", faded.1);
+
+    click_in_panel(&mut harness, PENCIL_COLOR);
+    frames(&mut harness, 3);
+    let button = harness.get_by_label(PENCIL_COLOR).rect();
+    let in_picker = button.left_top() + egui::vec2(200.0, -150.0);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerMoved(in_picker));
+        harness.event(primary_button(in_picker, pressed));
+        frames(&mut harness, 2);
+    }
+    let (picked, opacity) = Picture::sent_by(&harness).pencil_look();
+    assert_ne!(picked, gray, "色が変わらない");
+    assert_eq!(opacity, faded.1);
+
+    harness.key_press(egui::Key::Escape);
+    frames(&mut harness, 3);
+    click_in_panel(&mut harness, BACK_TO_GRAY);
+    frames(&mut harness, 2);
+    let picture = Picture::sent_by(&harness);
+    assert_eq!(picture.pencil_look(), (gray, faded.1));
+    assert!(picture.has_line(LineLayer::Pencil, (0.5, 0.5)));
+}
+
+#[test]
+fn press_outside_color_popup_only_closes_it() {
+    for pen in [false, true] {
+        let mut harness = app();
+        click_in_panel(&mut harness, "下書き(鉛筆)");
+        frames(&mut harness, 2);
+        click_in_panel(&mut harness, PENCIL_COLOR);
+        frames(&mut harness, 3);
+        assert!(egui::Popup::is_any_open(&harness.ctx));
+
+        let mut draw = |v: f32| {
+            if pen {
+                pen_path(&mut harness, &[(0.7, v), (0.9, v)], 1.0);
+            } else {
+                mouse_drag(&mut harness, 0.7, 0.9, v);
+            }
+            frames(&mut harness, 2);
+            let open = egui::Popup::is_any_open(&harness.ctx);
+            let drawn = Picture::sent_by(&harness).has_line(LineLayer::Pencil, (0.8, v));
+            (open, drawn)
+        };
+        assert_eq!(draw(0.8), (false, false), "pen={pen}");
+        assert_eq!(draw(0.9), (false, true), "pen={pen}");
+    }
+}
+
 #[test]
 fn pen_eraser_keeps_own_radius() {
     let mut harness = app();

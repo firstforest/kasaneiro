@@ -2126,6 +2126,49 @@ fn presence(state: &gpu::WorkTextures, density: f32) -> Vec<Vec<bool>> {
 }
 
 #[test]
+fn pencil_color_and_opacity_recolor_drawn_line_only() {
+    let mut c = canvas_with(PORTRAIT);
+    for (target, y) in [(LineLayer::Pencil, 100.0), (LineLayer::Pen, 250.0)] {
+        let params = SimParams {
+            pencil_strength: 1.0,
+            pencil_gran: 0.0,
+            ..line_params(&c.params, target)
+        };
+        let splats = line_splats(&params, &[[40.0, y], [216.0, y]], 1.0);
+        c.line_stroke(target, &params, &splats);
+    }
+    let average = |img: &Image, y: usize| {
+        let row = (y * img.width as usize + 100) * 4;
+        let pixels = &img.rgba[row..row + 56 * 4];
+        [0, 1, 2].map(|k| pixels.chunks(4).map(|p| f32::from(p[k])).sum::<f32>() / 56.0)
+    };
+    let mut look = |rgb: Option<[u8; 3]>, opacity: f32| {
+        if let Some(rgb) = rgb {
+            c.params.set_pencil_rgb(rgb);
+        }
+        c.params.pencil_opacity = opacity;
+        c.idle(1);
+        let img = c.export_image().unwrap();
+        save(&img, &format!("pencil_look_{rgb:?}_{opacity}"));
+        (average(&img, 100), average(&img, 250), average(&img, 20))
+    };
+    let (gray, pen, paper) = look(None, 1.0);
+    let (red, pen_after, _) = look(Some([220, 40, 40]), 1.0);
+    let (half, _, _) = look(Some([220, 40, 40]), 0.5);
+    let (none, _, _) = look(Some([220, 40, 40]), 0.0);
+
+    assert!((gray[0] - gray[1]).abs() < 8.0, "既定がグレーでない {gray:?}");
+    assert!(red[0] > red[1] + 60.0, "赤くならない {red:?}");
+    assert_eq!(pen, pen_after, "清書の色まで変わった");
+    assert_eq!(none, paper, "不透明度 0 で線が残る");
+    for k in 0..3 {
+        let [red, half, paper] = [red, half, paper].map(|c| srgb_to_linear(c[k] / 255.0));
+        let middle = (red + paper) / 2.0;
+        assert!((half - middle).abs() < 0.01, "{half} {middle}");
+    }
+}
+
+#[test]
 fn export_image_matches_snapshot_at_scale_1() {
     for spec in [PORTRAIT, PORTRAIT_X15] {
         let mut c = canvas_with(spec);

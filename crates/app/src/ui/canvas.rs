@@ -178,11 +178,16 @@ impl PaintApp {
         let select_target = self.select_target();
         // egui-winit は Touch からポインタもエミュレートするため、両方を処理すると二重ストロークになる
         let pen_events = self.pen.poll(response);
-        let events = if self.pen.is_active() || !pen_events.is_empty() {
+        let mut events = if self.pen.is_active() || !pen_events.is_empty() {
             pen_events
         } else {
             self.mouse.poll(response)
         };
+        let pressed = events.iter().any(|e| e.phase == PointerPhase::Down);
+        if pressed && egui::Popup::is_any_open(ui.ctx()) {
+            egui::Popup::close_all(ui.ctx());
+            events.clear();
+        }
 
         let mut splats: Vec<Splat> = Vec::new();
         // Up を取りこぼすと painting が立ちっぱなしになり、置いたままの色水が出続け、線画は履歴に載らない

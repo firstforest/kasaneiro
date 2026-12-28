@@ -71,6 +71,12 @@ fn layers() {
     let mut h = dark();
     click(&mut h, "下書き(鉛筆)");
     drag(&mut h, (0.3, 0.3), (0.6, 0.4));
+    click(&mut h, "下書きの色");
+    shoot(&mut h, "pencil-color");
+
+    let mut h = dark();
+    click(&mut h, "下書き(鉛筆)");
+    drag(&mut h, (0.3, 0.3), (0.6, 0.4));
     click(&mut h, "範囲選択");
     drag(&mut h, (0.2, 0.2), (0.7, 0.5));
     shoot(&mut h, "line-select");

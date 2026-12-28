@@ -407,6 +407,32 @@ impl PaintApp {
         ui.add(
             egui::Slider::new(&mut self.studio.params_mut().pencil_gran, 0.0..=1.0).text("粒状感"),
         );
+        ui.separator();
+        ui.label("下書き全体");
+        self.pencil_color_row(ui);
+        ui.add(
+            egui::Slider::new(&mut self.studio.params_mut().pencil_opacity, 0.0..=1.0)
+                .text("不透明度"),
+        );
+    }
+
+    fn pencil_color_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let mut rgb = self.studio.params().pencil_rgb();
+            let color = ui.color_edit_button_srgb(&mut rgb);
+            name_button(&color, "下書きの色");
+            if color.changed() {
+                self.studio.params_mut().set_pencil_rgb(rgb);
+            }
+            ui.label("色");
+            let default = params::SimParams::default().pencil_rgb();
+            if ui
+                .add_enabled(rgb != default, egui::Button::new("グレーに戻す"))
+                .clicked()
+            {
+                self.studio.params_mut().reset_pencil_color();
+            }
+        });
     }
 
     pub(crate) fn pen_panel(&mut self, ui: &mut egui::Ui) {
