@@ -15,6 +15,7 @@ tool = { path = "../tool" }
 
 [dev-dependencies]
 png = "0.18"
+geom = { path = "../geom" }
 lineart = { path = "../lineart" }
 params = { path = "../params" }
 pigment = { path = "../pigment" }

@@ -220,7 +220,7 @@ impl PaintApp {
     pub(crate) fn view_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(format!("拡大 {:.0}%", self.view.zoom() * 100.0));
+            ui.label(format!("倍率 {:.0}%", self.view.zoom() * 100.0));
             let moved = self.view.is_moved();
             if ui
                 .add_enabled(moved, egui::Button::new("全体表示に戻す"))

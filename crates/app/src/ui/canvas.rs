@@ -74,8 +74,14 @@ impl PaintApp {
             && let Some(cursor) = hover
         {
             let at = crate::screen_uv(cursor, rect);
-            self.view
-                .zoom_at(geom::vec2(at.x, at.y), (scroll_y * 0.0015).exp());
+            if !self.zoom_held_at_fit {
+                self.zoom_held_at_fit = self
+                    .view
+                    .zoom_at(geom::vec2(at.x, at.y), (scroll_y * 0.0015).exp());
+            }
+        }
+        if scroll_y == 0.0 {
+            self.zoom_held_at_fit = false;
         }
         let space_hold = space && !typing;
         let panning = (middle_down || (space_hold && primary_down)) && over_canvas;
@@ -178,16 +184,14 @@ impl PaintApp {
         let select_target = self.select_target();
         // egui-winit は Touch からポインタもエミュレートするため、両方を処理すると二重ストロークになる
         let pen_events = self.pen.poll(response);
-        let mut events = if self.pen.is_active() || !pen_events.is_empty() {
+        let events = if self.pen.is_active() || !pen_events.is_empty() {
             pen_events
         } else {
             self.mouse.poll(response)
         };
-        let pressed = events.iter().any(|e| e.phase == PointerPhase::Down);
-        if pressed && self.popup_was_open {
-            egui::Popup::close_all(ui.ctx());
-            events.clear();
-        }
+        let pressed_paper = ui.input(|i| i.pointer.primary_pressed())
+            && response.hover_pos().is_some_and(|p| rect.contains(p));
+        let pressed = pressed_paper || events.iter().any(|e| e.phase == PointerPhase::Down);
 
         let mut splats: Vec<Splat> = Vec::new();
         // Up を取りこぼすと painting が立ちっぱなしになり、置いたままの色水が出続け、線画は履歴に載らない
@@ -195,6 +199,9 @@ impl PaintApp {
             && !self.studio.tools().drawing_locked()
             && !panning
             && !resizing;
+        if !drawing || select_target.is_some() {
+            self.outside_paper = None;
+        }
         if !drawing && self.studio.is_painting() {
             let up = PointerEvent {
                 phase: PointerPhase::Up,
@@ -203,19 +210,16 @@ impl PaintApp {
             };
             self.apply_pointer_events(&[up], rect, &mut splats);
         }
-        if let Some(target) = self.palette_ui.eyedropper {
-            let pressed = ui.input(|i| i.pointer.primary_pressed());
-            if pressed
-                && let Some(pos) = response.hover_pos()
-                && rect.contains(pos)
-            {
+        if pressed && self.popup_was_open {
+            egui::Popup::close_all(ui.ctx());
+        } else if let Some(target) = self.palette_ui.eyedropper {
+            if pressed_paper && let Some(pos) = response.hover_pos() {
                 self.palette_ui.eyedropper = None;
                 let switch = ui.input(|i| keys::mouse_mods(i.modifiers, Action::SwitchColor));
                 self.pick(target, Surface::Canvas, pos, rect, switch);
             }
         } else if self.studio.tools().drawing_locked() {
-            let pressed = ui.input(|i| i.pointer.primary_pressed());
-            if pressed && response.hover_pos().is_some_and(|p| rect.contains(p)) {
+            if pressed_paper {
                 self.usage_refused(usage::Refusal::DriedLayer);
                 self.status_msg = Some("乾いた層には描けません".to_owned());
             }

@@ -245,14 +245,18 @@ fn dried_cache_main(@builtin(global_invocation_id) gid: vec3u) {
     textureStore(dried_cache_out, ip, vec4f(acc, 1.0));
 }
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4f {
-    let dims = vec2f(textureDimensions(water_tex));
-    let d = (in.uv - vec2f(0.5)) * vec2f(view.aspect, 1.0);
+fn screen_to_canvas_uv(uv: vec2f) -> vec2f {
+    let d = (uv - vec2f(0.5)) * vec2f(view.aspect, 1.0);
     let dr = vec2f(d.x * view.cos_t - d.y * view.sin_t,
                    d.x * view.sin_t + d.y * view.cos_t) / vec2f(view.aspect, 1.0);
-    let cuv = view.center + dr * view.span;
-    let outside = any(cuv < vec2f(0.0)) || any(cuv > vec2f(1.0));
+    return view.center + dr * view.span;
+}
+
+fn canvas_color(cuv: vec2f) -> vec3f {
+    if (any(cuv < vec2f(0.0)) || any(cuv > vec2f(1.0))) {
+        return BG_COLOR;
+    }
+    let dims = vec2f(textureDimensions(water_tex));
     let p = cuv * dims;
     let cell = load_bilinear(water_tex, p);
     let susp = load_bilinear(susp_tex, p);
@@ -306,5 +310,28 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
             color = apply_lines(compose(water, wet_conc_aa(p), p), p);
         }
     }
-    return vec4f(select(color, BG_COLOR, outside), 1.0);
+    return color;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4f {
+    let pixel = vec2f(dpdx(in.uv.x), dpdy(in.uv.y));
+    let cuv = screen_to_canvas_uv(in.uv);
+    let pixel_reach = fwidth(cuv);
+    let texels_per_pixel = length(dpdx(cuv) * vec2f(textureDimensions(water_tex)));
+    let n = max(i32(round(texels_per_pixel)), 1);
+    if (view.span <= 1.0 || n == 1) {
+        return vec4f(canvas_color(cuv), 1.0);
+    }
+    if (any(cuv < -pixel_reach) || any(cuv > 1.0 + pixel_reach)) {
+        return vec4f(BG_COLOR, 1.0);
+    }
+    var sum = vec3f(0.0);
+    for (var y = 0; y < n; y++) {
+        for (var x = 0; x < n; x++) {
+            let offset = (vec2f(vec2i(x, y)) + 0.5) / f32(n) - 0.5;
+            sum += srgb_to_linear(canvas_color(screen_to_canvas_uv(in.uv + offset * pixel)));
+        }
+    }
+    return vec4f(linear_to_srgb(sum / f32(n * n)), 1.0);
 }
