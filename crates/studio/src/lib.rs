@@ -3,6 +3,7 @@ mod cues;
 mod drying;
 mod eyedropper;
 mod files;
+mod flood;
 mod layer_stack;
 mod selection;
 mod stroke;
@@ -17,6 +18,7 @@ use document::Document;
 use gpu::hot_reload::ShaderWatcher;
 use gpu::{Frame, GpuCanvas, MIX_CANVAS, wgpu};
 use history::History;
+use lasso::Lasso;
 use lineart::Selection;
 use params::SimParams;
 use pigment::{Palette, Pigment};
@@ -81,6 +83,7 @@ pub struct Studio {
     history: History,
     document: Document,
     selection: Option<Selection>,
+    lasso: Option<Lasso>,
     cues: CueOut,
     painting: bool,
     brush: BrushLoad,
@@ -124,6 +127,7 @@ impl Studio {
             history: History::default(),
             document: Document::default(),
             selection: None,
+            lasso: None,
             cues: CueOut::new(DEFAULT_CANVAS, send_cues),
             painting: false,
             brush: brush_refill,
@@ -220,6 +224,7 @@ impl Studio {
     pub fn apply_tools(&mut self) {
         self.tools.write_params(&mut self.params);
         self.confirm_selection_left_behind();
+        self.drop_lasso_left_behind();
     }
 
     pub fn select_layer(&mut self, layer: ActiveLayer) -> bool {
@@ -257,6 +262,7 @@ impl Studio {
         self.canvas.write().unwrap().clear();
         self.history.clear();
         self.selection = None;
+        self.lasso = None;
         self.leave_missing_layer();
         self.document.reset();
     }
@@ -279,6 +285,7 @@ impl Studio {
         self.cues.set_canvas(spec);
         self.history.clear();
         self.selection = None;
+        self.lasso = None;
         self.painting = false;
         self.leave_missing_layer();
         self.document.reset();

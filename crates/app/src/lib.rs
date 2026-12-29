@@ -3,6 +3,7 @@ pub mod capture;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod file_dialog;
 mod input;
+mod lasso;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_files;
 mod shot_request;
@@ -556,6 +557,7 @@ impl PaintApp {
         let once = |action| ctx.input(|i| keys::pressed_once(i, action));
         if once(Action::Cancel) {
             self.palette_ui.eyedropper = None;
+            self.studio.cancel_lasso();
         }
         if once(Action::Dry) {
             self.studio.dry(DryAction::Bake);
@@ -782,7 +784,7 @@ impl PaintApp {
             Tool::Raster { kind, eraser } => {
                 self.studio.params().line_radius(kind.line_mode(), eraser)
             }
-            Tool::Wet(_) | Tool::Select { .. } => self.studio.params().brush_radius,
+            Tool::Wet(_) | Tool::Select { .. } | Tool::Flood => self.studio.params().brush_radius,
         }
     }
 
@@ -794,7 +796,7 @@ impl PaintApp {
                     .line_radius_mut(kind.line_mode(), eraser),
                 params::SimParams::line_radius_range(kind.line_mode(), eraser),
             ),
-            Tool::Wet(_) | Tool::Select { .. } => (
+            Tool::Wet(_) | Tool::Select { .. } | Tool::Flood => (
                 &mut self.studio.params_mut().brush_radius,
                 1.0..=params::BRUSH_RADIUS_MAX,
             ),

@@ -70,6 +70,27 @@ fn layers() {
     }
 
     let mut h = dark();
+    click(&mut h, "水張り");
+    let loop_line = [(0.3, 0.3), (0.6, 0.25), (0.7, 0.5), (0.5, 0.7), (0.3, 0.6)];
+    let rect = logical(h.get_by_label("キャンバス").rect());
+    for (i, (u, v)) in loop_line.into_iter().enumerate() {
+        let phase = if i == 0 {
+            egui::TouchPhase::Start
+        } else {
+            egui::TouchPhase::Move
+        };
+        h.event(egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos: rect.lerp_inside(egui::vec2(u, v)),
+            force: Some(1.0),
+        });
+        frames(&mut h, 1);
+    }
+    shoot(&mut h, "flood-loop");
+
+    let mut h = dark();
     click(&mut h, "下書き(鉛筆)");
     drag(&mut h, (0.3, 0.3), (0.6, 0.4));
     click(&mut h, "下書きの色");

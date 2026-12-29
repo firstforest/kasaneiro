@@ -661,6 +661,102 @@ fn releasing_erase_key_during_stroke_does_not_block_layers() {
     assert!(harness.query_by_label("範囲選択").is_none());
 }
 
+const SQUARE: [(f32, f32); 4] = [(0.3, 0.3), (0.7, 0.3), (0.7, 0.7), (0.3, 0.7)];
+
+#[test]
+fn drawing_loop_with_flood_tool_floods_inside() {
+    let mut harness = app();
+    harness.get_by_label("水張り").click();
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &SQUARE, 1.0);
+    frames(&mut harness, 3);
+    let picture = Picture::sent_by(&harness);
+    let floods = picture.floods();
+    let [(outline, water)] = floods.as_slice() else {
+        panic!("水張りの回数: {}", floods.len());
+    };
+    for (u, v) in SQUARE {
+        let near = |p: &&(f32, f32)| (p.0 - u).hypot(p.1 - v) < 0.02;
+        assert!(outline.iter().find(near).is_some(), "角 {u}, {v} がない");
+    }
+    let params = *picture.params();
+    assert_eq!(*water, params.water_at_wetness(1.0));
+    assert!(picture.topmost_pigment((0.3, 0.5)).is_none(), "色が付いた");
+
+    harness.get_by_role_and_label(egui::accesskit::Role::Slider, "水位").focus();
+    frame(&mut harness);
+    harness.key_press(egui::Key::ArrowLeft);
+    frames(&mut harness, 2);
+    let lower = Picture::sent_by(&harness).params().flood_level;
+    assert!(lower < 1.0);
+    pen_path(&mut harness, &SQUARE, 1.0);
+    frames(&mut harness, 3);
+    let (_, water) = Picture::sent_by(&harness).floods().pop().unwrap();
+    assert_eq!(water, params.water_at_wetness(lower));
+}
+
+#[test]
+fn abandoned_loops_do_not_flood() {
+    let mut harness = app();
+    harness.get_by_label("水張り").click();
+    frames(&mut harness, 2);
+    let rect = canvas_rect(&harness);
+    let touch = |(u, v): (f32, f32), phase| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos: rect.lerp_inside(egui::vec2(u, v)),
+        force: Some(1.0),
+    };
+    let half_loop = |h: &mut Harness<'_, PaintApp>| {
+        h.event(touch(SQUARE[0], egui::TouchPhase::Start));
+        frame(h);
+        for at in &SQUARE[1..] {
+            h.event(touch(*at, egui::TouchPhase::Move));
+            frame(h);
+        }
+    };
+    let release = |h: &mut Harness<'_, PaintApp>| {
+        h.event(touch(SQUARE[3], egui::TouchPhase::End));
+        frames(h, 3);
+    };
+    half_loop(&mut harness);
+    harness.key_press(egui::Key::Escape);
+    frames(&mut harness, 2);
+    release(&mut harness);
+    assert!(Picture::sent_by(&harness).floods().is_empty(), "Esc");
+
+    pen_path(&mut harness, &[(0.5, 0.5)], 1.0);
+    frames(&mut harness, 3);
+    assert!(Picture::sent_by(&harness).floods().is_empty(), "点");
+
+    half_loop(&mut harness);
+    release(&mut harness);
+    assert_eq!(Picture::sent_by(&harness).floods().len(), 1, "囲み直し");
+}
+
+#[test]
+fn flood_button_returns_to_painting() {
+    let mut harness = app();
+    harness.get_by_label_contains(BLUE_SLOT).click();
+    frames(&mut harness, 2);
+    let painted = |h: &Harness<'_, PaintApp>| {
+        Picture::sent_by(h).topmost_pigment((0.5, 0.5)).is_some()
+    };
+    harness.get_by_label("水張り").click();
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.3, 0.5), (0.7, 0.5)], 1.0);
+    frames(&mut harness, 3);
+    assert!(!painted(&harness), "囲む線で塗れた");
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "水張り")
+        .click();
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.3, 0.5), (0.7, 0.5)], 1.0);
+    frames(&mut harness, 3);
+    assert!(painted(&harness), "塗る筆に戻らない");
+}
+
 #[test]
 fn select_click_during_stroke_is_ignored() {
     let mut harness = app();

@@ -111,6 +111,10 @@ pub struct SimParams {
     pub pencil_green: f32,
     pub pencil_blue: f32,
     pub pencil_opacity: f32,
+    /// 1 = 満タンの筆で塗った水位
+    pub flood_level: f32,
+    #[serde(skip)]
+    pub _pad: [f32; 3],
 }
 
 impl SimParams {
@@ -176,11 +180,15 @@ impl SimParams {
 
     /// splat.wgsl の s_p と同じ式
     pub fn paper_wetness(&self, water: f32) -> f32 {
-        let w_sat = self.brush_water * SAT_RATIO;
+        let w_sat = self.water_at_wetness(1.0);
         if w_sat <= 0.0 {
             return 0.0;
         }
         (water / w_sat).clamp(0.0, 1.0)
+    }
+
+    pub fn water_at_wetness(&self, wetness: f32) -> f32 {
+        wetness * self.brush_water * SAT_RATIO
     }
 
     pub fn brush_dose_for(&self, paper_pigment: f32) -> f32 {
@@ -323,6 +331,8 @@ impl Default for SimParams {
             pencil_green: 0.42,
             pencil_blue: 0.44,
             pencil_opacity: 1.0,
+            flood_level: 1.0,
+            _pad: [0.0; 3],
         }
     }
 }

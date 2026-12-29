@@ -7,7 +7,7 @@ use lineart::select::Grab;
 use lineart::{LineLayer, LineStroke};
 use studio::{Event, GpuHandles, Settings, Studio, Surface};
 use test_engine::{hsv, lightness};
-use tool::ActiveLayer;
+use tool::{ActiveLayer, Tool};
 use usage::{Refusal, Undone};
 
 type Operation = fn(&mut Studio);
@@ -62,11 +62,16 @@ const SECONDS_PER_POINT: f32 = 1.0 / 30.0;
 const NEAR_START: std::ops::Range<usize> = 128..144;
 
 fn paint_row(studio: &mut Studio, y: f32) {
-    studio.begin_stroke([100.0, y], 1.0);
+    paint_row_between(studio, 100.0..=400.0, y);
+}
+
+fn paint_row_between(studio: &mut Studio, xs: std::ops::RangeInclusive<f32>, y: f32) {
+    studio.begin_stroke([*xs.start(), y], 1.0);
     let mut stroke = WetStroke::default();
     stroke.begin();
-    for i in 0..=30 {
-        let pos = [100.0 + 10.0 * i as f32, y];
+    let points = ((xs.end() - xs.start()) / 10.0) as usize;
+    for i in 0..=points {
+        let pos = [xs.start() + 10.0 * i as f32, y];
         let mut splats = Vec::new();
         let mut brush = BrushFrame {
             dt: SECONDS_PER_POINT,
@@ -888,4 +893,137 @@ fn pencil_look_marks_drawn_picture_unsaved() {
 
     studio.set_pencil_opacity(0.0);
     assert_eq!(studio.params().pencil_opacity, params::PENCIL_OPACITY_MIN);
+}
+
+fn flood_loop(studio: &mut Studio, points: &[[f32; 2]]) {
+    studio.edit_tools(|t| {
+        if t.tool() != Tool::Flood {
+            t.toggle_flood();
+        }
+    });
+    studio.start_lasso(points[0].into());
+    for pair in points.windows(2) {
+        between(pair[0], pair[1]).for_each(|p| studio.extend_lasso(p.into()));
+    }
+    studio.flood_lasso(1.0);
+}
+
+fn wet_cells(studio: &Studio) -> [Vec<f32>; 3] {
+    let work = studio.begin_export_work().wait().expect("作品");
+    work.textures.wet
+}
+
+fn water_at(water: &[f32], [x, y]: [usize; 2]) -> (f32, f32) {
+    let i = (y * 512 + x) * 4;
+    (water[i], water[i + 3])
+}
+
+const BOX: [[f32; 2]; 4] = [
+    [150.0, 150.0],
+    [350.0, 150.0],
+    [350.0, 350.0],
+    [150.0, 350.0],
+];
+
+#[test]
+fn flood_lays_even_water_only_inside_the_loop() {
+    let mut studio = studio();
+    flood_loop(&mut studio, &BOX);
+    let level = studio.params().water_at_wetness(1.0);
+    let [water, floating, settled] = wet_cells(&studio);
+    let mut wet = 0;
+    for y in 0..512 {
+        for x in 0..512 {
+            let inside = (150..350).contains(&x) && (150..350).contains(&y);
+            let expected = if inside { (level, 1.0) } else { (0.0, 0.0) };
+            assert_eq!(water_at(&water, [x, y]), expected, "{x}, {y}");
+            wet += usize::from(inside);
+        }
+    }
+    assert_eq!(wet, 200 * 200);
+    assert!(floating.iter().chain(&settled).all(|v| *v == 0.0), "色");
+}
+
+#[test]
+fn flood_fills_crossed_and_concave_loops() {
+    let mut studio = studio();
+    let twice_around = [BOX, BOX].concat();
+    flood_loop(&mut studio, &twice_around);
+    let [water, ..] = wet_cells(&studio);
+    assert!(water_at(&water, [250, 250]).0 > 0.0, "二周すると穴が空く");
+
+    studio.undo();
+    let bay = [
+        [150.0, 150.0],
+        [250.0, 300.0],
+        [350.0, 150.0],
+        [350.0, 350.0],
+        [150.0, 350.0],
+    ];
+    flood_loop(&mut studio, &bay);
+    let [water, ..] = wet_cells(&studio);
+    assert_eq!(water_at(&water, [250, 200]), (0.0, 0.0), "へこみの外");
+    assert!(water_at(&water, [250, 330]).0 > 0.0);
+}
+
+#[test]
+fn flood_keeps_color_and_deeper_water_and_undoes_at_once() {
+    let mut studio = studio();
+    studio.start_journal(false);
+    paint(&mut studio);
+    let painted = wet_cells(&studio);
+    studio.params_mut().flood_level = 0.3;
+    flood_loop(&mut studio, &BOX);
+    let level = studio.params().water_at_wetness(0.3);
+    let flooded = wet_cells(&studio);
+    assert_eq!(flooded[1..], painted[1..], "色が動いた");
+    for at in [[250, 256], [250, 200], [120, 256]] {
+        let (before, _) = water_at(&painted[0], at);
+        let expected = if at[0] < 150 { before } else { before.max(level) };
+        assert_eq!(water_at(&flooded[0], at).0, expected, "{at:?}");
+    }
+    advance(&mut studio, 30);
+    assert_same_picture(
+        &replayed_picture(&studio),
+        &picture(&studio),
+        "記録を流し直した絵が違う",
+    );
+    studio.undo();
+    assert!(wet_cells(&studio) == painted, "1回で戻らない");
+}
+
+fn advance(studio: &mut Studio, steps: u32) {
+    for _ in 0..steps {
+        let frame = Frame {
+            params: *studio.params(),
+            splats: Vec::new(),
+            sim_steps: 1,
+            line_target: None,
+            view: ViewUniform::default(),
+            brush: BrushFrame::default(),
+        };
+        studio.step(Some(&frame), None);
+    }
+}
+
+#[test]
+fn color_spreads_in_flooded_paper() {
+    let colored = |flooded: bool| {
+        let mut studio = studio();
+        if flooded {
+            flood_loop(&mut studio, &BOX);
+        }
+        let blank = picture(&studio);
+        studio.prepare_brush(|b| b.take_pigment(1, TAKE_DOSE));
+        paint_row_between(&mut studio, 220.0..=280.0, 250.0);
+        advance(&mut studio, 120);
+        let changed = picture(&studio);
+        let pixels = changed.chunks(4).zip(blank.chunks(4));
+        pixels.filter(|(a, b)| b[0].abs_diff(a[0]) > 4).count()
+    };
+    let (dry, flooded) = (colored(false), colored(true));
+    assert!(
+        flooded * 2 > dry * 3,
+        "水張りした所で広がらない: {flooded} / 乾いた紙 {dry}"
+    );
 }

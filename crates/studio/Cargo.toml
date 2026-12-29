@@ -12,6 +12,7 @@ cue-link = { path = "../cue-link" }
 cue-track = { path = "../cue-track" }
 document = { path = "../document" }
 geom = { path = "../geom" }
+lasso = { path = "../lasso" }
 gpu = { path = "../gpu" }
 history = { path = "../history" }
 journal = { path = "../journal" }

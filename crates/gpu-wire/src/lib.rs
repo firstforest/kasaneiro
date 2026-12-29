@@ -28,6 +28,15 @@ pub struct SplatHeader {
     pub line_origin: u32,
 }
 
+/// flood.wgsl の Flood の先頭 16 バイト
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct FloodHeader {
+    pub count: u32,
+    pub water: f32,
+    pub _pad: [u32; 2],
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineDispatch {
     pub origin: [u32; 2],
