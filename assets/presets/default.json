@@ -75,5 +75,7 @@
   "pencil_green": 0.42,
   "pencil_blue": 0.44,
   "pencil_opacity": 1.0,
-  "flood_level": 1.0
+  "flood_level": 1.0,
+  "damp_slow": 0.5,
+  "damp_seep": 1.0
 }

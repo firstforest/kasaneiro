@@ -113,8 +113,10 @@ pub struct SimParams {
     pub pencil_opacity: f32,
     /// 1 = 満タンの筆で塗った水位
     pub flood_level: f32,
+    pub damp_slow: f32,
+    pub damp_seep: f32,
     #[serde(skip)]
-    pub _pad: [f32; 3],
+    pub _pad: [f32; 1],
 }
 
 impl SimParams {
@@ -336,7 +338,9 @@ impl Default for SimParams {
             pencil_blue: 0.44,
             pencil_opacity: 1.0,
             flood_level: 1.0,
-            _pad: [0.0; 3],
+            damp_slow: 0.5,
+            damp_seep: 1.0,
+            _pad: [0.0; 1],
         }
     }
 }

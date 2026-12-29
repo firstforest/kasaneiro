@@ -92,10 +92,16 @@ transfer.wgsl の実効式(per-channel):
 diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 
 ```
-流束 = (水量平均)^DIFFUSE_GAMMA × 透水率 × 染み込みやすさ × (c_n × (1+d) − c × (1−d))
+流束 = min((水量平均 ÷ (1 + damp_slow))^DIFFUSE_GAMMA + 滲み, 1) × 透水率 × 染み込みやすさ × (c_n × (1+d) − c × (1−d))
        染み込みやすさ = mix(1, clamp(exp(wet_paths × PATH_CONTRAST × (2セルの斑の場 g の平均 − 0.5)), PATH_MIN, PATH_MAX), 出会い)
        出会い = smoothstep(0, MEET_FULL, 2 × min(増える顔料の合計, 減る顔料の合計) ÷ (両側の顔料の合計 + 0.01))
                 流束の向きに MEET_REACH セル離れた両側の浮遊顔料を比べる
+       滲み = damp_seep × 乾き具合 × 紙の筋 × smoothstep(HUE_STOP, HUE_FULL, 両側の顔料の割合の差)
+              × max(smoothstep(0, PAINT_FULL, 下に敷かれた色), 増減の出会い × smoothstep(0, PAINT_FULL, 両側のうち薄いほうの顔料の合計))
+       下に敷かれた色 = Σ min(両側) × smoothstep(STEADY_NONE, STEADY_FULL, min(両側) ÷ max(両側))(顔料ごと)
+       増減の出会い = 染み込みやすさの「出会い」と同じ
+       乾き具合 = (1 − smoothstep(SEEP_DAMP, SEEP_WET, 水量平均)) × smoothstep(SEEP_GONE, SEEP_ALIVE, 水量平均)
+       紙の筋 = smoothstep(PATH_SHUT, PATH_OPEN, 2セルの斑の場 g の平均 − 0.5)
        d = clamp(½ × (φ_n − φ), ±DRIFT_MAX)
        φ = paper_drift × γ × 紙ハイト + mix_mottle × (斑の場 g, b を顔料ごとの向きで組み合わせた値)
 係数 = min(pigment_diffuse × dt × μ, 0.2)。染み込みやすさを掛けた後も 0.2 を超えない
@@ -127,6 +133,12 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `DRIFT_MAX` | 0.25 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 顔料の寄り(φ の差)による流束の偏り d の上限。陽解法の安定条件(4 近傍 × 0.2 × (1+d) ≦ 1)から決まる |
 | `PATH_CONTRAST` / `PATH_MIN` / `PATH_MAX` | 5 / 0.05 / 2.2 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 染み込みやすさの差の強さと下限・上限(`wet_paths`、式は上) |
 | `MEET_REACH` | 12 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 違う色が出会う所を探す距離(セル)。計算していないタイルの古い値を読まないよう `TILE_SIZE`(16)より小さくする |
+| `SEEP_DAMP` / `SEEP_WET` | 0.5 / 1.8 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 乾きかけの滲み(`damp_seep`)が全部効く水量と、効かなくなる水量。満タンの筆で塗りたての水位は約 2.15 |
+| `SEEP_GONE` / `SEEP_ALIVE` | 0.05 / 0.2 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 水がほとんど無くなって滲みが止まる水量の範囲 |
+| `HUE_STOP` / `HUE_FULL` | 0.15 / 0.45 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | `MEET_REACH` 離れた両側の顔料の割合の差(0〜1)。`HUE_STOP` まで混ざると滲みが止まるので、乾くまで待っても筆の形が残る |
+| `PAINT_FULL` | 0.05 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 両側に色がこれだけあると滲みが全部効く。水だけの所へ広がるときは 0 になる |
+| `STEADY_NONE` / `STEADY_FULL` | 0.5 / 0.85 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 両側での量の比がこれ以上の顔料を、下に敷かれた色とみなす。混ぜた色が水だけの所へ広がるときは、どの顔料も外へ行くほど減るので、滲まない |
+| `PATH_SHUT` / `PATH_OPEN` | 0 / 0.15 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 滲みが通る紙の筋の範囲(斑の場 g − 0.5) |
 | `MEET_FULL` | 0.03 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 出会いの度合いがこの値になると、染み込みのふぞろいが全部効く。下げるほど、混ざりが進んだ後まで境目がいびつに広がる |
 | `MOTTLE_MIX` | 0°/90°/45°/135° | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 混ざりムラの場2枚 (g, b) を顔料スロットごとに組み合わせる向き。どの2顔料も向きが違うので混ぜた色の比率が揺れる |
 
@@ -144,6 +156,8 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `paper_drift` | 1.0 | 0〜8 | 紙の谷への寄り: 濡れている間に浮遊顔料が紙ハイトの谷へ集まる強さ(顔料の γ と乗算)。紙目の細かさの粒状感になり、γ の高い顔料(バーントシェンナ等)だけが谷に溜まるので、混ぜると色が紙目で分かれる |
 | `mix_mottle` | 0.3 | 0〜4 | 混ざりムラ: 濡れている間に浮遊顔料が数十 px 規模の斑へ集まる強さ(全顔料)。顔料ごとに斑の場の組み合わせが違うので、混ぜた色の比率が場所で揺れる。効きは指数的で、2 ではっきり、4 では色が分かれて白い隙間ができる |
 | `wet_paths` | 1.5 | 0〜3(開発モード) | 染み込みのふぞろい: 違う色が出会う所の広がりやすさ(水と顔料)を、紙の斑の場 g で場所ごとに変える強さ。水だけの所や同じ色の中には効かない。通りやすい所は先へ進み、通りにくい所は手前で止まるので、色の境目がいびつになり元の色が残る。0 = どこも同じ速さで広がり、なめらかにぼける。この項目ができる前の制作過程の記録は 0 として流し直す |
+| `damp_seep` | 1.0 | 0〜2(開発モード) | 乾きかけの滲み: 違う色が触れる所で、紙の水が減るほど、紙の通りやすい筋に沿って色が染み込む強さ。塗りたて・水だけの所・同じ色の中には効かない。0 = 滲まない。前の記録は 0 として流し直す |
+| `damp_slow` | 0.5 | 0〜2(開発モード) | 乾きかけの混ざりにくさ: 顔料が全開で混ざる水量を 1 + これ にする。0 では塗って2分ほど塗りたてと同じ速さで混ざり続け、後から置いた色が丸くぼける。0.5 では1分あまりから遅くなり、置いた筆の形が残る。上げすぎると塗りたての混ざり方まで弱くなる(0.75 で、水の引いた所に光る点が残った)。前の記録は 0 として流し直す |
 
 ## 6. エッジダークニング
 
@@ -246,7 +260,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 2. [crates/app/src/ui/](../crates/app/src/ui/) の該当パネルにスライダー1行
 3. [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) の `struct SimParams` に1行(Rust 側と同レイアウト。名前・順序・型の不一致は [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) が検出する)
 
-**現在のレイアウト**: `SimParams` は 77 フィールド(全て f32 / u32 の 4 バイト)+ 末尾パディング `_pad: [f32; 3]` = 320 バイト(16×20)。次に足すときは `_pad` を1つずつ実フィールドに置き換える。制作過程の記録は `SimParams` を長さつきの生バイトで持ち、記録より後に末尾へ増えた分は既定値で読むので、フィールドは末尾に足し、消したり並べ替えたりしない。`_pad` を実フィールドに替えたときは、前の記録ではその値が 0 になる。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。水張りのときは同じバッファに `FloodHeader`(16 バイト)と輪郭の頂点を書く。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
+**現在のレイアウト**: `SimParams` は 79 フィールド(全て f32 / u32 の 4 バイト)+ 末尾の `_pad: [f32; 1]` = 320 バイト(16×20)。次に足すときは `_pad` を1つずつ実フィールドに置き換える。制作過程の記録は `SimParams` を長さつきの生バイトで持ち、記録より後に末尾へ増えた分は既定値(混ざり方を変える `damp_slow`・`damp_seep` は 0)で読むので、フィールドは末尾に足し、消したり並べ替えたりしない。`_pad` を実フィールドに替えたときは、前の記録ではその値が 0 になる。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。水張りのときは同じバッファに `FloodHeader`(16 バイト)と輪郭の頂点を書く。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
 
 **16 バイト整列の保ち方**: uniform buffer は Rust の構造体を bytemuck で生バイトのまま渡すので、全体サイズを 16 の倍数に保つ(`params_size_aligned` テスト)。次にフィールドを足すとき 16 の倍数から外れるなら、Rust 側の末尾に `#[serde(skip)]` のパディング(例: 1個足すなら `_pad: [f32; 3]`)を置き、以降はそのパディングを1つずつ実フィールドへ置き換えていく。パディングは WGSL 側の struct には書かない([tests/sim_params_layout.rs](../tests/sim_params_layout.rs) は直列化されるフィールドの名前・順序・型を common.wgsl と突き合わせ、直列化されない末尾 16 バイト未満だけをパディングとして許す)。
 

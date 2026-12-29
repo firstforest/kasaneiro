@@ -197,6 +197,14 @@ impl PaintApp {
                         .text("染み込みのふぞろい"),
                 );
                 ui.add(
+                    egui::Slider::new(&mut self.studio.params_mut().damp_seep, 0.0..=2.0)
+                        .text("乾きかけの滲み"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.studio.params_mut().damp_slow, 0.0..=2.0)
+                        .text("乾きかけの混ざりにくさ"),
+                );
+                ui.add(
                     egui::Slider::new(&mut self.studio.params_mut().edge_eta, 0.0..=0.2)
                         .text("エッジダークニング η(0=無効)"),
                 );

@@ -484,6 +484,8 @@ fn active_tiles_follow_water_spreading_on_bare_paper() {
         c.params.wick_bare = 1.0;
         c.params.wet_expand = 1.0;
         c.params.brush_water = 1.0;
+        // 色を遠くまで広げてタイルの境目をまたがせる。混ざりにくくすると、またぐ前に止まる
+        c.params.damp_slow = 0.0;
         c.params.brush_radius = 12.0;
         c.play(recording(vec![stroke(
             WetTool::Paint,
@@ -1124,6 +1126,7 @@ fn color_blends_over_dried_paint_but_not_onto_bare_paper() {
 fn wet_colors_meet_at_uneven_border() {
     let run = |wet_paths: Option<f32>, name: &str| {
         let mut c = canvas();
+        c.params.damp_seep = 0.0;
         if let Some(v) = wet_paths {
             c.params.wet_paths = v;
         }
@@ -1204,6 +1207,130 @@ fn mixed_color_spreads_evenly_into_water() {
         gap < 0.004,
         "水だけの所への広がりがふぞろいになっている: 色の差 {gap:.4}"
     );
+}
+
+fn yellow_on_blue(water: f32, seep: f32, name: &str) -> Image {
+    let mut c = canvas();
+    c.params.evap_rate = 0.0;
+    c.params.damp_seep = seep;
+    c.params.brush_radius = 60.0;
+    let wash = [(200.0, 0), (290.0, 60)].map(|(y, start)| {
+        let mut s = hstroke(WetTool::Paint, BLUE, 60.0, 450.0, y, start);
+        let mut load = BrushLoad::standard(BLUE);
+        load.wipe(water);
+        s.load = Some(load);
+        s
+    });
+    c.play(recording(wash.into()));
+    c.params.brush_radius = 24.0;
+    let mut yellow = BrushLoad::standard(YELLOW);
+    yellow.wipe(water);
+    let mut s = hstroke(WetTool::Paint, YELLOW, 150.0, 360.0, 245.0, 0);
+    s.load = Some(yellow);
+    c.play(recording(vec![s]));
+    c.idle(720);
+    let img = c.snapshot().unwrap();
+    save(&img, name);
+    img
+}
+
+fn largest_color_gap(a: &Image, b: &Image) -> f32 {
+    (180..308)
+        .step_by(4)
+        .flat_map(|y| (160..352).step_by(4).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            dist(
+                a.mean_rgb(x, y, x + 4, y + 4),
+                b.mean_rgb(x, y, x + 4, y + 4),
+            )
+        })
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn damper_paper_seeps_more_unevenly() {
+    let seeped = |water: f32, name: &str| {
+        let on = yellow_on_blue(water, 1.0, &format!("damp_seep_{name}"));
+        let off = yellow_on_blue(water, 0.0, &format!("damp_seep_{name}_off"));
+        largest_color_gap(&on, &off)
+    };
+    let fresh = seeped(1.0, "fresh");
+    let damp = seeped(0.3, "damp");
+    eprintln!("滲みなしとの色の差の最大: 塗りたて {fresh:.4} / 乾きかけ {damp:.4}");
+    assert!(
+        fresh < 0.004 && damp > 0.03,
+        "乾きかけだけが滲んでいない: 塗りたて {fresh:.4} / 乾きかけ {damp:.4}"
+    );
+}
+
+#[test]
+fn colors_meeting_in_plenty_of_water_mix_as_before() {
+    let run = |before: bool, name: &str| {
+        let mut c = canvas();
+        if before {
+            c.params.damp_slow = 0.0;
+            c.params.damp_seep = 0.0;
+        }
+        c.params.brush_radius = 40.0;
+        c.play(recording(vec![
+            hstroke(WetTool::Paint, BLUE, 80.0, 430.0, 215.0, 0),
+            hstroke(WetTool::Paint, YELLOW, 80.0, 430.0, 285.0, 60),
+        ]));
+        c.idle(300);
+        let img = c.snapshot().unwrap();
+        save(&img, name);
+        img
+    };
+    let gap = largest_color_gap(
+        &run(false, "plenty_of_water_now"),
+        &run(true, "plenty_of_water_before"),
+    );
+    eprintln!("前の混ざり方との色の差の最大: {gap:.4}");
+    assert!(
+        gap < 0.02,
+        "水がたっぷりある所の混ざり方が変わっている: 色の差 {gap:.4}"
+    );
+}
+
+/// 広がる速さの違う2色を混ぜて置くと、水へ広がるだけで縁の色の割合が変わる
+#[test]
+fn mixed_color_on_damp_plain_water_does_not_seep() {
+    let run = |paper: f32, brush: f32, wait: u32, seep: f32, name: &str| {
+        let mut c = canvas();
+        c.params.damp_seep = seep;
+        c.params.brush_radius = 60.0;
+        let wash = [(200.0, 0), (290.0, 60)].map(|(y, start)| {
+            let mut s = hstroke(WetTool::Paint, BLUE, 60.0, 450.0, y, start);
+            let mut load = BrushLoad::water_only();
+            load.wipe(paper);
+            s.load = Some(load);
+            s
+        });
+        c.play(recording(wash.into()));
+        c.params.brush_radius = 24.0;
+        let mut mixed = BrushLoad::standard(BLUE);
+        mixed.take_pigment(SIENNA, 1.0);
+        mixed.wipe(brush);
+        let mut s = hstroke(WetTool::Paint, BLUE, 150.0, 360.0, 245.0, 0);
+        s.load = Some(mixed);
+        c.play(recording(vec![s]));
+        c.idle(wait);
+        let img = c.snapshot().unwrap();
+        save(&img, name);
+        img
+    };
+    for (paper, brush, wait) in [(0.45, 0.3, 720), (0.6, 0.6, 3600)] {
+        let name = format!("damp_water_seep_{paper}_{brush}_{wait}");
+        let gap = largest_color_gap(
+            &run(paper, brush, wait, 1.0, &name),
+            &run(paper, brush, wait, 0.0, &format!("{name}_off")),
+        );
+        eprintln!("水だけの所での滲みなしとの色の差の最大: 紙 {paper} / 筆 {brush} / {wait} 刻み後 {gap:.4}");
+        assert!(
+            gap < 0.004,
+            "水だけの所で縁が滲んでいる: 紙 {paper} / 筆 {brush} / {wait} 刻み後の色の差 {gap:.4}"
+        );
+    }
 }
 
 /// 往復は x = 200 / 230 / 260。半径 16 なので縁が 2px 重なる
