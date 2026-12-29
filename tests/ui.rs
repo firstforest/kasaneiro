@@ -2849,62 +2849,112 @@ fn timer_minutes_survive_restart() {
 }
 
 const TO_LEVEL: &str = "⏩ この水位まで";
+const STOP_FAST_FORWARD: &str = "⏹ 早送りを止める";
 const LEVEL_REACHED: &str = "水位はもう 40% 以下です";
 
-/// ダミーの GPU は水位 0 を返すので、測り終えたところで止まる
+fn goal(harness: &Harness<'_, PaintApp>) -> Option<u32> {
+    harness.state().debug_fast_forward_percent()
+}
+
+/// ダミーの GPU は水位 0 を返し、早送りは始めた次のフレームで着くので、1フレームずつ送る
+fn one_frame_with(harness: &mut Harness<'_, PaintApp>, events: Vec<egui::Event>) {
+    let held = events.iter().find_map(|e| match e {
+        egui::Event::Key { modifiers, .. } => Some(*modifiers),
+        _ => None,
+    });
+    harness.input_mut().modifiers = held.unwrap_or_default();
+    harness.input_mut().events = events;
+    harness.step();
+    harness.input_mut().modifiers = egui::Modifiers::NONE;
+}
+
+fn shift_f() -> Vec<egui::Event> {
+    [true, false]
+        .map(|pressed| egui::Event::Key {
+            key: egui::Key::F,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        })
+        .to_vec()
+}
+
+fn press_level_button(harness: &mut Harness<'_, PaintApp>) {
+    let at = harness.get_by_label(TO_LEVEL).rect().center();
+    one_frame_with(harness, vec![egui::Event::PointerMoved(at)]);
+    one_frame_with(harness, vec![primary_button(at, true)]);
+    one_frame_with(harness, vec![primary_button(at, false)]);
+}
+
 #[test]
 fn fast_forward_to_level_starts_from_button_and_key() {
-    const FRAMES: usize = 10;
-    let steps_while = |harness: &mut Harness<'_, PaintApp>| {
-        let before = sim_steps(harness);
-        frames(harness, FRAMES);
-        sim_steps(harness) - before
-    };
-    let starts: [fn(&mut Harness<'_, PaintApp>); 2] = [
-        |h| h.get_by_label(TO_LEVEL).click(),
-        |h| h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F),
-    ];
+    let starts: [fn(&mut Harness<'_, PaintApp>); 2] =
+        [press_level_button, |h| one_frame_with(h, shift_f())];
     for start in starts {
         let mut harness = app_with_wet_stroke(|_| {});
-        let usual = steps_while(&mut harness);
-        assert!(harness.query_by_label(LEVEL_REACHED).is_none());
+        let steps_in_one_frame = |h: &mut Harness<'_, PaintApp>| {
+            let before = sim_steps(h);
+            one_frame_with(h, Vec::new());
+            sim_steps(h) - before
+        };
+        let usual = steps_in_one_frame(&mut harness);
         start(&mut harness);
-        let hurried = steps_while(&mut harness);
-        assert!(hurried > usual, "速くなっていない: {usual} → {hurried}");
+        assert_eq!(goal(&harness), Some(40));
+        assert_eq!(steps_in_one_frame(&mut harness), usual * 4);
+        assert!(harness.query_by_label(STOP_FAST_FORWARD).is_some());
+
+        frames(&mut harness, 2);
+        assert_eq!(goal(&harness), None);
         assert!(harness.query_by_label(LEVEL_REACHED).is_some());
         assert!(harness.query_by_label(TO_LEVEL).is_some());
-        assert_eq!(steps_while(&mut harness), usual, "着いた後も早送りのまま");
+        assert_eq!(
+            steps_in_one_frame(&mut harness),
+            usual,
+            "着いた後も早送りのまま"
+        );
     }
 }
 
-/// ダミーの GPU では次のフレームで止まるので、始めるキーとスライダーの押下を同じフレームで送る
+#[test]
+fn starting_again_stops_fast_forward_to_level() {
+    let mut harness = app_with_wet_stroke(|_| {});
+    one_frame_with(&mut harness, shift_f());
+    assert_eq!(goal(&harness), Some(40));
+    one_frame_with(&mut harness, shift_f());
+    assert_eq!(goal(&harness), None);
+    frames(&mut harness, 5);
+    assert!(harness.query_by_label(LEVEL_REACHED).is_none());
+}
+
+#[test]
+fn badge_tells_goal_while_waiting_and_highest_water_while_looking() {
+    let mut harness = app_with_wet_stroke(|_| {});
+    let badge = |h: &Harness<'_, PaintApp>| h.state().debug_badge();
+    assert_eq!(badge(&harness), None);
+    one_frame_with(&mut harness, shift_f());
+    assert_eq!(badge(&harness).as_deref(), Some("水位 → 40%"));
+    frames(&mut harness, 3);
+    assert_eq!(badge(&harness), None);
+    harness.key_press(egui::Key::L);
+    frames(&mut harness, 3);
+    assert_eq!(badge(&harness).as_deref(), Some("水位 最高 0%"));
+}
+
 #[test]
 fn moving_level_while_fast_forwarding_moves_the_goal() {
-    let goal_after = |ratio: Option<f32>| {
-        let mut harness = app_with_wet_stroke(|_| {});
-        let slider = harness
-            .get_all_by_label("水位")
-            .find(|n| n.accesskit_node().numeric_value().is_some())
-            .expect("スライダー")
-            .rect();
-        let at = slider.lerp_inside(egui::vec2(ratio.unwrap_or_default(), 0.5));
-        harness.event(egui::Event::PointerMoved(at));
-        frame(&mut harness);
-        let mut events = vec![egui::Event::Key {
-            key: egui::Key::F,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::SHIFT,
-        }];
-        events.extend(ratio.map(|_| primary_button(at, true)));
-        harness.input_mut().events = events;
-        harness.input_mut().modifiers = egui::Modifiers::SHIFT;
-        harness.step();
-        harness.state().debug_fast_forward_percent()
-    };
-    assert_eq!(goal_after(None), Some(40));
-    let moved = goal_after(Some(0.8));
+    let mut harness = app_with_wet_stroke(|_| {});
+    let slider = harness
+        .get_all_by_label("水位")
+        .find(|n| n.accesskit_node().numeric_value().is_some())
+        .expect("スライダー")
+        .rect();
+    let at = slider.lerp_inside(egui::vec2(0.8, 0.5));
+    one_frame_with(&mut harness, vec![egui::Event::PointerMoved(at)]);
+    let mut events = shift_f();
+    events.push(primary_button(at, true));
+    one_frame_with(&mut harness, events);
+    let moved = goal(&harness);
     assert!(
         moved.is_some_and(|p| p > 60),
         "目標が動いていない: {moved:?}"

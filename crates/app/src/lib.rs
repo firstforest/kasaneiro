@@ -1033,6 +1033,11 @@ impl PaintApp {
     }
 
     #[doc(hidden)]
+    pub fn debug_badge(&self) -> Option<String> {
+        self.time_and_water_badge()
+    }
+
+    #[doc(hidden)]
     pub fn debug_fast_forward_percent(&self) -> Option<u32> {
         self.studio.fast_forward_to().map(WaterLevel::percent)
     }

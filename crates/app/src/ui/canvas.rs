@@ -172,7 +172,7 @@ impl PaintApp {
         }
     }
 
-    fn time_and_water_badge(&self) -> Option<String> {
+    pub(crate) fn time_and_water_badge(&self) -> Option<String> {
         let highest = self.studio.highest_wetness().map(shown_percent);
         let mut parts = Vec::new();
         if self.fast_forward {

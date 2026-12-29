@@ -979,11 +979,20 @@ fn painting_water_stops_fast_forward_but_drawing_lines_does_not() {
 }
 
 #[test]
-fn getting_wetter_again_stops_fast_forward() {
+fn rewinding_or_replacing_picture_stops_fast_forward() {
     let mut studio = studio();
     paint_wet_row(&mut studio);
-    let wetter: [Operation; 2] = [|s| s.dry(DryAction::Rewet), Studio::undo];
-    for operation in wetter {
+    let operations: [Operation; 5] = [
+        |s| s.dry(DryAction::Rewet),
+        Studio::undo,
+        Studio::clear,
+        |s| s.recreate_canvas(s.canvas_spec()),
+        |s| {
+            let work = s.begin_export_work().wait().unwrap();
+            s.import_work(work).unwrap();
+        },
+    ];
+    for operation in operations {
         paint_wet_row(&mut studio);
         studio.start_fast_forward_to(WaterLevel::from_percent(10));
         wait(&mut studio, STEPS_PER_FRAME);
