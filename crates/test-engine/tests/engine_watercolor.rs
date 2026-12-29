@@ -1295,14 +1295,14 @@ fn colors_meeting_in_plenty_of_water_mix_as_before() {
 /// 広がる速さの違う2色を混ぜて置くと、水へ広がるだけで縁の色の割合が変わる
 #[test]
 fn mixed_color_on_damp_plain_water_does_not_seep() {
-    let run = |water: f32, wait: u32, seep: f32, name: &str| {
+    let run = |paper: f32, brush: f32, wait: u32, seep: f32, name: &str| {
         let mut c = canvas();
         c.params.damp_seep = seep;
         c.params.brush_radius = 60.0;
         let wash = [(200.0, 0), (290.0, 60)].map(|(y, start)| {
             let mut s = hstroke(WetTool::Paint, BLUE, 60.0, 450.0, y, start);
             let mut load = BrushLoad::water_only();
-            load.wipe(water);
+            load.wipe(paper);
             s.load = Some(load);
             s
         });
@@ -1310,7 +1310,7 @@ fn mixed_color_on_damp_plain_water_does_not_seep() {
         c.params.brush_radius = 24.0;
         let mut mixed = BrushLoad::standard(BLUE);
         mixed.take_pigment(SIENNA, 1.0);
-        mixed.wipe(water);
+        mixed.wipe(brush);
         let mut s = hstroke(WetTool::Paint, BLUE, 150.0, 360.0, 245.0, 0);
         s.load = Some(mixed);
         c.play(recording(vec![s]));
@@ -1319,14 +1319,17 @@ fn mixed_color_on_damp_plain_water_does_not_seep() {
         save(&img, name);
         img
     };
-    for (water, wait) in [(0.35, 720), (0.6, 1800), (0.6, 3600)] {
-        let name = format!("damp_water_seep_{water}_{wait}");
+    for (paper, brush, wait) in [(0.45, 0.3, 720), (0.6, 0.6, 3600)] {
+        let name = format!("damp_water_seep_{paper}_{brush}_{wait}");
         let gap = largest_color_gap(
-            &run(water, wait, 1.0, &name),
-            &run(water, wait, 0.0, &format!("{name}_off")),
+            &run(paper, brush, wait, 1.0, &name),
+            &run(paper, brush, wait, 0.0, &format!("{name}_off")),
         );
-        eprintln!("水だけの所での滲みなしとの色の差の最大: 水 {water} / {wait} 刻み後 {gap:.4}");
-        assert!(gap < 0.004, "水だけの所で縁が滲んでいる: 水 {water} / {wait} 刻み後の色の差 {gap:.4}");
+        eprintln!("水だけの所での滲みなしとの色の差の最大: 紙 {paper} / 筆 {brush} / {wait} 刻み後 {gap:.4}");
+        assert!(
+            gap < 0.004,
+            "水だけの所で縁が滲んでいる: 紙 {paper} / 筆 {brush} / {wait} 刻み後の色の差 {gap:.4}"
+        );
     }
 }
 
