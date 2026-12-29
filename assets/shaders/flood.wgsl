@@ -18,7 +18,7 @@ struct Flood {
 @group(0) @binding(6) var<uniform> params: SimParams;
 @group(0) @binding(7) var<storage, read> flood: Flood;
 
-// 線が交差した所に穴を空けないよう、偶奇ではなく回った数で決める
+// 輪の終わりが始めを越えて重なった所に穴を空けないよう、偶奇ではなく回った数で決める
 fn winding(p: vec2f) -> i32 {
     var turns = 0;
     var a = flood.outline[flood.count - 1u];

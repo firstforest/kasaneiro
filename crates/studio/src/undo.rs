@@ -7,7 +7,8 @@ use usage::{Refusal, Undone};
 impl Studio {
     pub fn can_undo(&self) -> bool {
         !self.painting
-            && (self.history.can_undo()
+            && (self.lasso.is_some()
+                || self.history.can_undo()
                 || self
                     .selection
                     .as_ref()
@@ -30,6 +31,9 @@ impl Studio {
     }
 
     fn undo_last(&mut self) {
+        if self.lasso.take().is_some() {
+            return;
+        }
         if self.cancel_selection() {
             self.events.push(Event::Undone(Undone::Selection));
             return;

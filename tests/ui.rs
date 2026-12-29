@@ -726,6 +726,21 @@ fn abandoned_loops_do_not_flood() {
     release(&mut harness);
     assert!(Picture::sent_by(&harness).floods().is_empty(), "Esc");
 
+    let undo = egui::Modifiers::COMMAND;
+    harness.get_by_label_contains(BLUE_SLOT).click();
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.4, 0.5), (0.6, 0.5)], 1.0);
+    harness.get_by_label("水張り").click();
+    frames(&mut harness, 2);
+    half_loop(&mut harness);
+    harness.key_press_modifiers(undo, egui::Key::Z);
+    frames(&mut harness, 2);
+    release(&mut harness);
+    let picture = Picture::sent_by(&harness);
+    assert!(picture.floods().is_empty(), "元に戻す");
+    let painted = picture.topmost_pigment((0.5, 0.5));
+    assert!(painted.is_some(), "囲みでなく前の一筆が消えた");
+
     pen_path(&mut harness, &[(0.5, 0.5)], 1.0);
     frames(&mut harness, 3);
     assert!(Picture::sent_by(&harness).floods().is_empty(), "点");
