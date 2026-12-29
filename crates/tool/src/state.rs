@@ -134,6 +134,14 @@ impl ToolState {
         self.last_wet = tool;
     }
 
+    pub fn toggle_wet(&mut self, tool: WetTool) {
+        self.select_wet(if self.tool == Tool::Wet(tool) {
+            WetTool::Paint
+        } else {
+            tool
+        });
+    }
+
     pub fn toggle_flood(&mut self) {
         self.tool = match self.tool {
             Tool::Flood => Tool::Wet(WetTool::Paint),
@@ -205,6 +213,28 @@ impl ToolState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressing_selected_wet_tool_goes_back_to_painting() {
+        for tool in [WetTool::Lift, WetTool::Erase, WetTool::Absorb] {
+            let mut s = ToolState::default();
+            s.toggle_wet(tool);
+            assert_eq!(s.tool(), Tool::Wet(tool));
+            s.toggle_wet(tool);
+            assert_eq!(s.tool(), Tool::Wet(WetTool::Paint));
+            s.select_layer(ActiveLayer::Pen);
+            s.select_layer(ActiveLayer::Wet);
+            assert_eq!(s.tool(), Tool::Wet(WetTool::Paint));
+        }
+    }
+
+    #[test]
+    fn pressing_another_wet_tool_switches_to_it() {
+        let mut s = ToolState::default();
+        s.toggle_wet(WetTool::Lift);
+        s.toggle_wet(WetTool::Erase);
+        assert_eq!(s.tool(), Tool::Wet(WetTool::Erase));
+    }
 
     #[test]
     fn flood_button_goes_back_to_painting() {
