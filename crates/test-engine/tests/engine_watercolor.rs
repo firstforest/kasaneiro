@@ -484,7 +484,6 @@ fn active_tiles_follow_water_spreading_on_bare_paper() {
         c.params.wick_bare = 1.0;
         c.params.wet_expand = 1.0;
         c.params.brush_water = 1.0;
-        c.params.damp_slow = 0.0;
         c.params.brush_radius = 12.0;
         c.play(recording(vec![stroke(
             WetTool::Paint,
@@ -1125,9 +1124,9 @@ fn color_blends_over_dried_paint_but_not_onto_bare_paper() {
 fn wet_colors_meet_at_uneven_border() {
     let run = |wet_paths: Option<f32>, name: &str| {
         let mut c = canvas();
+        c.params.damp_seep = 0.0;
         if let Some(v) = wet_paths {
             c.params.wet_paths = v;
-            c.params.damp_seep = 0.0;
         }
         c.params.brush_radius = 40.0;
         c.play(recording(vec![
@@ -1233,21 +1232,25 @@ fn yellow_on_blue(water: f32, seep: f32, name: &str) -> Image {
     img
 }
 
+fn largest_color_gap(a: &Image, b: &Image) -> f32 {
+    (180..308)
+        .step_by(4)
+        .flat_map(|y| (160..352).step_by(4).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            dist(
+                a.mean_rgb(x, y, x + 4, y + 4),
+                b.mean_rgb(x, y, x + 4, y + 4),
+            )
+        })
+        .fold(0.0, f32::max)
+}
+
 #[test]
 fn damper_paper_seeps_more_unevenly() {
     let seeped = |water: f32, name: &str| {
         let on = yellow_on_blue(water, 1.0, &format!("damp_seep_{name}"));
         let off = yellow_on_blue(water, 0.0, &format!("damp_seep_{name}_off"));
-        (180..308)
-            .step_by(4)
-            .flat_map(|y| (160..352).step_by(4).map(move |x| (x, y)))
-            .map(|(x, y)| {
-                dist(
-                    on.mean_rgb(x, y, x + 4, y + 4),
-                    off.mean_rgb(x, y, x + 4, y + 4),
-                )
-            })
-            .fold(0.0, f32::max)
+        largest_color_gap(&on, &off)
     };
     let fresh = seeped(1.0, "fresh");
     let damp = seeped(0.3, "damp");
@@ -1256,6 +1259,41 @@ fn damper_paper_seeps_more_unevenly() {
         fresh < 0.004 && damp > 0.03,
         "乾きかけだけが滲んでいない: 塗りたて {fresh:.4} / 乾きかけ {damp:.4}"
     );
+}
+
+/// 広がる速さの違う2色を混ぜて置くと、水へ広がるだけで縁の色の割合が変わる
+#[test]
+fn mixed_color_on_damp_plain_water_does_not_seep() {
+    let run = |seep: f32, name: &str| {
+        let mut c = canvas();
+        c.params.evap_rate = 0.0;
+        c.params.damp_seep = seep;
+        c.params.brush_radius = 60.0;
+        let wash = [(200.0, 0), (290.0, 60)].map(|(y, start)| {
+            let mut s = hstroke(WetTool::Paint, BLUE, 60.0, 450.0, y, start);
+            let mut load = BrushLoad::water_only();
+            load.wipe(0.45);
+            s.load = Some(load);
+            s
+        });
+        c.play(recording(wash.into()));
+        c.params.brush_radius = 24.0;
+        let mut mixed = BrushLoad::standard(BLUE);
+        mixed.take_pigment(SIENNA, 1.0);
+        mixed.wipe(0.3);
+        let mut s = hstroke(WetTool::Paint, BLUE, 150.0, 360.0, 245.0, 0);
+        s.load = Some(mixed);
+        c.play(recording(vec![s]));
+        c.idle(720);
+        let img = c.snapshot().unwrap();
+        save(&img, name);
+        img
+    };
+    let on = run(1.0, "damp_water_seep");
+    let off = run(0.0, "damp_water_seep_off");
+    let gap = largest_color_gap(&on, &off);
+    eprintln!("水だけの所での滲みなしとの色の差の最大: {gap:.4}");
+    assert!(gap < 0.004, "水だけの所で縁が滲んでいる: 色の差 {gap:.4}");
 }
 
 /// 往復は x = 200 / 230 / 260。半径 16 なので縁が 2px 重なる

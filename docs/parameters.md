@@ -97,7 +97,9 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
        出会い = smoothstep(0, MEET_FULL, 2 × min(増える顔料の合計, 減る顔料の合計) ÷ (両側の顔料の合計 + 0.01))
                 流束の向きに MEET_REACH セル離れた両側の浮遊顔料を比べる
        滲み = damp_seep × 乾き具合 × 紙の筋 × smoothstep(HUE_STOP, HUE_FULL, 両側の顔料の割合の差)
-              × smoothstep(0, PAINT_FULL, 両側のうち薄いほうの顔料の合計)
+              × max(smoothstep(0, PAINT_FULL, 下に敷かれた色), 増減の出会い × smoothstep(0, PAINT_FULL, 両側のうち薄いほうの顔料の合計))
+       下に敷かれた色 = Σ min(両側) × smoothstep(STEADY_NONE, STEADY_FULL, min(両側) ÷ max(両側))(顔料ごと)
+       増減の出会い = 染み込みやすさの「出会い」と同じ
        乾き具合 = (1 − smoothstep(SEEP_DAMP, SEEP_WET, 水量平均)) × smoothstep(SEEP_GONE, SEEP_ALIVE, 水量平均)
        紙の筋 = smoothstep(PATH_SHUT, PATH_OPEN, 2セルの斑の場 g の平均 − 0.5)
        d = clamp(½ × (φ_n − φ), ±DRIFT_MAX)
@@ -135,6 +137,7 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `SEEP_GONE` / `SEEP_ALIVE` | 0.05 / 0.2 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 水がほとんど無くなって滲みが止まる水量の範囲 |
 | `HUE_STOP` / `HUE_FULL` | 0.15 / 0.45 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | `MEET_REACH` 離れた両側の顔料の割合の差(0〜1)。`HUE_STOP` まで混ざると滲みが止まるので、乾くまで待っても筆の形が残る |
 | `PAINT_FULL` | 0.05 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 両側に色がこれだけあると滲みが全部効く。水だけの所へ広がるときは 0 になる |
+| `STEADY_NONE` / `STEADY_FULL` | 0.5 / 0.85 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 両側での量の比がこれ以上の顔料を、下に敷かれた色とみなす。混ぜた色が水だけの所へ広がるときは、どの顔料も外へ行くほど減るので、滲まない |
 | `PATH_SHUT` / `PATH_OPEN` | 0 / 0.15 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 滲みが通る紙の筋の範囲(斑の場 g − 0.5) |
 | `MEET_FULL` | 0.03 | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 出会いの度合いがこの値になると、染み込みのふぞろいが全部効く。下げるほど、混ざりが進んだ後まで境目がいびつに広がる |
 | `MOTTLE_MIX` | 0°/90°/45°/135° | [diffuse.wgsl](../assets/shaders/diffuse.wgsl) | 混ざりムラの場2枚 (g, b) を顔料スロットごとに組み合わせる向き。どの2顔料も向きが違うので混ぜた色の比率が揺れる |

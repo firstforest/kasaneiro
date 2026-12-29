@@ -98,8 +98,17 @@ const SEEP_ALIVE: f32 = 0.2;
 const HUE_STOP: f32 = 0.15;
 const HUE_FULL: f32 = 0.45;
 const PAINT_FULL: f32 = 0.05;
+const STEADY_NONE: f32 = 0.5;
+const STEADY_FULL: f32 = 0.85;
 const PATH_SHUT: f32 = 0.0;
 const PATH_OPEN: f32 = 0.15;
+
+// 下に敷かれた色は、上に置いた色の縁をまたいでもほとんど変わらない。水へ広がる色はどの顔料も一緒に減るので 0 になる
+fn underlying_paint(a: vec4f, b: vec4f) -> f32 {
+    let thin = min(a, b);
+    let ratio = thin / max(max(a, b), vec4f(1e-5));
+    return dot(thin * smoothstep(vec4f(STEADY_NONE), vec4f(STEADY_FULL), ratio), vec4f(1.0));
+}
 
 fn seep_weight(water: f32, mottle: f32, ip: vec2i, step: vec2i) -> f32 {
     let damp = (1.0 - smoothstep(SEEP_DAMP, SEEP_WET, water)) * smoothstep(SEEP_GONE, SEEP_ALIVE, water);
@@ -112,7 +121,11 @@ fn seep_weight(water: f32, mottle: f32, ip: vec2i, step: vec2i) -> f32 {
     let ta = dot(a, vec4f(1.0));
     let tb = dot(b, vec4f(1.0));
     let hue_gap = 0.5 * dot(abs(a / max(ta, 1e-5) - b / max(tb, 1e-5)), vec4f(1.0));
-    return params.damp_seep * damp * path * smoothstep(HUE_STOP, HUE_FULL, hue_gap) * smoothstep(0.0, PAINT_FULL, min(ta, tb));
+    let touching = max(
+        smoothstep(0.0, PAINT_FULL, underlying_paint(a, b)),
+        meeting(a, b) * smoothstep(0.0, PAINT_FULL, min(ta, tb)),
+    );
+    return params.damp_seep * damp * path * smoothstep(HUE_STOP, HUE_FULL, hue_gap) * touching;
 }
 
 @compute @workgroup_size(8, 8)
