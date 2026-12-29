@@ -6,7 +6,7 @@ use crate::input::{PointerEvent, PointerPhase, PointerSource};
 use crate::{PaintApp, mixpad_texel};
 use ::brush::Splat;
 use ::brush::load::BrushFrame;
-use ::tool::{Tool, WetTool};
+use ::tool::WetTool;
 use eframe::egui;
 use eframe::egui_wgpu;
 use gpu::{Frame, MIX_CANVAS_SIZE, ViewUniform};
@@ -50,7 +50,7 @@ impl PaintApp {
         let hover = response.hover_pos().filter(|p| rect.contains(*p));
         if let Some(pos) = hover
             && self.palette_ui.eyedropper.is_none()
-            && self.studio.tools().tool().wet().is_some()
+            && self.studio.tools().brush_tool().is_some()
         {
             let scale = rect.width() / MIX_CANVAS_SIZE as f32;
             let r = (self.studio.params().brush_radius * scale).max(1.5);
@@ -69,7 +69,7 @@ impl PaintApp {
         };
         let hover = response.hover_pos().filter(|p| rect.contains(*p));
 
-        let paint = self.studio.tools().tool() == Tool::Wet(WetTool::Paint);
+        let paint = self.studio.tools().brush_tool() == Some(WetTool::Paint);
         let mut splats: Vec<Splat> = Vec::new();
         let mut brush = BrushFrame::default();
         if let Some(target) = self.palette_ui.eyedropper {
@@ -82,7 +82,7 @@ impl PaintApp {
                     ui.input(|i| crate::keys::mouse_mods(i.modifiers, keymap::Action::SwitchColor));
                 self.pick(target, Surface::MixPad, pos, rect, switch);
             }
-        } else if self.studio.tools().tool().wet().is_some() && !self.studio.is_painting() {
+        } else if self.studio.tools().brush_tool().is_some() && !self.studio.is_painting() {
             self.mixpad_pointer_events(&events, rect, &mut splats, &mut brush);
             if self.mixpad.painting && paint && splats.is_empty() {
                 self.mixpad
@@ -134,7 +134,7 @@ impl PaintApp {
                 continue;
             }
             let px = mixpad_texel(ev.pos, rect);
-            let paint = self.studio.tools().tool() == Tool::Wet(WetTool::Paint);
+            let paint = self.studio.tools().brush_tool() == Some(WetTool::Paint);
             self.mixpad.stroke.push(
                 [px.x, px.y],
                 ev.pressure,

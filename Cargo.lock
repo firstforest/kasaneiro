@@ -2231,6 +2231,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lasso"
+version = "0.1.0"
+dependencies = [
+ "geom",
+]
+
+[[package]]
 name = "layers"
 version = "0.1.0"
 dependencies = [
@@ -3771,6 +3778,7 @@ dependencies = [
  "gpu",
  "history",
  "journal",
+ "lasso",
  "layers",
  "lineart",
  "log",

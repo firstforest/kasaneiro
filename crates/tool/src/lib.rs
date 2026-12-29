@@ -8,13 +8,15 @@ pub enum Tool {
     Wet(WetTool),
     Raster { kind: LineLayer, eraser: bool },
     Select { kind: LineLayer },
+    /// 囲んだ所に水を張る。水彩レイヤーの道具だが、筆では塗らないので [`WetTool`] に入れない
+    Flood,
 }
 
 impl Tool {
     pub fn wet(self) -> Option<WetTool> {
         match self {
             Tool::Wet(w) => Some(w),
-            Tool::Raster { .. } | Tool::Select { .. } => None,
+            Tool::Raster { .. } | Tool::Select { .. } | Tool::Flood => None,
         }
     }
 }

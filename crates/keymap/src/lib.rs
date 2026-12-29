@@ -218,7 +218,7 @@ pub const SECTIONS: &[Section] = &[
             b(
                 Action::Cancel,
                 &[press(Mods::NONE, "Esc")],
-                "範囲選択の変形・スポイトの待機をやめる",
+                "範囲選択の変形・水張りの囲み・スポイトの待機をやめる",
             ),
             b(
                 Action::Mark,

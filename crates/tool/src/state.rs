@@ -69,21 +69,21 @@ impl ToolState {
     pub fn line_target(&self) -> Option<LineLayer> {
         match self.tool {
             Tool::Raster { kind, .. } => Some(kind),
-            Tool::Wet(_) | Tool::Select { .. } => None,
+            Tool::Wet(_) | Tool::Select { .. } | Tool::Flood => None,
         }
     }
 
     pub fn select_target(&self) -> Option<LineLayer> {
         match self.tool {
             Tool::Select { kind } => Some(kind),
-            Tool::Wet(_) | Tool::Raster { .. } => None,
+            Tool::Wet(_) | Tool::Raster { .. } | Tool::Flood => None,
         }
     }
 
     pub fn edit_unless_destination_changes(&mut self, edit: impl FnOnce(&mut Self)) {
         let mut edited = self.clone();
         edit(&mut edited);
-        let destination = |s: &Self| (s.active, s.select_target());
+        let destination = |s: &Self| (s.active, s.select_target(), s.tool == Tool::Flood);
         if destination(&edited) == destination(self) {
             *self = edited;
         }
@@ -134,6 +134,23 @@ impl ToolState {
         self.last_wet = tool;
     }
 
+    pub fn toggle_flood(&mut self) {
+        self.tool = match self.tool {
+            Tool::Flood => Tool::Wet(WetTool::Paint),
+            Tool::Wet(_) | Tool::Raster { .. } | Tool::Select { .. } => Tool::Flood,
+        };
+        self.last_wet = WetTool::Paint;
+    }
+
+    /// 水張りの間も、混色皿は筆で塗れる
+    pub fn brush_tool(&self) -> Option<WetTool> {
+        match self.tool {
+            Tool::Wet(tool) => Some(tool),
+            Tool::Flood => Some(self.last_wet),
+            Tool::Raster { .. } | Tool::Select { .. } => None,
+        }
+    }
+
     pub fn select_line_mode(&mut self, kind: LineLayer, eraser: bool, selecting: bool) {
         self.eraser = eraser;
         self.tool = if selecting {
@@ -153,7 +170,7 @@ impl ToolState {
             (true, ActiveLayer::Wet) => Some(Tool::Wet(WetTool::Erase)),
             (true, _) => match self.tool {
                 Tool::Raster { kind, .. } => Some(Tool::Raster { kind, eraser: true }),
-                other @ (Tool::Wet(_) | Tool::Select { .. }) => Some(other),
+                other @ (Tool::Wet(_) | Tool::Select { .. } | Tool::Flood) => Some(other),
             },
         };
         match erase {
@@ -172,6 +189,7 @@ impl ToolState {
     pub fn write_params(&self, params: &mut SimParams) {
         match self.tool {
             Tool::Wet(w) => params.tool = w.gpu_id(),
+            Tool::Flood => params.tool = self.last_wet.gpu_id(),
             Tool::Raster { kind, eraser } => {
                 params.line_mode = kind.line_mode();
                 params.line_eraser = eraser as u32;
@@ -187,6 +205,30 @@ impl ToolState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flood_button_goes_back_to_painting() {
+        let mut s = ToolState::default();
+        s.select_wet(WetTool::Lift);
+        s.toggle_flood();
+        assert_eq!(
+            (s.tool(), s.brush_tool()),
+            (Tool::Flood, Some(WetTool::Paint))
+        );
+        s.hold_erase(true);
+        assert_eq!(s.tool(), Tool::Wet(WetTool::Erase));
+        s.hold_erase(false);
+        assert_eq!(s.tool(), Tool::Flood);
+        s.toggle_flood();
+        assert_eq!(s.tool(), Tool::Wet(WetTool::Paint));
+    }
+
+    #[test]
+    fn flood_cannot_start_during_stroke() {
+        let mut s = ToolState::default();
+        s.edit_unless_destination_changes(ToolState::toggle_flood);
+        assert_eq!(s.tool(), Tool::Wet(WetTool::Paint));
+    }
 
     #[test]
     fn edit_that_changes_destination_is_dropped() {

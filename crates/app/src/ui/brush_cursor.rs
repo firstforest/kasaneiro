@@ -1,6 +1,6 @@
 use crate::PaintApp;
 use ::brush::load::{BrushLoad, CLEAN_EPS};
-use ::tool::{Tool, WetTool};
+use ::tool::WetTool;
 use eframe::egui;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -38,7 +38,7 @@ impl PaintApp {
             (1.5, egui::Color32::from_black_alpha(140)),
         );
         painter.circle_stroke(center, radius, (1.0, egui::Color32::from_white_alpha(210)));
-        if self.studio.tools().tool() != Tool::Wet(WetTool::Paint) {
+        if self.studio.tools().brush_tool() != Some(WetTool::Paint) {
             return radius;
         }
         let load = self.brush_in_hand();
