@@ -13,7 +13,7 @@ const out = resolve(process.argv[3] ?? "target/web-smoke");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
 
 // 900×600 の窓での位置。パネルの配置を変えて外れたら、スクショを見て直す
-const BLUE = { x: 649, y: 195 };
+const BLUE = { x: 649, y: 226 };
 const STROKE = { x0: 330, x1: 510, y: 174 };
 const CANVAS = { x: 308, y: 42, width: 268, height: 268 };
 const MIN_BLUE = 500;

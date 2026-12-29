@@ -29,6 +29,7 @@ impl Studio {
         if lasso.is_smaller_than(min_side) {
             return;
         }
+        self.stop_fast_forward();
         let outline: Vec<[f32; 2]> = lasso.outline().iter().map(|p| p.to_array()).collect();
         let water = self.params.water_at_wetness(self.params.flood_level);
         if self.change_picture(|c| {

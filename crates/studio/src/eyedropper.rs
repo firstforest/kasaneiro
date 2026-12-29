@@ -83,7 +83,9 @@ impl Studio {
     pub fn pick_to_slot(&mut self, surface: Surface, view: &ViewUniform, at: [f32; 2]) -> bool {
         let shown = {
             let canvas = self.surface(surface).read().unwrap();
-            canvas.snapshot(view).map(|rgba| (canvas.spec(), rgba))
+            canvas
+                .snapshot(&view.without_water())
+                .map(|rgba| (canvas.spec(), rgba))
         };
         let (spec, rgba) = match shown {
             Ok(shown) => shown,

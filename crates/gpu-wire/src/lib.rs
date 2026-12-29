@@ -254,7 +254,29 @@ pub struct ViewUniform {
     pub cos_t: f32,
     pub sin_t: f32,
     pub aspect: f32,
-    pub _pad: [f32; 2],
+    /// 1 = 水位を色で重ねる
+    pub show_water: f32,
+    /// 満タンを 1 とする。これより濡れた所と乾いた所で色を変える
+    pub water_mark: f32,
+}
+
+impl ViewUniform {
+    #[must_use]
+    pub fn with_water_shown(self, water_mark: f32) -> Self {
+        Self {
+            show_water: 1.0,
+            water_mark,
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn without_water(self) -> Self {
+        Self {
+            show_water: 0.0,
+            ..self
+        }
+    }
 }
 
 impl Default for ViewUniform {
@@ -265,7 +287,8 @@ impl Default for ViewUniform {
             cos_t: 1.0,
             sin_t: 0.0,
             aspect: 1.0,
-            _pad: [0.0; 2],
+            show_water: 0.0,
+            water_mark: 0.0,
         }
     }
 }
@@ -279,7 +302,8 @@ impl From<&View> for ViewUniform {
             cos_t,
             sin_t,
             aspect: view.aspect(),
-            _pad: [0.0; 2],
+            show_water: 0.0,
+            water_mark: 0.0,
         }
     }
 }

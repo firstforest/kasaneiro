@@ -35,6 +35,7 @@ fn capture_all() {
     dev_mode();
     menus_and_modals();
     timer();
+    water_level();
     println!("{}", dir.display());
 }
 
@@ -171,6 +172,20 @@ fn timer() {
             frames(&mut h, 2);
             shoot(&mut h, &format!("timer-{name}-{theme:?}"));
         }
+    }
+}
+
+fn water_level() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let mut h = app(NORMAL, theme);
+        click(&mut h, "水");
+        click(&mut h, "塗る色 2:");
+        drag(&mut h, (0.2, 0.3), (0.8, 0.3));
+        click(&mut h, "⏩ この水位まで");
+        shoot(&mut h, &format!("water-level-waiting-{theme:?}"));
+        click(&mut h, "水位を見る");
+        drag(&mut h, (0.3, 0.2), (0.5, 0.6));
+        shoot(&mut h, &format!("water-level-shown-{theme:?}"));
     }
 }
 
