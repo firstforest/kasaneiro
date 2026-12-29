@@ -22,11 +22,11 @@ impl Studio {
         self.lasso = None;
     }
 
-    pub fn flood_lasso(&mut self, min_side: f32) {
+    pub fn flood_lasso(&mut self, min_width: f32) {
         let Some(lasso) = self.lasso.take() else {
             return;
         };
-        if lasso.is_smaller_than(min_side) {
+        if lasso.is_thinner_than(min_width) {
             return;
         }
         self.stop_fast_forward();

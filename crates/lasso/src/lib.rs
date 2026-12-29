@@ -1,4 +1,4 @@
-use geom::{Rect, Vec2};
+use geom::Vec2;
 
 /// flood.wgsl は画素ごとに全部の辺を見るので、頂点を増やすと重くなる
 pub const MAX_OUTLINE: usize = 512;
@@ -25,17 +25,26 @@ impl Lasso {
         &self.points
     }
 
-    pub fn is_smaller_than(&self, side: f32) -> bool {
-        self.points.len() < 3 || self.bounds().size().min_elem() < side
-    }
-
-    fn bounds(&self) -> Rect {
-        let first = self.points[0];
-        self.points
+    /// 外接矩形で測ると、斜めの直線が太く見える
+    pub fn is_thinner_than(&self, width: f32) -> bool {
+        let start = self.points[0];
+        let farthest = self.points.iter().fold(start, |far, &p| {
+            if p.distance(start) > far.distance(start) {
+                p
+            } else {
+                far
+            }
+        });
+        if farthest == start || self.outline().len() < 3 {
+            return true;
+        }
+        let along = (farthest - start).normalized();
+        let (lowest, highest) = self
+            .points
             .iter()
-            .fold(Rect::from_min_max(first, first), |r, &p| {
-                Rect::from_min_max(r.min.min(p), r.max.max(p))
-            })
+            .map(|&p| along.x * (p.y - start.y) - along.y * (p.x - start.x))
+            .fold((0.0_f32, 0.0_f32), |(lo, hi), d| (lo.min(d), hi.max(d)));
+        highest - lowest < width
     }
 
     pub fn outline(&self) -> Vec<Vec2> {
@@ -127,9 +136,23 @@ mod tests {
 
     #[test]
     fn tap_and_straight_line_enclose_nothing() {
-        assert!(drawn([vec2(5.0, 5.0)]).is_smaller_than(1.0));
-        assert!(drawn((0..9).map(|i| vec2(i as f32 * 4.0, 5.0))).is_smaller_than(1.0));
+        assert!(drawn([vec2(5.0, 5.0)]).is_thinner_than(1.0));
+        for direction in [vec2(4.0, 0.0), vec2(0.0, 4.0), vec2(4.0, 3.0)] {
+            let line = (0..20).map(|i| direction * i as f32);
+            assert!(drawn(line.clone()).is_thinner_than(1.0), "{direction:?}");
+            let there_and_back = line.clone().chain(line.rev());
+            assert!(drawn(there_and_back).is_thinner_than(1.0), "{direction:?}");
+        }
+    }
+
+    #[test]
+    fn closed_shapes_are_as_wide_as_they_look() {
         let triangle = [vec2(0.0, 0.0), vec2(20.0, 0.0), vec2(0.0, 20.0)];
-        assert!(!drawn(triangle).is_smaller_than(10.0));
+        assert!(!drawn(triangle).is_thinner_than(10.0));
+        let eight = (0..=100).map(|i| {
+            let a = i as f32 * std::f32::consts::TAU / 100.0;
+            vec2(60.0 * a.sin(), 30.0 * (2.0 * a).sin())
+        });
+        assert!(!drawn(eight).is_thinner_than(30.0));
     }
 }

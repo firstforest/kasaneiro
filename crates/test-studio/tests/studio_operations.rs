@@ -993,6 +993,26 @@ fn flood_keeps_color_and_deeper_water_and_undoes_at_once() {
     assert!(wet_cells(&studio) == painted, "1回で戻らない");
 }
 
+#[test]
+fn shallow_flood_does_not_lower_deeper_water() {
+    let mut studio = studio();
+    flood_loop(&mut studio, &BOX);
+    let deep = wet_cells(&studio);
+    studio.params_mut().flood_level = 0.3;
+    flood_loop(&mut studio, &BOX);
+    assert!(wet_cells(&studio) == deep, "深い水が減った");
+}
+
+#[test]
+fn slanted_line_does_not_use_up_the_undo() {
+    let mut studio = studio();
+    let blank = wet_cells(&studio);
+    paint(&mut studio);
+    flood_loop(&mut studio, &[[100.0, 100.0], [300.0, 250.0]]);
+    studio.undo();
+    assert!(wet_cells(&studio) == blank, "前の一筆に戻れない");
+}
+
 fn advance(studio: &mut Studio, steps: u32) {
     for _ in 0..steps {
         let frame = Frame {
@@ -1124,6 +1144,7 @@ fn flooding_stops_fast_forward_but_abandoned_loop_does_not() {
     studio.start_fast_forward_to(level);
     wait(&mut studio, STEPS_PER_FRAME);
     flood_loop(&mut studio, &BOX[..1]);
+    flood_loop(&mut studio, &[BOX[0], BOX[2]]);
     assert_eq!(studio.fast_forward_to(), Some(level));
     flood_loop(&mut studio, &BOX);
     assert_eq!(studio.fast_forward_to(), None);
