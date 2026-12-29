@@ -13,6 +13,7 @@ mod snapshot;
 mod water_peak;
 
 pub use frame::Frame;
+use gpu_wire::FloodHeader;
 use gpu_wire::LayerUniform;
 pub use gpu_wire::{BASE_SLICES, ViewUniform};
 use layers::{DriedLayer, LayerStack, MAX_LAYERS, SlotMoves};
@@ -103,6 +104,7 @@ const COMPUTE_SHADERS: &[(&str, ComputeLayout, WetWrites)] = &[
     ("bake.wgsl", ComputeLayout::Bake, WRITES_ALL),
     ("fastdry.wgsl", ComputeLayout::Common, WRITES_ALL),
     ("rewet.wgsl", ComputeLayout::Common, WRITES_ALL),
+    ("flood.wgsl", ComputeLayout::Common, WRITES_ALL),
     ("linesplat.wgsl", ComputeLayout::Raster, WRITES_NONE),
     ("linexform.wgsl", ComputeLayout::Raster, WRITES_NONE),
     ("tilescan.wgsl", ComputeLayout::TileScan, WRITES_NONE),
@@ -906,6 +908,32 @@ impl GpuCanvas {
     pub fn rewet(&mut self) -> Result<(), String> {
         self.run_oneshot("rewet_pass", "rewet.wgsl")?;
         self.rec(|j| j.op(&Op::Rewet));
+        Ok(())
+    }
+
+    /// 囲んだ中の水を、少なくとも `water` まで増やす
+    pub fn flood(&mut self, outline: &[[f32; 2]], water: f32) -> Result<(), String> {
+        if outline.len() < 3 {
+            return Ok(());
+        }
+        let header = FloodHeader {
+            count: outline.len() as u32,
+            water,
+            _pad: [0; 2],
+        };
+        let mut bytes = bytemuck::bytes_of(&header).to_vec();
+        bytes.extend_from_slice(bytemuck::cast_slice(outline));
+        if bytes.len() as u64 > self.splat_buffer.size() {
+            return Err("囲んだ線の点が多すぎます".to_owned());
+        }
+        self.queue.write_buffer(&self.splat_buffer, 0, &bytes);
+        self.run_oneshot("flood_pass", "flood.wgsl")?;
+        self.rec(|j| {
+            j.op(&Op::Flood {
+                outline: outline.to_vec(),
+                water,
+            });
+        });
         Ok(())
     }
 

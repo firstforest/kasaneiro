@@ -2,7 +2,7 @@ use crate::PaintApp;
 use crate::ui::{danger_button, name_button, swatch_button, tool_button};
 use ::brush::load::{self, BrushLoad};
 use ::clock::water_level::{TARGET_PERCENT, WaterLevel};
-use ::tool::{ActiveLayer, Tool, WetTool};
+use ::tool::{ActiveLayer, Tool, ToolState, WetTool};
 use cue::DryAction;
 use eframe::egui;
 use keymap::Action;
@@ -325,9 +325,26 @@ impl PaintApp {
                 self.studio.edit_tools(|t| t.select_wet(wt));
             }
         }
+        if tool_button(ui, self.flooding(), "水張り")
+            .on_hover_text("囲んだ中を水で濡らす")
+            .clicked()
+        {
+            self.studio.edit_tools(ToolState::toggle_flood);
+        }
     }
 
     pub(crate) fn brush_panel(&mut self, ui: &mut egui::Ui) {
+        if self.flooding() {
+            ui.heading("水張り");
+            ui.add(
+                egui::Slider::new(&mut self.studio.params_mut().flood_level, 0.1..=1.0)
+                    .custom_formatter(|v, _| format!("{:.0}", v * 100.0))
+                    .custom_parser(|s| s.trim().parse::<f64>().ok().map(|v| v / 100.0))
+                    .text("張る水位")
+                    .suffix("%"),
+            );
+            return;
+        }
         ui.heading("水彩ブラシ");
         ui.add(
             egui::Slider::new(

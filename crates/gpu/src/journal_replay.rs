@@ -158,6 +158,7 @@ fn apply_op(canvas: &mut HeadlessCanvas, op: &Op) -> Result<(), String> {
         Op::BakeDry(palette) => gpu.bake_dry(palette)?,
         Op::FastDry => gpu.fast_dry()?,
         Op::Rewet => gpu.rewet()?,
+        Op::Flood { outline, water } => gpu.flood(outline, *water)?,
         Op::SetPalette(_) => {}
     }
     Ok(())
