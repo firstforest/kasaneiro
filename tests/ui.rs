@@ -2858,9 +2858,12 @@ fn goal(harness: &Harness<'_, PaintApp>) -> Option<u32> {
 
 /// ダミーの GPU は水位 0 を返し、早送りは始めた次のフレームで着くので、1フレームずつ送る
 fn one_frame_with(harness: &mut Harness<'_, PaintApp>, events: Vec<egui::Event>) {
-    let held = events.iter().find_map(|e| match e {
-        egui::Event::Key { modifiers, .. } => Some(*modifiers),
-        _ => None,
+    let held = events.iter().find_map(|e| {
+        if let egui::Event::Key { modifiers, .. } = e {
+            Some(*modifiers)
+        } else {
+            None
+        }
     });
     harness.input_mut().modifiers = held.unwrap_or_default();
     harness.input_mut().events = events;
