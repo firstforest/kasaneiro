@@ -484,6 +484,7 @@ fn active_tiles_follow_water_spreading_on_bare_paper() {
         c.params.wick_bare = 1.0;
         c.params.wet_expand = 1.0;
         c.params.brush_water = 1.0;
+        c.params.damp_slow = 0.0;
         c.params.brush_radius = 12.0;
         c.play(recording(vec![stroke(
             WetTool::Paint,
@@ -1126,6 +1127,7 @@ fn wet_colors_meet_at_uneven_border() {
         let mut c = canvas();
         if let Some(v) = wet_paths {
             c.params.wet_paths = v;
+            c.params.damp_seep = 0.0;
         }
         c.params.brush_radius = 40.0;
         c.play(recording(vec![
@@ -1203,6 +1205,56 @@ fn mixed_color_spreads_evenly_into_water() {
     assert!(
         gap < 0.004,
         "水だけの所への広がりがふぞろいになっている: 色の差 {gap:.4}"
+    );
+}
+
+fn yellow_on_blue(water: f32, seep: f32, name: &str) -> Image {
+    let mut c = canvas();
+    c.params.evap_rate = 0.0;
+    c.params.damp_seep = seep;
+    c.params.brush_radius = 60.0;
+    let wash = [(200.0, 0), (290.0, 60)].map(|(y, start)| {
+        let mut s = hstroke(WetTool::Paint, BLUE, 60.0, 450.0, y, start);
+        let mut load = BrushLoad::standard(BLUE);
+        load.wipe(water);
+        s.load = Some(load);
+        s
+    });
+    c.play(recording(wash.into()));
+    c.params.brush_radius = 24.0;
+    let mut yellow = BrushLoad::standard(YELLOW);
+    yellow.wipe(water);
+    let mut s = hstroke(WetTool::Paint, YELLOW, 150.0, 360.0, 245.0, 0);
+    s.load = Some(yellow);
+    c.play(recording(vec![s]));
+    c.idle(720);
+    let img = c.snapshot().unwrap();
+    save(&img, name);
+    img
+}
+
+#[test]
+fn damper_paper_seeps_more_unevenly() {
+    let seeped = |water: f32, name: &str| {
+        let on = yellow_on_blue(water, 1.0, &format!("damp_seep_{name}"));
+        let off = yellow_on_blue(water, 0.0, &format!("damp_seep_{name}_off"));
+        (180..308)
+            .step_by(4)
+            .flat_map(|y| (160..352).step_by(4).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                dist(
+                    on.mean_rgb(x, y, x + 4, y + 4),
+                    off.mean_rgb(x, y, x + 4, y + 4),
+                )
+            })
+            .fold(0.0, f32::max)
+    };
+    let fresh = seeped(1.0, "fresh");
+    let damp = seeped(0.3, "damp");
+    eprintln!("滲みなしとの色の差の最大: 塗りたて {fresh:.4} / 乾きかけ {damp:.4}");
+    assert!(
+        fresh < 0.004 && damp > 0.03,
+        "乾きかけだけが滲んでいない: 塗りたて {fresh:.4} / 乾きかけ {damp:.4}"
     );
 }
 

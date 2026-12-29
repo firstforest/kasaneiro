@@ -45,10 +45,12 @@ pub struct JournalHeader {
     pub base: bool,
 }
 
-/// `wet_paths` ができる前の記録は、前の広がり方(0)で流し直す
+/// 混ざり方の項目ができる前の記録は、前の混ざり方(0)で流し直す
 fn recorded_params<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SimParams, D::Error> {
     let mut fields = serde_json::Map::deserialize(d)?;
-    fields.entry("wet_paths").or_insert_with(|| 0.0.into());
+    for name in ["wet_paths", "damp_slow", "damp_seep"] {
+        fields.entry(name).or_insert_with(|| 0.0.into());
+    }
     SimParams::deserialize(serde_json::Value::Object(fields)).map_err(serde::de::Error::custom)
 }
 
@@ -372,7 +374,7 @@ impl<'a> Cursor<'a> {
         Ok(f32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
 
-    /// 記録した後に増えた項目は既定値にする
+    /// 記録した後に増えた項目は既定値にする。混ざり方を変える項目は、当時の絵と変わらないよう 0 にする
     fn params(&mut self, sized: bool) -> Result<SimParams, String> {
         let len = if sized {
             self.u32()? as usize
@@ -380,7 +382,11 @@ impl<'a> Cursor<'a> {
             UNSIZED_PARAMS_LEN
         };
         let raw = self.take(len)?;
-        let mut params = SimParams::default();
+        let mut params = SimParams {
+            damp_slow: 0.0,
+            damp_seep: 0.0,
+            ..SimParams::default()
+        };
         bytemuck::bytes_of_mut(&mut params)
             .get_mut(..len)
             .ok_or("制作過程の記録が、このかさねいろより新しい版で書かれています")?
@@ -500,13 +506,17 @@ mod tests {
     }
 
     #[test]
-    fn journal_from_before_wet_paths_keeps_even_spreading() {
+    fn journal_from_before_mixing_params_keeps_its_mixing() {
         let before = SimParams {
             wet_paths: 0.0,
+            damp_slow: 0.0,
+            damp_seep: 0.0,
             ..SimParams::default()
         };
         let mut json = serde_json::to_value(header()).unwrap();
-        json["params"].as_object_mut().unwrap().remove("wet_paths");
+        for name in ["wet_paths", "damp_slow", "damp_seep"] {
+            json["params"].as_object_mut().unwrap().remove(name);
+        }
         let json = serde_json::to_vec(&json).unwrap();
         let mut bytes = MAGIC.to_vec();
         bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
@@ -525,6 +535,8 @@ mod tests {
         let recorded = SimParams {
             brush_radius: 30.0,
             wet_paths: 0.0,
+            damp_slow: 0.0,
+            damp_seep: 0.0,
             ..SimParams::default()
         };
         let raw = &bytemuck::bytes_of(&recorded)[..288];

@@ -80,6 +80,8 @@ struct SimParams {
     pencil_green: f32,
     pencil_blue: f32,
     pencil_opacity: f32,
+    damp_slow: f32,
+    damp_seep: f32,
 };
 
 fn tile_counts(sim_size: vec2u) -> vec2u {

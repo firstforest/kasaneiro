@@ -111,6 +111,10 @@ pub struct SimParams {
     pub pencil_green: f32,
     pub pencil_blue: f32,
     pub pencil_opacity: f32,
+    pub damp_slow: f32,
+    pub damp_seep: f32,
+    #[serde(skip)]
+    pub _pad: [f32; 2],
 }
 
 impl SimParams {
@@ -323,6 +327,9 @@ impl Default for SimParams {
             pencil_green: 0.42,
             pencil_blue: 0.44,
             pencil_opacity: 1.0,
+            damp_slow: 0.5,
+            damp_seep: 1.0,
+            _pad: [0.0; 2],
         }
     }
 }

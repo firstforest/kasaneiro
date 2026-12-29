@@ -25,7 +25,8 @@ fn edge_perm(here: f32, at: vec2i) -> f32 {
 const DIFFUSE_GAMMA: f32 = 4.0;
 
 fn wet_weight(a: f32, b: f32) -> f32 {
-    return pow(clamp(0.5 * (a + b), 0.0, 1.0), DIFFUSE_GAMMA);
+    return pow(clamp(0.5 * (a + b) / (1.0 + max(params.damp_slow, 0.0)), 0.0, 1.0), DIFFUSE_GAMMA);
+
 }
 
 // 顔料は φ の小さい方へ寄る。d = ½(φ_隣 − φ_自) は隣から見ると符号が反転するので、顔料の総量は保存される。
@@ -89,6 +90,31 @@ fn cap_weight(a: f32, b: f32) -> f32 {
     return pow(clamp(max(a, b), 0.0, 1.0), WATER_GAMMA);
 }
 
+// 水が減るほど、違う色が触れる所で、紙の通りやすい筋だけに色が染み込む。混ざって差が小さくなると止まる
+const SEEP_DAMP: f32 = 0.5;
+const SEEP_WET: f32 = 1.8;
+const SEEP_GONE: f32 = 0.05;
+const SEEP_ALIVE: f32 = 0.2;
+const HUE_STOP: f32 = 0.15;
+const HUE_FULL: f32 = 0.45;
+const PAINT_FULL: f32 = 0.05;
+const PATH_SHUT: f32 = 0.0;
+const PATH_OPEN: f32 = 0.15;
+
+fn seep_weight(water: f32, mottle: f32, ip: vec2i, step: vec2i) -> f32 {
+    let damp = (1.0 - smoothstep(SEEP_DAMP, SEEP_WET, water)) * smoothstep(SEEP_GONE, SEEP_ALIVE, water);
+    let path = smoothstep(PATH_SHUT, PATH_OPEN, mottle);
+    if (params.damp_seep <= 0.0 || damp * path <= 0.0) {
+        return 0.0;
+    }
+    let a = load_clamped(src_susp, ip - step * MEET_REACH);
+    let b = load_clamped(src_susp, ip + step * (MEET_REACH + 1));
+    let ta = dot(a, vec4f(1.0));
+    let tb = dot(b, vec4f(1.0));
+    let hue_gap = 0.5 * dot(abs(a / max(ta, 1e-5) - b / max(tb, 1e-5)), vec4f(1.0));
+    return params.damp_seep * damp * path * smoothstep(HUE_STOP, HUE_FULL, hue_gap) * smoothstep(0.0, PAINT_FULL, min(ta, tb));
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
     let dims = textureDimensions(src_water);
@@ -144,7 +170,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         let perm = edge_perm(pen_c, at);
         let paper_n = load_clamped(paper_tex, at);
         let ease = path_ease(paper_c, paper_n, ip, offsets[i]);
-        flux += pigment_flux(wet_weight(cell.r, n.r) * perm * min(vec4f(ease), ease_max),
+        let seep = seep_weight(0.5 * (cell.r + n.r), 0.5 * (paper_c.g + paper_n.g) - 0.5, ip, offsets[i]);
+        flux += pigment_flux(min(wet_weight(cell.r, n.r) + seep, 1.0) * perm * min(vec4f(ease), ease_max),
             load_clamped(src_susp, at), susp, potential(paper_n, gran) - phi_c);
         wflux += cap_weight(cell.r, n.r) * perm * min(ease, water_ease_max) * (n.r - cell.r);
     }
