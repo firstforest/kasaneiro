@@ -1254,7 +1254,13 @@ impl PaintApp {
         } else {
             1.0
         };
-        let ticks = self.sim_clock.advance(dt * speed);
+        let rush = if self.replay_ui.player.is_none() {
+            let now = ctx.input(|i| i.time);
+            self.studio.rush_ticks(self.steps_per_tick, now)
+        } else {
+            None
+        };
+        let ticks = rush.unwrap_or_else(|| self.sim_clock.advance(dt * speed));
         self.frame_ticks = ticks;
         self.brush_clock.tick(ticks);
         self.frame_sim_steps = if self.paused {

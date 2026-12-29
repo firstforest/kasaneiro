@@ -191,6 +191,10 @@ impl SimParams {
         wetness * self.brush_water * SAT_RATIO
     }
 
+    pub fn evaporation_per_step(&self) -> f32 {
+        self.paper_wetness(self.evap_rate * self.dt)
+    }
+
     pub fn brush_dose_for(&self, paper_pigment: f32) -> f32 {
         let per_dose = self.brush_pigment * SAT_RATIO * SINGLE_PASS_REACH;
         if per_dose <= 0.0 {

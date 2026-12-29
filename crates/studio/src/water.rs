@@ -1,13 +1,17 @@
 use crate::Studio;
+use clock::rush::Rush;
 use clock::water_level::WaterLevel;
 use gpu::Readback;
+use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(crate) struct WaterWatch {
     shown: bool,
     fast_forward_to: Option<WaterLevel>,
     highest_wetness: Option<f32>,
-    reading: Option<Readback<f32>>,
+    rush: Rush,
+    readings: VecDeque<Readback<f32>>,
+    unmeasured_steps: u32,
 }
 
 impl WaterWatch {
@@ -57,29 +61,55 @@ impl Studio {
         }
     }
 
-    pub(crate) fn watch_water(&mut self) {
+    /// 水位まで早送りしている間だけ Some
+    pub fn rush_ticks(&mut self, steps_per_tick: u32, now_secs: f64) -> Option<u32> {
+        let level = self.water.fast_forward_to?;
+        let evaporation = self.params.evaporation_per_step();
+        Some(
+            self.water
+                .rush
+                .next_ticks(level, evaporation, steps_per_tick, now_secs),
+        )
+    }
+
+    pub(crate) fn watch_water(&mut self, steps: u32) {
+        self.receive_water();
         if !self.water.measures() {
-            self.water.highest_wetness = None;
-            self.water.reading = None;
+            self.water = WaterWatch::default();
             return;
         }
-        if let Some(measured) = self.water.reading.as_mut().and_then(Readback::poll) {
-            self.water.reading = None;
+        self.water.unmeasured_steps += steps;
+        let nothing_new = self.water.unmeasured_steps == 0 && !self.water.readings.is_empty();
+        if nothing_new || !self.water.rush.has_room() {
+            return;
+        }
+        let reading = self.canvas.read().unwrap().begin_read_water_peak();
+        match reading {
+            Ok(reading) => {
+                self.water.readings.push_back(reading);
+                let steps = std::mem::take(&mut self.water.unmeasured_steps);
+                self.water.rush.sent(steps);
+            }
+            Err(e) => self.water_unreadable(e),
+        }
+    }
+
+    fn receive_water(&mut self) {
+        while let Some(measured) = self.water.readings.front_mut().and_then(Readback::poll) {
+            self.water.readings.pop_front();
             match measured {
                 Ok(water) => self.water_measured(self.params.paper_wetness(water)),
-                Err(e) => return self.water_unreadable(e),
-            }
-        }
-        if self.water.reading.is_none() && self.water.measures() {
-            let reading = self.canvas.read().unwrap().begin_read_water_peak();
-            match reading {
-                Ok(reading) => self.water.reading = Some(reading),
-                Err(e) => self.water_unreadable(e),
+                Err(e) => {
+                    self.water.readings.clear();
+                    self.water.rush = Rush::default();
+                    return self.water_unreadable(e);
+                }
             }
         }
     }
 
     fn water_measured(&mut self, highest: f32) {
+        self.water.rush.measured(highest);
         let first = self.water.highest_wetness.replace(highest).is_none();
         let Some(level) = self
             .water

@@ -1118,6 +1118,39 @@ fn fast_forward_stops_when_highest_water_falls_to_level() {
 }
 
 #[test]
+fn rushing_to_level_beats_the_usual_fast_forward_and_replays_the_same() {
+    let mut studio = studio();
+    studio.start_journal(false);
+    studio.params_mut().evap_rate = 0.008;
+    paint_wet_row(&mut studio);
+    studio.start_fast_forward_to(WaterLevel::from_percent(40));
+    let (mut frames, mut steps) = (0, 0);
+    while studio.fast_forward_to().is_some() {
+        frames += 1;
+        assert!(frames < 600, "いつまでも止まらない");
+        let instant_gpu = f64::from(frames) / 1000.0;
+        let ticks = studio.rush_ticks(1, instant_gpu).unwrap();
+        steps += ticks;
+        wait(&mut studio, ticks);
+    }
+    assert!(
+        steps > frames * STEPS_PER_FRAME * 2,
+        "{frames} 画面で {steps} ステップしか進まない"
+    );
+    let left = highest_wetness_on_paper(&studio);
+    assert!(
+        (0.38..=0.4).contains(&left),
+        "いちばん濡れた所の水位が {left}"
+    );
+    assert_eq!(studio.rush_ticks(1, 1.0), None);
+    assert_same_picture(
+        &replayed_picture(&studio),
+        &picture(&studio),
+        "記録を再生した絵が違う",
+    );
+}
+
+#[test]
 fn painting_water_stops_fast_forward_but_drawing_lines_does_not() {
     let mut studio = studio();
     paint_wet_row(&mut studio);

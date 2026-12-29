@@ -181,7 +181,11 @@ impl PaintApp {
         let highest = self.studio.highest_wetness().map(shown_percent);
         let mut parts = Vec::new();
         if self.fast_forward {
-            parts.push(format!("⏩ 早送り ×{}", ::clock::FAST_FORWARD_SPEED));
+            parts.push(if self.studio.fast_forward_to().is_some() {
+                "⏩ 早送り".to_owned()
+            } else {
+                format!("⏩ 早送り ×{}", ::clock::FAST_FORWARD_SPEED)
+            });
         }
         match (highest, self.studio.fast_forward_to()) {
             (Some(now), Some(level)) => {

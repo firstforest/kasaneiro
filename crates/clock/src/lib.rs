@@ -1,3 +1,4 @@
+pub mod rush;
 pub mod water_level;
 
 /// エンジンのテストと記録済みのストロークがこの刻みを前提にしている
