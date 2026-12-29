@@ -44,7 +44,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ brush/              Splat・ストローク → splat 列(StrokeState。水彩の1ストローク WetStroke)・清書ペンの手ぶれ補正(LineSmoother)・
 │  │                      筆の中身 load::BrushLoad(穂先と腹の2室。取る・浸す・拭う・洗う)・BrushFrame / BrushClock
 │  ├─ paper/              紙テクスチャの CPU 生成(紙ハイト = 値ノイズ4成分、混ざりムラの場2枚 = グラディエントノイズ)
-│  ├─ clock/              SimClock(フレームの経過時間 → 固定刻みの数)
+│  ├─ clock/              SimClock(フレームの経過時間 → 固定刻みの数)・WaterLevel・Rush(水位まで早送りの刻み数)
 │  ├─ timer/              Countdown(残り時間・超過の表示・一時停止)。絵の具の時間とは独立
 │  ├─ keymap/             キー・マウスの割り当ての表(Action ↔ Chord の SECTIONS。修飾キーの一致規則と表示の文字もここ)
 │  ├─ usage/              使い方のログ: 出来事の型 Event / Entry・続きものを1件にまとめる Recorder・部品の名前から
@@ -86,7 +86,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     ├─ lib.rs        型定義(GpuCanvas / Pipelines)・COMPUTE_SHADERS 表・
 │  │     │                clear / apply_layers / bake_dry / fast_dry / rewet / rebuild_pipelines
 │  │     ├─ init.rs       GpuCanvas::new / with_brush(テクスチャ・バッファ・bind group の生成。with_brush は筆のバッファを共有)
-│  │     ├─ frame.rs      Frame(1フレーム分の入力)と step(encode_frame を積んで submit)・encode_frame(パス実行順の正典)・draw
+│  │     ├─ frame.rs      Frame(1フレーム分の入力)と step(encode_frame を積んで submit。splat かステップが多ければ submit を分ける)・encode_frame(パス実行順の正典)・draw
 │  │     ├─ brush.rs      GpuBrush(塗る筆の中身の GPU バッファ・受け渡しの集計・CPU への非同期読み戻しと完了待ち)
 │  │     ├─ snapshot.rs   export_image(PNG 書き出し。レンダ格子)/ snapshot(動画・「色をつくる」のスポイト・検査用。
 │  │     │                シミュ格子)/ read_wet_sample(筆へのスポイト用に湿レイヤーの水位と浮遊+沈着を小さな窓で読み戻す)/
@@ -284,6 +284,7 @@ display: `0/1/2` 水 / 浮遊 / 沈着、`3` SimParams、`4` 混色の uniform�
 ```
 app(毎フレームの頭に1回 advance_clock): SimClock がフレームの経過時間(早送り中は FAST_FORWARD_SPEED 倍)を 1/60 秒の刻み数(最大4。
   シミュが重くて追いつけない間は上限を下げ、時間の進みを遅らせる)に変える。
+  水位まで早送りしている間は、代わりに Studio::rush_ticks(GPU が終えた量から決める。上限なし、GPU が詰まっていれば 0)を使う。
   記録・再生は刻みごとに進め、sim_steps = 刻み数 × 速度倍率(一時停止中は 0、1ステップなら 1)。
   本体と混色皿は同じ sim_steps で進む。最小化中と、egui が UI を組み直す2回目以降のパスは 0
 ui の各パネル: 入力から Frame を組み立てる(1回目のパスだけ。皿を折りたたんでいれば皿の分は無い)
@@ -291,6 +292,7 @@ ui の最後 = Studio::step: 混色皿 → 本体の順に step。step は
   前のフレームまでに積んだ筆の中身の読み戻しを進める → encode_frame → submit。
   splat が1回に送れる数(流体は MAX_SPLATS、線画は LINE_REDRAW_CHUNK)を超えるフレームは、splat 列を分けて
   これを繰り返す(シミュは最後の回だけ進め、筆の中身の置き換えは最初の回だけ、補充の時間は splat の数で配分)。
+  sim_steps が MAX_STEPS_PER_SUBMIT(8)を超えるフレームは、残りを splat の無いフレームに分けて続ける。
   塗る筆の受け渡しの塊が MAX_BRUSH_CHUNKS を超えるフレームは、送る前に塊をまとめる
 encode_frame:
   SimParams を uniform に write_buffer(スライダー即時反映)
@@ -345,7 +347,7 @@ paint:
 | linexform.wgsl | 線画の範囲の変形。`pen_base` の複製を読み、矩形 src の中を切り取って、矩形 dst をその中心まわりに回した中へ引き伸ばして重ねた絵を対象テクスチャへ書く(元からあった線とは max。縮小は dst の1画素が覆う src の範囲を最大 8×8 サンプルで平均) |
 | tilescan.wgsl | アクティブタイル第1段。タイルごとに濡れとブラシ近傍を走査して raw_active を書く |
 | tiledilate.wgsl | アクティブタイル第2段。raw_active を3×3で膨張し、dirty と合わせて active を確定 |
-| waterpeak.wgsl | 濡れたセルの中でいちばん高い水位を求める。水位を見ている間と、水位まで早送りしている間だけ、`Studio::step` の最後に回して読み戻す(1回分が届いてから次を測る) |
+| waterpeak.wgsl | 濡れたセルの中でいちばん高い水位を求める。水位を見ている間と、水位まで早送りしている間だけ、`Studio::step` の最後に回して読み戻す(3回分まで先に送る) |
 | display.wgsl | 表示: 湿レイヤーの濃度に縁のアンチエイリアス(`wet_conc_aa`)→ 層内発色 → レイヤー合成 → 線画合成 → sRGB。デバッグ表示の分岐もここ。縁の再構成は湿レイヤー・乾燥スライス共通の `aa_bilinear`(4×4 テクセルのブロックから、補間する4点それぞれに `edge_aa_conc` を掛けてバイリニア補間。ブロックの「色がある」が揃っていれば素のバイリニア)で、読み込みだけを湿レイヤー用(浮遊+沈着の和)と乾燥スライス用(`dried_conc_aa`。端数 0 = 比 1 では 3×3 だけ読む)に分ける。乾燥レイヤーの合成は compute 入口 `dried_cache_main` がレンダ画素ごとにキャッシュへ焼く(色の関数を共有するため同じファイル) |
 | mix_mixbox.wgsl | 混色エンジンの GPU 側。display.wgsl の前に連結する。混色の uniform の宣言・`GROUND_*`・`mix_color` |
 
@@ -500,7 +502,7 @@ paint:
 | [tests/ui.rs](../tests/ui.rs) | GPU 不要。egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧付き Touch)・ツールボタン・モーダル・乾かすを実入力で送って、エンジンへ渡した命令(どこに・どの太さと顔料で描いたか、線画の消去・変形・取り消し)・筆の輪とゲージの色・部品の状態を判定 |
 | [tests/e2e.rs](../tests/e2e.rs) | 画面の操作から本物の絵までを通す最低限の確認: ドラッグした所に色が付く(表示を回したときも)、線画の元に戻す、スポイト(紙・混色皿)、塗った後の筆の輪、保存して開き直した絵と制作過程の記録の一致、動画の書き出し |
 | [tests/ui_gallery.rs](../tests/ui_gallery.rs)(ignore) | 主な画面(レイヤーごとのパネル・モーダル・メニュー・明暗のテーマ・小さい窓)を `target/tmp/ui-gallery/` に PNG と部品表(名前・寸法・コントラストの概算)で書き出す。合否は判定せず、[ui-reviewer](../.claude/agents/ui-reviewer.md) が読む |
-| [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。キャンバスの作り直しの時間を、パイプラインを引き継ぐときとコンパイルし直すときで比べる(`perf_new_canvas`)。`cargo test --workspace --test perf_bench -- --ignored --nocapture` |
+| [tests/perf_bench.rs](../tests/perf_bench.rs)(ignore) | キャンバスの全選択肢で乾いた紙・一部濡れ・全面計算・全面濡れ(全タイルが計算中)のフレーム時間と、乾燥レイヤー 0 / 8 枚の表示時間・合成キャッシュの焼き直し・PNG 書き出しの画像づくりを表で出す(`perf_bench`)。清書ペンのライブ描画1フレームと Undo の引き直しを、足跡の範囲と全面の dispatch で比べる(`perf_lines`)。キャンバスの作り直しの時間を、パイプラインを引き継ぐときとコンパイルし直すときで比べる(`perf_new_canvas`)。満タンから水位 40% まで早送りする時間を、一筆と全面で測る(`perf_rush_to_water_level`)。`cargo test --workspace --test perf_bench -- --ignored --nocapture` |
 
 - エンジンと操作のテスト・E2E の結果画像は `target/tmp/e2e/*.png`。落ちたらまず画像を見て、体験として正しければ閾値側を直す
 - UI 要素は AccessKit の名前(キャンバス・「塗る色 N: 顔料名」・ボタン文字)で引く。step_dt は実機と同じ 1/60 秒
