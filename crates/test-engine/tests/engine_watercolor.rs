@@ -484,6 +484,8 @@ fn active_tiles_follow_water_spreading_on_bare_paper() {
         c.params.wick_bare = 1.0;
         c.params.wet_expand = 1.0;
         c.params.brush_water = 1.0;
+        // 色を遠くまで広げてタイルの境目をまたがせる。混ざりにくくすると、またぐ前に止まる
+        c.params.damp_slow = 0.0;
         c.params.brush_radius = 12.0;
         c.play(recording(vec![stroke(
             WetTool::Paint,
