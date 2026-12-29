@@ -22,6 +22,7 @@ script = { path = "../script" }
 store = { path = "../store" }
 studio = { path = "../studio" }
 test-engine = { path = "../test-engine" }
+timelapse = { path = "../timelapse" }
 tool = { path = "../tool" }
 usage = { path = "../usage" }
 video = { path = "../video" }

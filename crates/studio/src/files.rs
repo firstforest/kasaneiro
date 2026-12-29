@@ -58,10 +58,6 @@ impl Studio {
         self.canvas.read().unwrap().journal_bytes()
     }
 
-    pub fn journal_steps(&self) -> Option<u64> {
-        self.canvas.read().unwrap().journal_steps()
-    }
-
     pub fn start_journal(&mut self, from_work: bool) {
         let brush = self.sync_brush();
         let mut canvas = self.canvas.write().unwrap();

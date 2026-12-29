@@ -13,6 +13,7 @@ params = { path = "../params" }
 pigment = { path = "../pigment" }
 replay = { path = "../replay" }
 store = { path = "../store" }
+timelapse = { path = "../timelapse" }
 
 [lints]
 workspace = true

@@ -706,6 +706,18 @@ fn journal_starts_from_opened_work_without_record() {
     remove_work_files(name);
 }
 
+/// コマ1つにつき1行出る形式へ流して数える
+fn video_frames(path: &std::path::Path) -> u64 {
+    let out = std::process::Command::new(kasaneiro::video::ffmpeg_path())
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "framecrc", "-"])
+        .output()
+        .unwrap();
+    let lines = String::from_utf8(out.stdout).unwrap();
+    lines.lines().filter(|l| !l.starts_with('#')).count() as u64
+}
+
 #[test]
 fn timelapse_export_from_menu() {
     let ffmpeg = std::process::Command::new(kasaneiro::video::ffmpeg_path())
@@ -727,7 +739,10 @@ fn timelapse_export_from_menu() {
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 30);
     click_menu(&mut harness, "制作過程の動画を書き出す (MP4)…");
-    harness.get_by_label("30秒").click();
+    let steps = journal::outline(&harness.state().debug_journal().unwrap().journal)
+        .unwrap()
+        .steps();
+    harness.get_by_label("10倍速").click();
     dialog.will_pick(&path);
     harness.get_by_label("書き出す…").click();
     let mut saved = false;
@@ -742,6 +757,12 @@ fn timelapse_export_from_menu() {
     assert!(saved, "動画の書き出しが終わらない");
     let video = std::fs::read(&path).unwrap();
     assert!(video.len() > 1000, "選んだ動画に上書きされていない");
+    let hold = u64::from(timelapse::HOLD_SECS * timelapse::FPS);
+    let shots = video_frames(&path) - hold;
+    assert!(
+        shots < steps / 10,
+        "10倍速になっていない: {steps} ステップで {shots} コマ"
+    );
     let files = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
     assert_eq!(files, 1, "書きかけの動画が残っている");
 }

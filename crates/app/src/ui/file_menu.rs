@@ -57,7 +57,7 @@ impl PaintApp {
                     )
                     .clicked()
                 {
-                    self.file_modal = Some(FileModal::Timelapse);
+                    self.open_timelapse_modal();
                 }
                 ui.separator();
                 if ui.button("全部消す…").clicked() {
@@ -86,6 +86,7 @@ impl PaintApp {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.timer_menu(ui);
+                self.video_progress(ui);
             });
         });
     }
@@ -231,53 +232,6 @@ impl PaintApp {
             if ok {
                 self.restore_backup(&info);
             }
-        }
-    }
-
-    fn timelapse_modal(&mut self, ctx: &egui::Context) {
-        let steps = self.studio.journal_steps();
-        let mut start = false;
-        let response = egui::Modal::new(egui::Id::new("file_modal_timelapse")).show(ctx, |ui| {
-            ui.heading("制作過程の動画");
-            match steps {
-                Some(steps) => {
-                    let secs = steps / 60;
-                    ui.label(format!("記録の長さ: {}分{:02}秒", secs / 60, secs % 60));
-                }
-                None => {
-                    ui.label("記録がありません");
-                }
-            }
-            if self.journal_base.is_some() {
-                ui.label(
-                    egui::RichText::new("作品を開いた時点から始まります")
-                        .weak()
-                        .small(),
-                );
-            }
-            ui.horizontal(|ui| {
-                ui.label("動画の長さ");
-                for (secs, label) in [(30, "30秒"), (60, "1分"), (120, "2分"), (300, "5分")] {
-                    ui.selectable_value(&mut self.timelapse_secs, secs, label);
-                }
-            });
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(steps.is_some(), egui::Button::new("書き出す…"))
-                    .clicked()
-                {
-                    start = true;
-                }
-                if ui.button("キャンセル").clicked() {
-                    self.file_modal = None;
-                }
-            });
-        });
-        if start {
-            self.file_modal = None;
-            self.ask_save_timelapse();
-        } else if response.should_close() {
-            self.file_modal = None;
         }
     }
 

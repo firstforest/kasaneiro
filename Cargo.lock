@@ -294,6 +294,7 @@ dependencies = [
  "serde_json",
  "store",
  "studio",
+ "timelapse",
  "timer",
  "tool",
  "usage",
@@ -2089,6 +2090,7 @@ dependencies = [
  "pigment",
  "serde",
  "serde_json",
+ "timelapse",
 ]
 
 [[package]]
@@ -2131,6 +2133,7 @@ dependencies = [
  "store",
  "studio",
  "test-engine",
+ "timelapse",
  "tool",
  "usage",
  "video",
@@ -3896,6 +3899,7 @@ dependencies = [
  "store",
  "studio",
  "test-engine",
+ "timelapse",
  "tool",
  "usage",
  "video",
@@ -3955,6 +3959,10 @@ dependencies = [
  "weezl",
  "zune-jpeg",
 ]
+
+[[package]]
+name = "timelapse"
+version = "0.1.0"
 
 [[package]]
 name = "timer"
@@ -4201,6 +4209,7 @@ dependencies = [
  "pigment",
  "replay",
  "store",
+ "timelapse",
 ]
 
 [[package]]
