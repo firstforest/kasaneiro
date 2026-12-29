@@ -6,9 +6,11 @@ mod layers;
 mod mixpad;
 mod palette;
 mod panels;
+pub(crate) mod timelapse;
 mod timer;
 mod tools;
 mod tuning;
+mod video_export;
 
 pub(crate) use tools::{SWATCH_WATER, SWATCH_WIPE};
 
@@ -208,5 +210,5 @@ pub(crate) struct ReplayUi {
     pub pending_replay: Option<(Recording, pigment::Palette)>,
     /// Player::advance が params.brush_channel を記録値で上書きするため、再生終了時に戻す
     pub saved_channel: Option<u32>,
-    pub video: Option<video::VideoJob>,
+    pub video: Option<video_export::VideoExport>,
 }
