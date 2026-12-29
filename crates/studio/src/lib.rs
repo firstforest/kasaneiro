@@ -207,7 +207,7 @@ impl Studio {
             canvas.step(frame);
         }
         drop(canvas);
-        self.watch_water();
+        self.watch_water(canvas_frame.map_or(0, |frame| frame.sim_steps));
     }
 
     pub fn tools(&self) -> &ToolState {

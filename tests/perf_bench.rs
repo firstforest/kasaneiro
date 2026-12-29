@@ -7,15 +7,18 @@
 mod common;
 
 use ::brush::Splat;
+use ::brush::load::{BrushFrame, BrushLoad};
 use ::tool::WetTool;
 use canvas::CANVAS_PRESETS;
 use canvas::CanvasSpec;
+use clock::water_level::WaterLevel;
 use common::*;
 use kasaneiro::headless::{HeadlessCanvas, LINE_FRAME_SPLATS};
 use lineart::LineLayer;
 use params::SimParams;
 use replay::{RecordedStroke, Recording, TimedPoint};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use studio::{GpuHandles, Settings, Studio};
 
 const WARMUP: u32 = 10;
 const SIM_FRAMES: u32 = 120;
@@ -279,5 +282,112 @@ fn perf_new_canvas() {
             preset.spec.label(),
             ms_since(t)
         );
+    }
+}
+
+fn studio_with_wet_rows(spec: CanvasSpec, ys: &[f32], radius: f32) -> Studio {
+    let gpu = test_gpu();
+    let mut studio = Studio::new(
+        GpuHandles {
+            device: gpu.device.clone(),
+            queue: gpu.queue.clone(),
+            target_format: test_engine::TARGET_FORMAT,
+            shader_dir: store::assets::shader_dir(),
+        },
+        Settings::default(),
+    );
+    studio.recreate_canvas(spec);
+    let params = SimParams {
+        brush_radius: radius,
+        ..*studio.params()
+    };
+    let columns = (spec.width as f32 / (radius * 0.5)).ceil() as u32;
+    for y in ys {
+        let splats = (0..=columns)
+            .map(|i| Splat::new([i as f32 * radius * 0.5, *y], [1.0, 0.0], 1.0))
+            .collect();
+        studio.step(
+            Some(&gpu::Frame {
+                params,
+                splats,
+                sim_steps: 0,
+                line_target: None,
+                view: gpu::ViewUniform::default(),
+                brush: BrushFrame {
+                    set: Some(BrushLoad::standard(0)),
+                    dt: 1.0,
+                    ..BrushFrame::default()
+                },
+            }),
+            None,
+        );
+    }
+    studio
+}
+
+struct Rush {
+    from: f32,
+    secs: f64,
+    steps: u32,
+    stopped_at: f32,
+}
+
+fn rush_to(studio: &mut Studio, level: WaterLevel) -> Rush {
+    const VSYNC: Duration = Duration::from_micros(16_667);
+    const GIVE_UP: Duration = Duration::from_secs(120);
+    studio.show_water(true);
+    studio.start_fast_forward_to(level);
+    let started = Instant::now();
+    let (mut steps, mut from) = (0, None);
+    while let Some(ticks) = studio.rush_ticks(1, started.elapsed().as_secs_f64()) {
+        assert!(started.elapsed() < GIVE_UP, "着かない");
+        let frame_started = Instant::now();
+        let wait = |sim_steps| gpu::Frame {
+            params: *studio.params(),
+            splats: Vec::new(),
+            sim_steps,
+            line_target: None,
+            view: gpu::ViewUniform::default(),
+            brush: BrushFrame::default(),
+        };
+        let (canvas, mixpad) = (wait(ticks), wait(ticks));
+        studio.step(Some(&canvas), Some(&mixpad));
+        steps += ticks;
+        from = from.or(studio.highest_wetness());
+        std::thread::sleep(VSYNC.saturating_sub(frame_started.elapsed()));
+    }
+    Rush {
+        from: from.unwrap_or(0.0),
+        secs: started.elapsed().as_secs_f64(),
+        steps,
+        stopped_at: studio.highest_wetness().unwrap_or(0.0),
+    }
+}
+
+#[test]
+#[ignore = "計測用。--ignored --nocapture で回す"]
+fn perf_rush_to_water_level() {
+    println!("| キャンバス | 濡れた所 | 水位 | かかった時間 | ステップ | 4倍速なら |");
+    println!("|---|---|---|---|---|---|");
+    for preset in CANVAS_PRESETS {
+        let height = preset.spec.height as f32;
+        let radius = 40.0;
+        let everywhere: Vec<f32> = (0..=(height / radius) as u32)
+            .map(|i| i as f32 * radius)
+            .collect();
+        for (place, rows) in [("一筆", vec![height * 0.5]), ("全面", everywhere)] {
+            let mut studio = studio_with_wet_rows(preset.spec, &rows, radius);
+            let done = rush_to(&mut studio, WaterLevel::default());
+            println!(
+                "| {}({}) | {place} | {:.0}% → {:.1}% | {:.1} 秒 | {} | {:.0} 秒 |",
+                preset.name,
+                preset.spec.label(),
+                done.from * 100.0,
+                done.stopped_at * 100.0,
+                done.secs,
+                done.steps,
+                f64::from(done.steps) / f64::from(clock::TICK_HZ * clock::FAST_FORWARD_SPEED),
+            );
+        }
     }
 }
