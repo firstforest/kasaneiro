@@ -10,8 +10,10 @@ mod persist;
 mod readback;
 mod shader_error;
 mod snapshot;
+mod water_peak;
 
 pub use frame::Frame;
+use gpu_wire::FloodHeader;
 use gpu_wire::LayerUniform;
 pub use gpu_wire::{BASE_SLICES, ViewUniform};
 use layers::{DriedLayer, LayerStack, MAX_LAYERS, SlotMoves};
@@ -68,6 +70,7 @@ enum ComputeLayout {
     Raster,
     TileScan,
     TileDilate,
+    WaterPeak,
 }
 
 /// パスが dst へ書くテクスチャの集合。ビット = [水, 浮遊, 沈着] の順
@@ -101,10 +104,12 @@ const COMPUTE_SHADERS: &[(&str, ComputeLayout, WetWrites)] = &[
     ("bake.wgsl", ComputeLayout::Bake, WRITES_ALL),
     ("fastdry.wgsl", ComputeLayout::Common, WRITES_ALL),
     ("rewet.wgsl", ComputeLayout::Common, WRITES_ALL),
+    ("flood.wgsl", ComputeLayout::Common, WRITES_ALL),
     ("linesplat.wgsl", ComputeLayout::Raster, WRITES_NONE),
     ("linexform.wgsl", ComputeLayout::Raster, WRITES_NONE),
     ("tilescan.wgsl", ComputeLayout::TileScan, WRITES_NONE),
     ("tiledilate.wgsl", ComputeLayout::TileDilate, WRITES_NONE),
+    ("waterpeak.wgsl", ComputeLayout::WaterPeak, WRITES_NONE),
 ];
 
 fn wet_writes(name: &str) -> WetWrites {
@@ -210,6 +215,8 @@ pub struct GpuCanvas {
     num_tiles: u32,
     tilescan_layout: wgpu::PipelineLayout,
     tiledilate_layout: wgpu::PipelineLayout,
+    water_peak_bgl: wgpu::BindGroupLayout,
+    water_peak_layout: wgpu::PipelineLayout,
     layers: LayerStack,
     /// 正典は GPU。CPU は読み戻した値を表示と操作の起点に使う
     brush: brush::GpuBrush,
@@ -908,6 +915,32 @@ impl GpuCanvas {
         Ok(())
     }
 
+    /// 囲んだ中の水を、少なくとも `water` まで増やす
+    pub fn flood(&mut self, outline: &[[f32; 2]], water: f32) -> Result<(), String> {
+        if outline.len() < 3 {
+            return Ok(());
+        }
+        let header = FloodHeader {
+            count: outline.len() as u32,
+            water,
+            _pad: [0; 2],
+        };
+        let mut bytes = bytemuck::bytes_of(&header).to_vec();
+        bytes.extend_from_slice(bytemuck::cast_slice(outline));
+        if bytes.len() as u64 > self.splat_buffer.size() {
+            return Err("囲んだ線の点が多すぎます".to_owned());
+        }
+        self.queue.write_buffer(&self.splat_buffer, 0, &bytes);
+        self.run_oneshot("flood_pass", "flood.wgsl")?;
+        self.rec(|j| {
+            j.op(&Op::Flood {
+                outline: outline.to_vec(),
+                water,
+            });
+        });
+        Ok(())
+    }
+
     fn run_oneshot(&mut self, label: &str, shader: &str) -> Result<(), String> {
         let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let mut encoder = self
@@ -988,6 +1021,7 @@ impl GpuCanvas {
                 ComputeLayout::Raster => &self.raster_layout,
                 ComputeLayout::TileScan => &self.tilescan_layout,
                 ComputeLayout::TileDilate => &self.tiledilate_layout,
+                ComputeLayout::WaterPeak => &self.water_peak_layout,
             };
             let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(name),

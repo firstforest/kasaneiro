@@ -1,3 +1,6 @@
+pub mod rush;
+pub mod water_level;
+
 /// エンジンのテストと記録済みのストロークがこの刻みを前提にしている
 pub const TICK_HZ: f32 = 60.0;
 

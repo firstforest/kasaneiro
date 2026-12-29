@@ -176,6 +176,7 @@ diffuse.wgsl の顔料の流束(per-channel、隣 n から自セルへ):
 | `dry_gran` | 0.0 | 0〜1 | 焼き込み時の粒状感ゲート: 紙の凹部で濃く/凸部で薄く定着(描画中の `paper_gran` とは独立) |
 | `dry_edge` | 0.4 | 0〜2 | 焼き込み時のエッジダークニング: 顔料被覆率の縁バンド(ぼかし残差)で濃度を増す強さ。効きは弱め(既知、status.md 参照) |
 | `rewet_water` | 0.5 | 0〜2 | Wet the Layer(全面再湿潤)で足す水量 |
+| `flood_level` | 1.0 | 0.1〜1(「張る水位」10〜100%) | 水張りで張る水位。1 = 満タンの筆で塗った水位(`brush_water × SAT_RATIO`)。もっと深い所の水は減らさない |
 
 焼き込み式: `焼き込み濃度 = (浮遊+沈着) × dry_shift × 粒状感ゲート × (1 + dry_edge×縁バンド)`
 
@@ -259,7 +260,7 @@ GPU へ渡す前に `physics_uniform()` が ρ・μ を 0 以上、ω・γ を 0
 2. [crates/app/src/ui/](../crates/app/src/ui/) の該当パネルにスライダー1行
 3. [assets/shaders/common.wgsl](../assets/shaders/common.wgsl) の `struct SimParams` に1行(Rust 側と同レイアウト。名前・順序・型の不一致は [tests/sim_params_layout.rs](../tests/sim_params_layout.rs) が検出する)
 
-**現在のレイアウト**: `SimParams` は 78 フィールド(全て f32 / u32 の 4 バイト)+ 末尾の `_pad: [f32; 2]` = 320 バイト(16×20)。次に足すときは `_pad` を1つずつ実フィールドに置き換える。制作過程の記録は `SimParams` を長さつきの生バイトで持ち、記録より後に末尾へ増えた分は既定値(混ざり方を変える `damp_slow`・`damp_seep` は 0)で読むので、フィールドは末尾に足し、消したり並べ替えたりしない。`_pad` を実フィールドに替えたときは、前の記録ではその値が 0 になる。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
+**現在のレイアウト**: `SimParams` は 79 フィールド(全て f32 / u32 の 4 バイト)+ 末尾の `_pad: [f32; 1]` = 320 バイト(16×20)。次に足すときは `_pad` を1つずつ実フィールドに置き換える。制作過程の記録は `SimParams` を長さつきの生バイトで持ち、記録より後に末尾へ増えた分は既定値(混ざり方を変える `damp_slow`・`damp_seep` は 0)で読むので、フィールドは末尾に足し、消したり並べ替えたりしない。`_pad` を実フィールドに替えたときは、前の記録ではその値が 0 になる。`Splat` は 32 バイト(`pos`・`vel`・`pressure`・`feed`・`scale`・`chunk`。`chunk` は受け渡しの塊の頭の印で、CPU だけが読む)。splat バッファの先頭の `SplatHeader` は 16 バイト(`count`・`fluid_count`・`brush_dt`・`line_origin`)。水張りのときは同じバッファに `FloodHeader`(16 バイト)と輪郭の頂点を書く。筆の中身 `BrushState` は 64 バイト(穂先の `tip_water`・`_pad`×3・`tip_pigment: [f32; 4]`、腹の `belly_water`・`_pad`×3・`belly_pigment: [f32; 4]`)。
 
 **16 バイト整列の保ち方**: uniform buffer は Rust の構造体を bytemuck で生バイトのまま渡すので、全体サイズを 16 の倍数に保つ(`params_size_aligned` テスト)。次にフィールドを足すとき 16 の倍数から外れるなら、Rust 側の末尾に `#[serde(skip)]` のパディング(例: 1個足すなら `_pad: [f32; 3]`)を置き、以降はそのパディングを1つずつ実フィールドへ置き換えていく。パディングは WGSL 側の struct には書かない([tests/sim_params_layout.rs](../tests/sim_params_layout.rs) は直列化されるフィールドの名前・順序・型を common.wgsl と突き合わせ、直列化されない末尾 16 バイト未満だけをパディングとして許す)。
 

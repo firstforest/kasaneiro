@@ -45,6 +45,7 @@ web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasEleme
 # 画面・検査のテストが直接触るドメイン crate
 brush = { path = "crates/brush" }
 canvas = { path = "crates/canvas" }
+clock = { path = "crates/clock" }
 cue = { path = "crates/cue" }
 cue-link = { path = "crates/cue-link" }
 draw = { path = "crates/draw" }

@@ -19,7 +19,7 @@ pub fn cue_tool(tool: Tool) -> Option<CueTool> {
             LineLayer::Pen => CueTool::Pen,
             LineLayer::Highlight => CueTool::Highlight,
         },
-        Tool::Select { .. } => return None,
+        Tool::Select { .. } | Tool::Flood => return None,
     })
 }
 

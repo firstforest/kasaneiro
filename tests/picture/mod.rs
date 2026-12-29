@@ -65,6 +65,7 @@ pub(crate) struct Picture {
     lines: [Vec<LineStep>; 3],
     line_base: Vec<LineStep>,
     drying_commands: usize,
+    floods: Vec<(Vec<Pos2>, f32)>,
 }
 
 impl Picture {
@@ -82,6 +83,7 @@ impl Picture {
             lines: Default::default(),
             line_base: Vec::new(),
             drying_commands: 0,
+            floods: Vec::new(),
         };
         for event in events {
             picture.apply(event.expect("記録"));
@@ -118,8 +120,26 @@ impl Picture {
         ]
     }
 
+    pub(crate) fn params(&self) -> &SimParams {
+        &self.params
+    }
+
     pub(crate) fn drying_commands(&self) -> usize {
         self.drying_commands
+    }
+
+    /// 囲んだ線(紙の左上を (0, 0)、右下を (1, 1) とする)と、張った水の量
+    pub(crate) fn floods(&self) -> Vec<(Vec<(f32, f32)>, f32)> {
+        let uv = |p: &Pos2| {
+            (
+                p.x / self.spec.width as f32,
+                p.y / self.spec.height as f32,
+            )
+        };
+        let floods = self.floods.iter();
+        floods
+            .map(|(outline, water)| (outline.iter().map(uv).collect(), *water))
+            .collect()
     }
 
     fn texel(&self, (u, v): (f32, f32)) -> Pos2 {
@@ -219,6 +239,9 @@ impl Picture {
             Op::TransformLine(layer, transform) => {
                 self.lines[usize::from(layer)].push(LineStep::Transform(transform));
             }
+            Op::Flood { outline, water } => self
+                .floods
+                .push((outline.into_iter().map(Pos2::from).collect(), water)),
             Op::SetBrush(load) => self.brush = load,
             Op::Layers(_) | Op::SetPalette(_) | Op::Rewet => {}
         }

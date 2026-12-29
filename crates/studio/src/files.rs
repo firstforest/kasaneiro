@@ -18,6 +18,7 @@ impl Studio {
     }
 
     pub fn import_work(&mut self, file: WorkFile) -> Result<(), String> {
+        self.stop_fast_forward();
         if file.canvas != self.spec {
             self.recreate_canvas(file.canvas);
         }

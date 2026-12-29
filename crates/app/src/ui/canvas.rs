@@ -3,6 +3,7 @@ use crate::callback::DrawCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
 use crate::keys;
 use ::brush::Splat;
+use ::clock::water_level::shown_percent;
 use ::tool::WetTool;
 use eframe::egui;
 use eframe::egui_wgpu;
@@ -22,6 +23,7 @@ impl PaintApp {
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::drag());
         self.line_select_keys(ui.ctx());
         let select_target = self.select_target();
+        let drags_brush = select_target.is_none() && !self.flooding();
         // 画面のテストもこの名前でキャンバスの位置を引く
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, "キャンバス"));
@@ -92,7 +94,7 @@ impl PaintApp {
         let panning = panning || (space_hold && over_canvas);
 
         // px/scale で加算すると、リングの縁がカーソルに追従し、拡大率に依らず一定の手応えになる
-        let resizing = resize_mods && primary_down && over_canvas && select_target.is_none();
+        let resizing = resize_mods && primary_down && over_canvas && drags_brush;
         if resizing && ptr_delta.x != 0.0 {
             let scale = rect.width() / self.studio.canvas_spec().width as f32 * self.view.zoom();
             self.adjust_active_radius(ptr_delta.x / scale.max(1e-3));
@@ -112,6 +114,7 @@ impl PaintApp {
             egui::StrokeKind::Outside,
         );
 
+        self.draw_lasso(ui, rect);
         self.draw_line_select(ui, rect);
         self.line_select_bar(ui, rect);
         if select_target.is_some()
@@ -121,9 +124,12 @@ impl PaintApp {
         {
             ui.ctx().set_cursor_icon(self.line_select_cursor(pos, rect));
         }
+        if self.flooding() && over_canvas && !panning {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
 
         let show_cursor = over_canvas
-            && select_target.is_none()
+            && drags_brush
             && (resizing
                 || (!panning
                     && self.palette_ui.eyedropper.is_none()
@@ -154,8 +160,7 @@ impl PaintApp {
             }
         }
 
-        if self.fast_forward {
-            let text = format!("⏩ 早送り ×{}", ::clock::FAST_FORWARD_SPEED);
+        if let Some(text) = self.time_and_water_badge() {
             let painter = ui.painter();
             let galley = painter.layout_no_wrap(
                 text,
@@ -170,6 +175,27 @@ impl PaintApp {
             painter.rect_filled(badge, 4.0, egui::Color32::from_black_alpha(170));
             painter.galley(badge.min + pad, galley, egui::Color32::WHITE);
         }
+    }
+
+    pub(crate) fn time_and_water_badge(&self) -> Option<String> {
+        let highest = self.studio.highest_wetness().map(shown_percent);
+        let mut parts = Vec::new();
+        if self.fast_forward {
+            parts.push(if self.studio.fast_forward_to().is_some() {
+                "⏩ 早送り".to_owned()
+            } else {
+                format!("⏩ 早送り ×{}", ::clock::FAST_FORWARD_SPEED)
+            });
+        }
+        match (highest, self.studio.fast_forward_to()) {
+            (Some(now), Some(level)) => {
+                parts.push(format!("水位 {now}% → {}%", level.percent()));
+            }
+            (None, Some(level)) => parts.push(format!("水位 → {}%", level.percent())),
+            (Some(now), None) => parts.push(format!("水位 最高 {now}%")),
+            (None, None) => {}
+        }
+        (!parts.is_empty()).then(|| parts.join("  "))
     }
 
     fn canvas_input(
@@ -200,8 +226,11 @@ impl PaintApp {
             && !self.studio.tools().drawing_locked()
             && !panning
             && !resizing;
-        if !drawing || select_target.is_some() {
+        if !drawing || select_target.is_some() || self.flooding() {
             self.outside_paper = None;
+        }
+        if !drawing {
+            self.studio.cancel_lasso();
         }
         if !drawing && self.studio.is_painting() {
             let up = PointerEvent {
@@ -227,6 +256,7 @@ impl PaintApp {
         } else if !panning && !resizing {
             match select_target {
                 Some(target) => self.line_select_input(target, &events, rect, snap_mods),
+                None if self.flooding() => self.lasso_input(&events, rect),
                 None => {
                     self.apply_pointer_events(&events, rect, &mut splats);
                     self.hold_still(&mut splats);

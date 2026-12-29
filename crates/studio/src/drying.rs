@@ -35,6 +35,7 @@ impl Studio {
 
     fn rewet(&mut self) {
         log::info!("全体を濡らす");
+        self.stop_fast_forward();
         if self.change_picture(gpu::GpuCanvas::rewet) {
             self.history.wet_rewetted();
             self.dried(DryAction::Rewet);

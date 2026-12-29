@@ -35,6 +35,7 @@ fn capture_all() {
     dev_mode();
     menus_and_modals();
     timer();
+    water_level();
     println!("{}", dir.display());
 }
 
@@ -68,6 +69,27 @@ fn layers() {
         click(&mut h, layer);
         shoot(&mut h, name);
     }
+
+    let mut h = dark();
+    click(&mut h, "水張り");
+    let loop_line = [(0.3, 0.3), (0.6, 0.25), (0.7, 0.5), (0.5, 0.7), (0.3, 0.6)];
+    let rect = logical(h.get_by_label("キャンバス").rect());
+    for (i, (u, v)) in loop_line.into_iter().enumerate() {
+        let phase = if i == 0 {
+            egui::TouchPhase::Start
+        } else {
+            egui::TouchPhase::Move
+        };
+        h.event(egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase,
+            pos: rect.lerp_inside(egui::vec2(u, v)),
+            force: Some(1.0),
+        });
+        frames(&mut h, 1);
+    }
+    shoot(&mut h, "flood-loop");
 
     let mut h = dark();
     click(&mut h, "下書き(鉛筆)");
@@ -150,6 +172,20 @@ fn timer() {
             frames(&mut h, 2);
             shoot(&mut h, &format!("timer-{name}-{theme:?}"));
         }
+    }
+}
+
+fn water_level() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let mut h = app(NORMAL, theme);
+        click(&mut h, "水");
+        click(&mut h, "塗る色 2:");
+        drag(&mut h, (0.2, 0.3), (0.8, 0.3));
+        click(&mut h, "⏩ この水位まで");
+        shoot(&mut h, &format!("water-level-waiting-{theme:?}"));
+        click(&mut h, "水位を見る");
+        drag(&mut h, (0.3, 0.2), (0.5, 0.6));
+        shoot(&mut h, &format!("water-level-shown-{theme:?}"));
     }
 }
 

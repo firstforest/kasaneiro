@@ -74,6 +74,10 @@ pub enum Op {
     BakeDry(Palette),
     FastDry,
     Rewet,
+    Flood {
+        outline: Vec<[f32; 2]>,
+        water: f32,
+    },
 }
 
 pub enum Event {

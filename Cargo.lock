@@ -2109,6 +2109,7 @@ dependencies = [
  "app",
  "brush",
  "canvas",
+ "clock",
  "cue",
  "cue-link",
  "draw",
@@ -2227,6 +2228,13 @@ dependencies = [
  "euclid",
  "polycool",
  "smallvec",
+]
+
+[[package]]
+name = "lasso"
+version = "0.1.0"
+dependencies = [
+ "geom",
 ]
 
 [[package]]
@@ -3761,6 +3769,7 @@ version = "0.1.0"
 dependencies = [
  "brush",
  "canvas",
+ "clock",
  "cue",
  "cue-link",
  "cue-track",
@@ -3769,6 +3778,7 @@ dependencies = [
  "gpu",
  "history",
  "journal",
+ "lasso",
  "layers",
  "lineart",
  "log",
@@ -3873,6 +3883,7 @@ version = "0.1.0"
 dependencies = [
  "brush",
  "canvas",
+ "clock",
  "cue",
  "draw",
  "gpu",

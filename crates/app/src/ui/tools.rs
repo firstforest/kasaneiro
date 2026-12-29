@@ -1,14 +1,18 @@
 use crate::PaintApp;
 use crate::ui::{danger_button, name_button, swatch_button, tool_button};
 use ::brush::load::{self, BrushLoad};
-use ::tool::{ActiveLayer, Tool, WetTool};
+use ::clock::water_level::{TARGET_PERCENT, WaterLevel};
+use ::tool::{ActiveLayer, Tool, ToolState, WetTool};
 use cue::DryAction;
 use eframe::egui;
+use keymap::Action;
 use layers::DriedLayer;
 use lineart::LineLayer;
 
 pub(crate) const SWATCH_WATER: usize = 4;
 pub(crate) const SWATCH_WIPE: usize = 5;
+
+const TIME_ROW_HEIGHT: f32 = 28.0;
 
 impl PaintApp {
     pub(crate) fn active_tools_panel(&mut self, ui: &mut egui::Ui) {
@@ -90,13 +94,65 @@ impl PaintApp {
                 self.studio.dry(DryAction::Rewet);
             }
         });
-        let resp = ui
-            .add(egui::Button::new("⏩ 早送り").min_size(egui::vec2(0.0, 28.0)))
-            .on_hover_text(format!(
-                "押している間({})",
-                keymap::binding(keymap::Action::FastForward).chords[0].label()
-            ));
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size.y = TIME_ROW_HEIGHT;
+            ui.horizontal(|ui| self.fast_forward_and_water_view(ui));
+            ui.horizontal(|ui| self.water_level_controls(ui));
+        });
+    }
+
+    fn fast_forward_and_water_view(&mut self, ui: &mut egui::Ui) {
+        let resp = ui.button("⏩ 早送り").on_hover_text(format!(
+            "押している間({})",
+            keymap::binding(Action::FastForward).chords[0].label()
+        ));
         self.fast_forward_button = resp.is_pointer_button_down_on();
+        ui.add_space(16.0);
+        let mut shown = self.studio.shows_water();
+        if ui
+            .checkbox(&mut shown, "水位を見る")
+            .on_hover_text(keymap::binding(Action::ShowWater).chords[0].label())
+            .changed()
+        {
+            self.studio.show_water(shown);
+        }
+    }
+
+    fn water_level_controls(&mut self, ui: &mut egui::Ui) {
+        let mut percent = self.water_level.percent();
+        ui.spacing_mut().slider_width = 90.0;
+        let slider = ui.add(
+            egui::Slider::new(&mut percent, TARGET_PERCENT)
+                .suffix("%")
+                .text("水位"),
+        );
+        if slider.changed() {
+            self.water_level = WaterLevel::from_percent(percent);
+            self.studio.change_fast_forward_level(self.water_level);
+        }
+        let label = if self.studio.fast_forward_to().is_some() {
+            "⏹ 早送りを止める"
+        } else {
+            "⏩ この水位まで"
+        };
+        if ui
+            .button(label)
+            .on_hover_text(format!(
+                "いちばん濡れた所がこの水位になるまで早送り({})",
+                keymap::binding(Action::FastForwardToLevel).chords[0].label()
+            ))
+            .clicked()
+        {
+            self.toggle_fast_forward_to_level();
+        }
+    }
+
+    pub(crate) fn toggle_fast_forward_to_level(&mut self) {
+        if self.studio.fast_forward_to().is_some() {
+            self.studio.stop_fast_forward();
+        } else {
+            self.studio.start_fast_forward_to(self.water_level);
+        }
     }
 
     pub(crate) fn undo_controls(&mut self, ui: &mut egui::Ui) {
@@ -269,9 +325,26 @@ impl PaintApp {
                 self.studio.edit_tools(|t| t.select_wet(wt));
             }
         }
+        if tool_button(ui, self.flooding(), "水張り")
+            .on_hover_text("囲んだ中を水で濡らす")
+            .clicked()
+        {
+            self.studio.edit_tools(ToolState::toggle_flood);
+        }
     }
 
     pub(crate) fn brush_panel(&mut self, ui: &mut egui::Ui) {
+        if self.flooding() {
+            ui.heading("水張り");
+            ui.add(
+                egui::Slider::new(&mut self.studio.params_mut().flood_level, 0.1..=1.0)
+                    .custom_formatter(|v, _| format!("{:.0}", v * 100.0))
+                    .custom_parser(|s| s.trim().parse::<f64>().ok().map(|v| v / 100.0))
+                    .text("張る水位")
+                    .suffix("%"),
+            );
+            return;
+        }
         ui.heading("水彩ブラシ");
         ui.add(
             egui::Slider::new(
