@@ -2842,3 +2842,63 @@ fn timer_minutes_survive_restart() {
     choose_in_timer(&mut restarted, "スタート");
     assert!(timer_shows(&restarted, "30:00"));
 }
+
+const TO_LEVEL: &str = "⏩ この水位まで";
+const LEVEL_REACHED: &str = "水位はもう 40% 以下です";
+
+/// ダミーの GPU は水位 0 を返すので、測り終えたところで止まる
+#[test]
+fn fast_forward_to_level_starts_from_button_and_key() {
+    let starts: [fn(&mut Harness<'_, PaintApp>); 2] = [
+        |h| h.get_by_label(TO_LEVEL).click(),
+        |h| h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F),
+    ];
+    for start in starts {
+        let mut harness = app_with_wet_stroke(|_| {});
+        assert!(harness.query_by_label(LEVEL_REACHED).is_none());
+        start(&mut harness);
+        frames(&mut harness, 10);
+        assert!(harness.query_by_label(LEVEL_REACHED).is_some());
+        assert!(harness.query_by_label(TO_LEVEL).is_some());
+    }
+}
+
+#[test]
+fn water_view_toggles_from_checkbox_and_key() {
+    use egui::accesskit::Toggled;
+    let mut harness = app();
+    let shown = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label("水位を見る").accesskit_node().toggled() == Some(Toggled::True)
+    };
+    assert!(!shown(&harness));
+    harness.get_by_label("水位を見る").click();
+    frames(&mut harness, 3);
+    assert!(shown(&harness));
+    harness.key_press(egui::Key::L);
+    frames(&mut harness, 3);
+    assert!(!shown(&harness));
+}
+
+#[test]
+fn target_water_level_survives_restart() {
+    let level = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label("目標の水位")
+            .accesskit_node()
+            .numeric_value()
+    };
+    let mut storage = MemoryStorage::default();
+    eframe::Storage::set_string(&mut storage, "water_level", "25".to_owned());
+    let storage: &'static MemoryStorage = Box::leak(Box::new(storage));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1100.0, 780.0))
+        .renderer(WgpuTestRenderer::from_render_state(render_state_on(gpu())))
+        .build_eframe(|cc| {
+            cc.storage = Some(storage);
+            PaintApp::new(cc)
+        });
+    frames(&mut harness, 3);
+    assert_eq!(level(&harness), Some(25.0));
+    let mut saved = MemoryStorage::default();
+    eframe::App::save(harness.state_mut(), &mut saved);
+    assert_eq!(saved.0["water_level"], "25");
+}

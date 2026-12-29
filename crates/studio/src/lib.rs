@@ -7,6 +7,7 @@ mod layer_stack;
 mod selection;
 mod stroke;
 mod undo;
+mod water;
 
 use ::brush::load::BrushLoad;
 use ::tool::{ActiveLayer, ToolState};
@@ -23,6 +24,7 @@ use pigment::{Palette, Pigment};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use usage::{Refusal, Undone};
+use water::WaterWatch;
 
 /// Web 版は筆の中身を GPU から同期で読み戻せないので、制作過程を記録しない
 pub const JOURNALING: bool = cfg!(not(target_arch = "wasm32"));
@@ -88,6 +90,7 @@ pub struct Studio {
     auto_refill: bool,
     mixpad_changed_brush: bool,
     events: Vec<Event>,
+    water: WaterWatch,
 }
 
 impl Studio {
@@ -131,6 +134,7 @@ impl Studio {
             auto_refill,
             mixpad_changed_brush: false,
             events: Vec::new(),
+            water: WaterWatch::default(),
         }
     }
 
@@ -202,6 +206,8 @@ impl Studio {
         if let Some(frame) = canvas_frame {
             canvas.step(frame);
         }
+        drop(canvas);
+        self.watch_water();
     }
 
     pub fn tools(&self) -> &ToolState {
@@ -254,6 +260,7 @@ impl Studio {
     }
 
     pub fn clear(&mut self) {
+        self.stop_fast_forward();
         self.canvas.write().unwrap().clear();
         self.history.clear();
         self.selection = None;
@@ -266,6 +273,7 @@ impl Studio {
     }
 
     pub fn recreate_canvas(&mut self, spec: CanvasSpec) {
+        self.stop_fast_forward();
         self.sync_brush();
         {
             let mut current = self.canvas.write().unwrap();

@@ -1,5 +1,6 @@
 use brush::WetStroke;
 use brush::load::{BrushFrame, BrushLoad, DIP_PIGMENT_KEEP, PIGMENT_MAX, TAKE_DOSE};
+use clock::water_level::WaterLevel;
 use cue::DryAction;
 use gpu::journal_replay::Replay;
 use gpu::{Frame, MAX_SPLATS, ViewUniform};
@@ -888,4 +889,128 @@ fn pencil_look_marks_drawn_picture_unsaved() {
 
     studio.set_pencil_opacity(0.0);
     assert_eq!(studio.params().pencil_opacity, params::PENCIL_OPACITY_MIN);
+}
+
+fn wait(studio: &mut Studio, sim_steps: u32) {
+    let frame = Frame {
+        params: *studio.params(),
+        splats: Vec::new(),
+        sim_steps,
+        line_target: None,
+        view: ViewUniform::default(),
+        brush: BrushFrame::default(),
+    };
+    studio.step(Some(&frame), None);
+    test_engine::test_gpu()
+        .device
+        .poll(gpu::wgpu::PollType::wait_indefinitely())
+        .unwrap();
+}
+
+fn paint_wet_row(studio: &mut Studio) {
+    studio.prepare_brush(|b| *b = grey_brush(1.0));
+    paint_row(studio, 150.0);
+}
+
+fn highest_wetness_on_paper(studio: &Studio) -> f32 {
+    let work = studio.begin_export_work().wait().unwrap();
+    let highest = work.textures.wet[0]
+        .chunks(4)
+        .filter(|cell| cell[3] > 0.5)
+        .map(|cell| cell[0])
+        .fold(0.0, f32::max);
+    studio.params().paper_wetness(highest)
+}
+
+const STEPS_PER_FRAME: u32 = 4;
+
+#[test]
+fn fast_forward_stops_when_highest_water_falls_to_level() {
+    let mut studio = studio();
+    studio.params_mut().evap_rate = 0.01;
+    paint_wet_row(&mut studio);
+    paint_wet_row(&mut studio);
+    let painted = highest_wetness_on_paper(&studio);
+    assert!(painted > 0.6, "塗った直後の水位 {painted}");
+
+    let level = WaterLevel::from_percent(40);
+    studio.start_fast_forward_to(level);
+    for _ in 0..600 {
+        if studio.fast_forward_to().is_none() {
+            break;
+        }
+        wait(&mut studio, STEPS_PER_FRAME);
+    }
+    assert_eq!(studio.fast_forward_to(), None, "いつまでも止まらない");
+    let left = highest_wetness_on_paper(&studio);
+    assert!(
+        (0.35..=0.4).contains(&left),
+        "40% で止めたのに、いちばん濡れた所の水位が {left}"
+    );
+    assert_eq!(studio.take_events(), []);
+
+    studio.start_fast_forward_to(level);
+    wait(&mut studio, STEPS_PER_FRAME);
+    wait(&mut studio, STEPS_PER_FRAME);
+    assert_eq!(studio.fast_forward_to(), None);
+    assert_eq!(
+        studio.take_events(),
+        [Event::Status("水位はもう 40% 以下です".to_owned())]
+    );
+}
+
+#[test]
+fn painting_water_stops_fast_forward_but_drawing_lines_does_not() {
+    let mut studio = studio();
+    paint_wet_row(&mut studio);
+    let level = WaterLevel::from_percent(10);
+    studio.start_fast_forward_to(level);
+    wait(&mut studio, STEPS_PER_FRAME);
+
+    studio.select_layer(ActiveLayer::Pen);
+    studio.begin_stroke(FROM, 1.0);
+    studio.end_stroke();
+    assert_eq!(studio.fast_forward_to(), Some(level));
+
+    studio.select_layer(ActiveLayer::Wet);
+    studio.begin_stroke(FROM, 1.0);
+    studio.end_stroke();
+    assert_eq!(studio.fast_forward_to(), None);
+}
+
+#[test]
+fn water_view_colors_wet_and_drier_places_without_touching_picture() {
+    let mut studio = studio();
+    paint_wet_row(&mut studio);
+    let before = picture(&studio);
+    let wetness = highest_wetness_on_paper(&studio);
+    let seen_with_mark = |mark: f32| {
+        let view = ViewUniform::default().with_water_shown(mark);
+        let shown = studio.surface(Surface::Canvas).read().unwrap();
+        shown.snapshot(&view).unwrap()
+    };
+    let rgb = |image: &[u8], x: usize, y: usize| -> [i32; 3] {
+        std::array::from_fn(|c| i32::from(image[(y * 512 + x) * 4 + c]))
+    };
+
+    let above = seen_with_mark(wetness * 0.2);
+    let [r, _, b] = rgb(&above, 250, 150);
+    assert!(b > r + 40, "目標より濡れた所が青くない: {r} {b}");
+    let below = seen_with_mark(1.0);
+    let [r, _, b] = rgb(&below, 250, 150);
+    assert!(r > b + 40, "目標より乾いた所が橙でない: {r} {b}");
+    let [r, g, b] = rgb(&above, 250, 400);
+    assert!(r == g && g == b, "水の無い所に色が付いている: {r} {g} {b}");
+    assert_same_picture(&picture(&studio), &before, "水位を見たら絵が変わった");
+}
+
+#[test]
+fn picking_displayed_color_ignores_water_view() {
+    let mut studio = studio();
+    let view = ViewUniform::default();
+    assert!(studio.pick_to_slot(Surface::Canvas, &view, [0.5, 0.8]));
+    let slot = studio.params().brush_channel as usize;
+    let paper = studio.palette().pigments[slot].rgb;
+    assert!(studio.pick_to_slot(Surface::Canvas, &view.with_water_shown(0.4), [0.5, 0.8]));
+    assert_eq!(studio.palette().pigments[slot].rgb, paper);
 }

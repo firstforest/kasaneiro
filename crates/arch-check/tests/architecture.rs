@@ -119,6 +119,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
             "lineart",
             "brush",
             "canvas",
+            "clock",
             "geom",
             "params",
             "pigment",

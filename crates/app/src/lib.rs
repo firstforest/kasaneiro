@@ -27,6 +27,7 @@ use crate::mixpad_store::MixpadState;
 use ::brush::Splat;
 use ::brush::WetStroke;
 use ::brush::load::{BrushClock, BrushFrame, BrushLoad};
+use ::clock::water_level::WaterLevel;
 use ::clock::{FAST_FORWARD_SPEED, SimClock};
 use ::replay::{Player, Recording};
 use ::timer::Countdown;
@@ -159,6 +160,7 @@ pub struct PaintApp {
     sim_clock: SimClock,
     fast_forward: bool,
     fast_forward_button: bool,
+    water_level: WaterLevel,
     preset_ui: PresetUi,
     opening: Option<PathBuf>,
     file_error: String,
@@ -287,6 +289,11 @@ impl PaintApp {
             .and_then(|s| s.get_string("brush_load"))
             .and_then(|json| serde_json::from_str::<BrushLoad>(&json).ok())
             .unwrap_or_default();
+        let water_level = cc
+            .storage
+            .and_then(|s| s.get_string("water_level"))
+            .and_then(|s| s.parse().ok())
+            .map_or_else(WaterLevel::default, WaterLevel::from_percent);
         let timer_minutes = cc
             .storage
             .and_then(|s| s.get_string("timer_minutes"))
@@ -336,6 +343,7 @@ impl PaintApp {
             sim_clock: SimClock::default(),
             fast_forward: false,
             fast_forward_button: false,
+            water_level,
             preset_ui: PresetUi {
                 store: NamedStore::new(store::presets::list()),
                 pending: None,
@@ -448,7 +456,12 @@ impl PaintApp {
     }
 
     fn view_uniform(&self) -> ViewUniform {
-        ViewUniform::from(&self.view)
+        let view = ViewUniform::from(&self.view);
+        if self.studio.shows_water() {
+            view.with_water_shown(self.water_level.wetness())
+        } else {
+            view
+        }
     }
 
     fn screen_to_texel(&self, pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
@@ -559,6 +572,12 @@ impl PaintApp {
         }
         if once(Action::Dry) {
             self.studio.dry(DryAction::Bake);
+        }
+        if once(Action::FastForwardToLevel) {
+            self.toggle_fast_forward_to_level();
+        }
+        if once(Action::ShowWater) {
+            self.studio.show_water(!self.studio.shows_water());
         }
         if once(Action::ResetView) {
             self.view.reset();
@@ -1206,6 +1225,7 @@ impl PaintApp {
         let dt = ctx.input(|i| i.stable_dt);
         // 時計そのものを速めるので、記録も刻み単位のまま残る(再生すると等速で同じ結果になる)
         let fast_forward = self.fast_forward_button
+            || self.studio.fast_forward_to().is_some()
             || !ctx.egui_wants_keyboard_input()
                 && ctx.input(|i| keys::held(i, Action::FastForward));
         if fast_forward != self.fast_forward {
@@ -1269,6 +1289,7 @@ impl eframe::App for PaintApp {
         if let Ok(json) = serde_json::to_string(&self.studio.brush_refill()) {
             storage.set_string("brush_load", json);
         }
+        storage.set_string("water_level", self.water_level.percent().to_string());
         storage.set_string("timer_minutes", self.timer.minutes().to_string());
         #[cfg(not(target_arch = "wasm32"))]
         self.file_dialog.save_folders(storage);

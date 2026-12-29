@@ -45,8 +45,8 @@ struct ViewUniform {
     cos_t: f32,
     sin_t: f32,
     aspect: f32,
-    _pad0: f32,
-    _pad1: f32,
+    show_water: f32,
+    water_mark: f32,
 };
 const BG_COLOR: vec3f = vec3f(0.16, 0.16, 0.17);
 @group(0) @binding(11) var<uniform> view: ViewUniform;
@@ -252,6 +252,22 @@ fn screen_to_canvas_uv(uv: vec2f) -> vec2f {
     return view.center + dr * view.span;
 }
 
+// 青い絵の具の上でも読めるよう、絵は薄い灰色にして下に敷く
+fn water_overlay(color: vec3f, water: f32) -> vec3f {
+    let picture = vec3f(mix(1.0, dot(color, vec3f(0.299, 0.587, 0.114)), 0.35));
+    if (water <= 0.0) {
+        return picture;
+    }
+    let wetness = clamp(water / max(params.brush_water * SAT_RATIO, 1e-6), 0.0, 1.0);
+    let mark = view.water_mark;
+    if (wetness > mark) {
+        let above = (wetness - mark) / max(1.0 - mark, 1e-6);
+        return mix(picture, mix(vec3f(0.25, 0.5, 0.95), vec3f(0.03, 0.1, 0.55), above), 0.85);
+    }
+    let below = wetness / max(mark, 1e-6);
+    return mix(picture, vec3f(1.0, 0.72, 0.25), 0.2 + 0.6 * below);
+}
+
 fn canvas_color(cuv: vec2f) -> vec3f {
     if (any(cuv < vec2f(0.0)) || any(cuv > vec2f(1.0))) {
         return BG_COLOR;
@@ -309,6 +325,9 @@ fn canvas_color(cuv: vec2f) -> vec3f {
         default: {
             color = apply_lines(compose(water, wet_conc_aa(p), p), p);
         }
+    }
+    if (view.show_water > 0.5) {
+        color = water_overlay(color, water);
     }
     return color;
 }
