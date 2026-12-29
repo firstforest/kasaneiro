@@ -45,6 +45,12 @@ impl Studio {
         });
     }
 
+    pub fn change_fast_forward_level(&mut self, level: WaterLevel) {
+        if let Some(running) = &mut self.water.fast_forward_to {
+            *running = level;
+        }
+    }
+
     pub fn stop_fast_forward(&mut self) {
         if self.water.fast_forward_to.take().is_some() {
             log::info!("水位まで早送り: 中止");

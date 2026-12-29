@@ -2820,14 +2820,7 @@ impl eframe::Storage for MemoryStorage {
     fn flush(&mut self) {}
 }
 
-#[test]
-fn timer_minutes_survive_restart() {
-    let mut harness = app();
-    open_timer(&mut harness);
-    choose_in_timer(&mut harness, "30分");
-    let mut storage = MemoryStorage::default();
-    eframe::App::save(harness.state_mut(), &mut storage);
-
+fn app_restarted_with(storage: MemoryStorage) -> Harness<'static, PaintApp> {
     let storage: &'static MemoryStorage = Box::leak(Box::new(storage));
     let mut restarted = Harness::builder()
         .with_size(egui::vec2(1100.0, 780.0))
@@ -2838,6 +2831,18 @@ fn timer_minutes_survive_restart() {
             PaintApp::new(cc)
         });
     frames(&mut restarted, 3);
+    restarted
+}
+
+#[test]
+fn timer_minutes_survive_restart() {
+    let mut harness = app();
+    open_timer(&mut harness);
+    choose_in_timer(&mut harness, "30分");
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(harness.state_mut(), &mut storage);
+
+    let mut restarted = app_restarted_with(storage);
     open_timer(&mut restarted);
     choose_in_timer(&mut restarted, "スタート");
     assert!(timer_shows(&restarted, "30:00"));
@@ -2849,18 +2854,61 @@ const LEVEL_REACHED: &str = "水位はもう 40% 以下です";
 /// ダミーの GPU は水位 0 を返すので、測り終えたところで止まる
 #[test]
 fn fast_forward_to_level_starts_from_button_and_key() {
+    const FRAMES: usize = 10;
+    let steps_while = |harness: &mut Harness<'_, PaintApp>| {
+        let before = sim_steps(harness);
+        frames(harness, FRAMES);
+        sim_steps(harness) - before
+    };
     let starts: [fn(&mut Harness<'_, PaintApp>); 2] = [
         |h| h.get_by_label(TO_LEVEL).click(),
         |h| h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F),
     ];
     for start in starts {
         let mut harness = app_with_wet_stroke(|_| {});
+        let usual = steps_while(&mut harness);
         assert!(harness.query_by_label(LEVEL_REACHED).is_none());
         start(&mut harness);
-        frames(&mut harness, 10);
+        let hurried = steps_while(&mut harness);
+        assert!(hurried > usual, "速くなっていない: {usual} → {hurried}");
         assert!(harness.query_by_label(LEVEL_REACHED).is_some());
         assert!(harness.query_by_label(TO_LEVEL).is_some());
+        assert_eq!(steps_while(&mut harness), usual, "着いた後も早送りのまま");
     }
+}
+
+/// ダミーの GPU では次のフレームで止まるので、始めるキーとスライダーの押下を同じフレームで送る
+#[test]
+fn moving_level_while_fast_forwarding_moves_the_goal() {
+    let goal_after = |ratio: Option<f32>| {
+        let mut harness = app_with_wet_stroke(|_| {});
+        let slider = harness
+            .get_all_by_label("水位")
+            .find(|n| n.accesskit_node().numeric_value().is_some())
+            .expect("スライダー")
+            .rect();
+        let at = slider.lerp_inside(egui::vec2(ratio.unwrap_or_default(), 0.5));
+        harness.event(egui::Event::PointerMoved(at));
+        frame(&mut harness);
+        let mut events = vec![egui::Event::Key {
+            key: egui::Key::F,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        }];
+        events.extend(ratio.map(|_| primary_button(at, true)));
+        harness.input_mut().events = events;
+        harness.input_mut().modifiers = egui::Modifiers::SHIFT;
+        harness.step();
+        harness.state().debug_fast_forward_percent()
+    };
+    assert_eq!(goal_after(None), Some(40));
+    let moved = goal_after(Some(0.8));
+    assert!(
+        moved.is_some_and(|p| p > 60),
+        "目標が動いていない: {moved:?}"
+    );
 }
 
 #[test]
@@ -2868,7 +2916,12 @@ fn water_view_toggles_from_checkbox_and_key() {
     use egui::accesskit::Toggled;
     let mut harness = app();
     let shown = |h: &Harness<'_, PaintApp>| {
-        h.get_by_label("水位を見る").accesskit_node().toggled() == Some(Toggled::True)
+        let checked =
+            h.get_by_label("水位を見る").accesskit_node().toggled() == Some(Toggled::True);
+        let view = h.state().debug_view();
+        assert_eq!(view.show_water == 1.0, checked, "画面に届いていない");
+        assert!(!checked || view.water_mark == 0.4, "{}", view.water_mark);
+        checked
     };
     assert!(!shown(&harness));
     harness.get_by_label("水位を見る").click();
@@ -2882,23 +2935,16 @@ fn water_view_toggles_from_checkbox_and_key() {
 #[test]
 fn target_water_level_survives_restart() {
     let level = |h: &Harness<'_, PaintApp>| {
-        h.get_by_label("目標の水位")
-            .accesskit_node()
-            .numeric_value()
+        h.get_all_by_label("水位")
+            .find_map(|n| n.accesskit_node().numeric_value())
     };
+    let mut harness = app();
+    assert_eq!(level(&harness), Some(40.0));
+    drag_slider_to(&mut harness, "水位", 0.8);
+    let chosen = level(&harness);
+    assert!(chosen.is_some_and(|p| p > 60.0), "{chosen:?}");
     let mut storage = MemoryStorage::default();
-    eframe::Storage::set_string(&mut storage, "water_level", "25".to_owned());
-    let storage: &'static MemoryStorage = Box::leak(Box::new(storage));
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1100.0, 780.0))
-        .renderer(WgpuTestRenderer::from_render_state(render_state_on(gpu())))
-        .build_eframe(|cc| {
-            cc.storage = Some(storage);
-            PaintApp::new(cc)
-        });
-    frames(&mut harness, 3);
-    assert_eq!(level(&harness), Some(25.0));
-    let mut saved = MemoryStorage::default();
-    eframe::App::save(harness.state_mut(), &mut saved);
-    assert_eq!(saved.0["water_level"], "25");
+    eframe::App::save(harness.state_mut(), &mut storage);
+    let restarted = app_restarted_with(storage);
+    assert_eq!(level(&restarted), chosen);
 }

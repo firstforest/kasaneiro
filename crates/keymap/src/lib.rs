@@ -289,7 +289,7 @@ pub const SECTIONS: &[Section] = &[
             b(
                 Action::ShowWater,
                 &[press(Mods::NONE, "L")],
-                "水位の表示を出す / 消す",
+                "水位を見る / 消す",
             ),
             b(
                 Action::ResetView,

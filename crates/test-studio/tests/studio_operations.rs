@@ -979,6 +979,21 @@ fn painting_water_stops_fast_forward_but_drawing_lines_does_not() {
 }
 
 #[test]
+fn getting_wetter_again_stops_fast_forward() {
+    let mut studio = studio();
+    paint_wet_row(&mut studio);
+    let wetter: [Operation; 2] = [|s| s.dry(DryAction::Rewet), Studio::undo];
+    for operation in wetter {
+        paint_wet_row(&mut studio);
+        studio.start_fast_forward_to(WaterLevel::from_percent(10));
+        wait(&mut studio, STEPS_PER_FRAME);
+        assert!(studio.fast_forward_to().is_some());
+        operation(&mut studio);
+        assert_eq!(studio.fast_forward_to(), None);
+    }
+}
+
+#[test]
 fn water_view_colors_wet_and_drier_places_without_touching_picture() {
     let mut studio = studio();
     paint_wet_row(&mut studio);

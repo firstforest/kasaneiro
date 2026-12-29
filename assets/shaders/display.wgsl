@@ -253,19 +253,19 @@ fn screen_to_canvas_uv(uv: vec2f) -> vec2f {
 }
 
 // 青い絵の具の上でも読めるよう、絵は薄い灰色にして下に敷く
-fn water_overlay(color: vec3f, water: f32) -> vec3f {
+fn water_overlay(color: vec3f, cell: vec4f) -> vec3f {
     let picture = vec3f(mix(1.0, dot(color, vec3f(0.299, 0.587, 0.114)), 0.35));
-    if (water <= 0.0) {
+    if (!is_wet(cell) || cell.r <= 0.0) {
         return picture;
     }
-    let wetness = clamp(water / max(params.brush_water * SAT_RATIO, 1e-6), 0.0, 1.0);
+    let wetness = clamp(cell.r / max(params.brush_water * SAT_RATIO, 1e-6), 0.0, 1.0);
     let mark = view.water_mark;
     if (wetness > mark) {
         let above = (wetness - mark) / max(1.0 - mark, 1e-6);
         return mix(picture, mix(vec3f(0.25, 0.5, 0.95), vec3f(0.03, 0.1, 0.55), above), 0.85);
     }
     let below = wetness / max(mark, 1e-6);
-    return mix(picture, vec3f(1.0, 0.72, 0.25), 0.2 + 0.6 * below);
+    return mix(picture, vec3f(0.9, 0.5, 0.05), 0.45 + 0.4 * below);
 }
 
 fn canvas_color(cuv: vec2f) -> vec3f {
@@ -327,7 +327,7 @@ fn canvas_color(cuv: vec2f) -> vec3f {
         }
     }
     if (view.show_water > 0.5) {
-        color = water_overlay(color, water);
+        color = water_overlay(color, cell);
     }
     return color;
 }

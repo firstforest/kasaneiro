@@ -1028,6 +1028,16 @@ impl PaintApp {
     }
 
     #[doc(hidden)]
+    pub fn debug_view(&self) -> ViewUniform {
+        self.view_uniform()
+    }
+
+    #[doc(hidden)]
+    pub fn debug_fast_forward_percent(&self) -> Option<u32> {
+        self.studio.fast_forward_to().map(WaterLevel::percent)
+    }
+
+    #[doc(hidden)]
     pub fn debug_journal(&self) -> Result<JournalDebug, String> {
         let textures = self.export_work()?.textures;
         let journal = self.studio.journal_bytes().ok_or("記録していません")?;

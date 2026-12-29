@@ -120,14 +120,15 @@ impl PaintApp {
 
     fn water_level_controls(&mut self, ui: &mut egui::Ui) {
         let mut percent = self.water_level.percent();
-        ui.label("水位");
         ui.spacing_mut().slider_width = 90.0;
-        let slider = ui.add(egui::Slider::new(&mut percent, TARGET_PERCENT).suffix("%"));
-        slider.widget_info(|| {
-            egui::WidgetInfo::slider(slider.enabled(), f64::from(percent), "目標の水位")
-        });
+        let slider = ui.add(
+            egui::Slider::new(&mut percent, TARGET_PERCENT)
+                .suffix("%")
+                .text("水位"),
+        );
         if slider.changed() {
             self.water_level = WaterLevel::from_percent(percent);
+            self.studio.change_fast_forward_level(self.water_level);
         }
         let label = if self.studio.fast_forward_to().is_some() {
             "⏹ 早送りを止める"
