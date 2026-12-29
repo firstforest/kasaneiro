@@ -2111,6 +2111,7 @@ dependencies = [
  "app",
  "brush",
  "canvas",
+ "clock",
  "cue",
  "cue-link",
  "draw",
@@ -3764,6 +3765,7 @@ version = "0.1.0"
 dependencies = [
  "brush",
  "canvas",
+ "clock",
  "cue",
  "cue-link",
  "cue-track",
@@ -3876,6 +3878,7 @@ version = "0.1.0"
 dependencies = [
  "brush",
  "canvas",
+ "clock",
  "cue",
  "draw",
  "gpu",

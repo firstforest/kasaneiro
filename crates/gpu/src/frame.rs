@@ -12,6 +12,10 @@ use lineart::LineLayer;
 use params::SimParams;
 use std::sync::atomic::Ordering;
 
+/// 動いているタイルはまとまりの頭でしか選び直さないので、まとめすぎると水がタイルの外へ出られない
+const MAX_STEPS_PER_SUBMIT: u32 = 8;
+
+#[derive(Clone)]
 pub struct Frame {
     pub params: SimParams,
     pub splats: Vec<Splat>,
@@ -36,13 +40,36 @@ impl Frame {
 
     fn fits_one_submit(&self) -> bool {
         self.splats.len() <= self.max_splats_per_submit()
+            && self.sim_steps <= MAX_STEPS_PER_SUBMIT
             && (!self.paints_with_brush()
                 || count_chunks(&self.splats) <= MAX_BRUSH_CHUNKS as usize)
     }
 
     fn split_to_fit_one_submit(&self) -> Vec<Frame> {
+        let mut frames = self.split_splats();
+        let mut steps_left = self.sim_steps;
+        if let Some(last) = frames.last_mut() {
+            last.sim_steps = steps_left.min(MAX_STEPS_PER_SUBMIT);
+            steps_left -= last.sim_steps;
+        }
+        while steps_left > 0 {
+            let sim_steps = steps_left.min(MAX_STEPS_PER_SUBMIT);
+            steps_left -= sim_steps;
+            frames.push(Frame {
+                splats: Vec::new(),
+                sim_steps,
+                brush: BrushFrame::default(),
+                ..self.clone()
+            });
+        }
+        frames
+    }
+
+    fn split_splats(&self) -> Vec<Frame> {
+        if self.splats.is_empty() {
+            return vec![self.clone()];
+        }
         let pieces = self.splats.chunks(self.max_splats_per_submit());
-        let last = pieces.len() - 1;
         pieces
             .enumerate()
             .map(|(i, piece)| {
@@ -53,7 +80,7 @@ impl Frame {
                 Frame {
                     params: self.params,
                     splats,
-                    sim_steps: if i == last { self.sim_steps } else { 0 },
+                    sim_steps: 0,
                     line_target: self.line_target,
                     view: self.view,
                     brush: BrushFrame {
@@ -346,6 +373,25 @@ mod tests {
             assert!(pieces[1..].iter().all(|p| p.brush.set.is_none()));
             let dt: f32 = pieces.iter().map(|p| p.brush.dt).sum();
             assert!((dt - 0.5).abs() < 1e-4, "{dt}");
+        }
+    }
+
+    #[test]
+    fn long_wait_is_split_without_painting_again() {
+        for splat_count in [0, 5] {
+            let frame = Frame {
+                sim_steps: 50,
+                ..frame_with(splat_count, None)
+            };
+            let pieces = frame.split_to_fit_one_submit();
+            assert!(pieces.iter().all(Frame::fits_one_submit));
+            assert_eq!(pieces.iter().map(|p| p.sim_steps).sum::<u32>(), 50);
+            assert_eq!(pieces[0].splats.len(), splat_count);
+            assert!(pieces[0].brush.set.is_some());
+            for later in &pieces[1..] {
+                assert!(later.splats.is_empty());
+                assert_eq!(later.brush, BrushFrame::default());
+            }
         }
     }
 }

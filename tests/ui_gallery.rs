@@ -37,6 +37,7 @@ fn capture_all() {
     menus_and_modals();
     timer();
     video_export();
+    water_level();
     println!("{}", dir.display());
 }
 
@@ -189,6 +190,20 @@ fn video_export() {
 #[ignore = "書き出し中の表示だけの撮影"]
 fn capture_video_export() {
     video_export();
+}
+
+fn water_level() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let mut h = app(NORMAL, theme);
+        click(&mut h, "水");
+        click(&mut h, "塗る色 2:");
+        drag(&mut h, (0.2, 0.3), (0.8, 0.3));
+        click(&mut h, "⏩ この水位まで");
+        shoot(&mut h, &format!("water-level-waiting-{theme:?}"));
+        click(&mut h, "水位を見る");
+        drag(&mut h, (0.3, 0.2), (0.5, 0.6));
+        shoot(&mut h, &format!("water-level-shown-{theme:?}"));
+    }
 }
 
 fn out_dir() -> PathBuf {

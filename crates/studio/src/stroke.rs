@@ -10,6 +10,7 @@ impl Studio {
         self.cues.tone(&self.brush, &self.palette);
         self.cues.press(self.tools.tool(), pos, pressure);
         let Some(target) = self.tools.line_target() else {
+            self.stop_fast_forward();
             self.canvas.read().unwrap().backup_wet();
             return;
         };

@@ -623,6 +623,23 @@ impl GpuCanvas {
             ],
         });
 
+        let water_peak_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("water_peak_bgl"),
+            entries: &[
+                sampled_entry(0, wgpu::ShaderStages::COMPUTE),
+                buffer_entry(
+                    1,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::BufferBindingType::Uniform,
+                ),
+                buffer_entry(
+                    2,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::BufferBindingType::Storage { read_only: false },
+                ),
+            ],
+        });
+
         let brush = super::brush::GpuBrush::new(&device, brush_state, readback);
         // src = 最新の面 / dst = もう片方
         let make_compute_bg = |current: usize| {
@@ -891,6 +908,11 @@ impl GpuCanvas {
             bind_group_layouts: &[Some(&tiledilate_bgl)],
             immediate_size: 0,
         });
+        let water_peak_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("water_peak_pipeline_layout"),
+            bind_group_layouts: &[Some(&water_peak_bgl)],
+            immediate_size: 0,
+        });
 
         let canvas = Self {
             shader_dir,
@@ -934,6 +956,8 @@ impl GpuCanvas {
             num_tiles,
             tilescan_layout,
             tiledilate_layout,
+            water_peak_bgl,
+            water_peak_layout,
             layers: Default::default(),
             brush,
             pipelines: None,

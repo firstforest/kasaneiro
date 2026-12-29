@@ -10,6 +10,7 @@ mod persist;
 mod readback;
 mod shader_error;
 mod snapshot;
+mod water_peak;
 
 pub use frame::Frame;
 use gpu_wire::LayerUniform;
@@ -68,6 +69,7 @@ enum ComputeLayout {
     Raster,
     TileScan,
     TileDilate,
+    WaterPeak,
 }
 
 /// パスが dst へ書くテクスチャの集合。ビット = [水, 浮遊, 沈着] の順
@@ -105,6 +107,7 @@ const COMPUTE_SHADERS: &[(&str, ComputeLayout, WetWrites)] = &[
     ("linexform.wgsl", ComputeLayout::Raster, WRITES_NONE),
     ("tilescan.wgsl", ComputeLayout::TileScan, WRITES_NONE),
     ("tiledilate.wgsl", ComputeLayout::TileDilate, WRITES_NONE),
+    ("waterpeak.wgsl", ComputeLayout::WaterPeak, WRITES_NONE),
 ];
 
 fn wet_writes(name: &str) -> WetWrites {
@@ -210,6 +213,8 @@ pub struct GpuCanvas {
     num_tiles: u32,
     tilescan_layout: wgpu::PipelineLayout,
     tiledilate_layout: wgpu::PipelineLayout,
+    water_peak_bgl: wgpu::BindGroupLayout,
+    water_peak_layout: wgpu::PipelineLayout,
     layers: LayerStack,
     /// 正典は GPU。CPU は読み戻した値を表示と操作の起点に使う
     brush: brush::GpuBrush,
@@ -984,6 +989,7 @@ impl GpuCanvas {
                 ComputeLayout::Raster => &self.raster_layout,
                 ComputeLayout::TileScan => &self.tilescan_layout,
                 ComputeLayout::TileDilate => &self.tiledilate_layout,
+                ComputeLayout::WaterPeak => &self.water_peak_layout,
             };
             let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(name),

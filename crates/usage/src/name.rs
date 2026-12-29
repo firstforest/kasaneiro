@@ -6,6 +6,8 @@ pub const BUTTONS: &[(&str, Action)] = &[
     ("やり直し", Action::Redo),
     ("乾かす(固定)", Action::Dry),
     ("⏩ 早送り", Action::FastForward),
+    ("⏩ この水位まで", Action::FastForwardToLevel),
+    ("水位を見る", Action::ShowWater),
     ("水", Action::TakeWater),
     ("拭う", Action::WipeBrush),
     ("洗う", Action::WashBrush),
