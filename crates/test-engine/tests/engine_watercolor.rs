@@ -1263,6 +1263,35 @@ fn damper_paper_seeps_more_unevenly() {
     );
 }
 
+#[test]
+fn colors_meeting_in_plenty_of_water_mix_as_before() {
+    let run = |before: bool, name: &str| {
+        let mut c = canvas();
+        if before {
+            c.params.damp_slow = 0.0;
+            c.params.damp_seep = 0.0;
+        }
+        c.params.brush_radius = 40.0;
+        c.play(recording(vec![
+            hstroke(WetTool::Paint, BLUE, 80.0, 430.0, 215.0, 0),
+            hstroke(WetTool::Paint, YELLOW, 80.0, 430.0, 285.0, 60),
+        ]));
+        c.idle(300);
+        let img = c.snapshot().unwrap();
+        save(&img, name);
+        img
+    };
+    let gap = largest_color_gap(
+        &run(false, "plenty_of_water_now"),
+        &run(true, "plenty_of_water_before"),
+    );
+    eprintln!("前の混ざり方との色の差の最大: {gap:.4}");
+    assert!(
+        gap < 0.02,
+        "水がたっぷりある所の混ざり方が変わっている: 色の差 {gap:.4}"
+    );
+}
+
 /// 広がる速さの違う2色を混ぜて置くと、水へ広がるだけで縁の色の割合が変わる
 #[test]
 fn mixed_color_on_damp_plain_water_does_not_seep() {

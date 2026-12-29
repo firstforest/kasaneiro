@@ -26,7 +26,6 @@ const DIFFUSE_GAMMA: f32 = 4.0;
 
 fn wet_weight(a: f32, b: f32) -> f32 {
     return pow(clamp(0.5 * (a + b) / (1.0 + max(params.damp_slow, 0.0)), 0.0, 1.0), DIFFUSE_GAMMA);
-
 }
 
 // 顔料は φ の小さい方へ寄る。d = ½(φ_隣 − φ_自) は隣から見ると符号が反転するので、顔料の総量は保存される。
