@@ -36,6 +36,7 @@ impl Studio {
         }
         match self.history.next_undo() {
             Some(UndoKind::Wet) => {
+                self.stop_fast_forward();
                 self.change_picture(|c| {
                     c.restore_wet();
                     Ok(())

@@ -3,6 +3,7 @@ use crate::callback::DrawCallback;
 use crate::input::{PointerEvent, PointerPhase, PointerSource};
 use crate::keys;
 use ::brush::Splat;
+use ::clock::water_level::shown_percent;
 use ::tool::WetTool;
 use eframe::egui;
 use eframe::egui_wgpu;
@@ -154,8 +155,7 @@ impl PaintApp {
             }
         }
 
-        if self.fast_forward {
-            let text = format!("⏩ 早送り ×{}", ::clock::FAST_FORWARD_SPEED);
+        if let Some(text) = self.time_and_water_badge() {
             let painter = ui.painter();
             let galley = painter.layout_no_wrap(
                 text,
@@ -170,6 +170,27 @@ impl PaintApp {
             painter.rect_filled(badge, 4.0, egui::Color32::from_black_alpha(170));
             painter.galley(badge.min + pad, galley, egui::Color32::WHITE);
         }
+    }
+
+    pub(crate) fn time_and_water_badge(&self) -> Option<String> {
+        let highest = self.studio.highest_wetness().map(shown_percent);
+        let mut parts = Vec::new();
+        if self.fast_forward {
+            parts.push(if self.studio.fast_forward_to().is_some() {
+                "⏩ 早送り".to_owned()
+            } else {
+                format!("⏩ 早送り ×{}", ::clock::FAST_FORWARD_SPEED)
+            });
+        }
+        match (highest, self.studio.fast_forward_to()) {
+            (Some(now), Some(level)) => {
+                parts.push(format!("水位 {now}% → {}%", level.percent()));
+            }
+            (None, Some(level)) => parts.push(format!("水位 → {}%", level.percent())),
+            (Some(now), None) => parts.push(format!("水位 最高 {now}%")),
+            (None, None) => {}
+        }
+        (!parts.is_empty()).then(|| parts.join("  "))
     }
 
     fn canvas_input(

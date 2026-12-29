@@ -11,6 +11,8 @@ pub enum Action {
     HoldEyedropper,
     HoldErase,
     FastForward,
+    FastForwardToLevel,
+    ShowWater,
     Dry,
     TogglePanels,
     ResetView,
@@ -30,7 +32,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 26] = [
+    pub const ALL: [Action; 28] = [
         Action::ToggleHelp,
         Action::Mark,
         Action::Cancel,
@@ -42,6 +44,8 @@ impl Action {
         Action::HoldEyedropper,
         Action::HoldErase,
         Action::FastForward,
+        Action::FastForwardToLevel,
+        Action::ShowWater,
         Action::Dry,
         Action::TogglePanels,
         Action::ResetView,
@@ -229,6 +233,11 @@ pub const SECTIONS: &[Section] = &[
             ),
             b(Action::Dry, &[press(Mods::SHIFT, "D")], "乾かす(固定)"),
             b(
+                Action::FastForwardToLevel,
+                &[press(Mods::SHIFT, "F")],
+                "決めた水位まで早送り / 止める",
+            ),
+            b(
                 Action::TogglePanels,
                 &[press(Mods::NONE, "P")],
                 "左右のパネルを隠す / 出す",
@@ -276,6 +285,11 @@ pub const SECTIONS: &[Section] = &[
                     },
                 ],
                 "表示を動かす(拡大か回転しているとき)",
+            ),
+            b(
+                Action::ShowWater,
+                &[press(Mods::NONE, "L")],
+                "水位を見る / 消す",
             ),
             b(
                 Action::ResetView,

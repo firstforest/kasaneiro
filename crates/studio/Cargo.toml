@@ -7,6 +7,7 @@ edition = "2024"
 log = "0.4.33"
 brush = { path = "../brush" }
 canvas = { path = "../canvas" }
+clock = { path = "../clock" }
 cue = { path = "../cue" }
 cue-link = { path = "../cue-link" }
 cue-track = { path = "../cue-track" }
