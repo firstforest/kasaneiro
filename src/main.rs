@@ -54,16 +54,15 @@ fn main() {
         ..Default::default()
     };
     wasm_bindgen_futures::spawn_local(async {
-        let document = web_sys::window()
-            .and_then(|w| w.document())
-            .expect("document がありません");
+        let window = web_sys::window().expect("window がありません");
+        let document = window.document().expect("document がありません");
         let canvas = document
             .get_element_by_id("kasaneiro")
             .expect("canvas#kasaneiro がありません")
             .dyn_into::<web_sys::HtmlCanvasElement>()
             .expect("#kasaneiro が canvas ではありません");
         kasaneiro::app::web_pen::install(&canvas);
-        kasaneiro::app::web_touch::install(&canvas);
+        kasaneiro::app::web_press::install(&window);
         let result = eframe::WebRunner::new()
             .start(
                 canvas,

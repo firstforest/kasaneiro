@@ -283,33 +283,54 @@ pub mod web_pen {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub mod web_touch {
+pub mod web_press {
     use eframe::egui::TouchId;
-    use eframe::wasm_bindgen::{JsCast, closure::Closure};
+    use eframe::wasm_bindgen::{JsCast, closure::Closure, convert::FromWasmAbi};
     use eframe::web_sys;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     thread_local! {
         static TOUCHING: RefCell<Vec<TouchId>> = const { RefCell::new(Vec::new()) };
+        static POINTER_DOWN: Cell<bool> = const { Cell::new(false) };
     }
 
     pub(crate) fn touching() -> Vec<TouchId> {
         TOUCHING.with_borrow(Clone::clone)
     }
 
-    pub fn install(canvas: &web_sys::HtmlCanvasElement) {
-        let listener =
-            Closure::<dyn FnMut(web_sys::TouchEvent)>::new(|event: web_sys::TouchEvent| {
+    pub(crate) fn pointer_down() -> bool {
+        POINTER_DOWN.get()
+    }
+
+    pub fn install(window: &web_sys::Window) {
+        listen(
+            window,
+            &["touchstart", "touchend", "touchcancel"],
+            |event: web_sys::TouchEvent| {
                 let touches = event.touches();
                 let ids = (0..touches.length())
                     .filter_map(|i| touches.get(i))
                     .map(|touch| TouchId::from(touch.identifier()))
                     .collect();
                 TOUCHING.set(ids);
-            });
-        for name in ["touchstart", "touchend", "touchcancel"] {
-            // capture 段で受けて、eframe のリスナーより先に値を入れておく
-            let _ = canvas.add_event_listener_with_callback_and_bool(
+            },
+        );
+        listen(
+            window,
+            &["pointerdown", "pointerup", "pointercancel"],
+            |event: web_sys::PointerEvent| POINTER_DOWN.set(event.type_() == "pointerdown"),
+        );
+    }
+
+    /// capture 段で受けて、eframe のリスナーより先に値を入れておく
+    fn listen<E: FromWasmAbi + 'static>(
+        window: &web_sys::Window,
+        names: &[&str],
+        on_event: impl FnMut(E) + 'static,
+    ) {
+        let listener = Closure::<dyn FnMut(E)>::new(on_event);
+        for name in names {
+            let _ = window.add_event_listener_with_callback_and_bool(
                 name,
                 listener.as_ref().unchecked_ref(),
                 true,

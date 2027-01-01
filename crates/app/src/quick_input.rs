@@ -57,8 +57,8 @@ impl egui::Plugin for QuickInput {
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         self.route(&mut input.events);
-        if let Some(touching) = touching_page() {
-            self.lift_all_but(&touching);
+        if let Some((touching, pointer_down)) = pressing_page() {
+            self.lift_all_but(&touching, pointer_down);
         }
         let changes = std::mem::take(&mut self.changes);
         if changes.iter().any(|(_, down)| *down) {
@@ -76,10 +76,13 @@ impl egui::Plugin for QuickInput {
     }
 }
 
-/// 左端の指は egui に見せないので、eframe は、その指がページの外で離れたことを egui に伝えない
-fn touching_page() -> Option<Vec<TouchId>> {
+/// 左端の押下は egui に見せないので、eframe は、ページの外で離したことを egui に伝えない
+fn pressing_page() -> Option<(Vec<TouchId>, bool)> {
     #[cfg(target_arch = "wasm32")]
-    return Some(crate::input::web_touch::touching());
+    return Some((
+        crate::input::web_press::touching(),
+        crate::input::web_press::pointer_down(),
+    ));
     #[cfg(not(target_arch = "wasm32"))]
     None
 }
@@ -275,10 +278,10 @@ impl QuickInput {
         self.lift_where(|s| s == source)
     }
 
-    fn lift_all_but(&mut self, touching: &[TouchId]) {
+    fn lift_all_but(&mut self, touching: &[TouchId], pointer_down: bool) {
         self.lift_where(|source| match source {
             Source::Touch(id) => !touching.contains(&id),
-            Source::Pointer => false,
+            Source::Pointer => !pointer_down,
         });
     }
 
@@ -308,10 +311,23 @@ mod tests {
         input.place(rect, vec![(shift, rect)]);
         let finger = TouchId(1);
         input.touch(finger, TouchPhase::Start, rect.center());
-        input.lift_all_but(&[finger]);
+        input.lift_all_but(&[finger], false);
         assert!(input.holds(shift));
-        input.lift_all_but(&[TouchId(2)]);
+        input.lift_all_but(&[TouchId(2)], true);
         assert!(!input.holds(shift));
         assert_eq!(input.changes, [(shift, true), (shift, false)]);
+    }
+
+    #[test]
+    fn mouse_released_outside_the_page_releases_its_button() {
+        let shift = QuickTarget::Key(QuickKey::Shift);
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(50.0, 50.0));
+        let mut input = QuickInput::default();
+        input.place(rect, vec![(shift, rect)]);
+        input.press_with_pointer(rect.center());
+        input.lift_all_but(&[], true);
+        assert!(input.holds(shift));
+        input.lift_all_but(&[], false);
+        assert!(!input.holds(shift));
     }
 }
