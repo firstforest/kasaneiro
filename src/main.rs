@@ -63,6 +63,7 @@ fn main() {
             .dyn_into::<web_sys::HtmlCanvasElement>()
             .expect("#kasaneiro が canvas ではありません");
         kasaneiro::app::web_pen::install(&canvas);
+        kasaneiro::app::web_touch::install(&canvas);
         let result = eframe::WebRunner::new()
             .start(
                 canvas,

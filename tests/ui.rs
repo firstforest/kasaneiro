@@ -3553,6 +3553,27 @@ fn finger_sliding_onto_next_button_presses_only_the_first_one() {
 }
 
 #[test]
+fn press_and_release_within_one_frame_still_works() {
+    let mut harness = app_with_quick_bar();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    for v in [0.3, 0.6] {
+        pen_path(&mut harness, &[(0.3, v), (0.7, v)], 1.0);
+    }
+    let undo = center_of(&harness, UNDO_BUTTON);
+    let click = vec![
+        egui::Event::PointerMoved(undo),
+        primary_button(undo, true),
+        primary_button(undo, false),
+    ];
+    one_frame_with(&mut harness, click);
+    frames(&mut harness, 2);
+    let picture = Picture::sent_by(&harness);
+    assert!(picture.has_line(LineLayer::Pen, (0.5, 0.3)));
+    assert!(!picture.has_line(LineLayer::Pen, (0.5, 0.6)));
+}
+
+#[test]
 fn eraser_button_is_disabled_while_selecting_lines() {
     let mut harness = app_with_quick_bar();
     click_in_panel(&mut harness, "清書(ペン)");

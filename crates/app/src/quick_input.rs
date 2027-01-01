@@ -30,6 +30,7 @@ pub(crate) struct QuickInput {
     area: Rect,
     targets: Vec<(QuickTarget, Rect)>,
     contacts: Vec<Contact>,
+    changes: Vec<(QuickTarget, bool)>,
     drawing_touch: Option<TouchId>,
     drives_pointer: bool,
     raised: f32,
@@ -41,6 +42,7 @@ impl Default for QuickInput {
             area: Rect::NOTHING,
             targets: Vec::new(),
             contacts: Vec::new(),
+            changes: Vec::new(),
             drawing_touch: None,
             drives_pointer: false,
             raised: 0.0,
@@ -54,24 +56,32 @@ impl egui::Plugin for QuickInput {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        let before = self.held();
         self.route(&mut input.events);
-        let after = self.held();
-        if after.iter().any(|t| !before.contains(t)) {
+        if let Some(touching) = touching_page() {
+            self.lift_all_but(&touching);
+        }
+        let changes = std::mem::take(&mut self.changes);
+        if changes.iter().any(|(_, down)| *down) {
             // 名前の欄に文字を入れた後だと、押したキーが文字の入力として扱われる
             ctx.memory_mut(egui::Memory::stop_text_input);
         }
-        if after.contains(&QuickTarget::Key(QuickKey::Shift)) {
+        if self.holds(QuickTarget::Key(QuickKey::Shift)) {
             keys::add_shift(input);
         }
-        for (targets, others, down) in [(&before, &after, false), (&after, &before, true)] {
-            for target in targets.iter().filter(|t| !others.contains(t)) {
-                if let QuickTarget::Key(key) = target {
-                    keys::type_quick_key(input, *key, down);
-                }
+        for (target, down) in changes {
+            if let QuickTarget::Key(key) = target {
+                keys::type_quick_key(input, key, down);
             }
         }
     }
+}
+
+/// 左端の指は egui に見せないので、eframe は、その指がページの外で離れたことを egui に伝えない
+fn touching_page() -> Option<Vec<TouchId>> {
+    #[cfg(target_arch = "wasm32")]
+    return Some(crate::input::web_touch::touching());
+    #[cfg(not(target_arch = "wasm32"))]
+    None
 }
 
 impl QuickInput {
@@ -91,10 +101,6 @@ impl QuickInput {
     /// 「ブラシサイズ」に触れた指が、前に呼んでから上へ動いた長さ
     pub(crate) fn take_raised(&mut self) -> f32 {
         std::mem::take(&mut self.raised)
-    }
-
-    fn held(&self) -> Vec<QuickTarget> {
-        self.contacts.iter().filter_map(|c| c.target).collect()
     }
 
     fn target_at(&self, pos: Pos2) -> Option<QuickTarget> {
@@ -162,7 +168,7 @@ impl QuickInput {
                     }
                 }
                 Event::WindowFocused(false) => {
-                    self.contacts.clear();
+                    self.lift_where(|_| true);
                     events.push(event);
                 }
                 other => events.push(other),
@@ -211,9 +217,7 @@ impl QuickInput {
             TouchPhase::Start => {
                 let here = self.area.contains(pos);
                 if here {
-                    // Web 版では、同じ指が先に pointerdown としても届いている
-                    self.lift(Source::Pointer);
-                    self.press(source, pos);
+                    self.take_over_pointer_or_press(source, pos);
                 }
                 here
             }
@@ -230,10 +234,28 @@ impl QuickInput {
         }
     }
 
+    /// Web 版では、同じ指が先に pointerdown としても届いている
+    fn take_over_pointer_or_press(&mut self, source: Source, pos: Pos2) {
+        match self
+            .contacts
+            .iter_mut()
+            .find(|c| c.source == Source::Pointer)
+        {
+            Some(contact) => contact.source = source,
+            None => self.press(source, pos),
+        }
+    }
+
     fn press(&mut self, source: Source, pos: Pos2) {
+        let target = self.target_at(pos);
+        if let Some(target) = target
+            && !self.holds(target)
+        {
+            self.changes.push((target, true));
+        }
         self.contacts.push(Contact {
             source,
-            target: self.target_at(pos),
+            target,
             pos,
         });
     }
@@ -250,8 +272,46 @@ impl QuickInput {
     }
 
     fn lift(&mut self, source: Source) -> bool {
-        let before = self.contacts.len();
-        self.contacts.retain(|c| c.source != source);
-        self.contacts.len() < before
+        self.lift_where(|s| s == source)
+    }
+
+    fn lift_all_but(&mut self, touching: &[TouchId]) {
+        self.lift_where(|source| match source {
+            Source::Touch(id) => !touching.contains(&id),
+            Source::Pointer => false,
+        });
+    }
+
+    fn lift_where(&mut self, lifted: impl Fn(Source) -> bool) -> bool {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.contacts)
+            .into_iter()
+            .partition(|c| lifted(c.source));
+        self.contacts = kept;
+        for target in gone.iter().filter_map(|c| c.target) {
+            if !self.holds(target) {
+                self.changes.push((target, false));
+            }
+        }
+        !gone.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finger_lifted_outside_the_page_releases_its_button() {
+        let shift = QuickTarget::Key(QuickKey::Shift);
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(50.0, 50.0));
+        let mut input = QuickInput::default();
+        input.place(rect, vec![(shift, rect)]);
+        let finger = TouchId(1);
+        input.touch(finger, TouchPhase::Start, rect.center());
+        input.lift_all_but(&[finger]);
+        assert!(input.holds(shift));
+        input.lift_all_but(&[TouchId(2)]);
+        assert!(!input.holds(shift));
+        assert_eq!(input.changes, [(shift, true), (shift, false)]);
     }
 }

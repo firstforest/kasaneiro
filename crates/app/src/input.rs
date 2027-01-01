@@ -282,6 +282,43 @@ pub mod web_pen {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub mod web_touch {
+    use eframe::egui::TouchId;
+    use eframe::wasm_bindgen::{JsCast, closure::Closure};
+    use eframe::web_sys;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static TOUCHING: RefCell<Vec<TouchId>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn touching() -> Vec<TouchId> {
+        TOUCHING.with_borrow(Clone::clone)
+    }
+
+    pub fn install(canvas: &web_sys::HtmlCanvasElement) {
+        let listener =
+            Closure::<dyn FnMut(web_sys::TouchEvent)>::new(|event: web_sys::TouchEvent| {
+                let touches = event.touches();
+                let ids = (0..touches.length())
+                    .filter_map(|i| touches.get(i))
+                    .map(|touch| TouchId::from(touch.identifier()))
+                    .collect();
+                TOUCHING.set(ids);
+            });
+        for name in ["touchstart", "touchend", "touchcancel"] {
+            // capture 段で受けて、eframe のリスナーより先に値を入れておく
+            let _ = canvas.add_event_listener_with_callback_and_bool(
+                name,
+                listener.as_ref().unchecked_ref(),
+                true,
+            );
+        }
+        listener.forget();
+    }
+}
+
 /// ペンは筆圧付きのマウスイベントで届く
 #[cfg(target_os = "macos")]
 pub mod mac_pen {

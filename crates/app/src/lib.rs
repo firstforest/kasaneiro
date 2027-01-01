@@ -10,7 +10,7 @@ mod shot_request;
 #[cfg(target_os = "macos")]
 pub use input::mac_pen;
 #[cfg(target_arch = "wasm32")]
-pub use input::web_pen;
+pub use input::{web_pen, web_touch};
 mod keys;
 mod lineselect;
 mod mixpad_store;
