@@ -222,7 +222,7 @@ fn try_download(file_name: &str, mime: &str, bytes: &[u8]) -> Result<(), JsValue
     Ok(())
 }
 
-fn picker_grays_out_unregistered_extensions() -> bool {
+pub(crate) fn on_iphone_or_ipad() -> bool {
     let Some(navigator) = web_sys::window().map(|w| w.navigator()) else {
         return false;
     };
@@ -236,7 +236,8 @@ fn picker_grays_out_unregistered_extensions() -> bool {
 fn open_picker(picked: Picked) -> Result<(), JsValue> {
     let input: web_sys::HtmlInputElement = document()?.create_element("input")?.dyn_into()?;
     input.set_type("file");
-    if !picker_grays_out_unregistered_extensions() {
+    let picker_grays_out_unregistered_extensions = on_iphone_or_ipad();
+    if !picker_grays_out_unregistered_extensions {
         input.set_accept(&format!(".{}", work::EXT));
     }
     let source = input.clone();

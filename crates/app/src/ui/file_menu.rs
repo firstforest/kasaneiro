@@ -74,6 +74,7 @@ impl PaintApp {
                 if keyed_button(ui, label, Action::TogglePanels).clicked() {
                     self.set_panels_hidden(!self.panels_hidden);
                 }
+                ui.checkbox(&mut self.quick_bar_shown, "左端のショートカット");
             });
             ui.menu_button("ヘルプ", |ui| {
                 menu_spacing(ui);

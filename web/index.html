@@ -8,7 +8,9 @@
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #2a2a2a; }
     /* ペン・タッチの既定動作(スクロール・ズーム)を止め、Pointer Events をそのまま egui へ渡す */
-    #kasaneiro { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; }
+    #kasaneiro { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none;
+                 /* 左端のショートカットを押し続けても、iPadOS の文字選択や長押しのメニューを出さない */
+                 -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
     #status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
               color: #ddd; font: 16px sans-serif; text-align: center; padding: 2em; pointer-events: none; }
   </style>

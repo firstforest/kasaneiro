@@ -128,21 +128,23 @@ impl PaintApp {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         }
 
-        let show_cursor = over_canvas
+        let sizing = self.sizing_from_quick_bar(ui.ctx());
+        let cursor = if sizing { Some(rect.center()) } else { hover };
+        let show_cursor = (over_canvas || sizing)
             && drags_brush
             && (resizing
+                || sizing
                 || (!panning
                     && self.palette_ui.eyedropper.is_none()
                     && !self.studio.tools().drawing_locked()));
-        if show_cursor && let Some(pos) = hover {
+        if show_cursor && let Some(pos) = cursor {
             let base = self.active_base_radius();
             let scale = rect.width() / self.studio.canvas_spec().width as f32 * self.view.zoom();
             let r = (base * scale).max(1.5);
             let painter = ui.painter();
             let outer = self.draw_brush_cursor(painter, pos, r);
-            if resizing {
-                let decimals = if base < 10.0 { 1 } else { 0 };
-                let text = format!("{base:.decimals$} px");
+            if resizing || sizing {
+                let text = super::quick_bar::radius_label(base);
                 let anchor = pos + egui::vec2(outer + 8.0, 0.0);
                 let font = egui::FontId::proportional(13.0);
                 for (off, col) in [

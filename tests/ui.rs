@@ -686,7 +686,9 @@ fn drawing_loop_with_flood_tool_floods_inside() {
     assert_eq!(*water, params.water_at_wetness(1.0));
     assert!(picture.topmost_pigment((0.3, 0.5)).is_none(), "色が付いた");
 
-    harness.get_by_role_and_label(egui::accesskit::Role::Slider, "張る水位").focus();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Slider, "張る水位")
+        .focus();
     frame(&mut harness);
     harness.key_press(egui::Key::ArrowLeft);
     frames(&mut harness, 2);
@@ -758,9 +760,8 @@ fn flood_button_returns_to_painting() {
     let mut harness = app();
     harness.get_by_label_contains(BLUE_SLOT).click();
     frames(&mut harness, 2);
-    let painted = |h: &Harness<'_, PaintApp>| {
-        Picture::sent_by(h).topmost_pigment((0.5, 0.5)).is_some()
-    };
+    let painted =
+        |h: &Harness<'_, PaintApp>| Picture::sent_by(h).topmost_pigment((0.5, 0.5)).is_some();
     harness.get_by_label("水張り").click();
     frames(&mut harness, 2);
     pen_path(&mut harness, &[(0.3, 0.5), (0.7, 0.5)], 1.0);
@@ -801,7 +802,11 @@ fn pressing_selected_tool_again_paints_with_unchanged_brush() {
     assert!(untouched.0.is_some() && untouched.1 > 0);
     for tool in ["削り", "消す", "吸い取り"] {
         assert_eq!(painted_after(&[tool]).0, None, "{tool}に切り替わらない");
-        assert_eq!(painted_after(&[tool, tool]), untouched, "{tool}から戻らない");
+        assert_eq!(
+            painted_after(&[tool, tool]),
+            untouched,
+            "{tool}から戻らない"
+        );
     }
 }
 
@@ -3260,4 +3265,313 @@ fn target_water_level_survives_restart() {
     eframe::App::save(harness.state_mut(), &mut storage);
     let restarted = app_restarted_with(storage);
     assert_eq!(level(&restarted), chosen);
+}
+
+const SHIFT_BUTTON: &str = "ショートカット: Shift";
+const ERASER_BUTTON: &str = "ショートカット: 消しゴム";
+const EYEDROPPER_BUTTON: &str = "ショートカット: スポイト";
+const PAN_BUTTON: &str = "ショートカット: 移動";
+const UNDO_BUTTON: &str = "ショートカット: 元に戻す";
+const REDO_BUTTON: &str = "ショートカット: やり直し";
+const PANELS_BUTTON: &str = "ショートカット: パネル";
+const SIZE_SLIDER: &str = "ショートカット: 太さ";
+
+const FINGER: u64 = 1;
+const PEN: u64 = 2;
+
+/// iPad の Safari で開いた Web 版と同じ順で入力を送る。eframe は、最初に触れた指の位置をポインタにする
+#[derive(Default)]
+struct Ipad {
+    touching: Vec<(u64, egui::Pos2)>,
+}
+
+impl Ipad {
+    fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        primary_button(pos, pressed)
+    }
+
+    fn touch(id: u64, phase: egui::TouchPhase, pos: egui::Pos2) -> egui::Event {
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(id),
+            phase,
+            pos,
+            force: Some(1.0),
+        }
+    }
+
+    fn down(&mut self, harness: &mut Harness<'_, PaintApp>, id: u64, pos: egui::Pos2) {
+        harness.event(Self::button(pos, true));
+        frame(harness);
+        self.touching.push((id, pos));
+        harness.event(Self::button(self.touching[0].1, true));
+        harness.event(Self::touch(id, egui::TouchPhase::Start, pos));
+        frame(harness);
+    }
+
+    fn slide(&mut self, harness: &mut Harness<'_, PaintApp>, id: u64, to: egui::Pos2) {
+        let at = self.touching.iter().position(|t| t.0 == id).unwrap();
+        let from = self.touching[at].1;
+        for i in 1..=12 {
+            let pos = from.lerp(to, i as f32 / 12.0);
+            self.touching[at].1 = pos;
+            harness.event(egui::Event::PointerMoved(self.touching[0].1));
+            harness.event(Self::touch(id, egui::TouchPhase::Move, pos));
+            frame(harness);
+        }
+    }
+
+    fn up(&mut self, harness: &mut Harness<'_, PaintApp>, id: u64) {
+        let at = self.touching.iter().position(|t| t.0 == id).unwrap();
+        let pos = self.touching[at].1;
+        harness.event(Self::button(pos, false));
+        frame(harness);
+        harness.event(Self::button(self.touching[0].1, false));
+        harness.event(egui::Event::PointerGone);
+        harness.event(Self::touch(id, egui::TouchPhase::End, pos));
+        self.touching.remove(at);
+        frames(harness, 2);
+    }
+
+    fn tap(&mut self, harness: &mut Harness<'_, PaintApp>, id: u64, pos: egui::Pos2) {
+        self.down(harness, id, pos);
+        self.up(harness, id);
+    }
+}
+
+fn toggle_quick_bar(harness: &mut Harness<'_, PaintApp>) {
+    harness.get_by_label("表示").click();
+    frames(harness, 3);
+    harness.get_by_label("左端のショートカット").click();
+    frames(harness, 3);
+    harness.key_press(egui::Key::Escape);
+    frames(harness, 3);
+}
+
+fn app_with_quick_bar() -> Harness<'static, PaintApp> {
+    let mut harness = app();
+    toggle_quick_bar(&mut harness);
+    harness
+}
+
+fn center_of(harness: &Harness<'_, PaintApp>, name: &str) -> egui::Pos2 {
+    harness.get_by_label_contains(name).rect().center()
+}
+
+fn on_canvas(harness: &Harness<'_, PaintApp>, (u, v): (f32, f32)) -> egui::Pos2 {
+    canvas_rect(harness).lerp_inside(egui::vec2(u, v))
+}
+
+fn radius_in_panel(harness: &Harness<'_, PaintApp>) -> f64 {
+    harness
+        .get_all_by_label("太さ")
+        .find_map(|n| n.accesskit_node().numeric_value())
+        .expect("太さの値")
+}
+
+#[test]
+fn quick_bar_is_chosen_in_view_menu_and_survives_restart() {
+    let shown = |h: &Harness<'_, PaintApp>| h.query_by_label(SHIFT_BUTTON).is_some();
+    let mut harness = app();
+    assert!(!shown(&harness), "キーボードのある端末で最初から出ている");
+    toggle_quick_bar(&mut harness);
+    assert!(shown(&harness));
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(harness.state_mut(), &mut storage);
+
+    let mut restarted = app_restarted_with(storage);
+    assert!(shown(&restarted), "開き直すと消えている");
+    toggle_quick_bar(&mut restarted);
+    assert!(!shown(&restarted));
+}
+
+#[test]
+fn pen_switches_color_while_finger_holds_shift_button() {
+    let mut harness = app_with_quick_bar();
+    let mut ipad = Ipad::default();
+    let yellow = center_of(&harness, YELLOW_SLOT);
+    let blue = center_of(&harness, BLUE_SLOT);
+    let pigment_after = |h: &mut Harness<'_, PaintApp>, ipad: &mut Ipad, v: f32| {
+        let (from, to) = (on_canvas(h, (0.3, v)), on_canvas(h, (0.7, v)));
+        ipad.down(h, PEN, from);
+        ipad.slide(h, PEN, to);
+        ipad.up(h, PEN);
+        Picture::sent_by(h)
+            .topmost_pigment((0.5, v))
+            .expect("ペンの線")
+    };
+
+    ipad.tap(&mut harness, PEN, yellow);
+    ipad.tap(&mut harness, PEN, blue);
+    let [y, b, ..] = pigment_after(&mut harness, &mut ipad, 0.3);
+    assert!(y > 0.0 && b > 0.0, "足して混ざらない: {y} {b}");
+
+    ipad.tap(&mut harness, PEN, yellow);
+    let shift = center_of(&harness, SHIFT_BUTTON);
+    ipad.down(&mut harness, FINGER, shift);
+    ipad.tap(&mut harness, PEN, blue);
+    ipad.up(&mut harness, FINGER);
+    let [y, b, ..] = pigment_after(&mut harness, &mut ipad, 0.5);
+    assert!(y == 0.0 && b > 0.0, "持ち替えていない: {y} {b}");
+
+    ipad.tap(&mut harness, PEN, yellow);
+    let [y, b, ..] = pigment_after(&mut harness, &mut ipad, 0.7);
+    assert!(y > 0.0 && b > 0.0, "離しても Shift が残っている: {y} {b}");
+}
+
+#[test]
+fn eraser_button_erases_only_while_held_even_in_the_middle_of_a_line() {
+    let mut harness = app_with_quick_bar();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    pen_path(&mut harness, &[(0.7, 0.2), (0.7, 0.8)], 1.0);
+    let mut ipad = Ipad::default();
+    let eraser = center_of(&harness, ERASER_BUTTON);
+    let [start, middle, end] = [0.2, 0.55, 0.85].map(|u| on_canvas(&harness, (u, 0.5)));
+    ipad.down(&mut harness, PEN, start);
+    ipad.slide(&mut harness, PEN, middle);
+    ipad.down(&mut harness, FINGER, eraser);
+    ipad.slide(&mut harness, PEN, end);
+    ipad.up(&mut harness, FINGER);
+    ipad.up(&mut harness, PEN);
+    let lines = |h: &Harness<'_, PaintApp>| {
+        let picture = Picture::sent_by(h);
+        [(0.4, 0.5), (0.7, 0.5), (0.7, 0.3)].map(|at| picture.has_line(LineLayer::Pen, at))
+    };
+    assert_eq!(lines(&harness), [true, false, true]);
+
+    let (from, to) = (
+        on_canvas(&harness, (0.6, 0.5)),
+        on_canvas(&harness, (0.8, 0.5)),
+    );
+    ipad.down(&mut harness, PEN, from);
+    ipad.slide(&mut harness, PEN, to);
+    ipad.up(&mut harness, PEN);
+    assert_eq!(lines(&harness), [true; 3], "離しても消しゴムのまま");
+}
+
+#[test]
+fn quick_undo_redo_and_panels_work_with_panels_hidden() {
+    let mut harness = app_with_quick_bar();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let mut ipad = Ipad::default();
+    let panels = center_of(&harness, PANELS_BUTTON);
+    ipad.tap(&mut harness, FINGER, panels);
+    assert!(harness.query_by_label("清書(ペン)").is_none());
+    for v in [0.3, 0.6] {
+        pen_path(&mut harness, &[(0.3, v), (0.7, v)], 1.0);
+    }
+    let lines = |h: &Harness<'_, PaintApp>| {
+        let picture = Picture::sent_by(h);
+        [(0.5, 0.3), (0.5, 0.6)].map(|at| picture.has_line(LineLayer::Pen, at))
+    };
+    let undo = center_of(&harness, UNDO_BUTTON);
+    let redo = center_of(&harness, REDO_BUTTON);
+    ipad.tap(&mut harness, FINGER, undo);
+    assert_eq!(lines(&harness), [true, false], "1回で1段だけ戻らない");
+    ipad.tap(&mut harness, FINGER, undo);
+    assert_eq!(lines(&harness), [false, false]);
+    ipad.tap(&mut harness, FINGER, redo);
+    assert_eq!(lines(&harness), [true, false]);
+    ipad.tap(&mut harness, FINGER, panels);
+    assert!(harness.query_by_label("清書(ペン)").is_some());
+}
+
+#[test]
+fn size_slider_changes_radius_of_current_tool_by_finger_and_mouse() {
+    let mut harness = app_with_quick_bar();
+    let mut ipad = Ipad::default();
+    let wet = radius_in_panel(&harness);
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let before = radius_in_panel(&harness);
+    let slider = center_of(&harness, SIZE_SLIDER);
+    ipad.down(&mut harness, FINGER, slider);
+    assert_eq!(radius_in_panel(&harness), before, "触れただけで変わる");
+    ipad.slide(&mut harness, FINGER, slider - egui::vec2(0.0, 30.0));
+    let bigger = radius_in_panel(&harness);
+    assert!(bigger > before * 1.2, "{before} → {bigger}");
+    assert!(
+        shown_texts(&harness)
+            .iter()
+            .filter(|t| **t == format!("{bigger:.1} px"))
+            .count()
+            >= 2,
+        "キャンバスに実寸の輪と太さが出ない"
+    );
+    ipad.up(&mut harness, FINGER);
+
+    harness.event(egui::Event::PointerMoved(slider));
+    harness.event(primary_button(slider, true));
+    frame(&mut harness);
+    harness.event(egui::Event::PointerMoved(slider + egui::vec2(0.0, 60.0)));
+    frame(&mut harness);
+    harness.event(primary_button(slider + egui::vec2(0.0, 60.0), false));
+    frames(&mut harness, 2);
+    let smaller = radius_in_panel(&harness);
+    assert!(smaller < bigger / 1.2, "{bigger} → {smaller}");
+
+    click_in_panel(&mut harness, "水彩(乾く前)");
+    frames(&mut harness, 2);
+    assert_eq!(
+        radius_in_panel(&harness),
+        wet,
+        "ほかのツールの太さまで変わる"
+    );
+}
+
+#[test]
+fn holding_pan_button_moves_zoomed_view_without_painting() {
+    let mut harness = app_with_quick_bar();
+    wheel(&mut harness, (0.5, 0.5), 600.0);
+    frames(&mut harness, 30);
+    let mut ipad = Ipad::default();
+    let pan = center_of(&harness, PAN_BUTTON);
+    let [from, to] = [0.4, 0.6].map(|u| on_canvas(&harness, (u, 0.5)));
+    let before = format!("{:?}", harness.state().debug_view());
+    ipad.down(&mut harness, FINGER, pan);
+    ipad.down(&mut harness, PEN, from);
+    ipad.slide(&mut harness, PEN, to);
+    ipad.up(&mut harness, PEN);
+    ipad.up(&mut harness, FINGER);
+    assert_ne!(format!("{:?}", harness.state().debug_view()), before);
+    assert!(
+        harness
+            .get_by_label(UNDO_BUTTON)
+            .accesskit_node()
+            .is_disabled(),
+        "動かす間に描いている"
+    );
+}
+
+#[test]
+fn eyedropper_button_arms_only_while_held() {
+    let mut harness = app_with_quick_bar();
+    let mut ipad = Ipad::default();
+    let armed = |h: &Harness<'_, PaintApp>| {
+        h.get_by_label("💧 スポイト").accesskit_node().toggled()
+            == Some(egui::accesskit::Toggled::True)
+    };
+    let eyedropper = center_of(&harness, EYEDROPPER_BUTTON);
+    ipad.down(&mut harness, FINGER, eyedropper);
+    assert!(armed(&harness));
+    ipad.up(&mut harness, FINGER);
+    assert!(!armed(&harness));
+}
+
+#[test]
+fn menu_over_quick_bar_takes_the_touch() {
+    let mut harness = app_with_quick_bar();
+    let mut ipad = Ipad::default();
+    let menu = center_of(&harness, "ファイル");
+    ipad.tap(&mut harness, FINGER, menu);
+    frames(&mut harness, 3);
+    let item = harness.get_by_label("新規キャンバス…").rect();
+    let bar = harness.get_by_label(SHIFT_BUTTON).rect();
+    let over_bar = egui::pos2(bar.center().x, item.center().y);
+    assert!(item.contains(over_bar), "メニューが左端に重なっていない");
+    ipad.tap(&mut harness, FINGER, over_bar);
+    frames(&mut harness, 3);
+    assert!(harness.query_by_label("作成する").is_some());
 }

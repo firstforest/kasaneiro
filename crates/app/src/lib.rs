@@ -14,6 +14,7 @@ pub use input::web_pen;
 mod keys;
 mod lineselect;
 mod mixpad_store;
+mod quick_input;
 mod ui;
 mod usage_log;
 #[cfg(target_arch = "wasm32")]
@@ -113,6 +114,13 @@ fn install_colors(ctx: &egui::Context) {
     });
 }
 
+fn usually_without_keyboard() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return web_files::on_iphone_or_ipad();
+    #[cfg(not(target_arch = "wasm32"))]
+    false
+}
+
 fn keys_free(app: &PaintApp, ctx: &egui::Context) -> bool {
     !ctx.egui_wants_keyboard_input() && !app.modal_open()
 }
@@ -185,6 +193,7 @@ pub struct PaintApp {
     capture: Option<Capture>,
     dev_mode: bool,
     panels_hidden: bool,
+    quick_bar_shown: bool,
     mixpad: MixPad,
     mixpad_persist: bool,
     /// フレーム頭に一度だけ時計を進め、本体と混色皿で共有する
@@ -256,6 +265,7 @@ impl PaintApp {
     pub fn with_capture(cc: &eframe::CreationContext<'_>, capture_dir: Option<PathBuf>) -> Self {
         install_japanese_font(&cc.egui_ctx);
         install_colors(&cc.egui_ctx);
+        cc.egui_ctx.add_plugin(quick_input::QuickInput::default());
 
         let render_state = cc
             .wgpu_render_state
@@ -295,6 +305,10 @@ impl PaintApp {
             .and_then(|s| s.get_string("water_level"))
             .and_then(|s| s.parse().ok())
             .map_or_else(WaterLevel::default, WaterLevel::from_percent);
+        let quick_bar_shown = cc
+            .storage
+            .and_then(|s| s.get_string("quick_bar"))
+            .map_or_else(usually_without_keyboard, |v| v == "true");
         let timer_minutes = cc
             .storage
             .and_then(|s| s.get_string("timer_minutes"))
@@ -395,6 +409,7 @@ impl PaintApp {
             capture: None,
             dev_mode,
             panels_hidden: false,
+            quick_bar_shown,
             mixpad: MixPad::default(),
             mixpad_persist,
             frame_ticks: 0,
@@ -808,7 +823,12 @@ impl PaintApp {
     }
 
     fn adjust_active_radius(&mut self, delta: f32) {
-        let (r, range) = match self.studio.tools().tool() {
+        let (r, range) = self.active_radius_mut();
+        *r = (*r + delta).clamp(*range.start(), *range.end());
+    }
+
+    fn active_radius_mut(&mut self) -> (&mut f32, std::ops::RangeInclusive<f32>) {
+        match self.studio.tools().tool() {
             Tool::Raster { kind, eraser } => (
                 self.studio
                     .params_mut()
@@ -819,8 +839,7 @@ impl PaintApp {
                 &mut self.studio.params_mut().brush_radius,
                 1.0..=params::BRUSH_RADIUS_MAX,
             ),
-        };
-        *r = (*r + delta).clamp(*range.start(), *range.end());
+        }
     }
 
     fn line_target(&self) -> Option<LineLayer> {
@@ -1313,6 +1332,7 @@ impl eframe::App for PaintApp {
             storage.set_string("brush_load", json);
         }
         storage.set_string("water_level", self.water_level.percent().to_string());
+        storage.set_string("quick_bar", self.quick_bar_shown.to_string());
         storage.set_string("timer_minutes", self.timer.minutes().to_string());
         #[cfg(not(target_arch = "wasm32"))]
         self.file_dialog.save_folders(storage);
@@ -1358,6 +1378,7 @@ impl eframe::App for PaintApp {
         // 左右・中央パネルより先に show して上端の帯を確保する
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
 
+        self.quick_bar(ui);
         if !self.panels_hidden {
             self.side_panels(ui);
         }
