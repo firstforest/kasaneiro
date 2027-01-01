@@ -1,6 +1,5 @@
 use crate::PaintApp;
 use crate::quick_input::{QuickInput, QuickTarget};
-use ::tool::ActiveLayer;
 use eframe::egui;
 use egui::{Rect, Sense, vec2};
 use keymap::{Action, QUICK_KEY_GROUPS, QuickKey};
@@ -8,6 +7,7 @@ use keymap::{Action, QUICK_KEY_GROUPS, QuickKey};
 const BUTTON_WIDTH: f32 = 58.0;
 const BUTTON_HEIGHTS: std::ops::RangeInclusive<f32> = 30.0..=48.0;
 const GAP: f32 = 4.0;
+const BAR_WIDTH: f32 = BUTTON_WIDTH + 2.0 * GAP;
 const GROUP_GAP: f32 = 12.0;
 const SLIDER_HEIGHTS: std::ops::RangeInclusive<f32> = 96.0..=220.0;
 const FONT_SIZE: f32 = 13.0;
@@ -21,7 +21,7 @@ impl PaintApp {
         let mut targets = Vec::new();
         let panel = egui::Panel::left("quick_bar")
             .resizable(false)
-            .exact_size(BUTTON_WIDTH + 2.0 * GAP)
+            .exact_size(BAR_WIDTH)
             .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(GAP))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, GAP);
@@ -50,28 +50,35 @@ impl PaintApp {
         self.can_size_brush() && holds(ctx, QuickTarget::BrushSize)
     }
 
-    fn can_size_brush(&self) -> bool {
-        self.select_target().is_none()
-            && !self.flooding()
-            && !self.studio.tools().drawing_locked()
-            && !self.studio.is_painting()
+    /// 帯の分だけ、キャンバスに重ねるものを右へ寄せる
+    pub(crate) fn quick_bar_width(&self) -> f32 {
+        if self.quick_bar_shown { BAR_WIDTH } else { 0.0 }
     }
 
+    fn can_size_brush(&self) -> bool {
+        self.has_brush_size() && !self.studio.is_painting()
+    }
+
+    fn has_brush_size(&self) -> bool {
+        self.select_target().is_none() && !self.flooding() && !self.studio.tools().drawing_locked()
+    }
+
+    /// 描いている間は受け付けないが、一筆ごとに見た目がちらつかないよう無効にはしない
     fn quick_key_enabled(&self, key: QuickKey) -> bool {
+        let painting = self.studio.is_painting();
         match key {
-            QuickKey::Act(Action::Undo) => self.studio.can_undo(),
-            QuickKey::Act(Action::Redo) => self.studio.can_redo(),
-            QuickKey::Act(Action::HoldEyedropper) => {
-                self.studio.tools().active() == ActiveLayer::Wet
+            QuickKey::Act(Action::Undo) => painting || self.studio.can_undo(),
+            QuickKey::Act(Action::Redo) => painting || self.studio.can_redo(),
+            QuickKey::Act(Action::HoldErase) => {
+                self.select_target().is_none() && !self.studio.tools().drawing_locked()
             }
-            QuickKey::Act(Action::HoldErase) => !self.studio.tools().drawing_locked(),
             QuickKey::Shift | QuickKey::Act(_) => true,
         }
     }
 
     fn quick_key_button(&self, ui: &mut egui::Ui, label: &str, key: QuickKey, height: f32) -> Rect {
         let enabled = self.quick_key_enabled(key);
-        let held = holds(ui.ctx(), QuickTarget::Key(key));
+        let held = enabled && holds(ui.ctx(), QuickTarget::Key(key));
         let (rect, response) = ui.allocate_exact_size(vec2(BUTTON_WIDTH, height), Sense::hover());
         response.widget_info(|| {
             egui::WidgetInfo::selected(
@@ -107,7 +114,8 @@ impl PaintApp {
     }
 
     fn brush_size_slider(&mut self, ui: &mut egui::Ui) -> Rect {
-        let enabled = self.can_size_brush();
+        let enabled = self.has_brush_size();
+        let changeable = self.can_size_brush();
         let label_height = FONT_SIZE + 6.0;
         let height =
             (ui.available_height() - GAP).clamp(*SLIDER_HEIGHTS.start(), *SLIDER_HEIGHTS.end());
@@ -120,7 +128,7 @@ impl PaintApp {
         let raised = ui.ctx().with_plugin(QuickInput::take_raised).unwrap_or(0.0);
         let (radius, range) = self.active_radius_mut();
         let (min, max) = (*range.start(), *range.end());
-        if enabled && raised != 0.0 {
+        if changeable && raised != 0.0 {
             *radius = (*radius * (max / min).powf(raised / track.height())).clamp(min, max);
         }
         let radius = *radius;

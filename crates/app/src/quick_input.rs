@@ -222,10 +222,10 @@ impl QuickInput {
         }
     }
 
-    /// Web 版は、指やペンが増えるたびに、先に触れている指の位置でも押下を送ってくる
+    /// Web 版は、指やペンが増えるたびに、先に触れている指の今の位置でも押下を送ってくる。
+    /// 指が隣のボタンへずれていると、触れていないボタンを押したことになるので、指が触れている間はタッチだけを見る
     fn press_with_pointer(&mut self, pos: Pos2) {
-        let target = self.target_at(pos);
-        if !self.contacts.iter().any(|c| c.target == target) {
+        if self.contacts.is_empty() {
             self.press(Source::Pointer, pos);
         }
     }

@@ -3269,8 +3269,6 @@ fn target_water_level_survives_restart() {
 
 const SHIFT_BUTTON: &str = "ショートカット: Shift";
 const ERASER_BUTTON: &str = "ショートカット: 消しゴム";
-const EYEDROPPER_BUTTON: &str = "ショートカット: スポイト";
-const PAN_BUTTON: &str = "ショートカット: 移動";
 const UNDO_BUTTON: &str = "ショートカット: 元に戻す";
 const REDO_BUTTON: &str = "ショートカット: やり直し";
 const PANELS_BUTTON: &str = "ショートカット: パネル";
@@ -3522,42 +3520,49 @@ fn size_slider_changes_radius_of_current_tool_by_finger_and_mouse() {
 }
 
 #[test]
-fn holding_pan_button_moves_zoomed_view_without_painting() {
+fn finger_sliding_onto_next_button_presses_only_the_first_one() {
     let mut harness = app_with_quick_bar();
-    wheel(&mut harness, (0.5, 0.5), 600.0);
-    frames(&mut harness, 30);
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
     let mut ipad = Ipad::default();
-    let pan = center_of(&harness, PAN_BUTTON);
-    let [from, to] = [0.4, 0.6].map(|u| on_canvas(&harness, (u, 0.5)));
-    let before = format!("{:?}", harness.state().debug_view());
-    ipad.down(&mut harness, FINGER, pan);
-    ipad.down(&mut harness, PEN, from);
-    ipad.slide(&mut harness, PEN, to);
-    ipad.up(&mut harness, PEN);
+    let draw = |h: &mut Harness<'_, PaintApp>, ipad: &mut Ipad, v: f32| {
+        let [from, to] = [0.3, 0.7].map(|u| on_canvas(h, (u, v)));
+        ipad.down(h, PEN, from);
+        ipad.slide(h, PEN, to);
+        ipad.up(h, PEN);
+        assert!(
+            Picture::sent_by(h).has_line(LineLayer::Pen, (0.5, v)),
+            "線が引けない"
+        );
+    };
+    let [shift, eraser, panels, slider] =
+        [SHIFT_BUTTON, ERASER_BUTTON, PANELS_BUTTON, SIZE_SLIDER].map(|b| center_of(&harness, b));
+    ipad.down(&mut harness, FINGER, shift);
+    ipad.slide(&mut harness, FINGER, eraser);
+    draw(&mut harness, &mut ipad, 0.3);
     ipad.up(&mut harness, FINGER);
-    assert_ne!(format!("{:?}", harness.state().debug_view()), before);
+
+    ipad.down(&mut harness, FINGER, slider);
+    ipad.slide(&mut harness, FINGER, panels);
+    draw(&mut harness, &mut ipad, 0.6);
+    ipad.up(&mut harness, FINGER);
     assert!(
-        harness
-            .get_by_label(UNDO_BUTTON)
-            .accesskit_node()
-            .is_disabled(),
-        "動かす間に描いている"
+        harness.query_by_label("清書(ペン)").is_some(),
+        "触れていない「パネル」が効いた"
     );
 }
 
 #[test]
-fn eyedropper_button_arms_only_while_held() {
+fn eraser_button_is_disabled_while_selecting_lines() {
     let mut harness = app_with_quick_bar();
-    let mut ipad = Ipad::default();
-    let armed = |h: &Harness<'_, PaintApp>| {
-        h.get_by_label("💧 スポイト").accesskit_node().toggled()
-            == Some(egui::accesskit::Toggled::True)
-    };
-    let eyedropper = center_of(&harness, EYEDROPPER_BUTTON);
-    ipad.down(&mut harness, FINGER, eyedropper);
-    assert!(armed(&harness));
-    ipad.up(&mut harness, FINGER);
-    assert!(!armed(&harness));
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let disabled =
+        |h: &Harness<'_, PaintApp>| h.get_by_label(ERASER_BUTTON).accesskit_node().is_disabled();
+    assert!(!disabled(&harness));
+    harness.get_by_label("範囲選択").click();
+    frames(&mut harness, 2);
+    assert!(disabled(&harness));
 }
 
 #[test]

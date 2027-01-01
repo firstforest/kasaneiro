@@ -378,8 +378,6 @@ pub const QUICK_KEY_GROUPS: &[&[(&str, QuickKey)]] = &[
     &[
         ("Shift", QuickKey::Shift),
         ("消しゴム", QuickKey::Act(Action::HoldErase)),
-        ("スポイト", QuickKey::Act(Action::HoldEyedropper)),
-        ("移動", QuickKey::Act(Action::Pan)),
     ],
     &[
         ("元に戻す", QuickKey::Act(Action::Undo)),
