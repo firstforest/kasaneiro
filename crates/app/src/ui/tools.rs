@@ -322,7 +322,7 @@ impl PaintApp {
                 .on_hover_text(wt.hint())
                 .clicked()
             {
-                self.studio.edit_tools(|t| t.select_wet(wt));
+                self.studio.edit_tools(|t| t.toggle_wet(wt));
             }
         }
         if tool_button(ui, self.flooding(), "水張り")

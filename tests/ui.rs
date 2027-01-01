@@ -776,6 +776,36 @@ fn flood_button_returns_to_painting() {
 }
 
 #[test]
+fn pressing_selected_tool_again_paints_with_unchanged_brush() {
+    let painted_after = |pressed: &[&str]| {
+        let mut harness = app();
+        harness.get_by_label("水").click();
+        harness.get_by_label_contains(BLUE_SLOT).click();
+        frames(&mut harness, 2);
+        for tool in pressed {
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::Button, tool)
+                .click();
+            frames(&mut harness, 2);
+        }
+        let water = gauge_colors(&harness, "筆の水")
+            .iter()
+            .filter(|[_, _, blue]| *blue > 0.5)
+            .count();
+        pen_path(&mut harness, &[(0.3, 0.5), (0.7, 0.5)], 1.0);
+        frames(&mut harness, 3);
+        let pigment = Picture::sent_by(&harness).topmost_pigment((0.5, 0.5));
+        (pigment, water)
+    };
+    let untouched = painted_after(&[]);
+    assert!(untouched.0.is_some() && untouched.1 > 0);
+    for tool in ["削り", "消す", "吸い取り"] {
+        assert_eq!(painted_after(&[tool]).0, None, "{tool}に切り替わらない");
+        assert_eq!(painted_after(&[tool, tool]), untouched, "{tool}から戻らない");
+    }
+}
+
+#[test]
 fn select_click_during_stroke_is_ignored() {
     let mut harness = app();
     click_in_panel(&mut harness, "清書(ペン)");
