@@ -1,5 +1,6 @@
 //! Web 版の制作過程の動画。画面のキャンバスで記録を流し直して撮るので、始める前に絵を取り出しておき、終わったら戻す
 
+use crate::ui::{confirm_modal, finger_spacing};
 use crate::web_awake::ScreenAwake;
 use crate::web_codecs::{Movie, supported_config};
 use crate::web_files::{blob_of, download_blob, read_blob};
@@ -38,6 +39,17 @@ pub(crate) struct WebVideo {
     awake: ScreenAwake,
 }
 
+enum Stopped {
+    Cancelled,
+    Failed(String),
+}
+
+impl From<String> for Stopped {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
 enum Stage {
     Preparing {
         work: Readback<WorkFile>,
@@ -47,11 +59,23 @@ enum Stage {
     Restoring {
         filming: Filming,
         before: Arriving<Vec<u8>>,
-        movie: Result<web_sys::Blob, String>,
+        movie: Result<web_sys::Blob, Stopped>,
     },
-    Ready(web_sys::Blob),
+    Ready(Finished),
     /// 次の段へ移る間だけ
     Moving,
+}
+
+struct Finished {
+    movie: web_sys::Blob,
+    saved: Option<Result<(), String>>,
+    asking_to_discard: bool,
+}
+
+impl Finished {
+    fn is_saved(&self) -> bool {
+        matches!(self.saved, Some(Ok(())))
+    }
 }
 
 struct Shooting {
@@ -128,6 +152,10 @@ impl PaintApp {
             self.show_file_error("前の保存がまだ終わっていません".to_owned());
             return;
         }
+        if self.web_files.exporting_image() {
+            self.show_file_error("前の画像の書き出しがまだ終わっていません".to_owned());
+            return;
+        }
         self.studio.stop_fast_forward();
         self.studio.confirm_selection();
         self.studio.cancel_lasso();
@@ -154,28 +182,31 @@ impl PaintApp {
         let Some(mut video) = self.web_video.take() else {
             return;
         };
-        video.awake.keep();
+        if !matches!(video.stage, Stage::Ready(_)) {
+            video.awake.keep();
+        }
         let stage = std::mem::replace(&mut video.stage, Stage::Moving);
         match self.advance_web_video(&mut video, stage) {
             Ok(stage) => {
                 video.stage = stage;
                 self.web_video = Some(video);
             }
-            Err(e) => {
+            Err(Stopped::Cancelled) => {
                 self.file_modal = None;
-                if !video.cancelling() {
-                    self.show_file_error(format!("動画の書き出しに失敗: {e}"));
-                }
+                self.status_msg = Some("動画の書き出しを取り消しました".to_owned());
+            }
+            Err(Stopped::Failed(e)) => {
+                self.show_file_error(format!("動画の書き出しに失敗: {e}"));
             }
         }
     }
 
-    /// Err は、絵が画面に戻っている(か、まだ何も変えていない)ときだけ返す
-    fn advance_web_video(&mut self, video: &mut WebVideo, stage: Stage) -> Result<Stage, String> {
+    /// Err は、絵が画面に戻っている(か、まだ何も変えていない・戻せなかった)ときだけ返す
+    fn advance_web_video(&mut self, video: &mut WebVideo, stage: Stage) -> Result<Stage, Stopped> {
         match stage {
             Stage::Preparing { mut work, config } => {
                 if video.cancelling() {
-                    return Err("取り消しました".to_owned());
+                    return Err(Stopped::Cancelled);
                 }
                 if config.borrow().is_none() {
                     return Ok(Stage::Preparing { work, config });
@@ -183,8 +214,10 @@ impl PaintApp {
                 let Some(file) = work.poll() else {
                     return Ok(Stage::Preparing { work, config });
                 };
-                let config = config.take().ok_or("動画の形式を決められません")??;
-                self.start_filming(video, file?, &config)
+                let config = config
+                    .take()
+                    .ok_or_else(|| "動画の形式を決められません".to_owned())??;
+                Ok(self.start_filming(video, file?, &config)?)
             }
             Stage::Filming(mut shooting) => match self.shoot(video, &mut shooting) {
                 Ok(None) => Ok(Stage::Filming(shooting)),
@@ -207,10 +240,17 @@ impl PaintApp {
                     .and_then(|bytes| work::decode(&bytes))
                     .and_then(|work| self.studio.end_filming(filming, work))
                     .map_err(|e| format!("絵を戻せません。保存した作品を開いてください: {e}"))?;
-                movie.map(Stage::Ready)
+                video.awake = ScreenAwake::default();
+                movie.map(|movie| {
+                    Stage::Ready(Finished {
+                        movie,
+                        saved: None,
+                        asking_to_discard: false,
+                    })
+                })
             }
-            Stage::Ready(movie) => Ok(Stage::Ready(movie)),
-            Stage::Moving => Err("書き出しの手順が途切れました".to_owned()),
+            Stage::Ready(finished) => Ok(Stage::Ready(finished)),
+            Stage::Moving => Err("書き出しの手順が途切れました".to_owned().into()),
         }
     }
 
@@ -235,8 +275,10 @@ impl PaintApp {
         if self.studio.document().is_unsaved() {
             let name = self.picture_name();
             download_blob(&format!("{name}.{}", work::EXT), &before)?;
-            let path = store::works::file_named(&name);
-            self.studio.document_mut().saved_as(&path);
+            if self.studio.document().work_name().is_some() {
+                let path = store::works::file_named(&name);
+                self.studio.document_mut().saved_as(&path);
+            }
         }
         let movie = Movie::start(config, canvas.width, canvas.height)?;
         let TimelapseSettings {
@@ -260,15 +302,15 @@ impl PaintApp {
         &mut self,
         video: &WebVideo,
         shooting: &mut Shooting,
-    ) -> Result<Option<web_sys::Blob>, String> {
+    ) -> Result<Option<web_sys::Blob>, Stopped> {
         if video.cancelling() {
-            return Err("取り消しました".to_owned());
+            return Err(Stopped::Cancelled);
         }
         if let Some(e) = shooting.movie.error() {
-            return Err(e);
+            return Err(e.into());
         }
         if shooting.flushing {
-            return shooting.movie.finished().transpose();
+            return Ok(shooting.movie.finished().transpose()?);
         }
         while shooting.movie.waiting_frames() < FRAMES_TO_ENCODE
             && let Some((frames, image)) = shooting.images.front_mut()
@@ -316,21 +358,43 @@ impl PaintApp {
         };
         let now = ctx.input(|i| i.time);
         let mut close = false;
+        if let Stage::Ready(finished) = &mut video.stage
+            && finished.asking_to_discard
+        {
+            match confirm_modal(
+                ctx,
+                "file_modal_discard_movie",
+                "動画を破棄しますか？",
+                "まだ保存していません",
+                "破棄して閉じる",
+            ) {
+                Some(true) => {
+                    self.web_video = None;
+                    self.file_modal = None;
+                }
+                Some(false) => finished.asking_to_discard = false,
+                None => {}
+            }
+            return;
+        }
         egui::Modal::new(egui::Id::new("file_modal_filming")).show(ctx, |ui| {
             ui.set_width(BAR_WIDTH);
+            finger_spacing(ui);
             ui.heading("制作過程の動画");
-            if let Stage::Ready(movie) = &video.stage {
-                ui.label("できあがりました");
+            if let Stage::Ready(finished) = &mut video.stage {
+                match &finished.saved {
+                    None => ui.label("できあがりました"),
+                    Some(Ok(())) => ui.label(format!("保存: {}", video.file_name)),
+                    Some(Err(e)) => ui.colored_label(ui.visuals().error_fg_color, e),
+                };
                 ui.horizontal(|ui| {
                     if ui.button("動画を保存").clicked() {
-                        match download_blob(&video.file_name, movie) {
-                            Ok(()) => {
-                                self.status_msg = Some(format!("動画を保存: {}", video.file_name));
-                            }
-                            Err(e) => self.status_msg = Some(e),
-                        }
+                        finished.saved = Some(download_blob(&video.file_name, &finished.movie));
                     }
-                    close = ui.button("閉じる").clicked();
+                    if ui.button("閉じる").clicked() {
+                        close = finished.is_saved();
+                        finished.asking_to_discard = !close;
+                    }
                 });
                 return;
             }
@@ -339,7 +403,7 @@ impl PaintApp {
                 _ => {
                     let elapsed = now - *video.started_at.get_or_insert(now);
                     let stage = video.progress.at(video.total);
-                    (stage.ratio(), stage.label(elapsed))
+                    (stage.ratio(), stage.status(elapsed))
                 }
             };
             ui.add(
@@ -363,7 +427,7 @@ impl PaintApp {
     }
 }
 
-fn restoring(shooting: Shooting, movie: Result<web_sys::Blob, String>) -> Stage {
+fn restoring(shooting: Shooting, movie: Result<web_sys::Blob, Stopped>) -> Stage {
     let before = Arriving::default();
     let blob = shooting.before;
     arrive(&before, async move {

@@ -29,6 +29,10 @@ impl History {
         self.order.last().copied()
     }
 
+    pub fn can_undo_wet(&self) -> bool {
+        self.order.contains(&UndoKind::Wet)
+    }
+
     pub fn wet_filled(&self) -> bool {
         self.wet_filled
     }

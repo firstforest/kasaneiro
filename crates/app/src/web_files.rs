@@ -34,7 +34,7 @@ impl WebFiles {
         self.work.is_some()
     }
 
-    fn exporting_image(&self) -> bool {
+    pub(crate) fn exporting_image(&self) -> bool {
         self.image.is_some()
     }
 

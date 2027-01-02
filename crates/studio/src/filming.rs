@@ -46,6 +46,10 @@ impl Filming {
 }
 
 impl Studio {
+    pub fn filming_loses_wet_undo(&self) -> bool {
+        self.history.can_undo_wet()
+    }
+
     /// `journal` は、いまの絵を [`Studio::begin_export_work`] で取り出したときの記録
     pub fn begin_filming(
         &mut self,

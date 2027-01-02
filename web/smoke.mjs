@@ -25,7 +25,13 @@ const OPEN = { x: 60, y: 76 };
 const EXPORT_PNG = { x: 75, y: 235 };
 // 「制作過程の動画」のモーダル。「取り消し」と「動画を保存」は同じ所に出る
 const EXPORT_VIDEO = { x: 110, y: 261 };
-const VIDEO = { start: { x: 324, y: 373 }, cancel: { x: 319, y: 325 }, save: { x: 326, y: 325 }, close: { x: 392, y: 325 } };
+const VIDEO = {
+  start: { x: 270, y: 402 },
+  bar: { x: 290, y: 284, width: 320, height: 20 },
+  cancel: { x: 328, y: 337 },
+  save: { x: 334, y: 326 },
+  close: { x: 422, y: 326 },
+};
 
 /** アプリは常に描き直すので、遅いソフトウェア描画では撮影の番が回ってこない。requestAnimationFrame を止められるようにする */
 function holdableFrames() {
@@ -84,7 +90,7 @@ async function playToEnd(page, bytes) {
 }
 
 /** 描き直しを止めて画面を撮り、キャンバスの中の、紙よりはっきり青い画素の数を返す */
-async function shoot(page, name) {
+async function shoot(page, name, area = CANVAS) {
   await page.evaluate(() => (window.holdFrames = true));
   const png = (await page.screenshot({ path: join(out, name) })).toString("base64");
   const count = await page.evaluate(
@@ -97,10 +103,21 @@ async function shoot(page, name) {
       for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i] + 20) blue++;
       return blue;
     },
-    [png, CANVAS],
+    [png, area],
   );
   await page.evaluate(() => window.resumeFrames());
   return count;
+}
+
+/** 進み具合の帯が途中まで伸びるのを待つ */
+async function progress(page, name) {
+  const finished = await page.evaluate(() => window.finishedMovies);
+  while ((await page.evaluate(() => window.finishedMovies)) === finished) {
+    const filled = (await shoot(page, name, VIDEO.bar)) / (VIDEO.bar.width * VIDEO.bar.height);
+    if (filled > 0.05 && filled < 0.95) return;
+    await frames(page, 2);
+  }
+  throw new Error("動画を書き出している間、進み具合が出ない");
 }
 
 /** 1フレームが長いソフトウェア描画でも次の画面を待てるように、時間でなくフレームの数で待つ */
@@ -250,8 +267,7 @@ try {
   await click(page, FILE_MENU);
   await click(page, EXPORT_VIDEO);
   await click(page, VIDEO.start);
-  await page.waitForTimeout(3000);
-  await shoot(page, "filming.png");
+  await progress(page, "filming.png");
   await page.waitForFunction(() => window.finishedMovies === 1, null, { timeout: 240_000 });
   await page.waitForTimeout(1000);
   await frames(page, 4);
@@ -269,12 +285,13 @@ try {
   await click(page, FILE_MENU);
   await click(page, EXPORT_VIDEO);
   await click(page, VIDEO.start);
-  await page.waitForTimeout(3000);
+  await progress(page, "filming-again.png");
   await click(page, VIDEO.cancel);
   await page.waitForTimeout(2000);
   await frames(page, 4);
   const cancelled = await shoot(page, "cancelled.png");
   if (Math.abs(cancelled - loaded) > loaded * 0.1) errors.push(`動画を取り消すと絵が戻らない: ${loaded} → ${cancelled}`);
+  if ((await page.evaluate(() => window.finishedMovies)) !== 1) errors.push("取り消したのに、動画を最後まで作った");
 } catch (e) {
   errors.push(String(e));
   if (page) await shoot(page, "failed.png").catch(() => {});
