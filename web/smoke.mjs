@@ -25,6 +25,7 @@ const OPEN = { x: 60, y: 76 };
 const EXPORT_PNG = { x: 75, y: 235 };
 const CLEAR = { x: 45, y: 304 };
 const CONFIRM_CLEAR = { x: 285, y: 320 };
+const EMPTY_PANEL = { x: 150, y: 450 };
 const KEEP_DRAFT = { x: 463, y: 315 };
 const DISCARD_DRAFT = { x: 560, y: 313 };
 // 「制作過程の動画」のモーダル。「取り消し」と「動画を保存」は同じ所に出る
@@ -318,6 +319,8 @@ try {
     LockManager.prototype.request = () => Promise.reject(new DOMException("禁止", "SecurityError"));
   });
   await open(forbidden);
+  // 一度も押していないページには、キーが届かないことがある
+  await click(forbidden, EMPTY_PANEL);
   await pressSave(forbidden);
   await click(forbidden, WORK.name);
   await forbidden.keyboard.insertText("forbidden");

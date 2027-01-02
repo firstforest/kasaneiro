@@ -150,7 +150,10 @@ impl PaintApp {
                         done,
                     }
                 }
-                Some(Ok(())) => Stage::Resting(place),
+                Some(Ok(())) => {
+                    self.studio.document_mut().draft_finished();
+                    Stage::Resting(place)
+                }
                 Some(Err(e)) => {
                     log::warn!("ブラウザの中への保存に失敗: {e}");
                     self.studio.document_mut().draft_failed(step);
@@ -276,11 +279,15 @@ impl PaintApp {
     pub(crate) fn name_draft(&mut self) {
         let work_file = self.draft_work_file();
         if let Stage::Working { card, .. } = &self.web_draft.stage
+            && self.studio.document().draft_writes_this_picture()
             && let Some(card) = &mut *card.borrow_mut()
         {
             card.work_file.clone_from(&work_file);
         }
-        if web_storage::card().is_some() && !matches!(self.web_draft.stage, Stage::Off) {
+        if web_storage::card().is_some()
+            && self.studio.document().draft_holds_this_picture()
+            && !matches!(self.web_draft.stage, Stage::Off)
+        {
             web_storage::keep_card(&DraftCard {
                 work_file,
                 unsaved: true,

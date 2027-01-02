@@ -26,6 +26,8 @@ struct Draft {
     flowed_secs: f32,
     saved_flowed_secs: f32,
     left: bool,
+    holds_other_picture: bool,
+    writing_this_picture: bool,
 }
 
 impl Draft {
@@ -133,6 +135,10 @@ impl Document {
     pub fn opened(&mut self, file: &Path) {
         self.painted = true;
         self.saved_as(file);
+        self.draft = Draft {
+            holds_other_picture: true,
+            ..Draft::changed()
+        };
     }
 
     pub fn restored_from_backup(&mut self, work_file: Option<PathBuf>) {
@@ -186,6 +192,16 @@ impl Document {
         }
     }
 
+    /// 別の作品を開いてから書き終えるまでは、前の絵のまま
+    pub fn draft_holds_this_picture(&self) -> bool {
+        !self.draft.holds_other_picture
+    }
+
+    /// 書いている間に別の作品を開くと、書いているのは前の絵になる
+    pub fn draft_writes_this_picture(&self) -> bool {
+        self.draft.writing_this_picture
+    }
+
     pub fn draft_discarded(&self) -> bool {
         self.draft.pending == Some(DraftStep::Discard)
     }
@@ -194,6 +210,13 @@ impl Document {
         self.draft.pending = None;
         self.draft.secs_since_save = 0.0;
         self.draft.saved_flowed_secs = self.draft.flowed_secs;
+        self.draft.writing_this_picture = true;
+    }
+
+    pub fn draft_finished(&mut self) {
+        if self.draft.writing_this_picture {
+            self.draft.holds_other_picture = false;
+        }
     }
 
     pub fn draft_failed(&mut self, step: DraftStep) {
@@ -414,6 +437,29 @@ mod tests {
         d.stroke_started();
         rest(&mut d, 15.0);
         assert_eq!(d.next_draft_step(SMALL, false), Some(DraftStep::Save));
+    }
+
+    #[test]
+    fn opened_work_does_not_rename_the_draft_of_the_previous_picture() {
+        let mut d = Document::default();
+        d.stroke_started();
+        d.draft_started();
+        d.saved_as(Path::new("a.kasane"));
+        assert!(d.draft_holds_this_picture() && d.draft_writes_this_picture());
+        d.opened(Path::new("b.kasane"));
+        d.draft_finished();
+        d.saved_as(Path::new("b.kasane"));
+        assert!(!d.draft_holds_this_picture() && !d.draft_writes_this_picture());
+        rest(&mut d, 3.0);
+        assert_eq!(
+            d.next_draft_step(LARGE, false),
+            Some(DraftStep::Save),
+            "開いた絵は、前の保存からの間を待たない"
+        );
+        d.draft_started();
+        assert!(!d.draft_holds_this_picture() && d.draft_writes_this_picture());
+        d.draft_finished();
+        assert!(d.draft_holds_this_picture());
     }
 
     #[test]
