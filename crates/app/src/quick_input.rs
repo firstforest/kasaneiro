@@ -1,11 +1,11 @@
-//! 左手で左端のボタンを押したまま、もう片方の手のペンで描けるようにする。
+//! 左手で左端のボタンを押したまま、またはタップして入れたままにして、もう片方の手のペンで描けるようにする。
 //! egui のポインタは1つだけで、eframe は最初に触れた指をそれに当てるので、左手が先に触れるとペンが効かない。
 //! 左端に触れている間は、その指を egui に見せず、残りのタッチからポインタを作り直す
 
 use crate::keys;
 use eframe::egui;
 use egui::{Event, PointerButton, Pos2, Rect, TouchId, TouchPhase};
-use keymap::QuickKey;
+use keymap::{Action, QuickKey};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QuickTarget {
@@ -24,12 +24,14 @@ struct Contact {
     source: Source,
     target: Option<QuickTarget>,
     pos: Pos2,
+    locks_when_lifted: bool,
 }
 
 pub(crate) struct QuickInput {
     area: Rect,
     targets: Vec<(QuickTarget, Rect)>,
     contacts: Vec<Contact>,
+    locked: Vec<QuickTarget>,
     changes: Vec<(QuickTarget, bool)>,
     drawing_touch: Option<TouchId>,
     drives_pointer: bool,
@@ -42,6 +44,7 @@ impl Default for QuickInput {
             area: Rect::NOTHING,
             targets: Vec::new(),
             contacts: Vec::new(),
+            locked: Vec::new(),
             changes: Vec::new(),
             drawing_touch: None,
             drives_pointer: false,
@@ -73,6 +76,7 @@ impl egui::Plugin for QuickInput {
                 keys::type_quick_key(input, key, down);
             }
         }
+        self.keep_locked_keys_down(ctx, input);
     }
 }
 
@@ -87,7 +91,23 @@ fn pressing_page() -> Option<(Vec<TouchId>, bool)> {
     None
 }
 
+fn lockable(target: QuickTarget) -> bool {
+    matches!(target, QuickTarget::Key(key) if key.works_while_held())
+}
+
 impl QuickInput {
+    /// egui は、ページがフォーカスを失うと、押されているキーをすべて離したことにする
+    fn keep_locked_keys_down(&self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let released_all = input.events.contains(&Event::WindowFocused(false));
+        for target in &self.locked {
+            if let QuickTarget::Key(key) = *target
+                && (released_all || !ctx.input(|i| keys::quick_key_down(i, key)))
+            {
+                keys::type_quick_key(input, key, true);
+            }
+        }
+    }
+
     pub(crate) fn place(&mut self, area: Rect, targets: Vec<(QuickTarget, Rect)>) {
         self.area = area;
         self.targets = targets;
@@ -97,8 +117,31 @@ impl QuickInput {
         self.place(Rect::NOTHING, Vec::new());
     }
 
+    pub(crate) fn hide(&mut self) {
+        self.remove();
+        for target in self.locked.clone() {
+            self.unlock(target);
+        }
+    }
+
+    pub(crate) fn unlock_eraser(&mut self) {
+        self.unlock(QuickTarget::Key(QuickKey::Act(Action::HoldErase)));
+    }
+
+    pub(crate) fn unlock(&mut self, target: QuickTarget) {
+        if self.take_lock(target) && !self.holds(target) {
+            self.changes.push((target, false));
+        }
+    }
+
+    fn take_lock(&mut self, target: QuickTarget) -> bool {
+        let before = self.locked.len();
+        self.locked.retain(|t| *t != target);
+        self.locked.len() < before
+    }
+
     pub(crate) fn holds(&self, target: QuickTarget) -> bool {
-        self.contacts.iter().any(|c| c.target == Some(target))
+        self.locked.contains(&target) || self.contacts.iter().any(|c| c.target == Some(target))
     }
 
     /// 「ブラシサイズ」に触れた指が、前に呼んでから上へ動いた長さ
@@ -171,7 +214,7 @@ impl QuickInput {
                     }
                 }
                 Event::WindowFocused(false) => {
-                    self.lift_where(|_| true);
+                    self.release_where(|_| true);
                     events.push(event);
                 }
                 other => events.push(other),
@@ -187,6 +230,9 @@ impl QuickInput {
         match phase {
             TouchPhase::Start => {
                 self.drawing_touch.get_or_insert(*id);
+                for contact in &mut self.contacts {
+                    contact.locks_when_lifted = false;
+                }
             }
             TouchPhase::Move => {}
             TouchPhase::End | TouchPhase::Cancel => {
@@ -225,7 +271,8 @@ impl QuickInput {
                 here
             }
             TouchPhase::Move => self.drag(source, pos),
-            TouchPhase::End | TouchPhase::Cancel => self.lift(source),
+            TouchPhase::End => self.lift(source),
+            TouchPhase::Cancel => self.release_where(|s| s == source),
         }
     }
 
@@ -251,15 +298,19 @@ impl QuickInput {
 
     fn press(&mut self, source: Source, pos: Pos2) {
         let target = self.target_at(pos);
-        if let Some(target) = target
-            && !self.holds(target)
-        {
-            self.changes.push((target, true));
+        let mut locks_when_lifted = false;
+        if let Some(target) = target {
+            if !self.holds(target) {
+                self.changes.push((target, true));
+            }
+            let was_locked = self.take_lock(target);
+            locks_when_lifted = lockable(target) && !was_locked && self.drawing_touch.is_none();
         }
         self.contacts.push(Contact {
             source,
             target,
             pos,
+            locks_when_lifted,
         });
     }
 
@@ -275,17 +326,23 @@ impl QuickInput {
     }
 
     fn lift(&mut self, source: Source) -> bool {
-        self.lift_where(|s| s == source)
+        let locking = self
+            .contacts
+            .iter()
+            .find(|c| c.source == source && c.locks_when_lifted)
+            .and_then(|c| c.target.filter(|_| self.target_at(c.pos) == c.target));
+        self.locked.extend(locking);
+        self.release_where(|s| s == source)
     }
 
     fn lift_all_but(&mut self, touching: &[TouchId], pointer_down: bool) {
-        self.lift_where(|source| match source {
+        self.release_where(|source| match source {
             Source::Touch(id) => !touching.contains(&id),
             Source::Pointer => !pointer_down,
         });
     }
 
-    fn lift_where(&mut self, lifted: impl Fn(Source) -> bool) -> bool {
+    fn release_where(&mut self, lifted: impl Fn(Source) -> bool) -> bool {
         let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.contacts)
             .into_iter()
             .partition(|c| lifted(c.source));

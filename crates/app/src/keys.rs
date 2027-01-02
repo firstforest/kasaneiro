@@ -74,6 +74,13 @@ pub(crate) fn add_shift(input: &mut egui::RawInput) {
     input.modifiers.shift = true;
 }
 
+pub(crate) fn quick_key_down(i: &egui::InputState, quick: QuickKey) -> bool {
+    match quick {
+        QuickKey::Shift => i.modifiers.shift,
+        QuickKey::Act(action) => held(i, action),
+    }
+}
+
 /// 画面のボタンを、キーボードで同じキーを押したのと同じ入力にする
 pub(crate) fn type_quick_key(input: &mut egui::RawInput, quick: QuickKey, down: bool) {
     let QuickKey::Act(action) = quick else {

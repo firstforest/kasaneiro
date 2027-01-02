@@ -15,7 +15,7 @@ const FONT_SIZE: f32 = 13.0;
 impl PaintApp {
     pub(crate) fn quick_bar(&mut self, ui: &mut egui::Ui) {
         if !self.quick_bar_shown {
-            ui.ctx().with_plugin(QuickInput::remove);
+            ui.ctx().with_plugin(QuickInput::hide);
             return;
         }
         let mut targets = Vec::new();
@@ -78,7 +78,12 @@ impl PaintApp {
 
     fn quick_key_button(&self, ui: &mut egui::Ui, label: &str, key: QuickKey, height: f32) -> Rect {
         let enabled = self.quick_key_enabled(key);
-        let held = enabled && holds(ui.ctx(), QuickTarget::Key(key));
+        let target = QuickTarget::Key(key);
+        if !enabled {
+            ui.ctx()
+                .with_plugin(|input: &mut QuickInput| input.unlock(target));
+        }
+        let held = enabled && holds(ui.ctx(), target);
         let (rect, response) = ui.allocate_exact_size(vec2(BUTTON_WIDTH, height), Sense::hover());
         response.widget_info(|| {
             egui::WidgetInfo::selected(

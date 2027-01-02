@@ -262,7 +262,7 @@ fn quick_bar() {
             h.event(touch(egui::TouchPhase::Start));
             frames(&mut h, 2);
             shoot(&mut h, &format!("{name}-{held}"));
-            h.event(touch(egui::TouchPhase::End));
+            h.event(touch(egui::TouchPhase::Cancel));
             frames(&mut h, 2);
         }
     }
