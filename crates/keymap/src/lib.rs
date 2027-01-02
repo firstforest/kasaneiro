@@ -373,6 +373,17 @@ pub enum QuickKey {
     Act(Action),
 }
 
+impl QuickKey {
+    pub fn works_while_held(self) -> bool {
+        match self {
+            Self::Shift => true,
+            Self::Act(action) => binding(action)
+                .key_chord()
+                .is_some_and(|chord| matches!(chord.input, Input::Hold(_))),
+        }
+    }
+}
+
 /// キーボードの無い端末で、画面の左端に並べるキー
 pub const QUICK_KEY_GROUPS: &[&[(&str, QuickKey)]] = &[
     &[

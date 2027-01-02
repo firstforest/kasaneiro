@@ -3417,6 +3417,112 @@ fn pen_switches_color_while_finger_holds_shift_button() {
     assert!(y > 0.0 && b > 0.0, "離しても Shift が残っている: {y} {b}");
 }
 
+fn is_on(harness: &Harness<'_, PaintApp>, name: &str) -> bool {
+    use egui::accesskit::Toggled;
+    harness.get_by_label(name).accesskit_node().toggled() == Some(Toggled::True)
+}
+
+#[test]
+fn shift_button_stays_on_until_tapped_again() {
+    let mut harness = app_with_quick_bar();
+    let mut ipad = Ipad::default();
+    let yellow = center_of(&harness, YELLOW_SLOT);
+    let blue = center_of(&harness, BLUE_SLOT);
+    let shift = center_of(&harness, SHIFT_BUTTON);
+    let pigment_after = |h: &mut Harness<'_, PaintApp>, ipad: &mut Ipad, v: f32| {
+        let (from, to) = (on_canvas(h, (0.3, v)), on_canvas(h, (0.7, v)));
+        ipad.down(h, PEN, from);
+        ipad.slide(h, PEN, to);
+        ipad.up(h, PEN);
+        Picture::sent_by(h)
+            .topmost_pigment((0.5, v))
+            .expect("ペンの線")
+    };
+
+    ipad.tap(&mut harness, PEN, yellow);
+    ipad.tap(&mut harness, FINGER, shift);
+    assert!(is_on(&harness, SHIFT_BUTTON), "指を離すと切れている");
+    ipad.tap(&mut harness, PEN, blue);
+    let [y, b, ..] = pigment_after(&mut harness, &mut ipad, 0.3);
+    assert!(y == 0.0 && b > 0.0, "持ち替えていない: {y} {b}");
+    assert!(is_on(&harness, SHIFT_BUTTON), "一筆で切れている");
+
+    ipad.tap(&mut harness, FINGER, shift);
+    assert!(!is_on(&harness, SHIFT_BUTTON), "もう一度押しても切れない");
+    ipad.tap(&mut harness, PEN, yellow);
+    let [y, b, ..] = pigment_after(&mut harness, &mut ipad, 0.6);
+    assert!(y > 0.0 && b > 0.0, "切っても Shift が残っている: {y} {b}");
+}
+
+#[test]
+fn eraser_button_stays_on_after_a_long_press_and_a_lost_focus() {
+    let mut harness = app_with_quick_bar();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    for v in [0.3, 0.5, 0.7] {
+        pen_path(&mut harness, &[(0.3, v), (0.7, v)], 1.0);
+    }
+    let mut ipad = Ipad::default();
+    let eraser = center_of(&harness, ERASER_BUTTON);
+    let stroke_across = |h: &mut Harness<'_, PaintApp>, ipad: &mut Ipad, v: f32| {
+        let (from, to) = (on_canvas(h, (0.5, v - 0.08)), on_canvas(h, (0.5, v + 0.08)));
+        ipad.down(h, PEN, from);
+        ipad.slide(h, PEN, to);
+        ipad.up(h, PEN);
+    };
+    let lines = |h: &Harness<'_, PaintApp>| {
+        let picture = Picture::sent_by(h);
+        [0.3, 0.5, 0.7].map(|v| picture.has_line(LineLayer::Pen, (0.5, v)))
+    };
+    assert_eq!(lines(&harness), [true; 3]);
+
+    ipad.down(&mut harness, FINGER, eraser);
+    frames(&mut harness, 60);
+    ipad.up(&mut harness, FINGER);
+    stroke_across(&mut harness, &mut ipad, 0.3);
+    assert_eq!(lines(&harness), [false, true, true]);
+
+    harness.event(egui::Event::WindowFocused(false));
+    harness.event(egui::Event::WindowFocused(true));
+    frame(&mut harness);
+    assert!(is_on(&harness, ERASER_BUTTON));
+    stroke_across(&mut harness, &mut ipad, 0.5);
+    assert_eq!(
+        lines(&harness),
+        [false, false, true],
+        "点いているのに消えない"
+    );
+
+    ipad.tap(&mut harness, FINGER, eraser);
+    assert!(!is_on(&harness, ERASER_BUTTON));
+    stroke_across(&mut harness, &mut ipad, 0.7);
+    assert_eq!(
+        lines(&harness),
+        [false, false, true],
+        "切っても消しゴムのまま"
+    );
+}
+
+#[test]
+fn quick_keys_left_on_turn_off_when_bar_is_hidden() {
+    let mut harness = app_with_quick_bar();
+    let mut ipad = Ipad::default();
+    for name in [SHIFT_BUTTON, ERASER_BUTTON] {
+        let button = center_of(&harness, name);
+        ipad.tap(&mut harness, FINGER, button);
+        assert!(is_on(&harness, name), "{name}");
+    }
+    toggle_quick_bar(&mut harness);
+    frames(&mut harness, 2);
+    let shift = harness.ctx.input(|i| i.modifiers.shift);
+    let keys = harness.ctx.input(|i| i.keys_down.clone());
+    assert!(!shift && keys.is_empty(), "{shift} {keys:?}");
+    toggle_quick_bar(&mut harness);
+    for name in [SHIFT_BUTTON, ERASER_BUTTON] {
+        assert!(!is_on(&harness, name), "{name}");
+    }
+}
+
 #[test]
 fn eraser_button_erases_only_while_held_even_in_the_middle_of_a_line() {
     let mut harness = app_with_quick_bar();
