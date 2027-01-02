@@ -155,6 +155,14 @@ pub struct Binding {
     pub description: &'static str,
 }
 
+impl Binding {
+    pub fn key_chord(&self) -> Option<&'static Chord> {
+        self.chords
+            .iter()
+            .find(|c| matches!(c.input, Input::Press(_) | Input::Hold(_)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Section {
     pub title: &'static str,
@@ -359,6 +367,25 @@ pub const SECTIONS: &[Section] = &[
     },
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickKey {
+    Shift,
+    Act(Action),
+}
+
+/// キーボードの無い端末で、画面の左端に並べるキー
+pub const QUICK_KEY_GROUPS: &[&[(&str, QuickKey)]] = &[
+    &[
+        ("Shift", QuickKey::Shift),
+        ("消しゴム", QuickKey::Act(Action::HoldErase)),
+    ],
+    &[
+        ("元に戻す", QuickKey::Act(Action::Undo)),
+        ("やり直し", QuickKey::Act(Action::Redo)),
+    ],
+    &[("パネル", QuickKey::Act(Action::TogglePanels))],
+];
+
 pub fn binding(action: Action) -> &'static Binding {
     SECTIONS
         .iter()
@@ -410,6 +437,15 @@ mod tests {
                     "{} が2回割り当てられている",
                     chord.label()
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn every_quick_key_has_a_key_to_press() {
+        for (label, key) in QUICK_KEY_GROUPS.iter().copied().flatten() {
+            if let QuickKey::Act(action) = key {
+                assert!(binding(*action).key_chord().is_some(), "{label}");
             }
         }
     }

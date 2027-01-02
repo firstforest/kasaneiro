@@ -20,7 +20,10 @@ impl PaintApp {
         }
         egui::Area::new(egui::Id::new("status_overlay"))
             .order(egui::Order::Middle)
-            .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(8.0, -8.0))
+            .anchor(
+                egui::Align2::LEFT_BOTTOM,
+                egui::vec2(8.0 + self.quick_bar_width(), -8.0),
+            )
             // 下の紙にそのまま描ける
             .interactable(false)
             .show(ctx, |ui| {

@@ -38,6 +38,7 @@ fn capture_all() {
     timer();
     video_export();
     water_level();
+    quick_bar();
     println!("{}", dir.display());
 }
 
@@ -225,6 +226,52 @@ fn water_level() {
         drag(&mut h, (0.3, 0.2), (0.5, 0.6));
         shoot(&mut h, &format!("water-level-shown-{theme:?}"));
     }
+}
+
+fn quick_bar() {
+    const IPAD: egui::Vec2 = egui::vec2(1180.0, 746.0);
+    for (name, size, theme, layer) in [
+        ("quick-bar", IPAD, egui::Theme::Dark, "水彩(乾く前)"),
+        ("quick-bar-light", IPAD, egui::Theme::Light, "清書(ペン)"),
+        (
+            "quick-bar-small-window",
+            SMALL,
+            egui::Theme::Dark,
+            "水彩(乾く前)",
+        ),
+    ] {
+        let mut h = app(size, theme);
+        click(&mut h, "表示");
+        click(&mut h, "左端のショートカット");
+        h.key_press(egui::Key::Escape);
+        frames(&mut h, 3);
+        click(&mut h, layer);
+        shoot(&mut h, name);
+        for (held, target) in [
+            ("shift", "ショートカット: Shift"),
+            ("size", "ショートカット: 太さ"),
+        ] {
+            let pos = logical(h.get_by_label(target).rect()).center();
+            let touch = |phase| egui::Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(1),
+                phase,
+                pos,
+                force: Some(1.0),
+            };
+            h.event(touch(egui::TouchPhase::Start));
+            frames(&mut h, 2);
+            shoot(&mut h, &format!("{name}-{held}"));
+            h.event(touch(egui::TouchPhase::End));
+            frames(&mut h, 2);
+        }
+    }
+}
+
+#[test]
+#[ignore = "左端のショートカットだけの撮影"]
+fn capture_quick_bar() {
+    quick_bar();
 }
 
 fn out_dir() -> PathBuf {

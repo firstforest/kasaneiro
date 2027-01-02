@@ -125,8 +125,9 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │        ├─ callback.rs   DrawCallback(egui の paint から gpu の draw を呼ぶ)
 │        ├─ shot_request.rs  UI スクショ要求の監視
 │        ├─ input.rs      PointerSource trait(MouseSource / PenSource = egui Touch)
+│        ├─ quick_input.rs  左端のショートカットに触れた指を egui から外し、キー入力へ変える egui の Plugin
 │        ├─ usage_log.rs  使い方のログ: フレームの頭でキー、最後に egui の OutputEvent と状態の変化を usage::Recorder へ渡す。F2 の印
-│        ├─ keys.rs       keymap の割り当てを egui の入力と照らす(pressed / pressed_once / held / held_chord / mouse_mods)
+│        ├─ keys.rs       keymap の割り当てを egui の入力と照らす(pressed / pressed_once / held / held_chord / mouse_mods)。画面のボタンからのキー入力も作る(type_quick_key)
 │        ├─ capture.rs    解析用キャプチャ(--capture): 保存先・ログの二重出力・起動直後からの記録・終了時の書き出し
 │        ├─ mixpad_store.rs  混色皿の中身 ⇄ eframe の保存先の mixpad.bin
 │        ├─ file_dialog.rs   OS 標準のファイル選択(rfd)と、最初に出すフォルダ
@@ -141,6 +142,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │           ├─ layers.rs  左パネル上部のレイヤースタック(選択・可視性・並べ替え・合成方式)
 │           ├─ tuning.rs  調整・診断・シミュ制御(開発モード時のみ)
 │           ├─ panels.rs  表示 / 記録再生 / シェーダー状態 / ステータスバー(パネルを隠している間は重ねて出す)
+│           ├─ quick_bar.rs  左端のショートカット(ボタンと太さ)
 │           ├─ timelapse.rs  「制作過程の動画」の画面(長さか速さ・待ち時間の短縮)
 │           ├─ timer.rs      メニューバー右端のタイマー
 │           ├─ video_export.rs  メニューバーの動画の書き出しの進み具合と、書き終わりの知らせ
