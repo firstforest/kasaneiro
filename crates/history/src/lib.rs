@@ -29,6 +29,10 @@ impl History {
         self.order.last().copied()
     }
 
+    pub fn can_undo_wet(&self) -> bool {
+        self.order.contains(&UndoKind::Wet)
+    }
+
     pub fn wet_filled(&self) -> bool {
         self.wet_filled
     }
@@ -67,7 +71,11 @@ impl History {
     }
 
     pub fn wet_dried(&mut self) {
-        self.order.retain(|k| *k != UndoKind::Wet);
+        self.forget_wet();
+    }
+
+    pub fn wet_backup_lost(&mut self) {
+        self.forget_wet();
     }
 
     pub fn wet_rewetted(&mut self) {
@@ -138,8 +146,12 @@ impl History {
         self.lines.live_strokes(target)
     }
 
-    fn push_wet(&mut self) {
+    fn forget_wet(&mut self) {
         self.order.retain(|k| *k != UndoKind::Wet);
+    }
+
+    fn push_wet(&mut self) {
+        self.forget_wet();
         self.order.push(UndoKind::Wet);
         self.lines.drop_redo();
     }

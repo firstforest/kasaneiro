@@ -282,6 +282,7 @@ dependencies = [
  "lineart",
  "log",
  "mix",
+ "mp4",
  "notify",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -2418,6 +2419,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mp4"
+version = "0.1.0"
+
+[[package]]
 name = "music"
 version = "0.1.0"
 dependencies = [
@@ -3788,6 +3793,7 @@ dependencies = [
  "params",
  "pigment",
  "replay",
+ "timelapse",
  "tool",
  "usage",
  "work",
@@ -5003,6 +5009,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "canvas",
+ "flate2",
  "gpu-wire",
  "layers",
  "params",

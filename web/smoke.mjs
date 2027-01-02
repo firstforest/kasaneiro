@@ -1,5 +1,6 @@
 // Web 版の起動確認: ビルドした静的ファイルを Chromium(ソフトウェア描画の WebGPU)で開き、
-// エラーなく起動して、1本描くと絵が変わること、保存したファイルを開き直すと絵が戻ることを見る。公開の前に回し、失敗したら公開しない。
+// エラーなく起動して、1本描くと絵が変わること、保存したファイルを開き直すと絵が戻ること、
+// 制作過程の動画ができることを見る。公開の前に回し、失敗したら公開しない。
 //   node web/smoke.mjs <配信するディレクトリ> [スクショの置き場所]
 import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
@@ -22,6 +23,15 @@ const WORK = { name: { x: 420, y: 296 }, save: { x: 543, y: 296 } };
 const FILE_MENU = { x: 35, y: 16 };
 const OPEN = { x: 60, y: 76 };
 const EXPORT_PNG = { x: 75, y: 235 };
+// 「制作過程の動画」のモーダル。「取り消し」と「動画を保存」は同じ所に出る
+const EXPORT_VIDEO = { x: 110, y: 261 };
+const VIDEO = {
+  start: { x: 270, y: 402 },
+  bar: { x: 290, y: 284, width: 320, height: 20 },
+  cancel: { x: 328, y: 337 },
+  save: { x: 334, y: 326 },
+  close: { x: 422, y: 326 },
+};
 
 /** アプリは常に描き直すので、遅いソフトウェア描画では撮影の番が回ってこない。requestAnimationFrame を止められるようにする */
 function holdableFrames() {
@@ -41,8 +51,46 @@ function holdableFrames() {
   };
 }
 
+/** 書き出しが終わったことは画面の文字でしか分からないので、圧縮の終わりを数えて待つ */
+function countFinishedMovies() {
+  window.finishedMovies = 0;
+  const flush = VideoEncoder.prototype.flush;
+  VideoEncoder.prototype.flush = async function () {
+    await flush.call(this);
+    window.finishedMovies++;
+  };
+}
+
+/** 動画を再生して、大きさと、最後のコマの中の青い画素の数を返す */
+async function playToEnd(page, bytes) {
+  const player = await page.context().browser().newPage();
+  const played = await player.evaluate(async (b64) => {
+    const video = document.createElement("video");
+    const happens = (event) =>
+      new Promise((done, fail) => {
+        video.addEventListener(event, done, { once: true });
+        video.addEventListener("error", () => fail(new Error(`動画を再生できない: ${video.error?.message}`)), { once: true });
+      });
+    const loaded = happens("loadeddata");
+    video.src = `data:video/mp4;base64,${b64}`;
+    await loaded;
+    const sought = happens("seeked");
+    video.currentTime = video.duration - 0.05;
+    await sought;
+    const { videoWidth: width, videoHeight: height, duration } = video;
+    const context = new OffscreenCanvas(width, height).getContext("2d");
+    context.drawImage(video, 0, 0);
+    const { data } = context.getImageData(0, 0, width, height);
+    let blue = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i] + 20) blue++;
+    return { width, height, duration, blue };
+  }, bytes.toString("base64"));
+  await player.close();
+  return played;
+}
+
 /** 描き直しを止めて画面を撮り、キャンバスの中の、紙よりはっきり青い画素の数を返す */
-async function shoot(page, name) {
+async function shoot(page, name, area = CANVAS) {
   await page.evaluate(() => (window.holdFrames = true));
   const png = (await page.screenshot({ path: join(out, name) })).toString("base64");
   const count = await page.evaluate(
@@ -55,10 +103,21 @@ async function shoot(page, name) {
       for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i] + 20) blue++;
       return blue;
     },
-    [png, CANVAS],
+    [png, area],
   );
   await page.evaluate(() => window.resumeFrames());
   return count;
+}
+
+/** 進み具合の帯が途中まで伸びるのを待つ */
+async function progress(page, name) {
+  const finished = await page.evaluate(() => window.finishedMovies);
+  while ((await page.evaluate(() => window.finishedMovies)) === finished) {
+    const filled = (await shoot(page, name, VIDEO.bar)) / (VIDEO.bar.width * VIDEO.bar.height);
+    if (filled > 0.05 && filled < 0.95) return;
+    await frames(page, 2);
+  }
+  throw new Error("動画を書き出している間、進み具合が出ない");
 }
 
 /** 1フレームが長いソフトウェア描画でも次の画面を待てるように、時間でなくフレームの数で待つ */
@@ -152,6 +211,7 @@ try {
   page.on("pageerror", (e) => errors.push(`例外: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && !m.location().url.endsWith("/favicon.ico") && errors.push(m.text()));
   await page.addInitScript(holdableFrames);
+  await page.addInitScript(countFinishedMovies);
   await open(page);
   const blank = await shoot(page, "before.png");
 
@@ -202,6 +262,36 @@ try {
   if (reopened !== 0 || loaded < MIN_BLUE) errors.push("保存した作品を開いても、描いた線が戻らない");
 
   await resave(page, "開いた後");
+
+  // 開いた作品に入っている記録から、制作過程の動画を作る
+  await click(page, FILE_MENU);
+  await click(page, EXPORT_VIDEO);
+  await click(page, VIDEO.start);
+  await progress(page, "filming.png");
+  await page.waitForFunction(() => window.finishedMovies === 1, null, { timeout: 240_000 });
+  await page.waitForTimeout(1000);
+  await frames(page, 4);
+  await shoot(page, "filmed.png");
+  const movie = await download(page, () => click(page, VIDEO.save), "timelapse.mp4");
+  const played = await playToEnd(page, movie.bytes);
+  console.log(`動画: ${movie.bytes.length} バイト ${JSON.stringify(played)}`);
+  if (played.width !== 512 || played.height !== 512) errors.push("動画の大きさがキャンバスと違う");
+  if (played.duration < 2 || played.blue < MIN_BLUE) errors.push("動画の最後に、描いた線が写っていない");
+  await click(page, VIDEO.close);
+  const afterFilming = await shoot(page, "after-filming.png");
+  if (Math.abs(afterFilming - loaded) > loaded * 0.1) errors.push(`動画を作ると絵が変わる: ${loaded} → ${afterFilming}`);
+
+  // 途中で取り消しても絵は元に戻る
+  await click(page, FILE_MENU);
+  await click(page, EXPORT_VIDEO);
+  await click(page, VIDEO.start);
+  await progress(page, "filming-again.png");
+  await click(page, VIDEO.cancel);
+  await page.waitForTimeout(2000);
+  await frames(page, 4);
+  const cancelled = await shoot(page, "cancelled.png");
+  if (Math.abs(cancelled - loaded) > loaded * 0.1) errors.push(`動画を取り消すと絵が戻らない: ${loaded} → ${cancelled}`);
+  if ((await page.evaluate(() => window.finishedMovies)) !== 1) errors.push("取り消したのに、動画を最後まで作った");
 } catch (e) {
   errors.push(String(e));
   if (page) await shoot(page, "failed.png").catch(() => {});
@@ -213,4 +303,4 @@ if (errors.length) {
   console.error(`Web 版の起動確認に失敗:\n${[...new Set(errors)].join("\n")}`);
   process.exit(1);
 }
-console.log("Web 版は起動し、描いて、保存して開き直せた");
+console.log("Web 版は起動し、描いて、保存して開き直し、動画にできた");

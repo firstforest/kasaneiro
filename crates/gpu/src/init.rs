@@ -264,13 +264,6 @@ impl GpuCanvas {
             view_formats: &[],
         });
         let snapshot_view = snapshot_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        // シミュ幅は 64 の倍数なので copy の 256 バイト整列を満たす
-        let snapshot_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("snapshot_readback"),
-            size: (spec.texels() * 4) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
 
         let params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sim_params"),
@@ -965,7 +958,6 @@ impl GpuCanvas {
             snapshot_format,
             snapshot_texture,
             snapshot_view,
-            snapshot_buffer,
             clear_texture: device.features().contains(wgpu::Features::CLEAR_TEXTURE),
             journal: std::sync::Mutex::new(None),
             params_written: std::sync::Mutex::new(bytemuck::Zeroable::zeroed()),

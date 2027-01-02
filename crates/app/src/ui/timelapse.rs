@@ -34,6 +34,7 @@ impl PaintApp {
         let mut start = false;
         let mut close = false;
         let response = egui::Modal::new(egui::Id::new("file_modal_timelapse")).show(ctx, |ui| {
+            super::finger_spacing(ui);
             ui.heading("制作過程の動画");
             let TimelapseUi { settings, outline } = &mut self.timelapse;
             match outline {
@@ -79,9 +80,21 @@ impl PaintApp {
                 let plan = outline.plan(settings.pace, settings.shorten_waits);
                 ui.label(format!("できあがり: 約{}", minutes(plan.video_secs())));
             }
+            let on_screen_canvas = cfg!(target_arch = "wasm32") && outline.is_some();
+            if on_screen_canvas && self.studio.filming_loses_wet_undo() {
+                ui.label(
+                    egui::RichText::new("水彩の「元に戻す」は使えなくなります")
+                        .color(ui.visuals().warn_fg_color),
+                );
+            }
+            let export = if on_screen_canvas && self.studio.document().is_unsaved() {
+                "作品を保存して書き出す"
+            } else {
+                "書き出す…"
+            };
             ui.horizontal(|ui| {
                 start = ui
-                    .add_enabled(outline.is_some(), egui::Button::new("書き出す…"))
+                    .add_enabled(outline.is_some(), egui::Button::new(export))
                     .clicked();
                 close = ui.button("キャンセル").clicked();
             });

@@ -3,6 +3,7 @@ mod cues;
 mod drying;
 mod eyedropper;
 mod files;
+pub mod filming;
 mod flood;
 mod layer_stack;
 mod selection;
@@ -27,9 +28,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use usage::{Refusal, Undone};
 use water::WaterWatch;
-
-/// Web 版は筆の中身を GPU から同期で読み戻せないので、制作過程を記録しない
-pub const JOURNALING: bool = cfg!(not(target_arch = "wasm32"));
 
 pub type SharedCanvas = Arc<RwLock<GpuCanvas>>;
 
@@ -111,9 +109,7 @@ impl Studio {
         }
         canvas.set_palette(&palette);
         canvas.set_brush(brush_refill);
-        if JOURNALING {
-            canvas.start_journal(&palette, brush_refill, false);
-        }
+        canvas.start_journal(&palette, brush_refill, false);
         let mut mixpad = gpu.canvas(MIX_CANVAS, Some(canvas.brush_buffer()), false);
         mixpad.reuse_pipelines_from(&canvas);
         mixpad.set_palette(&palette);

@@ -8,12 +8,14 @@ impl Studio {
         let canvas = self.canvas.read().unwrap();
         let (spec, layers) = (canvas.spec(), canvas.layers().clone());
         let (params, palette) = (self.params, self.palette.clone());
+        let journal = canvas.journal_bytes().filter(|j| starts_blank(j));
         canvas.begin_export_state().map(move |textures| WorkFile {
             canvas: spec,
             params,
             palette,
             layers,
             textures,
+            journal,
         })
     }
 
@@ -59,7 +61,9 @@ impl Studio {
     }
 
     pub fn start_journal(&mut self, from_work: bool) {
+        // Web 版の `sync_brush` は数フレーム遅れの中身を返すので、筆も記録と同じ中身にそろえる
         let brush = self.sync_brush();
+        self.set_brush(brush);
         let mut canvas = self.canvas.write().unwrap();
         canvas.start_journal(&self.palette, brush, from_work);
         self.mixpad_changed_brush = false;
@@ -76,4 +80,9 @@ impl Studio {
     pub fn stop_journal(&mut self) {
         self.canvas.write().unwrap().set_journal(None);
     }
+}
+
+/// 起点の作品ファイルが要る記録は、作品ファイルに入れても1つでは流し直せない
+fn starts_blank(journal: &[u8]) -> bool {
+    journal::read(journal).is_ok_and(|(header, _)| !header.base)
 }

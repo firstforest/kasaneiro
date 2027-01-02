@@ -15,7 +15,7 @@
 | ホットリロード | notify(ファイル監視) |
 | シリアライズ | serde + serde_json(プリセット・パレット・色・ストローク記録・作品メタ) |
 | 画像 | png(作品の PNG 書き出し。印刷の解像度 pHYs を書く)/ image(検査・キャプチャ・UI スクショの PNG) |
-| 動画 | 外部の ffmpeg(子プロセス。生 RGBA を stdin に流して MP4 にする。クレート依存なし) |
+| 動画 | 外部の ffmpeg(子プロセス。生 RGBA を stdin に流して MP4 にする。クレート依存なし)。Web 版はブラウザの WebCodecs(H.264)+ 自前の MP4 の入れ物(mp4 crate) |
 | 音(かさねおと) | cpal(音声の出力。依存は `crates/kasaneoto` だけ)/ hound(WAV の書き出し)。合成は自前 |
 | 配布ビルド | include_dir(feature `embed-assets` のときと、Web 版) |
 | Web 版(試作) | `wasm32-unknown-unknown` + eframe の WebRunner(WebGPU のみ)/ trunk(ビルド)/ wasm-bindgen-futures |
@@ -48,6 +48,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ clock/              SimClock(フレームの経過時間 → 固定刻みの数)・WaterLevel・Rush(水位まで早送りの刻み数)
 │  ├─ timer/              Countdown(残り時間・超過の表示・一時停止)。絵の具の時間とは独立
 │  ├─ timelapse/          制作過程の動画のコマ割り(長さ・倍速・待ち時間の短縮 → 撮るステップ)。Outline → Plan → Shutter
+│  ├─ mp4/                圧縮済みの H.264 のコマを MP4 に入れるときの先頭部分(ftyp + moov + mdat のヘッダ)を組む。Web 版が使う
 │  ├─ keymap/             キー・マウスの割り当ての表(Action ↔ Chord の SECTIONS。修飾キーの一致規則と表示の文字もここ)
 │  ├─ usage/              使い方のログ: 出来事の型 Event / Entry・続きものを1件にまとめる Recorder・部品の名前から
 │  │                      ユーザーの付けた名前を落とす op_name(キーと同じ操作のボタンは Action の名前にそろえる)・集計 report
@@ -71,7 +72,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ journal/            制作過程の記録(GpuCanvas に届いた命令の列)の書き手 Journal・レコードの読み出し(fs と wgpu に触れない)
 │  ├─ store/              基準ディレクトリ(assets::base_dir)・配布ビルドの既定 JSON 書き出し・保存名の正規化・アトミック書き込み・
 │  │                      presets / palettes / pigments / strokes / works の各ストア・書き出し PNG(export。pHYs を添える)
-│  │                      backup = 自動バックアップ works/backup/(1世代)/ journals = 制作過程の記録と起点の作品 works/rec/
+│  │                      backup = 自動バックアップ works/backup/(1世代)/ journals = 作品に入らない制作過程の記録と起点の作品 works/rec/
 │  │                      usage = 使い方のログ usage/*.jsonl と印の画像 usage/shots/
 │  │  ── 音 ──
 │  ├─ cue-link/           合図の JSON と UDP の送受信(Sender / Receiver)
@@ -91,12 +92,12 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     ├─ frame.rs      Frame(1フレーム分の入力)と step(encode_frame を積んで submit。splat かステップが多ければ submit を分ける)・encode_frame(パス実行順の正典)・draw
 │  │     ├─ brush.rs      GpuBrush(塗る筆の中身の GPU バッファ・受け渡しの集計・CPU への非同期読み戻しと完了待ち)
 │  │     ├─ snapshot.rs   export_image(PNG 書き出し。レンダ格子)/ snapshot(動画・「色をつくる」のスポイト・検査用。
-│  │     │                シミュ格子)/ read_wet_sample(筆へのスポイト用に湿レイヤーの水位と浮遊+沈着を小さな窓で読み戻す)/
+│  │     │                シミュ格子)/ show_through(表示の uniform だけ書き直す)/ read_wet_sample(筆へのスポイト用に湿レイヤーの水位と浮遊+沈着を小さな窓で読み戻す)/
 │  │     │                render_offscreen(表示の計測用)
 │  │     ├─ persist.rs    export_state / import_state(作品の GPU 読み戻し / 書き戻し)/
 │  │     │                pingpong_mismatch(ping-pong の2枚の食い違いを数える検査用)
 │  │     ├─ readback.rs   Readback(読み戻しの要求と受け取りを分ける。待つ wait / 後のフレームで受け取る poll)
-│  │     ├─ journal_replay.rs  制作過程の記録を HeadlessCanvas へ流し直す Replay
+│  │     ├─ journal_replay.rs  制作過程の記録を HeadlessCanvas か画面のキャンバスへ流し直す Replay
 │  │     ├─ prelude.rs    Rust と WGSL で共有する定数と、それを WGSL の const にする shader_prelude
 │  │     ├─ shader_error.rs  WGSL の連結(ShaderSource)と、コンパイルエラーの行を元のファイルへ戻す規則
 │  │     ├─ hot_reload.rs WGSL ファイル監視
@@ -117,7 +118,8 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  │     ├─ eyedropper.rs スポイト
 │  │     ├─ stroke.rs     ストロークの始め・途中・終わりに履歴と合図へ伝えること
 │  │     ├─ cues.rs       CueOut(描く操作を合図にして送る)
-│  │     └─ files.rs      作品・画像・制作過程の記録・混色皿の出し入れ(ファイルには触れない)
+│  │     ├─ files.rs      作品・画像・制作過程の記録・混色皿の出し入れ(ファイルには触れない)
+│  │     └─ filming.rs    画面のキャンバスで記録を流し直してコマを撮り、終わったら絵を戻す(Web 版の動画)
 │  ├─ draw/               台本どおりに Studio を動かす(lib + bin。mise run draw): Performer・GPU の用意・画像と作品の書き出し
 │  └─ app/                PaintApp と egui UI
 │     └─ src/
@@ -133,6 +135,9 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │        ├─ file_dialog.rs   OS 標準のファイル選択(rfd)と、最初に出すフォルダ
 │        ├─ native_files.rs  選んだファイルへの作品・PNG・制作過程の動画の出し入れ
 │        ├─ web_files.rs     Web 版の作品と PNG のダウンロード・作品のファイル選択
+│        ├─ web_video.rs     Web 版の制作過程の動画(進める手順・GPU に頼む量の加減・進み具合の画面)
+│        ├─ web_codecs.rs    WebCodecs の呼び出しと、圧縮したコマを MP4 の Blob にまとめる Movie
+│        ├─ web_awake.rs     動画を書き出している間、端末の画面を消さない
 │        ├─ lineselect.rs 線画の範囲選択の画面側(枠と取っ手のヒットテスト・カーソル・描画・ボタン)
 │        ├─ lasso.rs      水張りの画面側(囲む入力と、囲んでいる線の描画)
 │        └─ ui/           パネルごとに impl PaintApp を分割
@@ -216,7 +221,7 @@ usage ─→ keymap
 - 混色皿(`Surface::MixPad`)は `MIX_CANVAS` = 正方形 256(比 1)の別インスタンス(本体の寸法変更では作り直さない)
 - 幅が 64 の倍数なので、rgba8 / r32float / rgba16float / rgba32float の読み戻しの行バイト数は常に 256B 整列(パディング不要)
 - compute の dispatch は軸ごと(シミュ格子 = `width/8 × height/8`、タイル = `width/16/8 × height/16/8`(切り上げ)、線画 = splat の足跡を覆うレンダ格子の範囲。§7)
-- VRAM はシミュ格子 1 テクセルあたり約 296B(湿レイヤー ping-pong 96・紙 16・乾燥レイヤー8枚 128・湿レイヤー退避 48・スナップショット 8)+ レンダ格子 1 画素あたり 40B(線画4枚 16・合成キャッシュ 8・下地 16)。2048² で計 ~1.3GiB、A4 縦(比 1.5)で ~1.4GiB(シミュ側 1.08GiB + レンダ側 0.33GiB)。PNG 書き出しの間だけレンダ格子の rgba8 ターゲットと読み戻しバッファ(A4 で計 ~70MB)が増える。乾燥レイヤー8枚が支配的なので、窮屈なら `MAX_LAYERS` を減らす
+- VRAM はシミュ格子 1 テクセルあたり約 292B(湿レイヤー ping-pong 96・紙 16・乾燥レイヤー8枚 128・湿レイヤー退避 48・スナップショット 4)+ レンダ格子 1 画素あたり 40B(線画4枚 16・合成キャッシュ 8・下地 16)。2048² で計 ~1.3GiB、A4 縦(比 1.5)で ~1.4GiB(シミュ側 1.08GiB + レンダ側 0.33GiB)。PNG 書き出しの間だけレンダ格子の rgba8 ターゲットと読み戻しバッファ(A4 で計 ~70MB)が増える。乾燥レイヤー8枚が支配的なので、窮屈なら `MAX_LAYERS` を減らす
 - テクスチャ・バッファは作成時に wgpu がゼロ初期化する。「全部消す」(`clear`)・水彩のクリア(`clear_wet`)・線画のクリアと Undo(`clear_line`)のゼロ化は、`Features::CLEAR_TEXTURE`(アダプタ対応時だけ要求)があれば `clear_texture`、なければゼロ埋めの `write_texture`
 
 ### 3.2 テクスチャ
@@ -332,7 +337,7 @@ paint:
 
 - 線画のライブ描画を流体と別の compute パスにするのは、流体パスがペン線を sampled で読むため(同一パス内で read_write と sampled を兼ねると使用範囲が衝突する)
 - ボタン駆動の単発パス: **bake**(乾かす = 焼き込み)/ **fastdry**(水だけ除去)/ **rewet**(全面再湿潤)/ **flood**(水張り。囲んだ中だけ水位を上げる)。これらと水彩の undo・作品読込・全部消すの後は `GpuCanvas::mark_tiles_dirty` で全タイルを dirty にする(§8)
-- **PNG 書き出し**(`export_image`)は fs_main をレンダ格子の大きさのターゲットへビュー全体・無回転で描いて(レンダ格子の画素と 1:1)読み戻す。ターゲットと読み戻しバッファは書き出しのたびに作って捨て、タイル分割はしない。**スナップショット**(`snapshot`)は同じシェーダーをシミュ格子の大きさの常設ターゲットへ描く(動画・「色をつくる」のスポイト・解析用キャプチャの canvas.png・検査)。どちらもフレームを挟まずに呼ばれるので、合成キャッシュが dirty なら先に焼く
+- **PNG 書き出し**(`export_image`)は fs_main をレンダ格子の大きさのターゲットへビュー全体・無回転で描いて(レンダ格子の画素と 1:1)読み戻す。ターゲットと読み戻しバッファは書き出しのたびに作って捨て、タイル分割はしない。**スナップショット**(`snapshot`)は同じシェーダーをシミュ格子の大きさの常設ターゲットへ描き、読み戻しバッファは撮るたびに作る。待たずに受け取る形は `begin_snapshot`(動画・「色をつくる」のスポイト・解析用キャプチャの canvas.png・検査)。どちらもフレームを挟まずに呼ばれるので、合成キャッシュが dirty なら先に焼く
 - **UI スクショ**(AI レビュー用)は egui 経路: `ViewportCommand::Screenshot` で要求し、返ってきた `Event::Screenshot` を `poll_ui_screenshot`([app/mod.rs](../crates/app/src/lib.rs))が固定パス `screenshots/ui-latest.png` へ上書き保存する。トリガーは UI ボタンと、`screenshots/request-shot` の作成 / 変更を拾う `ScreenshotWatcher`([app/shot_request.rs](../crates/app/src/shot_request.rs))。自身が書く `ui-latest.png` はファイル名で除外して撮影ループを防ぐ。使い方のログの印も同じ経路で撮り、要求の `UserData` に付けた札で返答を区別する
 
 ### シェーダー一覧(assets/shaders/)
@@ -437,20 +442,26 @@ paint:
 - **作品ファイル**(`works/*.kasane`、[crates/work/src/lib.rs](../crates/work/src/lib.rs)): 先頭に `MAGIC "KSN2"` + メタ長 + メタ JSON(SimParams・現行パレット・レイヤー構成 `[slot, visible, density]`・レイヤーごとパレット・キャンバスの寸法 `width` / `height` / `render_width` / `render_height`・layer_count・has_base)、続けて生ブロブを固定順(f32 の湿レイヤー3 → 乾燥レイヤー → 線画3 → `has_base` のときだけ下地2スライスの f16 生ビット)で並べる。混色の内部データは持たず、読込時に記録パレットから作る。`has_base` は省略時 false、`density` は省略時 1
   - ブロブの寸法: 湿レイヤー・乾燥レイヤーはシミュ格子(`width × height` テクセル)、線画と下地はレンダ格子(`render_width × render_height`)
   - decode はキャンバスの寸法(`CanvasSpec::validate`。選択肢とは照合しない)・メタの layer_palettes と層数の一致・レイヤー構成・ブロブの長さ・末尾の余分なバイトを検査する(`layer_palettes` の不変条件の入口)。現行形式だけを読む
+  - 白紙から始まる制作過程の記録があれば、ブロブの後ろに deflate で圧縮して付け、長さをメタの `journal_len` に書く(無ければ省く)。自動バックアップには入れない
   - 読込時に寸法が現在と違えば、その寸法でキャンバスを作り直してから復元する
   - 湿レイヤーだけの読み戻し / 書き戻しは `export_wet` / `import_wet`(`import_state` も湿レイヤーはこれを通す。混色皿の保存が使う)
   - GPU ⇄ f32 配列は `export_state` / `import_state`([crates/gpu/src/persist.rs](../crates/gpu/src/persist.rs))。`export_state` は要求(`begin_export_state`)と完了待ちを続けて行うもので、待てない Web 版は要求だけ出して後のフレームで受け取る([crates/gpu/src/readback.rs](../crates/gpu/src/readback.rs))。読み戻しは全テクスチャのコピーを1回の submit にまとめる。parity は保存せず、読込時に `current=0` へ正規化する
   - 線画の Undo 履歴は保存しない(読込直後の Undo と水彩の undo は効かない)。読み込んだ線画は、そのあとの線画の引き直しの起点として CPU にも持つ(空でないレイヤーだけ。A4 縦で1枚 約 35MB)
 - **自動バックアップ**(`works/backup/<作品名>.kasane`、[crates/store/src/backup.rs](../crates/store/src/backup.rs)): 作品ファイルと同じバイト列。元の作品の場所は隣の `<作品名>.path` に書く。`PaintApp::poll_backup` が毎フレーム条件(`Document::backup_due` = 描き足しがあり `BACKUP_INTERVAL` を過ぎた・ストローク中でない・ポインタを押していない)を見て、`export_work` で読み戻した `WorkFile` を別スレッドへ渡し、`backup::write` がエンコードしてアトミックに書いてから同じディレクトリの他の `.kasane` と `.path` を消す。終了時(`on_exit`)は同期で書く。`backup::latest` は更新時刻がいちばん新しい1件を返し、復元は `backup::read` → `PaintApp::apply_work`(作品の読込と同じ差し替え)。書き込みか読み戻しに失敗したら `Document::backup_failed` で印を戻し、次の間隔か終了時に取り直す。eframe の保存先があるときだけ動く(`auto_backup`)
-- **制作過程の記録**(`works/rec/<作品名>.rec`、[crates/journal/src/lib.rs](../crates/journal/src/lib.rs) / [crates/store/src/journals.rs](../crates/store/src/journals.rs)): `GpuCanvas` が `journal: Mutex<Option<Journal>>` を持ち、Some の間、絵を変える命令を受けるたびに足す
+- **制作過程の記録**(白紙から始まるものは作品ファイルの中、開いた作品が起点のものは `works/rec/<作品名>.rec`、[crates/journal/src/lib.rs](../crates/journal/src/lib.rs) / [crates/store/src/journals.rs](../crates/store/src/journals.rs)): `GpuCanvas` が `journal: Mutex<Option<Journal>>` を持ち、Some の間、絵を変える命令を受けるたびに足す
   - 足す所: `encode_frame`(フレーム = パラメータ・1回の submit に分けた splat 列・ステップ数・線画の描画先・筆への指示)と、`clear` / `clear_wet` / `backup_wet` / `restore_wet` / `clear_line` / `snapshot_line_base` / `restore_line_base` / `apply_line_transform` / `transform_line` / `rasterize_line` / `continue_line` / `write_line` / `set_brush` / `sync_layers`(レイヤーの並び・可視性・濃度倍率の全体)/ `merge_into_base` / `delete_dried_layer` / `set_palette` / `bake_dry` / `fast_dry` / `rewet` / `flood`(輪郭と水の量)。失敗して何も変えなかった呼び出しは足さない。別の操作の内側から呼ぶ分は `_quiet` 版(`sync_layers_quiet` など)を通り、足さない。`import_state` / `import_wet` は足さない(作品の読込は記録の起点を替える)
   - params バッファへ最後に書いた値を `params_written` に覚え、記録の起点(ヘッダ)に残す(フレームの外の操作はその値で走る)
   - 形式: `MAGIC "KSJ1"` + ヘッダ長(u32 LE)+ ヘッダ JSON(`JournalHeader`)+ レコード列(種別 u8 + 長さ u32 LE + 本体)。種別 = フレーム(SimParams は前のフレームから変わったときだけ)/ 入力のないフレームの連なり(ステップ数・回数)/ 操作(`Op` の JSON)/ 線画の引き直し / 同じストロークの続きの引き直し / 線画の絵(deflate 圧縮。番号は出てきた順)/ 線画の書き戻し(絵の番号。同じ絵を続けて書くときは絵を残さない)
-  - `PaintApp` の扱い: 起動時・新規キャンバス・全部消すで白紙を起点に始める。作品の保存で `journals::save`(作品ファイルの後に書く)、読込で `journals::load` が返した記録を `Journal::resume` して続きへ追記する(記録が作品ファイルより古い・寸法が違う・起点が無いときは使わない)。記録がなければ、開いた作品ファイルを起点(`journals::keep_session_base`)に新しく始める。起点は保存のとき作品の名前へ移す(`journals::keep_base`。作品ファイルを上書きする前に呼ぶ)
+  - `PaintApp` の扱い: 起動時・新規キャンバス・全部消すで白紙を起点に始める。白紙が起点の記録は `begin_export_work` が `WorkFile.journal` に入れ、作品が起点の記録は保存のとき `journals::save` が書く(作品ファイルの後)。読込では作品の中の記録を、無ければ `journals::load` が返した記録を `Journal::resume` して続きへ追記する(`.rec` は、作品ファイルより古い・寸法が違う・起点が無いときは使わない)。記録がなければ、PC 版は開いた作品ファイルを起点(`journals::keep_session_base`)に新しく始め、Web 版は記録しない。起点は保存のとき作品の名前へ移す(`journals::keep_base`。作品ファイルを上書きする前に呼ぶ)
   - 流し直し: `journal_replay::Replay::start`([crates/gpu/src/journal_replay.rs](../crates/gpu/src/journal_replay.rs)) がヘッダの寸法で `HeadlessCanvas` を作り(起点が作品ならそれを読み込み)、パレット・筆・params を起点の値にして、`Replay::step` がレコードを順に同じメソッドへ流す
-  - Web 版では記録しない(`JOURNALING`。起点の筆の中身を GPU から同期で読み戻せず、動画にも書き出せない)
+  - `Replay::restart_on` は、`HeadlessCanvas` を作らずに渡されたキャンバスを白紙に戻して流し直す(白紙が起点の記録だけ)
 - **ファイルの選択**([crates/app/src/file_dialog.rs](../crates/app/src/file_dialog.rs)): `FileDialog::ask_open` / `ask_save` が質問を置き、`PaintApp::poll_files` が次のフレームの頭で OS の画面を開いて(`AskFile`。親ウィンドウに `eframe::Frame` を渡す)、答えの Future を毎フレーム1回ずつ見る。待っている間は `modal_open` が true になる。e2e は `PaintApp::with_file_dialog` で答えを決めた `AskFile` に差し替える
 - **制作過程の動画**(`video::encode_journal`): 選んだファイルの隣の `<名前>.part.mp4` へ書き、できたら置き換える。別スレッドで記録を流し直し、`journal::outline` が記録を「描いている間」と「待っている間」に分け、`timelapse::Outline::plan` が選んだ長さか速さからコマの間隔を決める。`Shutter::advance` が答えたコマ数だけ `snapshot` を ffmpeg へ流す。最後に仕上がりを 2 秒分重ねる(選んだ長さに含む)。`HeadlessCanvas::with_format` にアプリの表示先フォーマットを渡すので、画面と同じ色で焼かれる。ffmpeg の scale フィルタで長辺を 1920px に収める
+- **Web 版の制作過程の動画**([crates/app/src/web_video.rs](../crates/app/src/web_video.rs)): `FileModal::Filming` を開いている間 `step_canvases` は絵の具の時間を進めず、`poll_web_video` が段を進める
+  1. 準備: `begin_export_work` で作品を読み戻し、エンコードして Blob に置く(未保存ならダウンロードもする)。並行して `VideoEncoder.isConfigSupported` で、使える H.264 の設定を選ぶ
+  2. 撮影: `Studio::begin_filming` → 毎フレーム `film` で記録を進め、`Shutter` が答えたコマで `begin_snapshot`。届いた RGBA を `VideoFrame` にして `VideoEncoder` へ渡す。GPU に頼む1回の量は `on_submitted_work_done` で測った時間から加減し、頼んだまま・読み戻し中・圧縮待ちの数に上限を置く
+  3. 復元: Blob から作品を読み戻し、`Studio::end_filming` が絵・筆・記録を戻す(失敗・取り消しでも必ず通る)
+  4. 完成: 圧縮したコマの前に `mp4::header` を付けた Blob を、「動画を保存」でダウンロードする
 - **混色皿**([crates/app/src/mixpad_store.rs](../crates/app/src/mixpad_store.rs)): `eframe::storage_dir(APP_ID)` の `mixpad.bin` に `MAGIC "KSM1"` + 1辺(u32 LE)+ f32 LE の湿レイヤー [水, 浮遊, 沈着]。`PaintApp` は eframe の保存先があるときだけ(`mixpad_persist`)、起動時に `import_wet` で戻し、`eframe::App::save` で `export_wet` して書く(アトミック書き込み)
 - **PNG 書き出し**(`PaintApp::save_file`): `export_image` で読み戻したレンダ格子そのまま(A4 縦は 2496×3528。切り抜かない)を `export::save_png` が書く。キャンバスの仕様が紙の判のある選択肢(A6 縦・A4 縦)に一致すれば pHYs に 1 メートルあたりの画素数(レンダ幅 ÷ 紙の横幅)を書き、正方形や選択肢にない仕様では書かない
 - **リプレイ動画**(`videos/*.mp4`、[crates/video/src/lib.rs](../crates/video/src/lib.rs)): 画面と同じ Device / Queue で別の `HeadlessCanvas` を作り、別スレッドで `Player` → `encode_frame` → `snapshot` を1フレームずつ回す。読み戻した RGBA8(幅×高さ)を ffmpeg(`-f rawvideo -pix_fmt rgba` → libx264 / yuv420p / crf 18)の stdin へ書く。再生が終わってから `TAIL_FRAMES`(2 秒)だけ入力なしで撮り続ける
@@ -471,7 +482,7 @@ paint:
 - **Web 版**(`wasm32-unknown-unknown`、試作): 埋め込みは配布ビルドと同じ `include_dir!` で、シェーダーと既定 JSON は feature なしで常に埋め込む。プラットフォーム依存の切り分けは `cfg(target_arch = "wasm32")` で、次の所だけにある
   - store: `read_named` / `list_names` は埋め込みから読み、`write_atomic` は Err(プリセット・パレット・色は保存できない)
   - gpu: ファイル監視(`ShaderWatcher` / `ScreenshotWatcher`)は何もしないスタブ。`rebuild_pipelines` はエラースコープを待たずログへ出す。読み戻しは `Readback` の `poll` で後のフレームに受け取り、同期で待つ読み戻し(`Readback::wait`・`recv_mapped`)は待たずに Err、筆の `sync` は届いている最新の読み戻しを返す。notify / pollster はリンクしない
-  - app: 作品と PNG は `web_files` が出し入れする(`begin_export_work` / `begin_export_image` で要求 → `poll_files` が毎フレーム見て、届いたら Blob のダウンロードで渡す。開くのは `<input type="file">` → `store::works::parse`)。混色皿は保存しない。筆圧は `web_pen` が canvas の Pointer Events から拾い、`MouseSource` が使う。`raw_input_hook` でタブが隠れていても見えている扱いにする(裏のタブで開いたときの panic を避ける)。chrono は `wasmbind`
+  - app: 作品と PNG は `web_files` が出し入れする(`begin_export_work` / `begin_export_image` で要求 → `poll_files` が毎フレーム見て、届いたら Blob のダウンロードで渡す。開くのは `<input type="file">` → `store::works::parse`)。制作過程の動画は `web_video` が作る(§10)。混色皿は保存しない。筆圧は `web_pen` が canvas の Pointer Events から拾い、`MouseSource` が使う。`raw_input_hook` でタブが隠れていても見えている扱いにする(裏のタブで開いたときの panic を避ける)。chrono は `wasmbind`
   - ルート: `main` が WebGPU だけ(`Backends::BROWSER_WEBGPU`)の `WebRunner` を `canvas#kasaneiro` へ起動する
   - ビルドと配信は `mise run web`([web/serve.sh](../web/serve.sh): `trunk watch` で `target/web-dist/` を作り直しつつ、LAN の IP を SAN に入れた自己署名証明書で 0.0.0.0 の https 配信)。リリースビルドは `mise run web:build`(`target/web-dist-release/`)
 - **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で次を回す
@@ -480,7 +491,7 @@ paint:
   - `e2e`(ubuntu-latest。`e2e-part` が2つとも通ったら動く): 書いた画像を artifact `images` にまとめ、PR では main 側の親コミットの `images` と [compare_images.py](../.github/scripts/compare_images.py) で比べて `visual-diff` に置く
   - `scripts`(ubuntu-latest): `.github/scripts/` のテスト
 - **マージの振り分け**: [.github/workflows/gate.yml](../.github/workflows/gate.yml)。PR の ci / pages が終わったときと、PR に push したとき・本文を直したとき([pr-changed.yml](../.github/workflows/pr-changed.yml) を経由)に main にある版が動き、差分・検査の結果・`visual-diff`・PR の本文から [merge_gate.py](../.github/scripts/merge_gate.py) が「自動マージ可」か「要確認」を決め、ラベルと理由のコメントを付ける。マージはしない。PR のファイルは読むだけで実行しない(理由は [design.md](design.md) §3.12)
-- **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、[web/smoke.mjs](../web/smoke.mjs) がそれをソフトウェア描画の Chromium で開いて、起動して青い線を1本描けること、PNG を書き出せること、保存した作品を開き直すと線が戻ることを確かめてから、`target/web-dist-release/` を GitHub Pages へ置く。PR では公開の手前まで回す。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
+- **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、[web/smoke.mjs](../web/smoke.mjs) がそれをソフトウェア描画の Chromium で開いて、起動して青い線を1本描けること、PNG を書き出せること、保存した作品を開き直すと線が戻ること、制作過程の動画が再生できて最後のコマに線があり、書き出した後も取り消した後も絵が元のままなことを確かめてから、`target/web-dist-release/` を GitHub Pages へ置く。PR では公開の手前まで回す。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
 - **リリース**: [.github/workflows/release.yml](../.github/workflows/release.yml)。`v*` タグの push で windows-latest 上の mise(`mise.toml` の rust)から `mise run release` を回し、`target/release/kasaneiro.exe`・`kasaneoto.exe` と `assets/licenses/third-party.txt` を `kasaneiro-<タグ>/` フォルダごと `kasaneiro-<タグ>-windows-x64.zip` にまとめて Release に添付する(本文は `--generate-notes`)。exe を直接添付しないのは、Chrome が署名のない実行ファイルのダウンロードを止めるため。`workflow_dispatch` は artifact のアップロードまでで Release は作らない
 
 ## 12. テスト
@@ -506,7 +517,7 @@ paint:
 | [crates/test-engine/tests/engine_watercolor.rs](../crates/test-engine/tests/engine_watercolor.rs) | `HeadlessCanvas` でストロークを再生し(アプリの再生と同じ `Player` → `encode_frame` 経路)、wet-on-wet / グレージング / 消去 / 削り / ステイニング差 / アクティブタイルの不変条件を判定。線画は `line_stroke`(ライブ描画と同じ経路)/ `redraw_lines`(Undo と同じ経路)で引き、足跡の範囲と全面の dispatch の一致・レンダ格子 1.5 倍でのインク量と透水率・弱い筆圧の細い線が欠けないこと・範囲の変形を確かめる。レンダ格子の書き出しは、寸法・比 1 でスナップショットと一致・乾かす前後と下地への統合で見た目が変わらない(比 1.5 でも)・比 1.5 をリニア光で面積平均してシミュ格子へ縮小すると比 1 と一致(色の有無が一様な領域はテクセルごと、縁をまたぐ 8×8 窓は平均色)・作品の往復(比 1.5、下地あり)・A4 縦の寸法と pHYs を見る(A4 の絵を `target/tmp/e2e/a4_export.png` に残す) |
 | [crates/test-studio/tests/studio_video.rs](../crates/test-studio/tests/studio_video.rs) | 記録を MP4 に書き出し、フレーム数と最後のフレームに絵があることを確かめる / 取り消しで書きかけが残らない。ffmpeg が起動できなければ何もせず通す |
 | [crates/test-engine/tests/engine_journal.rs](../crates/test-engine/tests/engine_journal.rs) | 同じストロークを流した2枚の `HeadlessCanvas` が、湿レイヤー・乾いた層・筆の中身までビット単位で一致することを確かめる(制作過程の記録の流し直しの前提。アプリの記録を流し直して実際のキャンバスと比べる検査は E2E にある) |
-| [crates/test-studio/tests/studio_operations.rs](../crates/test-studio/tests/studio_operations.rs) | `Studio` をウィンドウも egui のコンテキストもなしで操作し、描く・乾かす・層の並べ替えと統合・スポイト・作品の往復と、水彩と線画(清書ペンの重なり・途中で消した線・範囲の変形・クリア)が元に戻す/やり直しで同じ絵に戻ること、描いている途中の操作が効かないこと、失敗が結果に残ること、範囲選択が縦長のキャンバスの中に収まること、水張りが囲んだ中だけを均一に濡らして色を変えないことを確かめる |
+| [crates/test-studio/tests/studio_operations.rs](../crates/test-studio/tests/studio_operations.rs) | `Studio` をウィンドウも egui のコンテキストもなしで操作し、描く・乾かす・層の並べ替えと統合・スポイト・作品の往復と、水彩と線画(清書ペンの重なり・途中で消した線・範囲の変形・クリア)が元に戻す/やり直しで同じ絵に戻ること、描いている途中の操作が効かないこと、失敗が結果に残ること、範囲選択が縦長のキャンバスの中に収まること、水張りが囲んだ中だけを均一に濡らして色を変えないこと、画面のキャンバスで動画を撮ると最後のコマが描いた絵になり、撮った後も途中でやめた後も絵と記録が元に戻ることを確かめる |
 | [crates/test-studio/tests/studio_draw.rs](../crates/test-studio/tests/studio_draw.rs) | 台本を半分の大きさで描き、塗る・消す・線画の色、続きの筆の減り、途中の画像、作品を開き直した絵と制作過程の記録を流し直した絵の一致、描けない手順で番号を出して止まることを確かめる |
 | [tests/ui.rs](../tests/ui.rs) | GPU 不要。egui_kittest で PaintApp 全体を起動し、マウス・ペン(筆圧付き Touch)・ツールボタン・モーダル・乾かすを実入力で送って、エンジンへ渡した命令(どこに・どの太さと顔料で描いたか、線画の消去・変形・取り消し)・筆の輪とゲージの色・部品の状態を判定 |
 | [tests/e2e.rs](../tests/e2e.rs) | 画面の操作から本物の絵までを通す最低限の確認: ドラッグした所に色が付く(表示を回したときも)、線画の元に戻す、スポイト(紙・混色皿)、塗った後の筆の輪、保存して開き直した絵と制作過程の記録の一致、動画の書き出し |

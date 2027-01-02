@@ -6,8 +6,10 @@ use gpu::journal_replay::Replay;
 use gpu::{Frame, MAX_SPLATS, ViewUniform};
 use lineart::select::Grab;
 use lineart::{LineLayer, LineStroke};
+use studio::filming::{Filmed, Filming};
 use studio::{Event, GpuHandles, Settings, Studio, Surface};
 use test_engine::{hsv, lightness};
+use timelapse::Pace;
 use tool::{ActiveLayer, Tool};
 use usage::{Refusal, Undone};
 
@@ -980,7 +982,11 @@ fn flood_keeps_color_and_deeper_water_and_undoes_at_once() {
     assert_eq!(flooded[1..], painted[1..], "色が動いた");
     for at in [[250, 256], [250, 200], [120, 256]] {
         let (before, _) = water_at(&painted[0], at);
-        let expected = if at[0] < 150 { before } else { before.max(level) };
+        let expected = if at[0] < 150 {
+            before
+        } else {
+            before.max(level)
+        };
         assert_eq!(water_at(&flooded[0], at).0, expected, "{at:?}");
     }
     advance(&mut studio, 30);
@@ -1242,4 +1248,110 @@ fn picking_displayed_color_ignores_water_view() {
     let paper = studio.palette().pigments[slot].rgb;
     assert!(studio.pick_to_slot(Surface::Canvas, &view.with_water_shown(0.4), [0.5, 0.8]));
     assert_eq!(studio.palette().pigments[slot].rgb, paper);
+}
+
+fn paint_dry_and_paint_over(studio: &mut Studio) {
+    paint_row(studio, 150.0);
+    studio.dry(DryAction::Bake);
+    studio.edit_tools(|t| t.select_layer(ActiveLayer::Pen));
+    studio.edit_tools(|t| t.select_layer(ActiveLayer::Wet));
+    studio.set_brush(BrushLoad::standard(2));
+    paint_row(studio, 300.0);
+    run_secs(studio, 0.5);
+}
+
+fn run_secs(studio: &mut Studio, secs: f32) {
+    for _ in 0..(secs * 60.0) as u32 {
+        let frame = Frame {
+            params: *studio.params(),
+            splats: Vec::new(),
+            sim_steps: 1,
+            line_target: None,
+            view: ViewUniform::default(),
+            brush: BrushFrame::default(),
+        };
+        studio.step(Some(&frame), None);
+    }
+}
+
+fn film_all(studio: &mut Studio, filming: &mut Filming) -> Vec<(u32, Vec<u8>)> {
+    let mut shots = Vec::new();
+    loop {
+        match studio.film(filming, 7).unwrap() {
+            Filmed::Painting => {}
+            Filmed::Shot { frames, image } => shots.push((frames, image.wait().unwrap())),
+            Filmed::Ended => return shots,
+        }
+    }
+}
+
+#[test]
+fn filming_on_the_canvas_ends_with_the_picture_and_keeps_recording() {
+    let mut studio = studio();
+    studio.start_journal(false);
+    paint_dry_and_paint_over(&mut studio);
+    let drawn = picture(&studio);
+    let brush = studio.sync_brush();
+    let before = studio.begin_export_work().wait().unwrap();
+    let journal = before.journal.clone().expect("作品に記録が入っていない");
+    let outline = journal::outline(&journal).unwrap();
+
+    let pace = Pace::Speed(2);
+    let mut filming = studio.begin_filming(journal.clone(), pace, false).unwrap();
+    let shots = film_all(&mut studio, &mut filming);
+    assert_eq!(filming.done(), filming.total());
+    assert_ne!(shots[0].1, drawn, "白紙から始まっていない");
+    assert!(
+        shots.last().unwrap().1 == drawn,
+        "最後のコマが描いた絵と違う"
+    );
+    let frames: u32 = shots.iter().map(|(frames, _)| frames).sum();
+    let planned = outline.plan(pace, false).video_secs();
+    assert!(
+        u64::from(frames).div_ceil(30).abs_diff(planned) <= 1,
+        "{frames} コマ、予定 {planned} 秒"
+    );
+
+    studio.end_filming(filming, before).unwrap();
+    assert!(picture(&studio) == drawn, "撮った後に絵が変わった");
+    assert_eq!(studio.sync_brush(), brush);
+    assert!(!studio.can_undo());
+    paint_row(&mut studio, 400.0);
+    let continued = studio.begin_export_work().wait().unwrap().journal.unwrap();
+    assert!(
+        continued.starts_with(&journal[..journal.len() - 64]),
+        "記録が続きになっていない"
+    );
+    assert_same_picture(
+        &replayed_picture(&studio),
+        &picture(&studio),
+        "撮った後に描き足した絵",
+    );
+}
+
+#[test]
+fn filming_stopped_halfway_gives_the_picture_back() {
+    let mut studio = studio();
+    studio.start_journal(false);
+    paint_dry_and_paint_over(&mut studio);
+    let drawn = picture(&studio);
+    let before = studio.begin_export_work().wait().unwrap();
+    let journal = before.journal.clone().unwrap();
+    let mut filming = studio
+        .begin_filming(journal, Pace::Speed(10), true)
+        .unwrap();
+    for _ in 0..4 {
+        studio.film(&mut filming, 5).unwrap();
+    }
+    assert!(picture(&studio) != drawn, "まだ途中のはず");
+    studio.end_filming(filming, before).unwrap();
+    assert!(picture(&studio) == drawn);
+}
+
+#[test]
+fn record_from_an_opened_work_is_not_put_in_the_work() {
+    let mut studio = studio();
+    studio.start_journal(true);
+    paint(&mut studio);
+    assert_eq!(studio.begin_export_work().wait().unwrap().journal, None);
 }

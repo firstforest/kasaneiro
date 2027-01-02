@@ -75,10 +75,7 @@ pub enum Op {
     BakeDry(Palette),
     FastDry,
     Rewet,
-    Flood {
-        outline: Vec<[f32; 2]>,
-        water: f32,
-    },
+    Flood { outline: Vec<[f32; 2]>, water: f32 },
 }
 
 pub enum Event {
@@ -309,7 +306,8 @@ fn push_idle(out: &mut Vec<u8>, sim_steps: u32, count: u32) {
     push_record(out, TAG_IDLE, &body);
 }
 
-pub fn read(bytes: &[u8]) -> Result<(JournalHeader, Events<'_>), String> {
+pub fn read<B: AsRef<[u8]>>(source: B) -> Result<(JournalHeader, Events<B>), String> {
+    let bytes = source.as_ref();
     if bytes.len() < 8 || &bytes[..4] != MAGIC {
         return Err("制作過程の記録ではありません(識別子が一致しません)".to_owned());
     }
@@ -324,34 +322,35 @@ pub fn read(bytes: &[u8]) -> Result<(JournalHeader, Events<'_>), String> {
     Ok((
         header,
         Events {
-            rest: &bytes[end..],
+            bytes: source,
+            next: end,
         },
     ))
 }
 
-pub struct Events<'a> {
-    rest: &'a [u8],
+pub struct Events<B> {
+    bytes: B,
+    next: usize,
 }
 
-impl Iterator for Events<'_> {
+impl<B: AsRef<[u8]>> Iterator for Events<B> {
     type Item = Result<Event, String>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.rest.is_empty() {
+        let bytes = self.bytes.as_ref();
+        if self.next >= bytes.len() {
             return None;
         }
-        let parsed = (|| {
-            let mut cur = Cursor(self.rest);
+        let parsed: Result<(Event, usize), String> = (|| {
+            let mut cur = Cursor(&bytes[self.next..]);
             let tag = cur.u8()?;
             let len = cur.u32()? as usize;
             let body = cur.take(len)?;
-            self.rest = cur.0;
-            decode(tag, body)
+            let event = decode(tag, body)?;
+            Ok((event, bytes.len() - cur.0.len()))
         })();
-        if parsed.is_err() {
-            self.rest = &[];
-        }
-        Some(parsed)
+        self.next = parsed.as_ref().map_or(bytes.len(), |(_, next)| *next);
+        Some(parsed.map(|(event, _)| event))
     }
 }
 

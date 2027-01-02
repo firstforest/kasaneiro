@@ -89,9 +89,5 @@ fn save_work(name: &str, performer: &Performer) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
     store::works::save(&path, &performer.work()?)?;
     println!("作品: {}", path.display());
-    if let Some(journal) = performer.studio().journal_bytes() {
-        let path = store::journals::save(&path, &journal)?;
-        println!("制作過程の記録: {}", path.display());
-    }
     Ok(())
 }

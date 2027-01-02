@@ -46,15 +46,19 @@ impl Stage {
     }
 
     pub fn label(self, elapsed_secs: f64) -> String {
+        format!("動画 {}", self.status(elapsed_secs))
+    }
+
+    pub fn status(self, elapsed_secs: f64) -> String {
         let ratio = match self {
             Stage::Drawing { ratio } => ratio,
-            Stage::Finishing => return "動画 仕上げ中…".to_owned(),
-            Stage::Cancelling => return "動画 取り消し中…".to_owned(),
+            Stage::Finishing => return "仕上げ中…".to_owned(),
+            Stage::Cancelling => return "取り消し中…".to_owned(),
         };
         let percent = (ratio * 100.0).floor();
         match remaining_secs(ratio, elapsed_secs) {
-            Some(secs) => format!("動画 {percent}% 残り約{}", rounded_up(secs)),
-            None => format!("動画 {percent}%"),
+            Some(secs) => format!("{percent}% 残り約{}", rounded_up(secs)),
+            None => format!("{percent}%"),
         }
     }
 }

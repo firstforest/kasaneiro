@@ -2624,8 +2624,6 @@ fn save_as_switches_to_the_chosen_file() {
         copied,
         "上書き保存の先が切り替わっていない"
     );
-    remove_outside_records("一枚目");
-    remove_outside_records("二枚目");
 }
 
 #[test]
@@ -2654,7 +2652,6 @@ fn ctrl_o_opens_the_chosen_work_and_cancel_keeps_the_picture() {
     dialog.will_pick(&path);
     ctrl_o(&mut other);
     assert!(has_dried_line(&other), "絵が開かれていない");
-    remove_outside_records("絵");
 }
 
 #[test]
@@ -2673,7 +2670,6 @@ fn name_typed_without_extension_asks_before_overwriting() {
     harness.get_by_label("上書きする").click();
     frames(&mut harness, 3);
     assert_ne!(std::fs::read(&existing).unwrap(), b"old");
-    remove_outside_records("夕焼け.v2");
 }
 
 #[test]

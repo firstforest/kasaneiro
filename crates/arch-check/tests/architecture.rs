@@ -29,6 +29,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
     ("clock", Domain, &[]),
     ("timer", Domain, &[]),
     ("timelapse", Domain, &[]),
+    ("mp4", Domain, &[]),
     ("keymap", Domain, &[]),
     ("document", Domain, &[]),
     ("usage", Domain, &["keymap"]),
@@ -127,6 +128,7 @@ const CRATES: &[(&str, Layer, &[&str])] = &[
             "cue-link",
             "cue-track",
             "cue",
+            "timelapse",
             "journal",
             "work",
             "document",
@@ -199,6 +201,7 @@ const FORBIDDEN_PATHS: &[&str] = &[
 /// 守る不変条件を持たない値だけを載せる
 const DATA_TYPES: &[(&str, &[&str])] = &[
     ("cue", &["Hsv", "BrushTone"]),
+    ("mp4", &["Track", "Sample"]),
     ("cue-track", &["Contact"]),
     (
         "music",

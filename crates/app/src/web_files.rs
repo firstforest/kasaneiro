@@ -30,7 +30,11 @@ pub(crate) struct WebFiles {
 }
 
 impl WebFiles {
-    fn exporting_image(&self) -> bool {
+    pub(crate) fn is_saving(&self) -> bool {
+        self.work.is_some()
+    }
+
+    pub(crate) fn exporting_image(&self) -> bool {
         self.image.is_some()
     }
 
@@ -101,10 +105,6 @@ impl PaintApp {
         self.web_files
             .start_image(file_name, self.studio.canvas_spec(), image);
         Ok(status)
-    }
-
-    pub(crate) fn ask_save_timelapse(&mut self) {
-        self.status_msg = Some("Web 版では動画を書き出せません".to_owned());
     }
 
     pub(crate) fn open_work(&mut self, path: &Path) {
@@ -197,15 +197,23 @@ fn document() -> Result<web_sys::Document, JsValue> {
 }
 
 fn download(file_name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
-    try_download(file_name, mime, bytes).map_err(|e| format!("{file_name} を渡せません: {e:?}"))
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let blob = blob_of(&parts, mime).map_err(|e| format!("{file_name} を渡せません: {e:?}"))?;
+    download_blob(file_name, &blob)
 }
 
-fn try_download(file_name: &str, mime: &str, bytes: &[u8]) -> Result<(), JsValue> {
+pub(crate) fn blob_of(parts: &js_sys::Array, mime: &str) -> Result<web_sys::Blob, JsValue> {
     let options = web_sys::BlobPropertyBag::new();
     options.set_type(mime);
-    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
-    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)?;
-    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    web_sys::Blob::new_with_u8_array_sequence_and_options(parts, &options)
+}
+
+pub(crate) fn download_blob(file_name: &str, blob: &web_sys::Blob) -> Result<(), String> {
+    try_download(file_name, blob).map_err(|e| format!("{file_name} を渡せません: {e:?}"))
+}
+
+fn try_download(file_name: &str, blob: &web_sys::Blob) -> Result<(), JsValue> {
+    let url = web_sys::Url::create_object_url_with_blob(blob)?;
     let link: web_sys::HtmlAnchorElement = document()?.create_element("a")?.dyn_into()?;
     link.set_href(&url);
     link.set_download(file_name);
@@ -276,7 +284,7 @@ async fn read_work(file: &web_sys::File, file_name: &str) -> Result<Vec<u8>, Str
     read_blob(file).await.map_err(unreadable)
 }
 
-async fn read_blob(blob: &web_sys::Blob) -> Result<Vec<u8>, JsValue> {
+pub(crate) async fn read_blob(blob: &web_sys::Blob) -> Result<Vec<u8>, JsValue> {
     let source = js_sys::Uint8Array::new(&JsFuture::from(blob.array_buffer()).await?);
     let len = source.length() as usize;
     let mut bytes = Vec::new();

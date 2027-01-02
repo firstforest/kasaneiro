@@ -83,6 +83,15 @@ pub(crate) fn confirm_modal(
     decided.or_else(|| response.should_close().then_some(false))
 }
 
+/// 指で押す Web 版のモーダルで、ボタンを大きくする
+pub(crate) fn finger_spacing(ui: &mut egui::Ui) {
+    if cfg!(target_arch = "wasm32") {
+        ui.spacing_mut().button_padding = egui::vec2(12.0, 10.0);
+        ui.spacing_mut().interact_size.y = 40.0;
+        ui.spacing_mut().item_spacing.x = 12.0;
+    }
+}
+
 pub(crate) fn ok_color(ui: &egui::Ui) -> egui::Color32 {
     if ui.visuals().dark_mode {
         egui::Color32::from_rgb(90, 190, 90)

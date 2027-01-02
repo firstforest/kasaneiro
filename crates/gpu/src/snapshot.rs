@@ -9,38 +9,19 @@ pub struct WetSample {
 }
 
 impl GpuCanvas {
-    /// view_buffer は表示と共有で、次フレームの encode_frame が表示用に書き直す
     pub fn snapshot(&self, view: &ViewUniform) -> Result<Vec<u8>, String> {
-        let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
+        self.begin_snapshot(view)?.wait()
+    }
 
+    /// view_buffer は表示と共有で、次フレームの encode_frame が表示用に書き直す
+    pub fn begin_snapshot(&self, view: &ViewUniform) -> Result<Readback<Vec<u8>>, String> {
+        self.begin_image_of(view, &self.snapshot_texture, &self.snapshot_view)
+    }
+
+    /// 命令を流し直している間は encode_frame が表示用の値を書かないので、画面に見せる前に呼ぶ
+    pub fn show_through(&self, view: &ViewUniform) {
         self.queue
             .write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(view));
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("snapshot_encoder"),
-            });
-        self.encode_display_to(&mut encoder, pipelines, &self.snapshot_view);
-        encoder.copy_texture_to_buffer(
-            self.snapshot_texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &self.snapshot_buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    // シミュ幅は 64 の倍数(CanvasSpec::validate)なので 256B 整列を満たす
-                    bytes_per_row: Some(self.spec.width * 4),
-                    rows_per_image: None,
-                },
-            },
-            self.extent(),
-        );
-        self.queue.submit([encoder.finish()]);
-        Readback::begin(
-            &self.device,
-            vec![self.snapshot_buffer.clone()],
-            |mut blobs| blobs.swap_remove(0),
-        )
-        .wait()
     }
 
     pub fn export_image(&self, view: &ViewUniform) -> Result<Vec<u8>, String> {
@@ -58,7 +39,6 @@ impl GpuCanvas {
         view: &ViewUniform,
         extent: wgpu::Extent3d,
     ) -> Result<Readback<Vec<u8>>, String> {
-        let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("export_target"),
             size: extent,
@@ -70,6 +50,17 @@ impl GpuCanvas {
             view_formats: &[],
         });
         let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.begin_image_of(view, &texture, &target)
+    }
+
+    fn begin_image_of(
+        &self,
+        view: &ViewUniform,
+        texture: &wgpu::Texture,
+        target: &wgpu::TextureView,
+    ) -> Result<Readback<Vec<u8>>, String> {
+        let pipelines = self.pipelines.as_ref().ok_or("シェーダーが未ビルドです")?;
+        let extent = texture.size();
         let bytes_per_row = extent.width * 4;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("export_readback"),
@@ -85,7 +76,7 @@ impl GpuCanvas {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("export_encoder"),
             });
-        self.encode_display_to(&mut encoder, pipelines, &target);
+        self.encode_display_to(&mut encoder, pipelines, target);
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {

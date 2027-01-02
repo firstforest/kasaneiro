@@ -18,7 +18,13 @@ mod quick_input;
 mod ui;
 mod usage_log;
 #[cfg(target_arch = "wasm32")]
+mod web_awake;
+#[cfg(target_arch = "wasm32")]
+mod web_codecs;
+#[cfg(target_arch = "wasm32")]
 mod web_files;
+#[cfg(target_arch = "wasm32")]
+mod web_video;
 
 /// 保存先のフォルダ名にもなる
 pub const APP_ID: &str = "kasaneiro";
@@ -47,7 +53,7 @@ use lineart::{LineLayer, LineStroke};
 use shot_request::{ScreenshotWatcher, screenshots_dir};
 use std::path::{Path, PathBuf};
 use store::backup::{self, BackupInfo};
-use studio::{Event, GpuHandles, JOURNALING, Settings, Studio, Surface};
+use studio::{Event, GpuHandles, Settings, Studio, Surface};
 use ui::{Eyedropper, NamedStore, PaletteUi, PresetUi, ReplayUi};
 
 fn screen_uv(pos: egui::Pos2, rect: egui::Rect) -> egui::Vec2 {
@@ -144,6 +150,8 @@ pub(crate) enum FileModal {
     About,
     BackupRestore,
     Timelapse,
+    #[cfg(target_arch = "wasm32")]
+    Filming,
 }
 
 #[expect(clippy::struct_excessive_bools)]
@@ -213,6 +221,8 @@ pub struct PaintApp {
     timer: Countdown,
     #[cfg(target_arch = "wasm32")]
     web_files: web_files::WebFiles,
+    #[cfg(target_arch = "wasm32")]
+    web_video: Option<web_video::WebVideo>,
 }
 
 #[doc(hidden)]
@@ -314,9 +324,8 @@ impl PaintApp {
             .and_then(|s| s.get_string("timer_minutes"))
             .and_then(|v| v.parse().ok())
             .unwrap_or(::timer::DEFAULT_MINUTES);
-        if JOURNALING {
-            store::journals::clean_sessions();
-        }
+        #[cfg(not(target_arch = "wasm32"))]
+        store::journals::clean_sessions();
         let mut studio = Studio::new(
             GpuHandles {
                 device: render_state.device.clone(),
@@ -426,6 +435,8 @@ impl PaintApp {
             timer: Countdown::new(timer_minutes),
             #[cfg(target_arch = "wasm32")]
             web_files: web_files::WebFiles::default(),
+            #[cfg(target_arch = "wasm32")]
+            web_video: None,
         };
         if app.auto_backup
             && let Some(info) = backup::latest().filter(BackupInfo::newer_than_saved)
@@ -996,9 +1007,6 @@ impl PaintApp {
     }
 
     fn begin_journal(&mut self, base: Option<PathBuf>) {
-        if !JOURNALING {
-            return;
-        }
         self.studio.start_journal(base.is_some());
         self.set_journal_base(base);
     }
@@ -1014,6 +1022,13 @@ impl PaintApp {
         self.journal_base = base;
     }
 
+    /// 起点の作品を取っておく場所が無いので、記録の無い作品は記録しない
+    #[cfg(target_arch = "wasm32")]
+    fn begin_journal_from(&mut self, _work_file: &Path) {
+        self.stop_journal();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn begin_journal_from(&mut self, work_file: &Path) {
         match store::journals::keep_session_base(work_file) {
             Ok(base) => self.begin_journal(Some(base)),
@@ -1029,12 +1044,12 @@ impl PaintApp {
         self.set_journal_base(None);
     }
 
-    fn resume_journal(&mut self, work_file: &Path) {
-        if !JOURNALING {
-            return;
-        }
+    fn resume_journal(&mut self, work_file: &Path, in_work: Option<Vec<u8>>) {
         let canvas = self.studio.canvas_spec();
-        let loaded = store::journals::load(work_file).and_then(|(bytes, base)| {
+        let found = in_work
+            .map(|bytes| (bytes, None))
+            .or_else(|| store::journals::load(work_file));
+        let loaded = found.and_then(|(bytes, base)| {
             let (header, _) = journal::read(&bytes).ok()?;
             (header.canvas == canvas).then_some(())?;
             Journal::resume(bytes).ok().map(|j| (j, base))
@@ -1135,7 +1150,7 @@ impl PaintApp {
         }
         self.studio.document_mut().backup_started();
         let file = self.studio.document().work_file().map(Path::to_owned);
-        let work = self.export_work();
+        let work = self.export_work_for_backup();
         self.backup_job = Some(std::thread::spawn(move || {
             work.and_then(|work| backup::write(file.as_deref(), &work))
         }));
@@ -1170,7 +1185,10 @@ impl PaintApp {
             return;
         }
         let file = self.studio.document().work_file();
-        match self.export_work().and_then(|w| backup::write(file, &w)) {
+        match self
+            .export_work_for_backup()
+            .and_then(|w| backup::write(file, &w))
+        {
             Ok(path) => log::info!("終了時のバックアップ: {}", path.display()),
             Err(e) => log::warn!("終了時のバックアップに失敗: {e}"),
         }
@@ -1220,12 +1238,22 @@ impl PaintApp {
         self.studio.begin_export_work().wait()
     }
 
-    fn show_work(&mut self, path: &Path, file: work::WorkFile) {
+    /// バックアップから戻した絵は、戻した時点から記録し直す
+    fn export_work_for_backup(&self) -> Result<work::WorkFile, String> {
+        let work = self.export_work()?;
+        Ok(work::WorkFile {
+            journal: None,
+            ..work
+        })
+    }
+
+    fn show_work(&mut self, path: &Path, mut file: work::WorkFile) {
+        let journal = file.journal.take();
         if !self.apply_work(file) {
             self.stop_journal();
             return;
         }
-        self.resume_journal(path);
+        self.resume_journal(path, journal);
         self.studio.document_mut().opened(path);
         self.status_msg = Some(format!("読込: {}", self.picture_name()));
     }
@@ -1291,6 +1319,11 @@ impl PaintApp {
 
     fn step_canvases(&mut self) {
         let (canvas, mixpad) = (self.main_frame.take(), self.mixpad_frame.take());
+        #[cfg(target_arch = "wasm32")]
+        if self.is_filming() {
+            self.poll_web_video();
+            return;
+        }
         self.studio.step(canvas.as_ref(), mixpad.as_ref());
     }
 

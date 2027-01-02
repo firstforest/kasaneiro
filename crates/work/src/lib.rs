@@ -1,9 +1,13 @@
 use canvas::CanvasSpec;
+use flate2::Compression;
+use flate2::read::DeflateDecoder;
+use flate2::write::DeflateEncoder;
 use gpu_wire::BASE_SLICES;
 use layers::{DriedLayer, LayerStack};
 use params::SimParams;
 use pigment::Palette;
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
 
 /// リリース前は互換を持たない方針なので、形式を変えたらここを上げて古いファイルは拒否する
 const MAGIC: &[u8; 4] = b"KSN2";
@@ -39,6 +43,9 @@ struct WorkMeta {
     /// index = slot
     layer_palettes: Vec<Palette>,
     has_base: bool,
+    /// 記録を入れない作品と、記録を入れる前の作品には無い
+    #[serde(default)]
+    journal_len: Option<u32>,
 }
 
 impl WorkMeta {
@@ -58,10 +65,13 @@ pub struct WorkFile {
     pub palette: Palette,
     pub layers: LayerStack,
     pub textures: WorkTextures,
+    /// 白紙からこの絵になるまでの制作過程の記録(`journal` の形式)
+    pub journal: Option<Vec<u8>>,
 }
 
-/// MAGIC + メタ長 + メタ JSON + 生ブロブ(固定順)
+/// MAGIC + メタ長 + メタ JSON + 生ブロブ(固定順)+ 圧縮した制作過程の記録(あるときだけ)
 pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
+    let journal = work.journal.as_deref().map(deflate).transpose()?;
     let meta = WorkMeta {
         width: work.canvas.width,
         height: work.canvas.height,
@@ -73,6 +83,7 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
         layers: work.layers.layers().to_vec(),
         layer_palettes: work.layers.palettes().to_vec(),
         has_base: work.layers.has_base(),
+        journal_len: journal.as_ref().map(|j| j.len() as u32),
     };
     let meta_json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
     // 大きいキャンバスでは数百 MB になり、伸ばしながら書くと確保し直す分のメモリが余計に要る
@@ -85,7 +96,9 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
         .chain(&textures.lines)
         .map(Vec::len)
         .sum();
-    let blob_len = floats * 4 + textures.base.as_ref().map_or(0, |b| b.len() * 2);
+    let blob_len = floats * 4
+        + textures.base.as_ref().map_or(0, |b| b.len() * 2)
+        + journal.as_ref().map_or(0, Vec::len);
     let mut out = Vec::with_capacity(MAGIC.len() + 4 + meta_json.len() + blob_len);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(meta_json.len() as u32).to_le_bytes());
@@ -103,7 +116,26 @@ pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     if let Some(base) = &work.textures.base {
         out.extend_from_slice(bytemuck::cast_slice(base));
     }
+    if let Some(journal) = &journal {
+        out.extend_from_slice(journal);
+    }
     Ok(out)
+}
+
+fn deflate(raw: &[u8]) -> Result<Vec<u8>, String> {
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
+    encoder
+        .write_all(raw)
+        .and_then(|()| encoder.finish())
+        .map_err(|e| format!("制作過程の記録を圧縮できません: {e}"))
+}
+
+fn inflate(packed: &[u8]) -> Result<Vec<u8>, String> {
+    let mut raw = Vec::new();
+    DeflateDecoder::new(packed)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("制作過程の記録を展開できません: {e}"))?;
+    Ok(raw)
 }
 
 pub fn check_magic(head: &[u8]) -> Result<(), String> {
@@ -159,6 +191,16 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
     } else {
         None
     };
+    let journal = match meta.journal_len {
+        Some(len) => {
+            let packed = bytes[cur..]
+                .get(..len as usize)
+                .ok_or("制作過程の記録が途中で切れています")?;
+            cur += packed.len();
+            Some(inflate(packed)?)
+        }
+        None => None,
+    };
     if cur != bytes.len() {
         return Err(format!(
             "テクスチャデータの後ろに余分なデータがあります({} バイト)",
@@ -177,6 +219,7 @@ pub fn decode(bytes: &[u8]) -> Result<WorkFile, String> {
             lines,
             base,
         },
+        journal,
     })
 }
 
@@ -274,6 +317,7 @@ mod tests {
                 )
                 .unwrap(),
                 textures: textures.clone(),
+                journal: Some(vec![7; 1000]),
             };
 
             let bytes = encode(&work).unwrap();
@@ -282,9 +326,36 @@ mod tests {
             assert_eq!(back.params, work.params);
             assert_eq!(back.palette, work.palette);
             assert_eq!(back.layers, work.layers);
+            assert_eq!(back.journal, work.journal);
             // テクスチャは巨大なので、Debug ダンプを出す assert_eq! を避ける
             assert!(back.textures == textures, "テクスチャの往復が一致しません");
         }
+    }
+
+    #[test]
+    fn works_saved_before_journals_stay_readable() {
+        let texels = 64 * 64;
+        let meta = WorkMeta {
+            width: 64,
+            height: 64,
+            render_width: 64,
+            render_height: 64,
+            layer_count: 0,
+            params: SimParams::default(),
+            palette: Palette::default_palette(),
+            layers: Vec::new(),
+            layer_palettes: Vec::new(),
+            has_base: false,
+            journal_len: None,
+        };
+        let mut json = serde_json::to_value(&meta).unwrap();
+        json.as_object_mut().unwrap().remove("journal_len").unwrap();
+        let json = serde_json::to_vec(&json).unwrap();
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&json);
+        bytes.resize(bytes.len() + texels * (3 * 16 + 3 * 4), 0);
+        assert_eq!(decode(&bytes).unwrap().journal, None);
     }
 
     #[test]
@@ -311,6 +382,7 @@ mod tests {
             ],
             layer_palettes: vec![Palette::default_palette()], // 2層なのに1個
             has_base: false,
+            journal_len: None,
         })
         .unwrap();
         let mut bytes = Vec::new();
@@ -376,6 +448,7 @@ mod tests {
                 .collect(),
             layer_palettes: vec![Palette::default_palette(); layer_count as usize],
             has_base: false,
+            journal_len: None,
         };
         let too_many: Vec<u32> = (0..MAX_LAYERS as u32 + 1).collect();
         expect_err(
@@ -404,6 +477,7 @@ mod tests {
                 lines: [vec![0.0; texels], vec![0.0; texels], vec![0.0; texels]],
                 base: None,
             },
+            journal: None,
         };
         let mut bytes = encode(&work).unwrap();
         assert!(decode(&bytes).is_ok());
@@ -424,6 +498,7 @@ mod tests {
             layers: Vec::new(),
             layer_palettes: Vec::new(),
             has_base: false,
+            journal_len: None,
         };
         expect_err(&meta_only(&with(123_456, 512, 123_456, 512)), "上限");
         expect_err(&meta_only(&with(520, 512, 520, 512)), "倍数");
