@@ -78,10 +78,19 @@ async function replaceDraft(size) {
   return total;
 }
 
-function summary(entries) {
-  const ms = entries.map((e) => e.ms).sort((a, b) => a - b);
-  const at = (ratio) => Number((ms[Math.floor((ms.length - 1) * ratio)] ?? 0).toFixed(1));
-  return { 回数: ms.length, 中央値ms: at(0.5), "99%ms": at(0.99), 最大ms: at(1) };
+/** 数百万件になるので、ページの中でまとめる */
+function summarize() {
+  const summary = (entries) => {
+    const ms = entries.map((e) => e.ms).sort((a, b) => a - b);
+    const at = (ratio) => Number((ms[Math.floor((ms.length - 1) * ratio)] ?? 0).toFixed(1));
+    return { 回数: ms.length, 中央値ms: at(0.5), "99%ms": at(0.99), 最大ms: at(1) };
+  };
+  return {
+    "描き直しの間隔(ふだん)": summary(window.frames.filter((f) => !f.saving)),
+    "描き直しの間隔(保存中)": summary(window.frames.filter((f) => f.saving)),
+    "ページが止まった長さ(ふだん)": summary(window.gaps.filter((g) => !g.saving)),
+    "ページが止まった長さ(保存中)": summary(window.gaps.filter((g) => g.saving)),
+  };
 }
 
 const server = createServer(async (req, res) => {
@@ -140,14 +149,8 @@ try {
   await page.waitForFunction(() => window.savingSince !== null, null, { timeout: 90_000 });
   for (let y = 130; y < 250 && (await page.evaluate(() => window.savingSince !== null)); y += 10) await stroke(page, y);
   await page.waitForFunction(() => window.saves.length > 0, null, { timeout: 90_000 });
-  const { saves, frames, gaps } = await page.evaluate(() => ({ saves: window.saves, frames: window.frames, gaps: window.gaps }));
-  console.log(`保存にかかった時間: ${Math.round(saves[0])} ms`);
-  console.table({
-    "描き直しの間隔(ふだん)": summary(frames.filter((f) => !f.saving)),
-    "描き直しの間隔(保存中)": summary(frames.filter((f) => f.saving)),
-    "ページが止まった長さ(ふだん)": summary(gaps.filter((g) => !g.saving)),
-    "ページが止まった長さ(保存中)": summary(gaps.filter((g) => g.saving)),
-  });
+  console.log(`保存にかかった時間: ${Math.round(await page.evaluate(() => window.saves[0]))} ms`);
+  console.table(await page.evaluate(summarize));
   await page.screenshot({ path: "target/draft-stall.png" }).catch(() => {});
 } finally {
   await browser.close();

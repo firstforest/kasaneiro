@@ -2,7 +2,7 @@
 
 use crate::ui::{danger_button, finger_spacing};
 use crate::web_files::download_blob;
-use crate::web_storage::{self, DraftCard, DraftPlace, Found, Unusable};
+use crate::web_storage::{self, DraftCard, DraftPlace, Found, PendingCard, Unusable};
 use crate::{FileModal, PaintApp};
 use document::DraftStep;
 use eframe::egui;
@@ -34,6 +34,7 @@ enum Stage {
     Working {
         place: DraftPlace,
         step: DraftStep,
+        card: PendingCard,
         done: Arriving<()>,
     },
     Off,
@@ -58,7 +59,6 @@ impl WebDraft {
         }
     }
 
-    /// 見つかった絵で置き換わるので、分かるまで描かせない
     pub(crate) fn is_looking(&self) -> bool {
         matches!(self.stage, Stage::Looking(_))
     }
@@ -132,8 +132,24 @@ impl PaintApp {
                 Some(bytes) => self.show_draft(place, draft, bytes),
             },
             Stage::Resting(place) => self.start_draft_step(ctx, place),
-            Stage::Working { place, step, done } => match done.take() {
-                None => Stage::Working { place, step, done },
+            Stage::Working {
+                place,
+                step,
+                card,
+                done,
+            } => match done.take() {
+                None => {
+                    if self.studio.document().draft_discarded() {
+                        web_storage::remove_card();
+                        *card.borrow_mut() = None;
+                    }
+                    Stage::Working {
+                        place,
+                        step,
+                        card,
+                        done,
+                    }
+                }
                 Some(Ok(())) => Stage::Resting(place),
                 Some(Err(e)) => {
                     log::warn!("ブラウザの中への保存に失敗: {e}");
@@ -165,7 +181,7 @@ impl PaintApp {
         bytes: Result<Vec<u8>, String>,
     ) -> Stage {
         let work = bytes.and_then(|bytes| work::decode(&bytes));
-        let card = web_storage::card();
+        let card = web_storage::card().unwrap_or_default();
         let work_file = card.work_file.map(PathBuf::from);
         let shown = match work {
             Ok(work) => self.place_work(work_file.as_deref().unwrap_or("".as_ref()), work),
@@ -216,20 +232,18 @@ impl PaintApp {
         if busy {
             return Stage::Resting(place);
         }
-        let step = if leaving() {
-            self.studio.document().draft_step_before_leaving()
-        } else {
-            let bytes = self.studio.work_bytes();
-            self.studio.document().next_draft_step(bytes)
-        };
+        let bytes = self.studio.work_bytes();
+        let step = self.studio.document_mut().next_draft_step(bytes, leaving());
         let Some(step) = step else {
             return Stage::Resting(place);
         };
         self.studio.document_mut().draft_started();
         let done = Arriving::default();
+        let card = PendingCard::default();
         match step {
             DraftStep::Discard => {
                 self.web_draft.saved_palette = None;
+                web_storage::remove_card();
                 arrive(&done, place.clone().remove());
             }
             DraftStep::Save => {
@@ -237,17 +251,51 @@ impl PaintApp {
                 if !std::mem::replace(&mut self.web_draft.asked_to_persist, true) {
                     spawn_local(web_storage::ask_to_persist());
                 }
-                let document = self.studio.document();
-                let card = DraftCard {
-                    work_file: document
-                        .work_file()
-                        .map(|file| file.to_string_lossy().into_owned()),
-                    unsaved: document.is_unsaved(),
-                };
-                arrive(&done, place.clone().write(self.studio.copy_work(), card));
+                *card.borrow_mut() = Some(DraftCard {
+                    work_file: self.draft_work_file(),
+                    unsaved: self.studio.document().is_unsaved(),
+                });
+                let copy = self.studio.copy_work();
+                arrive(&done, place.clone().write(copy, card.clone()));
             }
         }
-        Stage::Working { place, step, done }
+        Stage::Working {
+            place,
+            step,
+            card,
+            done,
+        }
+    }
+
+    fn draft_work_file(&self) -> Option<String> {
+        let file = self.studio.document().work_file()?;
+        Some(file.to_string_lossy().into_owned())
+    }
+
+    /// 絵を書き直すのを待つ間に更新しても、名前が残るようにする
+    pub(crate) fn name_draft(&mut self) {
+        let work_file = self.draft_work_file();
+        if let Stage::Working { card, .. } = &self.web_draft.stage
+            && let Some(card) = &mut *card.borrow_mut()
+        {
+            card.work_file.clone_from(&work_file);
+        }
+        if web_storage::card().is_some() && !matches!(self.web_draft.stage, Stage::Off) {
+            web_storage::keep_card(&DraftCard {
+                work_file,
+                unsaved: true,
+            });
+        }
+    }
+
+    /// 見つかった絵で置き換わるので、分かるまで触らせない
+    pub(crate) fn draft_looking_cover(&self, ctx: &egui::Context) {
+        if self.web_draft.is_looking() {
+            egui::Modal::new(egui::Id::new("draft_looking"))
+                .backdrop_color(egui::Color32::TRANSPARENT)
+                .frame(egui::Frame::NONE)
+                .show(ctx, |_| {});
+        }
     }
 
     pub(crate) fn draft_opening_modal(&self, ctx: &egui::Context) {
@@ -273,7 +321,8 @@ impl PaintApp {
                     next = Some(DraftStep::Save);
                 }
                 if ui.button("作品ファイルとして保存").clicked() {
-                    let work_file = web_storage::card().work_file.map(PathBuf::from);
+                    let card = web_storage::card().unwrap_or_default();
+                    let work_file = card.work_file.map(PathBuf::from);
                     let name = work_file.as_deref().and_then(Path::file_stem);
                     let name = name.map_or(UNTITLED.into(), |name| name.to_string_lossy());
                     let name = format!("{name}.{}", work::EXT);
@@ -294,10 +343,12 @@ impl PaintApp {
                 web_storage::mark_opening(false);
                 self.file_modal = None;
                 let done = Arriving::default();
+                web_storage::remove_card();
                 arrive(&done, place.clone().remove());
                 Stage::Working {
                     place,
                     step: DraftStep::Discard,
+                    card: PendingCard::default(),
                     done,
                 }
             }

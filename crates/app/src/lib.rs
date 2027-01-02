@@ -1434,8 +1434,6 @@ impl eframe::App for PaintApp {
         self.capture_frame(ui.ctx());
         self.poll_ui_screenshot(ui.ctx());
         self.poll_files(frame);
-        #[cfg(target_arch = "wasm32")]
-        self.poll_draft(ui.ctx());
 
         // 左右・中央パネルより先に show して上端の帯を確保する
         egui::Panel::top("menu_bar").show(ui, |ui| self.menu_bar(ui));
@@ -1456,6 +1454,10 @@ impl eframe::App for PaintApp {
             self.status_overlay(&ctx);
         }
         self.file_modals(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        self.draft_looking_cover(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        self.poll_draft(&ctx);
         self.color_edit_modal(&ctx);
 
         self.step_canvases();

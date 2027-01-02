@@ -25,6 +25,7 @@ const OPEN = { x: 60, y: 76 };
 const EXPORT_PNG = { x: 75, y: 235 };
 const CLEAR = { x: 45, y: 304 };
 const CONFIRM_CLEAR = { x: 285, y: 320 };
+const KEEP_DRAFT = { x: 463, y: 315 };
 const DISCARD_DRAFT = { x: 560, y: 313 };
 // 「制作過程の動画」のモーダル。「取り消し」と「動画を保存」は同じ所に出る
 const EXPORT_VIDEO = { x: 110, y: 261 };
@@ -196,6 +197,7 @@ async function breakDraft(page) {
     const file = await (await directory.getFileHandle(name, { create: true })).createWritable();
     await file.write("壊れた絵");
     await file.close();
+    localStorage.setItem("kasaneiro-draft", '{"work_file":"broken.kasane","unsaved":true}');
   }, DRAFT);
 }
 
@@ -298,9 +300,8 @@ try {
   console.log(`保存した作品: ${work.bytes.length} バイト`);
   await resave(page, "保存した直後");
 
-  await waitForDraft(page, (_, card) => card.includes("smoke") && card.includes('"unsaved":false'));
   await open(page);
-  await resave(page, "更新した後");
+  await resave(page, "保存してすぐ更新した後");
 
   // 同じブラウザの別のタブは、先に開いたタブの絵を上書きしない
   const other = await context.newPage();
@@ -310,16 +311,34 @@ try {
   if ((await other.evaluate(() => window.draftAccesses)) !== 0) errors.push("2つ目のタブが、自動で保存した絵に触る");
   await other.close();
 
+  // サイトのデータを禁じたブラウザでは自動で保存しないが、ほかの操作は効く
+  const forbidden = await context.newPage();
+  await forbidden.addInitScript(holdableFrames);
+  await forbidden.addInitScript(() => {
+    LockManager.prototype.request = () => Promise.reject(new DOMException("禁止", "SecurityError"));
+  });
+  await open(forbidden);
+  await pressSave(forbidden);
+  await click(forbidden, WORK.name);
+  await forbidden.keyboard.insertText("forbidden");
+  await frames(forbidden, 2);
+  await download(forbidden, () => click(forbidden, WORK.save), "forbidden.kasane");
+  await forbidden.close();
+
   await click(page, FILE_MENU);
   await click(page, CLEAR);
   await shoot(page, "clearing.png");
   await click(page, CONFIRM_CLEAR);
-  await waitForDraft(page, (size) => size === 0);
+  await frames(page, 2);
+  await open(page);
+  if ((await shoot(page, "cleared.png")) !== 0) errors.push("全部消してすぐ更新すると、消した絵が戻る");
 
   // 壊れた絵では、捨てるまで描かせない
   await breakDraft(page);
   await open(page);
   await shoot(page, "broken-draft.png");
+  const broken = await download(page, () => click(page, KEEP_DRAFT), "broken.kasane");
+  if (broken.name !== "broken.kasane" || broken.bytes.toString() !== "壊れた絵") errors.push("開けない絵を、作品ファイルとして取り出せない");
   await click(page, DISCARD_DRAFT);
   await waitForDraft(page, (size) => size === 0);
 

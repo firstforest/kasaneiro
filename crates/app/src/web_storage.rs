@@ -5,6 +5,8 @@ use eframe::wasm_bindgen::{JsCast, JsValue, closure::Closure, prelude::wasm_bind
 use gpu::wgpu;
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::rc::Rc;
 use studio::WorkCopy;
 use wasm_bindgen_futures::JsFuture;
 
@@ -44,6 +46,9 @@ pub(crate) struct DraftCard {
     pub unsaved: bool,
 }
 
+/// 書き終えたら置く。書いている途中で絵が消されたら None になる
+pub(crate) type PendingCard = Rc<RefCell<Option<DraftCard>>>;
+
 pub(crate) struct Found {
     pub place: DraftPlace,
     pub draft: Option<web_sys::File>,
@@ -58,6 +63,7 @@ pub(crate) enum Unusable {
 pub(crate) struct DraftPlace(web_sys::FileSystemDirectoryHandle);
 
 pub(crate) async fn find() -> Result<Found, Unusable> {
+    forget_opening_when_left();
     let refused = |e: JsValue| Unusable::Refused(format!("{e:?}"));
     if !lock_or_wait().await.map_err(refused)? {
         return Err(Unusable::OpenInAnotherTab);
@@ -77,12 +83,17 @@ pub(crate) async fn find() -> Result<Found, Unusable> {
         Err(e) if is_not_found(&e) => None,
         Err(e) => return Err(refused(e)),
     };
+    // 消した絵の片付けが、ページを閉じるまでに終わらなかった
+    if draft.is_some() && card().is_none() {
+        place.clone().remove().await.map_err(Unusable::Refused)?;
+        return Ok(Found { place, draft: None });
+    }
     Ok(Found { place, draft })
 }
 
 impl DraftPlace {
     /// 書き終えるまで前の絵が残り、途中で閉じられても壊れない
-    pub(crate) async fn write(self, copy: WorkCopy, card: DraftCard) -> Result<(), String> {
+    pub(crate) async fn write(self, copy: WorkCopy, card: PendingCard) -> Result<(), String> {
         let WorkCopy {
             head,
             blobs,
@@ -97,7 +108,9 @@ impl DraftPlace {
         self.replace_file(&head, blobs, journal.as_ref())
             .await
             .map_err(|e| describe(&e))?;
-        keep_card(&card);
+        if let Some(card) = &*card.borrow() {
+            keep_card(card);
+        }
         Ok(())
     }
 
@@ -224,7 +237,8 @@ fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
-fn keep_card(card: &DraftCard) {
+/// 無ければ、絵のファイルが残っていても消した絵と見なす
+pub(crate) fn keep_card(card: &DraftCard) {
     if let Some(storage) = local_storage()
         && let Ok(json) = serde_json::to_string(card)
     {
@@ -232,14 +246,28 @@ fn keep_card(card: &DraftCard) {
     }
 }
 
-pub(crate) fn card() -> DraftCard {
-    local_storage()
-        .and_then(|s| s.get_item(CARD).ok()?)
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or(DraftCard {
-            work_file: None,
-            unsaved: true,
-        })
+pub(crate) fn remove_card() {
+    if let Some(storage) = local_storage() {
+        let _ = storage.remove_item(CARD);
+    }
+}
+
+pub(crate) fn card() -> Option<DraftCard> {
+    let json = local_storage()?.get_item(CARD).ok()??;
+    Some(serde_json::from_str(&json).unwrap_or(DraftCard {
+        work_file: None,
+        unsaved: true,
+    }))
+}
+
+/// 開いている途中で更新しただけのときは、落ちたことにしない
+fn forget_opening_when_left() {
+    let forget = Closure::<dyn Fn()>::new(|| mark_opening(false));
+    if let Some(window) = web_sys::window() {
+        let _ =
+            window.add_event_listener_with_callback("pagehide", forget.as_ref().unchecked_ref());
+    }
+    forget.forget();
 }
 
 /// 開く途中でページが落ちると残るので、次に開いたときに、また落ちるのを避けられる
@@ -274,7 +302,7 @@ async fn lock() -> Result<bool, JsValue> {
     let locks: LockManager = Reflect::get(&navigator, &"locks".into())?.unchecked_into();
     let options = Object::new();
     Reflect::set(&options, &"ifAvailable".into(), &true.into())?;
-    let mut asked = Ok(());
+    let mut asked = Err(JsValue::UNDEFINED);
     let answer = Promise::new(&mut |resolve, _| {
         let granted = Closure::once_into_js(move |lock: JsValue| -> JsValue {
             let held = !lock.is_null();
@@ -285,11 +313,10 @@ async fn lock() -> Result<bool, JsValue> {
                 JsValue::NULL
             }
         });
-        asked = locks
-            .request(LOCK, &options, granted.unchecked_ref())
-            .map(|_| ());
+        asked = locks.request(LOCK, &options, granted.unchecked_ref());
     });
-    asked?;
+    // サイトのデータを禁じたブラウザでは、鍵の答えが来ずに、頼んだほうが失敗する
+    let answer = Promise::race(&Array::of2(&answer, &asked?.into()));
     Ok(JsFuture::from(answer).await?.is_truthy())
 }
 

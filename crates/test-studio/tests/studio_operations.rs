@@ -1405,7 +1405,8 @@ fn flowing_paint_outdates_the_draft() {
             brush: BrushFrame::default(),
         };
         studio.step(Some(&frame), None);
-        studio.document().draft_step_before_leaving()
+        studio.document_mut().next_draft_step(0, false);
+        studio.document_mut().next_draft_step(0, true)
     };
     let mut studio = studio();
     assert_eq!(still_flowing(&mut studio), None, "白紙は変わらない");

@@ -25,6 +25,7 @@ struct Draft {
     secs_since_touch: f32,
     flowed_secs: f32,
     saved_flowed_secs: f32,
+    left: bool,
 }
 
 impl Draft {
@@ -47,6 +48,12 @@ impl Draft {
         self.pending = Some(DraftStep::Save);
         self.flowed_secs = 0.0;
         self.saved_flowed_secs = 0.0;
+    }
+
+    fn outdated(&self) -> bool {
+        let flowed =
+            self.saved_flowed_secs < FLOW_SETTLED_SECS && self.flowed_secs > self.saved_flowed_secs;
+        self.pending.is_some() || flowed
     }
 
     fn flowed_enough(&self) -> bool {
@@ -165,7 +172,13 @@ impl Document {
         self.draft.pending = Some(DraftStep::Save);
     }
 
-    pub fn next_draft_step(&self, work_bytes: usize) -> Option<DraftStep> {
+    /// `leaving` はページが隠れている間。隠れたときに1回だけ、待たずに保存する
+    pub fn next_draft_step(&mut self, work_bytes: usize, leaving: bool) -> Option<DraftStep> {
+        let just_left = leaving && !self.draft.left;
+        self.draft.left = leaving;
+        if just_left && self.draft.outdated() {
+            return self.draft.pending.or(Some(DraftStep::Save));
+        }
         match self.draft.pending {
             Some(DraftStep::Discard) => Some(DraftStep::Discard),
             None if !self.draft.flowed_enough() => None,
@@ -173,11 +186,8 @@ impl Document {
         }
     }
 
-    /// ページを離れるときは、待たずに保存する
-    pub fn draft_step_before_leaving(&self) -> Option<DraftStep> {
-        let flowed = self.draft.flowed_secs > self.draft.saved_flowed_secs
-            && self.draft.saved_flowed_secs < FLOW_SETTLED_SECS;
-        self.draft.pending.or(flowed.then_some(DraftStep::Save))
+    pub fn draft_discarded(&self) -> bool {
+        self.draft.pending == Some(DraftStep::Discard)
     }
 
     pub fn draft_started(&mut self) {
@@ -313,22 +323,45 @@ mod tests {
         d.tick(secs);
     }
 
+    fn leave(d: &mut Document) -> Option<DraftStep> {
+        d.next_draft_step(LARGE, false);
+        d.next_draft_step(LARGE, true)
+    }
+
+    #[test]
+    fn hidden_page_saves_once_then_keeps_the_interval() {
+        let mut d = Document::default();
+        d.stroke_started();
+        d.touched();
+        let mut saves = 0;
+        for _ in 0..60 {
+            d.tick(1.0);
+            d.flowed(1.0 / 15.0);
+            if d.next_draft_step(SMALL, true).is_some() {
+                d.draft_started();
+                d.draft_failed(DraftStep::Save);
+                saves += 1;
+            }
+        }
+        assert!((2..=7).contains(&saves), "{saves} 回");
+    }
+
     #[test]
     fn draft_is_saved_when_hand_rests() {
         let mut d = Document::default();
         d.tick(LONGER_THAN_INTERVAL);
         assert_eq!(
-            d.next_draft_step(SMALL),
+            d.next_draft_step(SMALL, false),
             None,
             "起動した白紙で前の絵を消さない"
         );
         d.stroke_started();
         d.touched();
-        assert_eq!(d.next_draft_step(SMALL), None);
+        assert_eq!(d.next_draft_step(SMALL, false), None);
         rest(&mut d, 3.0);
-        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        assert_eq!(d.next_draft_step(SMALL, false), Some(DraftStep::Save));
         d.draft_started();
-        assert_eq!(d.next_draft_step(SMALL), None);
+        assert_eq!(d.next_draft_step(SMALL, false), None);
     }
 
     #[test]
@@ -338,11 +371,11 @@ mod tests {
         d.draft_started();
         d.stroke_started();
         rest(&mut d, 15.0);
-        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
-        assert_eq!(d.next_draft_step(LARGE), None);
-        assert_eq!(d.draft_step_before_leaving(), Some(DraftStep::Save));
+        assert_eq!(d.next_draft_step(SMALL, false), Some(DraftStep::Save));
+        assert_eq!(d.next_draft_step(LARGE, false), None);
+        assert_eq!(leave(&mut d), Some(DraftStep::Save));
         rest(&mut d, 60.0);
-        assert_eq!(d.next_draft_step(LARGE), Some(DraftStep::Save));
+        assert_eq!(d.next_draft_step(LARGE, false), Some(DraftStep::Save));
     }
 
     #[test]
@@ -355,15 +388,15 @@ mod tests {
             rest(&mut d, 1.0);
             d.tick(10.0);
             d.flowed(1.0);
-            if d.next_draft_step(SMALL).is_some() {
+            if d.next_draft_step(SMALL, false).is_some() {
                 d.draft_started();
                 saves += 1;
             }
         }
         assert_eq!(saves, 5);
-        assert_eq!(d.draft_step_before_leaving(), None);
+        assert_eq!(leave(&mut d), None);
         d.stroke_started();
-        assert_eq!(d.draft_step_before_leaving(), Some(DraftStep::Save));
+        assert_eq!(leave(&mut d), Some(DraftStep::Save));
     }
 
     #[test]
@@ -371,16 +404,16 @@ mod tests {
         let mut d = Document::default();
         d.opened(Path::new("a.kasane"));
         rest(&mut d, 15.0);
-        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        assert_eq!(d.next_draft_step(SMALL, false), Some(DraftStep::Save));
         d.draft_started();
         d.saved_as(Path::new("b.kasane"));
         rest(&mut d, 15.0);
-        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        assert_eq!(d.next_draft_step(SMALL, false), Some(DraftStep::Save));
         d.reset();
-        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Discard));
+        assert_eq!(d.next_draft_step(SMALL, false), Some(DraftStep::Discard));
         d.stroke_started();
         rest(&mut d, 15.0);
-        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        assert_eq!(d.next_draft_step(SMALL, false), Some(DraftStep::Save));
     }
 
     #[test]
@@ -390,13 +423,13 @@ mod tests {
         d.draft_started();
         d.draft_failed(DraftStep::Save);
         rest(&mut d, 3.0);
-        assert_eq!(d.next_draft_step(SMALL), None);
+        assert_eq!(d.next_draft_step(SMALL, false), None);
         rest(&mut d, 10.0);
-        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        assert_eq!(d.next_draft_step(SMALL, false), Some(DraftStep::Save));
         d.draft_started();
         d.reset();
         d.draft_failed(DraftStep::Save);
-        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Discard));
+        assert_eq!(d.next_draft_step(SMALL, false), Some(DraftStep::Discard));
     }
 
     #[test]
@@ -406,10 +439,6 @@ mod tests {
         d.resumed_from_draft(Some(PathBuf::from("a.kasane")), true);
         assert_eq!(d.work_name().as_deref(), Some("a"));
         assert!(d.is_painted() && d.is_unsaved());
-        assert_eq!(
-            d.draft_step_before_leaving(),
-            None,
-            "戻した絵はもう保存してある"
-        );
+        assert_eq!(leave(&mut d), None, "戻した絵はもう保存してある");
     }
 }
