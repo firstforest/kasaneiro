@@ -3526,6 +3526,46 @@ fn choosing_a_tool_turns_off_the_eraser_button_left_on() {
 }
 
 #[test]
+fn choosing_a_color_turns_off_the_eraser_button_left_on() {
+    let mut harness = app_with_quick_bar();
+    let mut ipad = Ipad::default();
+    let eraser = center_of(&harness, ERASER_BUTTON);
+    let yellow = center_of(&harness, YELLOW_SLOT);
+    ipad.tap(&mut harness, FINGER, eraser);
+    assert!(is_on(&harness, ERASER_BUTTON));
+    ipad.tap(&mut harness, PEN, yellow);
+    frames(&mut harness, 2);
+    assert!(!is_on(&harness, ERASER_BUTTON));
+    let (from, to) = (
+        on_canvas(&harness, (0.3, 0.5)),
+        on_canvas(&harness, (0.7, 0.5)),
+    );
+    ipad.down(&mut harness, PEN, from);
+    ipad.slide(&mut harness, PEN, to);
+    ipad.up(&mut harness, PEN);
+    let pigment = Picture::sent_by(&harness).topmost_pigment((0.5, 0.5));
+    assert!(
+        pigment.is_some_and(|[y, ..]| y > 0.0),
+        "塗れていない: {pigment:?}"
+    );
+}
+
+#[test]
+fn mouse_click_toggles_shift_and_eraser_buttons() {
+    let mut harness = app_with_quick_bar();
+    for name in [SHIFT_BUTTON, ERASER_BUTTON] {
+        let pos = center_of(&harness, name);
+        for on in [true, false] {
+            for pressed in [true, false] {
+                harness.event(primary_button(pos, pressed));
+                frames(&mut harness, 2);
+            }
+            assert_eq!(is_on(&harness, name), on, "{name}");
+        }
+    }
+}
+
+#[test]
 fn quick_keys_left_on_turn_off_when_bar_is_hidden() {
     let mut harness = app_with_quick_bar();
     let mut ipad = Ipad::default();
