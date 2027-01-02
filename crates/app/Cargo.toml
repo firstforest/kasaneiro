@@ -16,6 +16,7 @@ brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 clock = { path = "../clock" }
 cue = { path = "../cue" }
+document = { path = "../document" }
 keymap = { path = "../keymap" }
 geom = { path = "../geom" }
 gpu = { path = "../gpu" }
@@ -61,7 +62,7 @@ mp4 = { path = "../mp4" }
 # ファイルのダウンロードと選択
 js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "Navigator", "Url", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "File", "FileList", "FileSystemDirectoryHandle", "FileSystemFileHandle", "FileSystemGetFileOptions", "FileSystemHandle", "FileSystemWritableFileStream", "HtmlAnchorElement", "HtmlInputElement", "Navigator", "ReadableStream", "ReadableWritablePair", "Response", "Storage", "StorageManager", "Url", "Window", "WritableStream"] }
 
 [lints]
 workspace = true

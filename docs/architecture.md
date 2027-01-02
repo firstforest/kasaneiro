@@ -58,7 +58,7 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │  ├─ tool/               Tool = Wet / Raster / Select の階層 enum・ToolState(描画先レイヤーと選択中ツール、E の一時消しゴム、
 │  │                      SimParams のツール欄への写し)
 │  ├─ history/            History(水彩1段・線画多段を1本の操作順で持つ統一 Undo)
-│  ├─ document/           Document(開いている作品の名前・未保存の印・自動バックアップの要否)
+│  ├─ document/           Document(開いている作品の名前・未保存の印・自動バックアップの要否・Web 版の自動保存の時機)
 │  ├─ replay/             ストローク記録・再生(Recorder / Player / Recording、記録時パレット同梱の StoredRecording)
 │  ├─ script/             台本(筆の動きを並べた JSON)の形 Script / Step・書き間違いの検査・下描きの縮小・通る点 → 1刻みごとの点
 │  ├─ cue/                かさねおとへ送る合図の型 Cue(語彙だけ。描く側のドメインを知らない)
@@ -135,6 +135,8 @@ kasaneiro/                (workspace ルート = kasaneiro crate(lib + bin)。[p
 │        ├─ file_dialog.rs   OS 標準のファイル選択(rfd)と、最初に出すフォルダ
 │        ├─ native_files.rs  選んだファイルへの作品・PNG・制作過程の動画の出し入れ
 │        ├─ web_files.rs     Web 版の作品と PNG のダウンロード・作品のファイル選択
+│        ├─ web_draft.rs     Web 版の描きかけの絵の自動保存と復元(進める手順と画面)
+│        ├─ web_storage.rs   OPFS への読み書き・タブどうしの排他・開くときに要る覚え書き
 │        ├─ web_video.rs     Web 版の制作過程の動画(進める手順・GPU に頼む量の加減・進み具合の画面)
 │        ├─ web_codecs.rs    WebCodecs の呼び出しと、圧縮したコマを MP4 の Blob にまとめる Movie
 │        ├─ web_awake.rs     動画を書き出している間、端末の画面を消さない
@@ -448,6 +450,12 @@ paint:
   - GPU ⇄ f32 配列は `export_state` / `import_state`([crates/gpu/src/persist.rs](../crates/gpu/src/persist.rs))。`export_state` は要求(`begin_export_state`)と完了待ちを続けて行うもので、待てない Web 版は要求だけ出して後のフレームで受け取る([crates/gpu/src/readback.rs](../crates/gpu/src/readback.rs))。読み戻しは全テクスチャのコピーを1回の submit にまとめる。parity は保存せず、読込時に `current=0` へ正規化する
   - 線画の Undo 履歴は保存しない(読込直後の Undo と水彩の undo は効かない)。読み込んだ線画は、そのあとの線画の引き直しの起点として CPU にも持つ(空でないレイヤーだけ。A4 縦で1枚 約 35MB)
 - **自動バックアップ**(`works/backup/<作品名>.kasane`、[crates/store/src/backup.rs](../crates/store/src/backup.rs)): 作品ファイルと同じバイト列。元の作品の場所は隣の `<作品名>.path` に書く。`PaintApp::poll_backup` が毎フレーム条件(`Document::backup_due` = 描き足しがあり `BACKUP_INTERVAL` を過ぎた・ストローク中でない・ポインタを押していない)を見て、`export_work` で読み戻した `WorkFile` を別スレッドへ渡し、`backup::write` がエンコードしてアトミックに書いてから同じディレクトリの他の `.kasane` と `.path` を消す。終了時(`on_exit`)は同期で書く。`backup::latest` は更新時刻がいちばん新しい1件を返し、復元は `backup::read` → `PaintApp::apply_work`(作品の読込と同じ差し替え)。書き込みか読み戻しに失敗したら `Document::backup_failed` で印を戻し、次の間隔か終了時に取り直す。eframe の保存先があるときだけ動く(`auto_backup`)
+- **Web 版の自動保存**(OPFS の `kasaneiro-draft.kasane`、[crates/app/src/web_draft.rs](../crates/app/src/web_draft.rs) / [crates/app/src/web_storage.rs](../crates/app/src/web_storage.rs)): 作品ファイルと同じバイト列(制作過程の記録を含む)
+  - 起動すると `web_storage::find` が Web Locks の鍵 `kasaneiro-draft` を取ってからファイルを探し、あれば `work::decode` → `PaintApp::place_work` → `Document::resumed_from_draft`。鍵が取れない間(約 3 秒まで試す)は、透明なモーダルで触れないようにする
+  - 保存: `PaintApp::poll_draft` が毎フレーム `Document::next_draft_step`(タブが隠れたときは1回だけ待たずに保存する)を見て、`Studio::copy_work`(`GpuCanvas::copy_state` が全テクスチャを読み戻し用バッファへ写す)を取り、フレームの外の非同期の処理で、`WorkHead::encode` → バッファを 4MB ずつ map → 記録(`CompressionStream` の deflate-raw)の順に書く。map した範囲は wasm のメモリへ写さずに `Uint8Array` のまま渡す
+  - 絵の具が動いた時間は `Studio::step` が `Document::flowed` へ積む(水彩が空の間は積まない)
+  - 作品名と未保存の印は localStorage の `kasaneiro-draft` に JSON で置く。絵を消すとすぐに外し、これが無ければ、ファイルが残っていても消した絵と見なす。`kasaneiro-draft-opening` は開いている間だけ置く印で、開いて 1 秒たつか、ページを離れると消す
+  - 保存している間の引っかかりは [web/draft-stall.mjs](../web/draft-stall.mjs) で計る(本物の GPU がある PC で、手で回す)
 - **制作過程の記録**(白紙から始まるものは作品ファイルの中、開いた作品が起点のものは `works/rec/<作品名>.rec`、[crates/journal/src/lib.rs](../crates/journal/src/lib.rs) / [crates/store/src/journals.rs](../crates/store/src/journals.rs)): `GpuCanvas` が `journal: Mutex<Option<Journal>>` を持ち、Some の間、絵を変える命令を受けるたびに足す
   - 足す所: `encode_frame`(フレーム = パラメータ・1回の submit に分けた splat 列・ステップ数・線画の描画先・筆への指示)と、`clear` / `clear_wet` / `backup_wet` / `restore_wet` / `clear_line` / `snapshot_line_base` / `restore_line_base` / `apply_line_transform` / `transform_line` / `rasterize_line` / `continue_line` / `write_line` / `set_brush` / `sync_layers`(レイヤーの並び・可視性・濃度倍率の全体)/ `merge_into_base` / `delete_dried_layer` / `set_palette` / `bake_dry` / `fast_dry` / `rewet` / `flood`(輪郭と水の量)。失敗して何も変えなかった呼び出しは足さない。別の操作の内側から呼ぶ分は `_quiet` 版(`sync_layers_quiet` など)を通り、足さない。`import_state` / `import_wet` は足さない(作品の読込は記録の起点を替える)
   - params バッファへ最後に書いた値を `params_written` に覚え、記録の起点(ヘッダ)に残す(フレームの外の操作はその値で走る)
@@ -482,7 +490,7 @@ paint:
 - **Web 版**(`wasm32-unknown-unknown`、試作): 埋め込みは配布ビルドと同じ `include_dir!` で、シェーダーと既定 JSON は feature なしで常に埋め込む。プラットフォーム依存の切り分けは `cfg(target_arch = "wasm32")` で、次の所だけにある
   - store: `read_named` / `list_names` は埋め込みから読み、`write_atomic` は Err(プリセット・パレット・色は保存できない)
   - gpu: ファイル監視(`ShaderWatcher` / `ScreenshotWatcher`)は何もしないスタブ。`rebuild_pipelines` はエラースコープを待たずログへ出す。読み戻しは `Readback` の `poll` で後のフレームに受け取り、同期で待つ読み戻し(`Readback::wait`・`recv_mapped`)は待たずに Err、筆の `sync` は届いている最新の読み戻しを返す。notify / pollster はリンクしない
-  - app: 作品と PNG は `web_files` が出し入れする(`begin_export_work` / `begin_export_image` で要求 → `poll_files` が毎フレーム見て、届いたら Blob のダウンロードで渡す。開くのは `<input type="file">` → `store::works::parse`)。制作過程の動画は `web_video` が作る(§10)。混色皿は保存しない。筆圧は `web_pen` が canvas の Pointer Events から拾い、`MouseSource` が使う。`raw_input_hook` でタブが隠れていても見えている扱いにする(裏のタブで開いたときの panic を避ける)。chrono は `wasmbind`
+  - app: 作品と PNG は `web_files` が出し入れする(`begin_export_work` / `begin_export_image` で要求 → `poll_files` が毎フレーム見て、届いたら Blob のダウンロードで渡す。開くのは `<input type="file">` → `store::works::parse`)。制作過程の動画は `web_video` が作る(§10)。描きかけの絵は `web_draft` が自動で保存する(§10)。混色皿は保存しない。筆圧は `web_pen` が canvas の Pointer Events から拾い、`MouseSource` が使う。`raw_input_hook` でタブが隠れていても見えている扱いにする(裏のタブで開いたときの panic を避ける)。chrono は `wasmbind`
   - ルート: `main` が WebGPU だけ(`Backends::BROWSER_WEBGPU`)の `WebRunner` を `canvas#kasaneiro` へ起動する
   - ビルドと配信は `mise run web`([web/serve.sh](../web/serve.sh): `trunk watch` で `target/web-dist/` を作り直しつつ、LAN の IP を SAN に入れた自己署名証明書で 0.0.0.0 の https 配信)。リリースビルドは `mise run web:build`(`target/web-dist-release/`)
 - **CI**: [.github/workflows/ci.yml](../.github/workflows/ci.yml)。PR と main への push で次を回す
@@ -491,7 +499,7 @@ paint:
   - `e2e`(ubuntu-latest。`e2e-part` が2つとも通ったら動く): 書いた画像を artifact `images` にまとめ、PR では main 側の親コミットの `images` と [compare_images.py](../.github/scripts/compare_images.py) で比べて `visual-diff` に置く
   - `scripts`(ubuntu-latest): `.github/scripts/` のテスト
 - **マージの振り分け**: [.github/workflows/gate.yml](../.github/workflows/gate.yml)。PR の ci / pages が終わったときと、PR に push したとき・本文を直したとき([pr-changed.yml](../.github/workflows/pr-changed.yml) を経由)に main にある版が動き、差分・検査の結果・`visual-diff`・PR の本文から [merge_gate.py](../.github/scripts/merge_gate.py) が「自動マージ可」か「要確認」を決め、ラベルと理由のコメントを付ける。マージはしない。PR のファイルは読むだけで実行しない(理由は [design.md](design.md) §3.12)
-- **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、[web/smoke.mjs](../web/smoke.mjs) がそれをソフトウェア描画の Chromium で開いて、起動して青い線を1本描けること、PNG を書き出せること、保存した作品を開き直すと線が戻ること、制作過程の動画が再生できて最後のコマに線があり、書き出した後も取り消した後も絵が元のままなことを確かめてから、`target/web-dist-release/` を GitHub Pages へ置く。PR では公開の手前まで回す。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
+- **Web 版の公開**: [.github/workflows/pages.yml](../.github/workflows/pages.yml)。main への push(と `workflow_dispatch`)で ubuntu-latest 上の mise から `mise run web:build` を回し、[web/smoke.mjs](../web/smoke.mjs) がそれをソフトウェア描画の Chromium で開いて、起動して青い線を1本描けること、PNG を書き出せること、ページを更新しても線と作品名が残ること、全部消すと自動で保存した絵も消えること、保存した作品を開き直すと線が戻ること、制作過程の動画が再生できて最後のコマに線があり、書き出した後も取り消した後も絵が元のままなことを確かめてから、`target/web-dist-release/` を GitHub Pages へ置く。PR では公開の手前まで回す。サブパス(`/kasaneiro/`)で配信されるので、`web/Trunk.toml` の `public_url` は相対(`./`)にしている
 - **リリース**: [.github/workflows/release.yml](../.github/workflows/release.yml)。`v*` タグの push で windows-latest 上の mise(`mise.toml` の rust)から `mise run release` を回し、`target/release/kasaneiro.exe`・`kasaneoto.exe` と `assets/licenses/third-party.txt` を `kasaneiro-<タグ>/` フォルダごと `kasaneiro-<タグ>-windows-x64.zip` にまとめて Release に添付する(本文は `--generate-notes`)。exe を直接添付しないのは、Chrome が署名のない実行ファイルのダウンロードを止めるため。`workflow_dispatch` は artifact のアップロードまでで Release は作らない
 
 ## 12. テスト

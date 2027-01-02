@@ -1,6 +1,6 @@
 // Web 版の起動確認: ビルドした静的ファイルを Chromium(ソフトウェア描画の WebGPU)で開き、
 // エラーなく起動して、1本描くと絵が変わること、保存したファイルを開き直すと絵が戻ること、
-// 制作過程の動画ができることを見る。公開の前に回し、失敗したら公開しない。
+// ページを更新しても絵が残ること、制作過程の動画ができることを見る。公開の前に回し、失敗したら公開しない。
 //   node web/smoke.mjs <配信するディレクトリ> [スクショの置き場所]
 import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
@@ -23,6 +23,11 @@ const WORK = { name: { x: 420, y: 296 }, save: { x: 543, y: 296 } };
 const FILE_MENU = { x: 35, y: 16 };
 const OPEN = { x: 60, y: 76 };
 const EXPORT_PNG = { x: 75, y: 235 };
+const CLEAR = { x: 45, y: 304 };
+const CONFIRM_CLEAR = { x: 285, y: 320 };
+const EMPTY_PANEL = { x: 150, y: 450 };
+const KEEP_DRAFT = { x: 463, y: 315 };
+const DISCARD_DRAFT = { x: 560, y: 313 };
 // 「制作過程の動画」のモーダル。「取り消し」と「動画を保存」は同じ所に出る
 const EXPORT_VIDEO = { x: 110, y: 261 };
 const VIDEO = {
@@ -58,6 +63,22 @@ function countFinishedMovies() {
   VideoEncoder.prototype.flush = async function () {
     await flush.call(this);
     window.finishedMovies++;
+  };
+}
+
+/** headless では2つ目のタブの画面を撮れないので、保存した絵のファイルに触ったかどうかを数える */
+function countDraftAccess() {
+  window.lockAsks = 0;
+  window.draftAccesses = 0;
+  const request = LockManager.prototype.request;
+  LockManager.prototype.request = function (...args) {
+    window.lockAsks++;
+    return request.apply(this, args);
+  };
+  const getDirectory = StorageManager.prototype.getDirectory;
+  StorageManager.prototype.getDirectory = function () {
+    window.draftAccesses++;
+    return getDirectory.call(this);
   };
 }
 
@@ -149,6 +170,36 @@ async function open(page) {
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(() => document.getElementById("status").textContent === "", null, { timeout: 60_000 });
   await page.waitForTimeout(3000);
+  await frames(page, 10);
+}
+
+const DRAFT = "kasaneiro-draft.kasane";
+
+/** ブラウザの中に自動で保存した絵の大きさ。無ければ 0 */
+async function draftSize(page) {
+  return page.evaluate(async (name) => {
+    const directory = await navigator.storage.getDirectory();
+    const handle = await directory.getFileHandle(name).catch(() => null);
+    return handle ? (await handle.getFile()).size : 0;
+  }, DRAFT);
+}
+
+async function waitForDraft(page, ready) {
+  const until = Date.now() + 60_000;
+  while (!ready(await draftSize(page), await page.evaluate(() => localStorage.getItem("kasaneiro-draft") ?? ""))) {
+    if (Date.now() > until) throw new Error("ブラウザの中の絵が、描いたものに追いつかない");
+    await page.waitForTimeout(200);
+  }
+}
+
+async function breakDraft(page) {
+  await page.evaluate(async (name) => {
+    const directory = await navigator.storage.getDirectory();
+    const file = await (await directory.getFileHandle(name, { create: true })).createWritable();
+    await file.write("壊れた絵");
+    await file.close();
+    localStorage.setItem("kasaneiro-draft", '{"work_file":"broken.kasane","unsaved":true}');
+  }, DRAFT);
 }
 
 async function download(page, action, name) {
@@ -207,7 +258,8 @@ const browser = await chromium.launch({
 let page;
 try {
   await mkdir(out, { recursive: true });
-  page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+  const context = await browser.newContext({ viewport: { width: 900, height: 600 } });
+  page = await context.newPage();
   page.on("pageerror", (e) => errors.push(`例外: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && !m.location().url.endsWith("/favicon.ico") && errors.push(m.text()));
   await page.addInitScript(holdableFrames);
@@ -231,6 +283,12 @@ try {
   console.log(`青い画素: 描く前 ${blank} → 描いた後 ${drawn}`);
   if (blank !== 0 || drawn < MIN_BLUE) errors.push("1本描いても、キャンバスに青い線が出ない");
 
+  await waitForDraft(page, (size) => size > 0);
+  await open(page);
+  const resumed = await shoot(page, "resumed.png");
+  console.log(`青い画素: 更新した後 ${resumed}`);
+  if (Math.abs(resumed - drawn) > drawn * 0.2) errors.push(`更新すると絵が変わる: ${drawn} → ${resumed}`);
+
   await click(page, FILE_MENU);
   const png = await download(page, () => click(page, EXPORT_PNG), "export.png");
   if (png.bytes.toString("latin1", 1, 4) !== "PNG") errors.push("書き出した画像が PNG でない");
@@ -243,7 +301,51 @@ try {
   console.log(`保存した作品: ${work.bytes.length} バイト`);
   await resave(page, "保存した直後");
 
-  // 開き直した白紙で、保存したファイルを開く
+  await open(page);
+  await resave(page, "保存してすぐ更新した後");
+
+  // 同じブラウザの別のタブは、先に開いたタブの絵を上書きしない
+  const other = await context.newPage();
+  await other.addInitScript(countDraftAccess);
+  await other.goto(page.url());
+  await other.waitForFunction(() => window.lockAsks >= 3, null, { timeout: 60_000 });
+  if ((await other.evaluate(() => window.draftAccesses)) !== 0) errors.push("2つ目のタブが、自動で保存した絵に触る");
+  await other.close();
+
+  // サイトのデータを禁じたブラウザでは自動で保存しないが、ほかの操作は効く
+  const forbidden = await context.newPage();
+  await forbidden.addInitScript(holdableFrames);
+  await forbidden.addInitScript(() => {
+    LockManager.prototype.request = () => Promise.reject(new DOMException("禁止", "SecurityError"));
+  });
+  await open(forbidden);
+  // 一度も押していないページには、キーが届かないことがある
+  await click(forbidden, EMPTY_PANEL);
+  await pressSave(forbidden);
+  await click(forbidden, WORK.name);
+  await forbidden.keyboard.insertText("forbidden");
+  await frames(forbidden, 2);
+  await download(forbidden, () => click(forbidden, WORK.save), "forbidden.kasane");
+  await forbidden.close();
+
+  await click(page, FILE_MENU);
+  await click(page, CLEAR);
+  await shoot(page, "clearing.png");
+  await click(page, CONFIRM_CLEAR);
+  await frames(page, 2);
+  await open(page);
+  if ((await shoot(page, "cleared.png")) !== 0) errors.push("全部消してすぐ更新すると、消した絵が戻る");
+
+  // 壊れた絵では、捨てるまで描かせない
+  await breakDraft(page);
+  await open(page);
+  await shoot(page, "broken-draft.png");
+  const broken = await download(page, () => click(page, KEEP_DRAFT), "broken.kasane");
+  if (broken.name !== "broken.kasane" || broken.bytes.toString() !== "壊れた絵") errors.push("開けない絵を、作品ファイルとして取り出せない");
+  await click(page, DISCARD_DRAFT);
+  await waitForDraft(page, (size) => size === 0);
+
+  // 消した絵は、開き直しても戻らない。その白紙で、保存したファイルを開く
   await open(page);
   const reopened = await shoot(page, "reopened.png");
   await page.evaluate(pretendDesktopSiteOnIpad);
@@ -303,4 +405,4 @@ if (errors.length) {
   console.error(`Web 版の起動確認に失敗:\n${[...new Set(errors)].join("\n")}`);
   process.exit(1);
 }
-console.log("Web 版は起動し、描いて、保存して開き直し、動画にできた");
+console.log("Web 版は起動し、描いて、更新しても絵が残り、保存して開き直し、動画にできた");

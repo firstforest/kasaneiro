@@ -75,6 +75,7 @@ impl PaintApp {
         }
         let work = self.studio.begin_export_work();
         self.studio.document_mut().saved_as(path);
+        self.name_draft();
         let name = self.picture_name();
         self.status_msg = Some(format!("保存中: {name}"));
         self.web_files.work = Some((name, work));

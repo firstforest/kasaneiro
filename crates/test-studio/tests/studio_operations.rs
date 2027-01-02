@@ -2,6 +2,7 @@ use brush::WetStroke;
 use brush::load::{BrushFrame, BrushLoad, DIP_PIGMENT_KEEP, PIGMENT_MAX, TAKE_DOSE};
 use clock::water_level::WaterLevel;
 use cue::DryAction;
+use document::DraftStep;
 use gpu::journal_replay::Replay;
 use gpu::{Frame, MAX_SPLATS, ViewUniform};
 use lineart::select::Grab;
@@ -1354,4 +1355,63 @@ fn record_from_an_opened_work_is_not_put_in_the_work() {
     studio.start_journal(true);
     paint(&mut studio);
     assert_eq!(studio.begin_export_work().wait().unwrap().journal, None);
+}
+
+fn read(buffer: &gpu::wgpu::Buffer) -> Vec<u8> {
+    buffer.map_async(gpu::wgpu::MapMode::Read, .., |mapped| mapped.unwrap());
+    test_engine::test_gpu()
+        .device
+        .poll(gpu::wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    buffer.get_mapped_range(..).to_vec()
+}
+
+#[test]
+fn copied_work_is_the_same_as_saved_work() {
+    let mut studio = studio();
+    paint(&mut studio);
+    studio.dry(DryAction::Bake);
+    studio.merge_dried_layers(0);
+    paint(&mut studio);
+    studio.dry(DryAction::Bake);
+    draw_line(&mut studio, ActiveLayer::Pen, &[FROM, TO], 1.0);
+    studio.select_layer(ActiveLayer::Wet);
+    paint(&mut studio);
+
+    let mut saved = studio.begin_export_work().wait().unwrap();
+    saved.journal = None;
+    let copy = studio.copy_work();
+    let mut copied = copy.head.encode(None).unwrap();
+    for blob in &copy.blobs {
+        copied.extend(read(blob));
+    }
+    assert!(copied == work::encode(&saved).unwrap());
+    assert_eq!(
+        studio.work_bytes(),
+        copied.len() - copy.head.encode(None).unwrap().len()
+    );
+}
+
+#[test]
+fn flowing_paint_outdates_the_draft() {
+    let still_flowing = |studio: &mut Studio| {
+        studio.document_mut().draft_started();
+        let frame = Frame {
+            params: *studio.params(),
+            splats: Vec::new(),
+            sim_steps: 1,
+            line_target: None,
+            view: ViewUniform::default(),
+            brush: BrushFrame::default(),
+        };
+        studio.step(Some(&frame), None);
+        studio.document_mut().next_draft_step(0, false);
+        studio.document_mut().next_draft_step(0, true)
+    };
+    let mut studio = studio();
+    assert_eq!(still_flowing(&mut studio), None, "白紙は変わらない");
+    paint(&mut studio);
+    assert_eq!(still_flowing(&mut studio), Some(DraftStep::Save));
+    studio.dry(DryAction::Bake);
+    assert_eq!(still_flowing(&mut studio), None, "乾いた絵は変わらない");
 }

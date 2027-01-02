@@ -12,6 +12,7 @@ brush = { path = "../brush" }
 canvas = { path = "../canvas" }
 clock = { path = "../clock" }
 cue = { path = "../cue" }
+document = { path = "../document" }
 draw = { path = "../draw" }
 gpu = { path = "../gpu" }
 journal = { path = "../journal" }

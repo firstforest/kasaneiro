@@ -22,7 +22,11 @@ mod web_awake;
 #[cfg(target_arch = "wasm32")]
 mod web_codecs;
 #[cfg(target_arch = "wasm32")]
+mod web_draft;
+#[cfg(target_arch = "wasm32")]
 mod web_files;
+#[cfg(target_arch = "wasm32")]
+mod web_storage;
 #[cfg(target_arch = "wasm32")]
 mod web_video;
 
@@ -152,6 +156,10 @@ pub(crate) enum FileModal {
     Timelapse,
     #[cfg(target_arch = "wasm32")]
     Filming,
+    #[cfg(target_arch = "wasm32")]
+    DraftOpening,
+    #[cfg(target_arch = "wasm32")]
+    DraftStuck,
 }
 
 #[expect(clippy::struct_excessive_bools)]
@@ -221,6 +229,8 @@ pub struct PaintApp {
     timer: Countdown,
     #[cfg(target_arch = "wasm32")]
     web_files: web_files::WebFiles,
+    #[cfg(target_arch = "wasm32")]
+    web_draft: web_draft::WebDraft,
     #[cfg(target_arch = "wasm32")]
     web_video: Option<web_video::WebVideo>,
 }
@@ -436,6 +446,8 @@ impl PaintApp {
             #[cfg(target_arch = "wasm32")]
             web_files: web_files::WebFiles::default(),
             #[cfg(target_arch = "wasm32")]
+            web_draft: web_draft::WebDraft::look(),
+            #[cfg(target_arch = "wasm32")]
             web_video: None,
         };
         if app.auto_backup
@@ -584,6 +596,10 @@ impl PaintApp {
     pub(crate) fn modal_open(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.file_dialog.is_open() {
+            return true;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.web_draft.is_looking() {
             return true;
         }
         self.file_modal.is_some() || self.palette_ui.color_modal
@@ -1252,15 +1268,21 @@ impl PaintApp {
         })
     }
 
-    fn show_work(&mut self, path: &Path, mut file: work::WorkFile) {
+    fn show_work(&mut self, path: &Path, file: work::WorkFile) {
+        if self.place_work(path, file) {
+            self.studio.document_mut().opened(path);
+            self.status_msg = Some(format!("読込: {}", self.picture_name()));
+        }
+    }
+
+    fn place_work(&mut self, path: &Path, mut file: work::WorkFile) -> bool {
         let journal = file.journal.take();
         if !self.apply_work(file) {
             self.stop_journal();
-            return;
+            return false;
         }
         self.resume_journal(path, journal);
-        self.studio.document_mut().opened(path);
-        self.status_msg = Some(format!("読込: {}", self.picture_name()));
+        true
     }
 
     fn apply_work(&mut self, file: work::WorkFile) -> bool {
@@ -1432,6 +1454,10 @@ impl eframe::App for PaintApp {
             self.status_overlay(&ctx);
         }
         self.file_modals(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        self.draft_looking_cover(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        self.poll_draft(&ctx);
         self.color_edit_modal(&ctx);
 
         self.step_canvases();

@@ -11,6 +11,8 @@ mod stroke;
 mod undo;
 mod water;
 
+pub use files::WorkCopy;
+
 use ::brush::load::BrushLoad;
 use ::tool::{ActiveLayer, ToolState};
 use canvas::{CanvasSpec, DEFAULT_CANVAS};
@@ -207,7 +209,11 @@ impl Studio {
             canvas.step(frame);
         }
         drop(canvas);
-        self.watch_water(canvas_frame.map_or(0, |frame| frame.sim_steps));
+        let sim_steps = canvas_frame.map_or(0, |frame| frame.sim_steps);
+        if self.history.wet_filled() {
+            self.document.flowed(sim_steps as f32 / clock::TICK_HZ);
+        }
+        self.watch_water(sim_steps);
     }
 
     pub fn tools(&self) -> &ToolState {
