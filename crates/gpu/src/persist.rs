@@ -14,8 +14,8 @@ impl GpuCanvas {
         self.begin_export_state().wait()
     }
 
-    /// 全テクスチャが同じ時点の中身になるよう、全コピーを1回の submit にまとめる
-    pub fn begin_export_state(&self) -> Readback<WorkTextures> {
+    /// 作品ファイルのブロブと同じ順に並ぶ。全テクスチャが同じ時点の中身になるよう、全コピーを1回の submit にまとめる
+    pub fn copy_state(&self) -> Vec<wgpu::Buffer> {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -41,11 +41,13 @@ impl GpuCanvas {
             Vec::new()
         };
         self.queue.submit([encoder.finish()]);
+        [wet, dried, lines, base].concat()
+    }
 
-        let dried_count = dried.len();
-        let has_base = !base.is_empty();
-        let all = [wet, dried, lines, base].concat();
-        Readback::begin(&self.device, all, move |blobs| {
+    pub fn begin_export_state(&self) -> Readback<WorkTextures> {
+        let dried_count = self.layers.len();
+        let has_base = self.layers.has_base();
+        Readback::begin(&self.device, self.copy_state(), move |blobs| {
             // 数百 MB になるので、f32 に直した分の元のバイト列は1つずつ手放す
             let mut blobs = blobs.into_iter();
             let mut f32s = |n: usize| -> Vec<Vec<f32>> {

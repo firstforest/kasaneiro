@@ -69,40 +69,60 @@ pub struct WorkFile {
     pub journal: Option<Vec<u8>>,
 }
 
-/// MAGIC + メタ長 + メタ JSON + 生ブロブ(固定順)+ 圧縮した制作過程の記録(あるときだけ)
+/// 作品ファイルのうち、ブロブより前に書く分
+pub struct WorkHead {
+    pub canvas: CanvasSpec,
+    pub params: SimParams,
+    pub palette: Palette,
+    pub layers: LayerStack,
+}
+
+impl WorkHead {
+    /// MAGIC + メタ長 + メタ JSON。`packed_journal_len` は deflate で圧縮した記録の長さ
+    pub fn encode(&self, packed_journal_len: Option<u32>) -> Result<Vec<u8>, String> {
+        let meta = WorkMeta {
+            width: self.canvas.width,
+            height: self.canvas.height,
+            render_width: self.canvas.render_width,
+            render_height: self.canvas.render_height,
+            layer_count: self.layers.len() as u32,
+            params: self.params,
+            palette: self.palette.clone(),
+            layers: self.layers.layers().to_vec(),
+            layer_palettes: self.layers.palettes().to_vec(),
+            has_base: self.layers.has_base(),
+            journal_len: packed_journal_len,
+        };
+        let meta_json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(MAGIC.len() + 4 + meta_json.len());
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&(meta_json.len() as u32).to_le_bytes());
+        out.extend_from_slice(&meta_json);
+        Ok(out)
+    }
+}
+
+/// ブロブを全部合わせた長さ
+pub fn blob_bytes(canvas: &CanvasSpec, layers: &LayerStack) -> usize {
+    let base_slices = if layers.has_base() { BASE_SLICES } else { 0 };
+    canvas.texels() * 16 * (3 + layers.len()) + canvas.render_texels() * (4 * 3 + 8 * base_slices)
+}
+
+/// `WorkHead` + 生ブロブ(固定順)+ 圧縮した制作過程の記録(あるときだけ)
 pub fn encode(work: &WorkFile) -> Result<Vec<u8>, String> {
     let journal = work.journal.as_deref().map(deflate).transpose()?;
-    let meta = WorkMeta {
-        width: work.canvas.width,
-        height: work.canvas.height,
-        render_width: work.canvas.render_width,
-        render_height: work.canvas.render_height,
-        layer_count: work.textures.dried.len() as u32,
+    let head = WorkHead {
+        canvas: work.canvas,
         params: work.params,
         palette: work.palette.clone(),
-        layers: work.layers.layers().to_vec(),
-        layer_palettes: work.layers.palettes().to_vec(),
-        has_base: work.layers.has_base(),
-        journal_len: journal.as_ref().map(|j| j.len() as u32),
+        layers: work.layers.clone(),
     };
-    let meta_json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
+    let head = head.encode(journal.as_ref().map(|j| j.len() as u32))?;
     // 大きいキャンバスでは数百 MB になり、伸ばしながら書くと確保し直す分のメモリが余計に要る
     // (Web 版は 4GB までしか使えない)
-    let textures = &work.textures;
-    let floats: usize = textures
-        .wet
-        .iter()
-        .chain(&textures.dried)
-        .chain(&textures.lines)
-        .map(Vec::len)
-        .sum();
-    let blob_len = floats * 4
-        + textures.base.as_ref().map_or(0, |b| b.len() * 2)
-        + journal.as_ref().map_or(0, Vec::len);
-    let mut out = Vec::with_capacity(MAGIC.len() + 4 + meta_json.len() + blob_len);
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&(meta_json.len() as u32).to_le_bytes());
-    out.extend_from_slice(&meta_json);
+    let blob_len = blob_bytes(&work.canvas, &work.layers) + journal.as_ref().map_or(0, Vec::len);
+    let mut out = Vec::with_capacity(head.len() + blob_len);
+    out.extend_from_slice(&head);
     // 湿レイヤー3 → 乾燥レイヤー → 線画3(以上 f32)→ 下地(f16、あるときだけ)。crates/gpu/src/persist.rs の export と同順
     for v in &work.textures.wet {
         out.extend_from_slice(bytemuck::cast_slice(v));
@@ -321,6 +341,19 @@ mod tests {
             };
 
             let bytes = encode(&work).unwrap();
+            let journal_len = deflate(&vec![7; 1000]).unwrap().len();
+            let head = WorkHead {
+                canvas,
+                params: work.params,
+                palette: work.palette.clone(),
+                layers: work.layers.clone(),
+            };
+            let head = head.encode(Some(journal_len as u32)).unwrap();
+            assert!(bytes.starts_with(&head));
+            assert_eq!(
+                bytes.len(),
+                head.len() + blob_bytes(&canvas, &work.layers) + journal_len
+            );
             let back = decode(&bytes).unwrap();
             assert_eq!(back.canvas, canvas);
             assert_eq!(back.params, work.params);

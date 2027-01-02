@@ -1,9 +1,35 @@
 use crate::Studio;
-use gpu::{Readback, ViewUniform};
+use gpu::{Readback, ViewUniform, wgpu};
 use journal::Journal;
-use work::WorkFile;
+use work::{WorkFile, WorkHead};
+
+/// 数百 MB の絵を、画面を止めずに少しずつ書き出すための、GPU に置いたままの写し
+pub struct WorkCopy {
+    pub head: WorkHead,
+    /// 作品ファイルのブロブの順
+    pub blobs: Vec<wgpu::Buffer>,
+    pub journal: Option<Vec<u8>>,
+}
 
 impl Studio {
+    pub fn copy_work(&self) -> WorkCopy {
+        let canvas = self.canvas.read().unwrap();
+        WorkCopy {
+            head: WorkHead {
+                canvas: canvas.spec(),
+                params: self.params,
+                palette: self.palette.clone(),
+                layers: canvas.layers().clone(),
+            },
+            blobs: canvas.copy_state(),
+            journal: canvas.journal_bytes().filter(|j| starts_blank(j)),
+        }
+    }
+
+    pub fn work_bytes(&self) -> usize {
+        work::blob_bytes(&self.spec, self.canvas.read().unwrap().layers())
+    }
+
     pub fn begin_export_work(&self) -> Readback<WorkFile> {
         let canvas = self.canvas.read().unwrap();
         let (spec, layers) = (canvas.spec(), canvas.layers().clone());

@@ -105,6 +105,10 @@ impl PaintApp {
             Some(FileModal::WorkName) => self.work_name_modal(ctx),
             #[cfg(target_arch = "wasm32")]
             Some(FileModal::Filming) => self.filming_modal(ctx),
+            #[cfg(target_arch = "wasm32")]
+            Some(FileModal::DraftOpening) => self.draft_opening_modal(ctx),
+            #[cfg(target_arch = "wasm32")]
+            Some(FileModal::DraftStuck) => self.draft_stuck_modal(ctx),
             #[cfg(not(target_arch = "wasm32"))]
             Some(FileModal::FileOverwrite) => self.file_overwrite_modal(ctx),
             Some(FileModal::FileError) => self.file_error_modal(ctx),

@@ -3,6 +3,63 @@ use std::time::Duration;
 
 pub const BACKUP_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
+/// 描きかけの絵を、この時間だけ手を止めたらブラウザの中へ保存する
+const DRAFT_REST_SECS: f32 = 2.0;
+const DRAFT_INTERVAL_SECS: f32 = 10.0;
+/// 大きいキャンバスを続けて書いても、端末のストレージを傷めない速さ
+const DRAFT_BYTES_PER_SEC: f32 = 5_000_000.0;
+/// 描いた後のにじみと乾きは、間を倍に空けながら保存し直す
+const FLOW_FIRST_SAVE_SECS: f32 = 30.0;
+const FLOW_SETTLED_SECS: f32 = 300.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftStep {
+    Save,
+    Discard,
+}
+
+#[derive(Debug, Default)]
+struct Draft {
+    pending: Option<DraftStep>,
+    secs_since_save: f32,
+    secs_since_touch: f32,
+    flowed_secs: f32,
+    saved_flowed_secs: f32,
+}
+
+impl Draft {
+    fn changed() -> Self {
+        Self {
+            pending: Some(DraftStep::Save),
+            secs_since_save: f32::INFINITY,
+            ..Self::default()
+        }
+    }
+
+    fn discarding() -> Self {
+        Self {
+            pending: Some(DraftStep::Discard),
+            ..Self::changed()
+        }
+    }
+
+    fn picture_changed(&mut self) {
+        self.pending = Some(DraftStep::Save);
+        self.flowed_secs = 0.0;
+        self.saved_flowed_secs = 0.0;
+    }
+
+    fn flowed_enough(&self) -> bool {
+        self.saved_flowed_secs < FLOW_SETTLED_SECS
+            && self.flowed_secs >= FLOW_FIRST_SAVE_SECS.max(self.saved_flowed_secs * 2.0)
+    }
+
+    fn rested(&self, bytes: usize) -> bool {
+        let interval = DRAFT_INTERVAL_SECS.max(bytes as f32 / DRAFT_BYTES_PER_SEC);
+        self.secs_since_touch >= DRAFT_REST_SECS && self.secs_since_save >= interval
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Document {
     work_file: Option<PathBuf>,
@@ -11,6 +68,7 @@ pub struct Document {
     changed_since_save: bool,
     changed_since_backup: bool,
     secs_since_backup: f32,
+    draft: Draft,
 }
 
 impl Document {
@@ -43,20 +101,26 @@ impl Document {
     pub fn picture_changed(&mut self) {
         self.changed_since_save = true;
         self.changed_since_backup = true;
+        self.draft.picture_changed();
     }
 
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            draft: Draft::discarding(),
+            ..Self::default()
+        };
     }
 
     pub fn saved_as(&mut self, file: &Path) {
         self.work_file = Some(file.to_owned());
         self.changed_since_save = false;
         self.backup_started();
+        self.draft_outdated();
     }
 
     pub fn save_failed(&mut self) {
         self.changed_since_save = true;
+        self.draft_outdated();
     }
 
     pub fn opened(&mut self, file: &Path) {
@@ -69,12 +133,61 @@ impl Document {
             restored_work_file: work_file,
             painted: true,
             changed_since_save: true,
+            draft: Draft::changed(),
+            ..Self::default()
+        };
+    }
+
+    pub fn resumed_from_draft(&mut self, work_file: Option<PathBuf>, unsaved: bool) {
+        *self = Self {
+            work_file,
+            painted: true,
+            changed_since_save: unsaved,
             ..Self::default()
         };
     }
 
     pub fn tick(&mut self, elapsed_secs: f32) {
         self.secs_since_backup += elapsed_secs;
+        self.draft.secs_since_save += elapsed_secs;
+        self.draft.secs_since_touch += elapsed_secs;
+    }
+
+    pub fn touched(&mut self) {
+        self.draft.secs_since_touch = 0.0;
+    }
+
+    pub fn flowed(&mut self, sim_secs: f32) {
+        self.draft.flowed_secs += sim_secs;
+    }
+
+    pub fn draft_outdated(&mut self) {
+        self.draft.pending = Some(DraftStep::Save);
+    }
+
+    pub fn next_draft_step(&self, work_bytes: usize) -> Option<DraftStep> {
+        match self.draft.pending {
+            Some(DraftStep::Discard) => Some(DraftStep::Discard),
+            None if !self.draft.flowed_enough() => None,
+            _ => self.draft.rested(work_bytes).then_some(DraftStep::Save),
+        }
+    }
+
+    /// ページを離れるときは、待たずに保存する
+    pub fn draft_step_before_leaving(&self) -> Option<DraftStep> {
+        let flowed = self.draft.flowed_secs > self.draft.saved_flowed_secs
+            && self.draft.saved_flowed_secs < FLOW_SETTLED_SECS;
+        self.draft.pending.or(flowed.then_some(DraftStep::Save))
+    }
+
+    pub fn draft_started(&mut self) {
+        self.draft.pending = None;
+        self.draft.secs_since_save = 0.0;
+        self.draft.saved_flowed_secs = self.draft.flowed_secs;
+    }
+
+    pub fn draft_failed(&mut self, step: DraftStep) {
+        self.draft.pending.get_or_insert(step);
     }
 
     pub fn needs_backup(&self) -> bool {
@@ -190,5 +303,113 @@ mod tests {
         d.reset();
         assert_eq!(d.suggested_save_file(), None);
         assert!(!d.is_painted() && !d.is_unsaved() && !d.needs_backup());
+    }
+
+    const SMALL: usize = 16_000_000;
+    const LARGE: usize = 300_000_000;
+
+    fn rest(d: &mut Document, secs: f32) {
+        d.touched();
+        d.tick(secs);
+    }
+
+    #[test]
+    fn draft_is_saved_when_hand_rests() {
+        let mut d = Document::default();
+        d.tick(LONGER_THAN_INTERVAL);
+        assert_eq!(
+            d.next_draft_step(SMALL),
+            None,
+            "起動した白紙で前の絵を消さない"
+        );
+        d.stroke_started();
+        d.touched();
+        assert_eq!(d.next_draft_step(SMALL), None);
+        rest(&mut d, 3.0);
+        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        d.draft_started();
+        assert_eq!(d.next_draft_step(SMALL), None);
+    }
+
+    #[test]
+    fn large_pictures_are_written_less_often() {
+        let mut d = Document::default();
+        d.stroke_started();
+        d.draft_started();
+        d.stroke_started();
+        rest(&mut d, 15.0);
+        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        assert_eq!(d.next_draft_step(LARGE), None);
+        assert_eq!(d.draft_step_before_leaving(), Some(DraftStep::Save));
+        rest(&mut d, 60.0);
+        assert_eq!(d.next_draft_step(LARGE), Some(DraftStep::Save));
+    }
+
+    #[test]
+    fn drying_paint_is_saved_again_until_it_settles() {
+        let mut d = Document::default();
+        d.stroke_started();
+        d.draft_started();
+        let mut saves = 0;
+        for _ in 0..3600 {
+            rest(&mut d, 1.0);
+            d.tick(10.0);
+            d.flowed(1.0);
+            if d.next_draft_step(SMALL).is_some() {
+                d.draft_started();
+                saves += 1;
+            }
+        }
+        assert_eq!(saves, 5);
+        assert_eq!(d.draft_step_before_leaving(), None);
+        d.stroke_started();
+        assert_eq!(d.draft_step_before_leaving(), Some(DraftStep::Save));
+    }
+
+    #[test]
+    fn draft_follows_saving_and_opening_and_discarding() {
+        let mut d = Document::default();
+        d.opened(Path::new("a.kasane"));
+        rest(&mut d, 15.0);
+        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        d.draft_started();
+        d.saved_as(Path::new("b.kasane"));
+        rest(&mut d, 15.0);
+        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        d.reset();
+        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Discard));
+        d.stroke_started();
+        rest(&mut d, 15.0);
+        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+    }
+
+    #[test]
+    fn failed_draft_waits_for_interval_but_does_not_undo_discarding() {
+        let mut d = Document::default();
+        d.stroke_started();
+        d.draft_started();
+        d.draft_failed(DraftStep::Save);
+        rest(&mut d, 3.0);
+        assert_eq!(d.next_draft_step(SMALL), None);
+        rest(&mut d, 10.0);
+        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Save));
+        d.draft_started();
+        d.reset();
+        d.draft_failed(DraftStep::Save);
+        assert_eq!(d.next_draft_step(SMALL), Some(DraftStep::Discard));
+    }
+
+    #[test]
+    fn resumed_draft_keeps_its_name_and_unsaved_mark() {
+        let mut d = Document::default();
+        d.reset();
+        d.resumed_from_draft(Some(PathBuf::from("a.kasane")), true);
+        assert_eq!(d.work_name().as_deref(), Some("a"));
+        assert!(d.is_painted() && d.is_unsaved());
+        assert_eq!(
+            d.draft_step_before_leaving(),
+            None,
+            "戻した絵はもう保存してある"
+        );
     }
 }
