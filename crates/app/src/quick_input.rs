@@ -5,7 +5,7 @@
 use crate::keys;
 use eframe::egui;
 use egui::{Event, PointerButton, Pos2, Rect, TouchId, TouchPhase};
-use keymap::QuickKey;
+use keymap::{Action, QuickKey};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QuickTarget {
@@ -122,6 +122,10 @@ impl QuickInput {
         for target in self.locked.clone() {
             self.unlock(target);
         }
+    }
+
+    pub(crate) fn unlock_eraser(&mut self) {
+        self.unlock(QuickTarget::Key(QuickKey::Act(Action::HoldErase)));
     }
 
     pub(crate) fn unlock(&mut self, target: QuickTarget) {

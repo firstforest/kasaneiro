@@ -635,7 +635,12 @@ impl PaintApp {
             self.eyedropper_hold = false;
         }
 
-        self.studio.edit_tools(|t| t.hold_erase(e_down));
+        let switched = self.studio.tools().switched_while_erasing();
+        if switched {
+            ctx.with_plugin(quick_input::QuickInput::unlock_eraser);
+        }
+        self.studio
+            .edit_tools(|t| t.hold_erase(e_down && !switched));
     }
 
     /// 同一入力での A/B 比較のため、必ず白紙から再生する

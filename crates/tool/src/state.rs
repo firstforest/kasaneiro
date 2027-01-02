@@ -32,13 +32,19 @@ impl From<LineLayer> for ActiveLayer {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EraseHold {
+    before: Tool,
+    erasing: Tool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolState {
     active: ActiveLayer,
     tool: Tool,
     last_wet: WetTool,
     eraser: bool,
-    erase_hold: Option<Tool>,
+    erase_hold: Option<EraseHold>,
 }
 
 impl Default for ToolState {
@@ -90,8 +96,8 @@ impl ToolState {
     }
 
     pub fn select_layer(&mut self, layer: ActiveLayer) {
-        if let Some(prev) = self.erase_hold.take() {
-            self.tool = prev;
+        if let Some(hold) = self.erase_hold.take() {
+            self.tool = hold.before;
         }
         self.active = layer;
         match layer {
@@ -172,7 +178,16 @@ impl ToolState {
         self.eraser
     }
 
+    /// 一時的な消しゴムの間に、ほかのツールが選ばれた
+    pub fn switched_while_erasing(&self) -> bool {
+        self.erase_hold
+            .is_some_and(|hold| hold.erasing != self.tool)
+    }
+
     pub fn hold_erase(&mut self, down: bool) {
+        if self.switched_while_erasing() {
+            self.erase_hold = None;
+        }
         let erase = match (down, self.active) {
             (false, _) | (true, ActiveLayer::Dried(_)) => None,
             (true, ActiveLayer::Wet) => Some(Tool::Wet(WetTool::Erase)),
@@ -182,13 +197,14 @@ impl ToolState {
             },
         };
         match erase {
-            Some(tool) => {
-                self.erase_hold.get_or_insert(self.tool);
-                self.tool = tool;
+            Some(erasing) => {
+                let before = self.erase_hold.map_or(self.tool, |hold| hold.before);
+                self.erase_hold = Some(EraseHold { before, erasing });
+                self.tool = erasing;
             }
             None => {
-                if let Some(prev) = self.erase_hold.take() {
-                    self.tool = prev;
+                if let Some(hold) = self.erase_hold.take() {
+                    self.tool = hold.before;
                 }
             }
         }
@@ -282,14 +298,12 @@ mod tests {
     #[test]
     fn dropped_erase_release_applies_later() {
         let mut s = ToolState::default();
-        s.select_layer(ActiveLayer::Pen);
-        s.select_line_mode(LineLayer::Pen, false, true);
+        s.toggle_flood();
         s.hold_erase(true);
-        s.select_line_mode(LineLayer::Pen, false, false);
         s.edit_unless_destination_changes(|t| t.hold_erase(false));
-        assert_eq!(s.line_target(), Some(LineLayer::Pen));
+        assert_eq!(s.tool(), Tool::Wet(WetTool::Erase));
         s.hold_erase(false);
-        assert_eq!(s.select_target(), Some(LineLayer::Pen));
+        assert_eq!(s.tool(), Tool::Flood);
     }
 
     #[test]
@@ -317,6 +331,18 @@ mod tests {
         assert_eq!(s.tool(), Tool::Wet(WetTool::Lift));
         s.select_layer(ActiveLayer::Dried(0));
         assert!(s.drawing_locked());
+    }
+
+    #[test]
+    fn tool_chosen_during_erase_hold_is_kept() {
+        let mut s = ToolState::default();
+        s.hold_erase(true);
+        assert!(!s.switched_while_erasing());
+        s.toggle_wet(WetTool::Lift);
+        assert!(s.switched_while_erasing());
+        s.hold_erase(false);
+        assert_eq!(s.tool(), Tool::Wet(WetTool::Lift));
+        assert!(!s.switched_while_erasing());
     }
 
     #[test]

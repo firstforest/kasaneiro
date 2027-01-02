@@ -3504,6 +3504,28 @@ fn eraser_button_stays_on_after_a_long_press_and_a_lost_focus() {
 }
 
 #[test]
+fn choosing_a_tool_turns_off_the_eraser_button_left_on() {
+    let mut harness = app_with_quick_bar();
+    click_in_panel(&mut harness, "清書(ペン)");
+    frames(&mut harness, 2);
+    let mut ipad = Ipad::default();
+    let eraser = center_of(&harness, ERASER_BUTTON);
+    let select = center_of(&harness, "範囲選択");
+    ipad.tap(&mut harness, FINGER, eraser);
+    assert!(is_on(&harness, ERASER_BUTTON));
+    ipad.tap(&mut harness, PEN, select);
+    frames(&mut harness, 2);
+    assert!(!is_on(&harness, ERASER_BUTTON));
+    assert!(
+        harness
+            .get_by_label(ERASER_BUTTON)
+            .accesskit_node()
+            .is_disabled(),
+        "1回のタップで選べていない"
+    );
+}
+
+#[test]
 fn quick_keys_left_on_turn_off_when_bar_is_hidden() {
     let mut harness = app_with_quick_bar();
     let mut ipad = Ipad::default();
