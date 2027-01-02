@@ -87,7 +87,11 @@ impl PaintApp {
             return Err("自動バックアップのフォルダには保存できません".to_owned());
         }
         let work = self.export_work()?;
-        let journal = self.studio.journal_bytes();
+        let journal = if work.journal.is_some() {
+            None
+        } else {
+            self.studio.journal_bytes()
+        };
         // 起点が上書き前の作品そのもののことがあるので、作品ファイルを上書きする前に取っておく
         let base_kept = match self.journal_base.clone() {
             // keep_base が未保存の起点を作品の名前の起点へ置き換える(前の起点はそこで片付く)

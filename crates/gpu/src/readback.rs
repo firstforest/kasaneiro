@@ -85,6 +85,8 @@ impl<T: 'static> Readback<T> {
             .map(|buffer| {
                 let data = buffer.slice(..).get_mapped_range().to_vec();
                 buffer.unmap();
+                // ブラウザでは、消えるまで待つと動画の書き出しのように続けて読むときにメモリが足りなくなる
+                buffer.destroy();
                 data
             })
             .collect();

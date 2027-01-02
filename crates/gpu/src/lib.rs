@@ -227,7 +227,6 @@ pub struct GpuCanvas {
     snapshot_format: wgpu::TextureFormat,
     snapshot_texture: wgpu::Texture,
     snapshot_view: wgpu::TextureView,
-    snapshot_buffer: wgpu::Buffer,
     clear_texture: bool,
     /// Some の間、このキャンバスの絵を変える命令をすべて足す。&self の操作からも足すので Mutex にしている
     journal: Mutex<Option<Journal>>,

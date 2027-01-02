@@ -619,6 +619,26 @@ fn journal_replay_matches_canvas() {
     assert_journal_reproduces_canvas(&harness, "mixed");
 }
 
+fn outside_records(name: &str) -> Vec<PathBuf> {
+    let rec = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("works/rec");
+    let prefix = format!("{name}@");
+    std::fs::read_dir(rec)
+        .map(|files| files.filter_map(|f| Some(f.ok()?.path())).collect())
+        .unwrap_or_else(|_| Vec::new())
+        .into_iter()
+        .filter(|f| {
+            let name = f.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with(&prefix)
+        })
+        .collect()
+}
+
+fn remove_outside_records(name: &str) {
+    for path in outside_records(name) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 #[test]
 fn journal_continues_across_save_and_load() {
     let name = "e2e-journal-resume";
@@ -637,8 +657,7 @@ fn journal_continues_across_save_and_load() {
     save_work_as(&mut harness, &dialog, &work);
     assert!(work.is_file(), "作品が保存されていない");
     let records = outside_records(name);
-    assert_eq!(records.len(), 1, "記録だけが残るはず: {records:?}");
-    assert!(records[0].extension().is_some_and(|x| x == "rec"));
+    assert!(records.is_empty(), "記録は作品に入るはず: {records:?}");
 
     mouse_drag(&mut harness, 0.2, 0.8, 0.7);
     frames(&mut harness, 5);
@@ -656,7 +675,6 @@ fn journal_continues_across_save_and_load() {
     let (header, _) = ::journal::read(&journal).unwrap();
     assert!(!header.base);
     assert_journal_reproduces_canvas(&harness, "resume");
-    remove_outside_records(name);
 }
 
 #[test]
@@ -671,7 +689,9 @@ fn journal_starts_from_opened_work_without_record() {
     mouse_drag(&mut harness, 0.3, 0.7, 0.5);
     frames(&mut harness, 10);
     save_work_as(&mut harness, &dialog, &work);
-    std::fs::remove_file(&rec).unwrap();
+    let mut without_record = ::work::decode(&std::fs::read(&work).unwrap()).unwrap();
+    assert!(without_record.journal.take().is_some());
+    std::fs::write(&work, ::work::encode(&without_record).unwrap()).unwrap();
 
     open_work(&mut harness, &dialog, &work);
     mouse_drag(&mut harness, 0.3, 0.7, 0.4);

@@ -96,11 +96,6 @@ impl HeadlessCanvas {
         self.canvas.journal_bytes()
     }
 
-    pub(crate) fn raw_frame(&mut self, frame: &Frame) {
-        self.canvas.step(frame);
-        self.canvas.poll_brush();
-    }
-
     pub(crate) fn gpu(&mut self) -> &mut GpuCanvas {
         &mut self.canvas
     }
@@ -209,6 +204,7 @@ impl HeadlessCanvas {
             palette: self.palette.clone(),
             layers: self.canvas.layers().clone(),
             textures: self.export_state()?,
+            journal: None,
         };
         work::encode(&file)
     }

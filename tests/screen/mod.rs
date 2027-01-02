@@ -225,26 +225,6 @@ pub(crate) fn open_work(harness: &mut Harness<'_, PaintApp>, dialog: &FakeDialog
     }
 }
 
-pub(crate) fn outside_records(name: &str) -> Vec<PathBuf> {
-    let rec = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("works/rec");
-    let prefix = format!("{name}@");
-    std::fs::read_dir(rec)
-        .map(|files| files.filter_map(|f| Some(f.ok()?.path())).collect())
-        .unwrap_or_else(|_| Vec::new())
-        .into_iter()
-        .filter(|f| {
-            let name = f.file_name().unwrap_or_default().to_string_lossy();
-            name.starts_with(&prefix)
-        })
-        .collect()
-}
-
-pub(crate) fn remove_outside_records(name: &str) {
-    for path in outside_records(name) {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
 pub(crate) fn cursor_band_points(
     rect: egui::Rect,
     at: (f32, f32),

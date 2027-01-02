@@ -22,6 +22,7 @@ lineart = { path = "../lineart" }
 params = { path = "../params" }
 pigment = { path = "../pigment" }
 replay = { path = "../replay" }
+timelapse = { path = "../timelapse" }
 tool = { path = "../tool" }
 usage = { path = "../usage" }
 work = { path = "../work" }

@@ -67,8 +67,7 @@ impl Studio {
 
     /// 制作過程の記録に残るよう、本体のキャンバスへ書き直す
     pub(crate) fn carry_brush_from_mixpad(&mut self) {
-        if std::mem::take(&mut self.mixpad_changed_brush) && crate::JOURNALING && !self.auto_refill
-        {
+        if std::mem::take(&mut self.mixpad_changed_brush) && !self.auto_refill {
             let load = self.sync_brush();
             self.set_brush(load);
         }
